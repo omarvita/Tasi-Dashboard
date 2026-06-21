@@ -212,7 +212,10 @@ for (const s of EXTERNAL) {
 // uses a fund quote if a holding is explicitly linked to its symbol, so listing extra
 // candidates here is harmless. `name` is carried for the link-by-name UI.
 // (fund code removed)
-const SAR_FUNDS = ['XXXXXX.SR'];
+// (fund code removed)
+// (fund code removed)
+// (fund code removed)
+const SAR_FUNDS = ['XXXXXX.SR', 'XXXXXX.SR', 'XXXXXX.SR'];
 if (SAR_FUNDS.length) {
   const [fq, fc] = [await fetchQuotes(SAR_FUNDS, auth), await fetchCloses(SAR_FUNDS)];
   // v7/quote carries the fund name; fall back to a chart-meta lookup if the crumb flow degraded.
