@@ -45,7 +45,9 @@ for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE 
 vm.runInContext('let sectorMedianPE = {};', ctx);
 // _computeOverallScore depends on the _clamp01 helper (a const arrow) — eval it first.
 { const m = html.match(/const _clamp01 = [^;]+;/); if (m) vm.runInContext(m[0], ctx); }
-for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_computeOverallScore', '_pctileVerdict']) {
+// Market statement timelines depend on the availability-lag / staleness consts.
+for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
+for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
@@ -53,7 +55,8 @@ vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 // reference so tests can read its (mutating) values.
 vm.runInContext('globalThis.__GDP = SAUDI_GDP_BY_YEAR;', ctx);
 const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot, __GDP,
-        _cycleMetrics, scoreFundamental, scoreBuffett, _computeOverallScore, _pctileVerdict } = ctx;
+        _cycleMetrics, scoreFundamental, scoreBuffett, _computeOverallScore, _computeTrendScore, _pctileVerdict,
+        _asof, _stmtTimeline } = ctx;
 
 // ── tiny assertion harness ──
 let passed = 0, failed = 0;
@@ -305,12 +308,62 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   // A single valuation signal isn't enough (need ≥3 components total).
   eq(_computeOverallScore({ wtdAvg:20 }), null, 'one component → null (needs ≥3)');
   eq(_computeOverallScore(null), null, 'null market conditions → null');
-  // Full set of signals → a real blended score. sP=.5 sBr=.4 sDY=.5 sPB=(2-1.6)/.8=.5
-  // sPS=(1.5-2.3)/1.2→0 sBr200=.4 → mean 2.3/6 = .3833 → 38.
+  // Full set of signals → valuation parts only (breadth is the Trend Gauge now):
+  // sP=.5 sDY=.5 sPB=(2-1.6)/.8=.5 sPS=(1.5-2.3)/1.2→0 → mean 1.5/4 = .375 → 38.
   const s = _computeOverallScore({ wtdAvg:20, breadth:0.5, breadth200:0.5, wtdDY:0.03, wtdPB:2, mktPS:1.5 });
   eq(s, 38, 'full signal set blends to 38/100 with recalibrated P/B & P/S anchors');
-  // Valuation present (P/E) + 2 breadth → 3 parts, valid even without DY/PB/PS.
-  eq(typeof _computeOverallScore({ wtdAvg:18, breadth:0.6, breadth200:0.55 }), 'number', 'P/E + 2 breadth → a number');
+  // Breadth no longer props up the VALUATION score: P/E + 2 breadth = one valuation part → null.
+  eq(_computeOverallScore({ wtdAvg:18, breadth:0.6, breadth200:0.55 }), null, 'P/E + breadth only → null (breadth is trend, not valuation)');
+  eq(typeof _computeOverallScore({ wtdAvg:18, wtdPB:2 }), 'number', 'two valuation parts → a number');
+  // Breadth-only weak tape no longer drags valuation to 0: same valuation, any breadth → same score.
+  eq(_computeOverallScore({ wtdAvg:20, wtdDY:0.03, breadth:0.05, breadth200:0.05 }),
+     _computeOverallScore({ wtdAvg:20, wtdDY:0.03, breadth:0.95, breadth200:0.95 }), 'valuation score independent of breadth');
+  // Percentile scaling when history exists: P/E at its 90th %ile, DY at its 90th %ile (yield → cheap end).
+  const pct = (k) => ({ pe:0.9, dy:0.9 })[k] ?? null;
+  eq(_computeOverallScore({ wtdAvg:20, wtdDY:0.03 }, pct), 50, 'percentile parts: P/E .9 rich + DY .9 (=.1 rich) → 50');
+  eq(_computeOverallScore({ wtdAvg:20, wtdDY:0.03, wtdPB:2 }, pct), Math.round((0.9+0.1+0.5)/3*100), 'missing history for P/B → falls back to its anchor');
+}
+
+// ════════ _computeTrendScore — separate trend gauge ════════
+{
+  eq(_computeTrendScore(null), null, 'null → null');
+  eq(_computeTrendScore({ breadth:0.5 }), null, 'one trend part → null (needs ≥2)');
+  // anchors: br50 (0.55-.3)/.5=.5, br200 (0.8-.3)/.5=1, hl52 = 0.3 → mean 1.8/3 = .6 → 60
+  eq(_computeTrendScore({ breadth:0.55, breadth200:0.8, hl52Ratio:0.3 }), 60, 'anchor blend of breadth50/200 + 52w ratio');
+  eq(_computeTrendScore({ breadth:0.55, breadth200:0.8, wtdAvg:30 }), 75, 'valuation inputs ignored by the trend gauge');
+  eq(_computeTrendScore({ breadth:0.1, breadth200:0.1, hl52Ratio:0.1 }, k => 0.4), 40, 'percentile scaling within own history');
+}
+
+// ════════ _stmtTimeline / _asof — consecutive-quarter TTM + filing-date availability ════════
+{
+  const D = s => new Date(s).getTime(), DAY = 864e5;
+  // Bank-style gap: 2025-09-30 quarter missing (null). Old code summed Q4-24..Q2-25 + Q4-25.
+  const q = [
+    { fiscal_date:'2024-12-31', net_income:10 }, { fiscal_date:'2025-03-31', net_income:11 },
+    { fiscal_date:'2025-06-30', net_income:12 }, { fiscal_date:'2025-09-30', net_income:null },
+    { fiscal_date:'2025-12-31', net_income:13 }, { fiscal_date:'2026-03-31', net_income:14 },
+    { fiscal_date:'2026-06-30', net_income:15 }, { fiscal_date:'2026-09-30', net_income:16 },
+  ];
+  const a = [ { fiscal_date:'2024-12-31', net_income:40 }, { fiscal_date:'2025-12-31', net_income:50 } ];
+  const tl = _stmtTimeline(q, a, 'net_income', true);
+  // FY2025 annual is public 2025-12-31 + 90d = 2026-03-31; before that FY2024 (40) is in force.
+  eq(_asof(tl, D('2026-03-30')), 40, 'before FY2025 filing date → FY2024 annual (no look-ahead)');
+  eq(_asof(tl, D('2026-04-01')), 50, 'after FY2025 filing → annual (non-consecutive quarters never summed)');
+  eq(_asof(tl, D('2026-08-20')), 50, 'Q2-26 window spans the missing quarter → still the annual');
+  eq(_asof(tl, D('2026-11-13')), 50, 'Q3-26 TTM not public until +45d');
+  eq(_asof(tl, D('2026-11-15')), 13+14+15+16, 'first 4 consecutive quarters → TTM from filing date');
+  eq(_asof(tl, D('2025-01-01')), null, 'before the first availability → null (no extrapolation)');
+  // Half-yearly reporter (rows ~182 days apart) must never be summed as 4 "quarters" (2× earnings).
+  const h = [ '2024-06-30','2024-12-31','2025-06-30','2025-12-31' ].map((d,i) => ({ fiscal_date:d, net_income:5+i }));
+  const tlh = _stmtTimeline(h, [{ fiscal_date:'2025-12-31', net_income:13 }], 'net_income', true);
+  eq(_asof(tlh, D('2026-06-01')), 13, 'semi-annual rows → annual figure, not a 2-year sum');
+  // Stale: last figure (Q3-26, period end 2026-09-30) older than 550 days → null.
+  eq(_asof(tl, D('2026-09-30') + 549*DAY), 58, 'still in force just inside 550 days');
+  eq(_asof(tl, D('2026-09-30') + 551*DAY), null, 'a figure whose period ended >550 days ago is stale → null');
+  // Point metric (equity): quarterly value available from period end + 45d.
+  const eqTl = _stmtTimeline([{ fiscal_date:'2026-06-30', total_equity:100 }], [], 'total_equity', false);
+  eq(_asof(eqTl, D('2026-08-10')), null, 'equity not public before +45d');
+  eq(_asof(eqTl, D('2026-08-20')), 100, 'equity public after +45d');
 }
 
 // ════════ _pctileVerdict — relative-to-history valuation labels ════════
