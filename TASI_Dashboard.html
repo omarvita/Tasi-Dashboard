@@ -17,7 +17,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261130e'; // bump this string on every deploy that matters
+  var V='20261130f'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -451,7 +451,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130e · Portfolio history rebuilt on a proper ledger: each buy, sell, DRIP and NAV entry is now its own transaction and units/cost are recalculated in date order, so backdated entries, CSV imports in any order, and editing or deleting old rows no longer corrupt later rows or invent gains (your existing data was converted automatically, with a backup kept on this device); the edit form now edits date/units/price/fee; a past-dated NAV no longer replaces today’s price (and the NAV form now defaults to today); Google Drive sync matches records by ID so same-day trades aren’t merged, deleted items stay deleted and edited dividends aren’t doubled; TWR uses modified Dietz (mid-month deposits weighted by days invested); Total Return subtracts fees and is measured against everything bought; the TASI benchmark follows your actual cash in/out; DRIP dividends counted once; Add Asset asks for the purchase date and takes ETF cost in USD; auto-filled dividends use units held before the ex-date and skip ones you already entered · v20261130d · TASI index history restored: the missing Jul 17 → Nov 29 2026 trading days are rebuilt from the index's own constituent stocks (calibrated on real TASI data, pinned to the real closes on both sides; tested against 4 months of real history: typical error 0.3%), so the TASI chart no longer shows a fake cliff; a note under the chart marks the estimated days. The data job also tries one more Yahoo source for the official history every run and switches to it automatically if it returns · v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130f · Scoring, market and security fixes from the code review. Scores: short-term debt is now included in debt/equity and fair value; loss-making companies no longer get an old or “very cheap” P/E; REITs/insurers that report half-yearly no longer have their earnings doubled; dividends paid while free cash flow is negative are flagged as uncovered (never “Safe”); missing data scores neutral instead of bad; banks aren’t scored on debt/equity or cash flow; turnaround companies get a neutral PEG; WACC now reflects each company’s own debt; fair-value methods that say equity is worthless show a warning instead of vanishing. Market: P/E now includes loss-making companies (like index P/Es) and one method is used everywhere; CAPE now moves with today’s price; Overall Score split into a Valuation Score and a separate Trend Gauge; no hindsight in history (results count from their publication window). Security: safer handling of names/ids, the JSON import now checks the file, asks you to confirm and backs up first, tighter script policy, better text contrast and larger small labels. User guide updated · v20261130e · Portfolio history rebuilt on a proper ledger: each buy, sell, DRIP and NAV entry is now its own transaction and units/cost are recalculated in date order, so backdated entries, CSV imports in any order, and editing or deleting old rows no longer corrupt later rows or invent gains (your existing data was converted automatically, with a backup kept on this device); the edit form now edits date/units/price/fee; a past-dated NAV no longer replaces today’s price (and the NAV form now defaults to today); Google Drive sync matches records by ID so same-day trades aren’t merged, deleted items stay deleted and edited dividends aren’t doubled; TWR uses modified Dietz (mid-month deposits weighted by days invested); Total Return subtracts fees and is measured against everything bought; the TASI benchmark follows your actual cash in/out; DRIP dividends counted once; Add Asset asks for the purchase date and takes ETF cost in USD; auto-filled dividends use units held before the ex-date and skip ones you already entered · v20261130d · TASI index history restored: the missing Jul 17 → Nov 29 2026 trading days are rebuilt from the index's own constituent stocks (calibrated on real TASI data, pinned to the real closes on both sides; tested against 4 months of real history: typical error 0.3%), so the TASI chart no longer shows a fake cliff; a note under the chart marks the estimated days. The data job also tries one more Yahoo source for the official history every run and switches to it automatically if it returns</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -13018,6 +13018,7 @@ function closeTASIModal() {
 }
 
 function drawTASIChart() {
+  if (typeof Chart === 'undefined') return;   // chart library not loaded (offline / CDN blocked) — don't throw
   if (tasiChartInst2) { try { tasiChartInst2.destroy(); } catch(e){} tasiChartInst2 = null; }
   if (tasiRsiInst2)   { try { tasiRsiInst2.destroy();   } catch(e){} tasiRsiInst2   = null; }
   let closes = tasiIndex.closes.slice();
@@ -14596,6 +14597,7 @@ function _rollingMedian(vals, win) {
 }
 
 function _renderMPEChart() {
+  if (typeof Chart === 'undefined') return;   // chart library not loaded (offline / CDN blocked) — don't throw
   if (marketPEChartInst) { try { marketPEChartInst.destroy(); } catch(e){} marketPEChartInst = null; }
   const ctx = document.getElementById('market-pe-chart');
   if (!ctx) return;
@@ -14749,6 +14751,7 @@ function _renderMPEChart() {
 // Revenue/Earnings in SAR billions on the right) so the lines show real values
 // instead of a shared, confusing scale. Data is real (ex-Aramco, statement-measured).
 function _renderBreakdownChart() {
+  if (typeof Chart === 'undefined') return;   // chart library not loaded (offline / CDN blocked) — don't throw
   const wrap = document.getElementById('mpe-breakdown-wrap');
   if (!wrap) return;
   const ind = _mktValIndicator;
@@ -14915,6 +14918,7 @@ function _axDateTicks(labels) {
 }
 
 function _renderIndicatorHistChart(ctx) {
+  if (typeof Chart === 'undefined') return;
   const meta = _IND_HIST_META[_mktValIndicator];
   if (!meta) return;
 
