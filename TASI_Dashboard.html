@@ -15,7 +15,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261130b'; // bump this string on every deploy that matters
+  var V='20261130c'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -447,7 +447,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130b · User guide (⚙ Settings → 📖 Open Full User Guide) updated: new sections for the Market Valuation tools (what each tile means, how verdicts and history are built, current cautions) and Data Freshness & Troubleshooting (warning signs like “⚠ as of”, how to get the latest version); portfolio section now covers NAV history rows and how to fix a mistaken price, Closed Positions, 📸 Snapshot, lump-sum dividends, Div Yield vs Yield on Cost, how TWR is calculated, and known limitations; a table explaining every Settings button (Clear Cache does NOT touch your portfolio); tables no longer overflow on phones · v20261130a · Fixes from a full code review: dividend history no longer shows “none” when Yahoo just couldn’t be reached (lighter request + retry, and a clear “couldn’t load — Retry” message); TASI index header now falls back to the server snapshot instead of showing “—”, and shows “⚠ as of DATE” when the index feed is stale; index price history now merges by date so newer prices are never discarded; the data job retries the TASI index several ways and logs why it fails; portfolio TWR, Volatility, Max Drawdown and Sharpe now use today’s live value (they were stuck on stored values); CAGR no longer goes blank on big losses; 🔍 Screener button opens the right stock; sector comparison uses medians (no more −81% sector ROE); safer handling of data from proxies · v20260707c · Fix: TWR no longer double-counts a DRIP’d dividend when you record both the dividend and the ♻ Reinvest transaction (the correct way) — the reinvested amount is netted out of that month’s dividend income since its value already appears as new units. All four recording styles (cash dividend; dividend + plain buy; DRIP only; dividend + DRIP) now produce the same correct monthly return</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts · v20261130b · User guide (⚙ Settings → 📖 Open Full User Guide) updated: new sections for the Market Valuation tools (what each tile means, how verdicts and history are built, current cautions) and Data Freshness & Troubleshooting (warning signs like “⚠ as of”, how to get the latest version); portfolio section now covers NAV history rows and how to fix a mistaken price, Closed Positions, 📸 Snapshot, lump-sum dividends, Div Yield vs Yield on Cost, how TWR is calculated, and known limitations; a table explaining every Settings button (Clear Cache does NOT touch your portfolio); tables no longer overflow on phones · v20261130a · Fixes from a full code review: dividend history no longer shows “none” when Yahoo just couldn’t be reached (lighter request + retry, and a clear “couldn’t load — Retry” message); TASI index header now falls back to the server snapshot instead of showing “—”, and shows “⚠ as of DATE” when the index feed is stale; index price history now merges by date so newer prices are never discarded; the data job retries the TASI index several ways and logs why it fails; portfolio TWR, Volatility, Max Drawdown and Sharpe now use today’s live value (they were stuck on stored values); CAGR no longer goes blank on big losses; 🔍 Screener button opens the right stock; sector comparison uses medians (no more −81% sector ROE); safer handling of data from proxies</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -3868,15 +3868,15 @@ async function gdLoadBulkPrices(onProgress) {
         for (const [ticker, entry] of Object.entries(bulk.prices)) {
           // Special: TASI index historical data stored under _tasi key
           if (ticker === '_tasi' && entry?.closes?.length > 0) {
-            if (entry.closes.length > tasiIndex.closes.length) {
-              tasiIndex = {
-                closes: entry.closes,
-                timestamps: entry.timestamps || [],
-                price: tasiIndex.price || entry.price || null,
-                change: tasiIndex.change ?? entry.change ?? null,
-                ytdReturn: tasiIndex.ytdReturn ?? entry.ytdReturn ?? null,
-              };
-            }
+            // Union by date; what's already loaded wins on the same day (Drive copy may be older)
+            const m = _mergeSeriesByDate(entry.closes, entry.timestamps || [], tasiIndex.closes, tasiIndex.timestamps);
+            tasiIndex = {
+              closes: m.c,
+              timestamps: m.t,
+              price: tasiIndex.price || entry.price || null,
+              change: tasiIndex.change ?? entry.change ?? null,
+              ytdReturn: tasiIndex.ytdReturn ?? entry.ytdReturn ?? null,
+            };
             continue;
           }
           if (entry?.priceData) {
@@ -7263,15 +7263,15 @@ async function _enrichPriceHistory() {
           const vi = rc.map((v, j) => v != null ? j : null).filter(j => j !== null);
           const closes = vi.map(j => rc[j]);
           const timestamps = vi.map(j => rt[j]);
-          if (closes.length <= (d.closes || []).length) return; // no extension needed
           const idx = allData.findIndex(x => x.ticker === d.ticker);
           if (idx < 0) return;
-          allData[idx].closes = closes;
-          allData[idx].timestamps = timestamps;
+          // Merge BY DATE (was: replace only if longer) — keeps any newer snapshot days
+          if (!_mergeStockCloses(allData[idx], closes, timestamps)) return; // nothing new
+          const mc = allData[idx].closes, mt = allData[idx].timestamps;
           _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker] || {}, {
             priceData: Object.assign(_gdCache[d.ticker]?.priceData || {}, {
-              closes: closes.slice(-2520),
-              timestamps: timestamps.slice(-2520),
+              closes: mc.slice(-2520),
+              timestamps: mt.slice(-2520),
             }),
             // Closes-only update: do NOT bump priceUpdated — it's the freshness stamp
             // for the PRICE, and bumping it here made a week-old price reject this
@@ -7304,16 +7304,17 @@ async function _enrichPriceHistory() {
             const vi = rc.map((v, j) => v != null ? j : null).filter(j => j !== null);
             const closes = vi.map(j => rc[j]);
             const timestamps = vi.map(j => rt[j]);
-            if (closes.length <= (d.closes || []).length) return;
             const idx = allData.findIndex(x => x.ticker === d.ticker);
             if (idx < 0) return;
-            allData[idx].closes = closes;
-            allData[idx].timestamps = timestamps;
+            if (!_mergeStockCloses(allData[idx], closes, timestamps)) return; // nothing new
+            const mc = allData[idx].closes, mt = allData[idx].timestamps;
             _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker] || {}, {
               priceData: Object.assign(_gdCache[d.ticker]?.priceData || {}, {
-                closes: closes.slice(-2520), timestamps: timestamps.slice(-2520),
+                closes: mc.slice(-2520), timestamps: mt.slice(-2520),
               }),
-              priceUpdated: Date.now(),
+              // closes-only update: keep the PRICE freshness stamp (see note in the pass above)
+              priceUpdated: _gdCache[d.ticker]?.priceUpdated ?? Date.now(),
+              closesUpdated: Date.now(),
             });
             enriched++;
           } catch(e) {}
@@ -8677,7 +8678,7 @@ async function openModal(idx){
         if(full.beta!=null) realD.beta=full.beta;
         if(full.eps!=null) realD.eps=full.eps;
         if(full.dataDate) realD.dataDate=full.dataDate;
-        if(full.closes?.length>realD.closes.length){ realD.closes=full.closes; realD.timestamps=full.timestamps; }
+        if(full.closes?.length) _mergeStockCloses(realD, full.closes, full.timestamps||[]);
         if(full.rawYahoo) realD.rawYahoo = full.rawYahoo;
         if(full.earningsTrend) realD.earningsTrend = full.earningsTrend;
         if(full.volatility != null) realD.volatility = full.volatility;
@@ -11576,10 +11577,10 @@ async function loadRepoSnapshot() {
         applied++;
       }
       // Closes: take the snapshot's history when it beats what we have
+      // Merged BY DATE: the snapshot is refreshed 3×/day, so its recent closes must reach a
+      // stock even when an older, longer cached history is already loaded.
       const sc = snap.closes?.[tk];
-      if (sc?.c?.length > (d.closes || []).length) {
-        d.closes = sc.c;
-        d.timestamps = sc.t || [];
+      if (sc?.c?.length && _mergeStockCloses(d, sc.c, sc.t || [])) {
         if (d.closes.length > 5) {
           const tRes = scoreTechnicalWithSteps(d.closes);
           d.technical = tRes.score; d.techSteps = tRes.steps;
@@ -11938,9 +11939,9 @@ async function refreshAll(forceRefresh=false){
       const c = _gdCache[allData[i].ticker];
       const pd = c?.priceData;
       if (!pd) continue;
-      if (pd.closes?.length > (allData[i].closes || []).length) {
-        allData[i].closes = pd.closes;
-        allData[i].timestamps = pd.timestamps || [];
+      // Drive copy may be OLDER than what's already loaded — union by date, existing wins
+      // on the same day (preferNew=false), instead of letting a longer stale copy replace it.
+      if (pd.closes?.length && _mergeStockCloses(allData[i], pd.closes, pd.timestamps || [], false)) {
         if (pd.volume != null)      allData[i].volume      = pd.volume;
         if (pd.avgVolume3M != null) allData[i].avgVolume3M = pd.avgVolume3M;
         if (pd.volatility != null)  allData[i].volatility  = pd.volatility;
@@ -12604,8 +12605,9 @@ async function fetchTASIIndexLong() {
       const _vi = _rc.map((v,i) => v!=null ? i : null).filter(i => i!==null);
       const closes = _vi.map(i => _rc[i]);
       const timestamps = _vi.map(i => _rt[i]);
-      if (closes.length > tasiIndex.closes.length) {
-        _applyTASICloses(closes, timestamps);
+      if (closes.length > 5) {   // real history (Yahoo now often returns just 1 close)
+        const m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, closes, timestamps);
+        _applyTASICloses(m.c, m.t);
         return;
       }
     } catch(e) {}
@@ -12631,8 +12633,9 @@ async function fetchTASIIndexLong() {
       if (closes.length > 1 && timestamps[0] > timestamps[timestamps.length-1]) {
         closes.reverse(); timestamps.reverse();
       }
-      if (closes.length > tasiIndex.closes.length) {
-        _applyTASICloses(closes.slice(-3000), timestamps.slice(-3000));
+      if (closes.length > 5) {   // merge by date — never discard newer days for a longer stale series
+        const m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, closes, timestamps);
+        _applyTASICloses(m.c.slice(-3000), m.t.slice(-3000));
       }
     }
   } catch(e) {}
@@ -12649,6 +12652,21 @@ function _mergeSeriesByDate(c1, t1, c2, t2) {
   add(c1, t1); add(c2, t2);
   const rows = [...map.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]);
   return { t: rows.map(r => r[0]), c: rows.map(r => r[1]) };
+}
+
+// Merge a price history into a stock object BY DATE (union; `preferNew` decides which side
+// wins on the same day). Replaces the old "longer series wins" rule, under which a cached
+// 10-year history blocked every newer-but-shorter update and the stock's prices froze.
+// Returns true when the stored series actually changed (new days or a revised last close).
+function _mergeStockCloses(target, closes, timestamps, preferNew = true) {
+  if (!target || !Array.isArray(closes) || !closes.length || (timestamps || []).length !== closes.length) return false;
+  const oldC = target.closes || [], oldT = target.timestamps || [];
+  const m = preferNew ? _mergeSeriesByDate(oldC, oldT, closes, timestamps)
+                      : _mergeSeriesByDate(closes, timestamps, oldC, oldT);
+  const changed = m.c.length !== oldC.length || m.c[m.c.length - 1] !== oldC[oldC.length - 1]
+               || m.t[m.t.length - 1] !== oldT[oldT.length - 1];
+  if (changed) { target.closes = m.c; target.timestamps = m.t; }
+  return changed;
 }
 
 function _applyTASICloses(closes, timestamps) {

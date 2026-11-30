@@ -41,16 +41,16 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
 ### Batch 1 — data you can trust
-- [~] **TASI index frozen since 2026-09-15.** (v20261130a: multi-attempt fetch with logged reasons + freshness check + stale flag/asOf + date-union with prev history; header falls back to snapshot with "⚠ as of". ROOT CAUSE FOUND 2026-11-30 run 46391491928: every variant (query1/query2, 10y/5y/2y) returns a result with **only 1 close** — Yahoo no longer serves daily history for `^TASI.SR`. NEXT FIX: (a) when the payload has <10 closes but `meta.regularMarketPrice`/`regularMarketTime` is fresh, APPEND that one daily close to the previous snapshot's history each run (index stays alive going forward; Jul-16→now gap stays unless a 2nd source fills it); (b) try another history source (Stooq `^tasi` CSV, or Yahoo spark endpoint for ^TASI.SR); (c) that same run also had `Quotes: 246 (246 derived from closes)` = v7/crumb quote flow degraded → fundamentals carried forward; watch it.) `fetchTasi()` returns null silently every run
-  (no error logged — the `return null` paths inside `try` don't log); carry-forward
-  (`if (!tasi && prevSnap?.tasi)`) hides it. Snapshot tasi series jumps 2026-07-16 → 2026-09-15
-  then stops; price frozen 10781.62. Fix: log reasons, add fallbacks (query2 host, `^TASI`,
-  shorter range, Stooq `^tasi`), add `asOf`/`stale` to snapshot, fail/issue if last TASI date
-  is >3 sessions behind newest stock close; drop the bad Sep-15 point.
-- [~] **Client merges price histories by LENGTH not DATE** (v20261130a: TASI merges now use `_mergeSeriesByDate`; per-stock closes merges still length-based — do next) ("longer wins" at the snapshot/Drive/
-  live merges ~11525, 11543, 11870, 12904, 7232). A cached 10y series never gets newer 5y data →
-  per-stock closes and TASI freeze in the browser; technicals, breadth, benchmark go stale.
-  Fix: merge by timestamp (union, newest wins), long-history refetch by age not length.
+- [x] **TASI index frozen since 2026-09-15** — FIXED v20261130c. Cause: Yahoo returns only 1 close for
+  `^TASI.SR` on every range. `fetchTasi()` now: Yahoo history → Stooq CSV (403 from GitHub runners, kept as
+  fallback) → Yahoo's single fresh quote APPENDED to the previous snapshot history (`unionByDay`, same-day
+  reruns replace). Change = null when the prior close is >5 days old (no fake moves after gaps). History gap
+  2026-07-16 → 2026-11-30 remains (only 2026-09-15 inside it). Offline harness: scratchpad tasi_test.mjs
+  scenarios A–F. Still open: a 2nd TASI history source that works from GitHub runners to backfill the gap.
+- [x] **Client merges price histories by LENGTH not DATE** — FIXED v20261130c: `_mergeStockCloses()` /
+  `_mergeSeriesByDate()` (union by trading day) at snapshot apply, Drive priceData load (existing wins
+  same-day), modal full-load, both `_enrichPriceHistory` passes, Drive `_tasi`, TASI Yahoo/Stooq long fetch.
+  Browser smoke test (local http server + snapshot): 246 stocks closes through latest day, no page errors.
 - [ ] TASI staleness warning only checks snapshot `generated`, never tasi's own last date.
 - [ ] Gold `XAUUSD=X` 404s every run → always futures `GC=F`; add spot source (Stooq xauusd).
 - [ ] Statements job swallows errors, carries old data forever, no failure-issue step.
@@ -137,3 +137,6 @@ z-scores separate from trend gauge, earnings-revision breadth.
   & Troubleshooting (glossary now §18); portfolio: NAV ≈ rows/editing, Closed Positions, 📸 Snapshot,
   lump-sum dividends, Div Yield, TWR method, KNOWN LIMITATIONS callout (remove items there as they get
   fixed!); Settings maintenance-buttons table; CAPE glossary; mobile table overflow CSS.
+- 2026-11-30 (v20261130c): Batch 1 TASI + per-stock date merges done (see above). Guide §17 notes the
+  TASI chart gap. Next: remaining Batch 1 (TASI staleness check vs own date, gold spot, statements job
+  alerts, snapshot timing), then Batch 2 ledger rebuild + Drive merge ids (big — fresh session).
