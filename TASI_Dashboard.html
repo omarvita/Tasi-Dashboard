@@ -3585,6 +3585,7 @@ async function fetchFMPStatements(ticker, period) {
       total_equity:         r.totalStockholdersEquity   ?? null,
       cash_and_equivalents: r.cashAndCashEquivalents    ?? null,
       long_term_debt:       r.longTermDebt              ?? null,
+      short_term_debt:      r.shortTermDebt             ?? null,
     })) : null;
     const cf = Array.isArray(cfData) && cfData.length ? cfData.map(r => ({
       fiscal_date:          r.date,
@@ -3615,6 +3616,9 @@ async function fetchYahooTimeseries(ticker, period) {
     `${prefix}OperatingIncome`, `${prefix}NetIncome`, `${prefix}BasicEPS`,
     `${prefix}TotalAssets`, `${prefix}TotalLiabilitiesNetMinorityInterest`,
     `${prefix}StockholdersEquity`, `${prefix}CashAndCashEquivalents`, `${prefix}LongTermDebt`,
+    // Short-term / current portion of financial debt — without it D/E and DCF net debt
+    // were long-term-only (understated leverage for firms funded with short-term loans).
+    `${prefix}CurrentDebt`, `${prefix}CurrentDebtAndCapitalLeaseObligation`,
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
@@ -3671,6 +3675,9 @@ function parseYahooTimeseries(data, period) {
     total_equity: r.stockholdersEquity ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
+    // CurrentDebt excludes leases (matches LongTermDebt, which also excludes them);
+    // the lease-inclusive line is only a fallback when Yahoo omits the plain one.
+    short_term_debt: r.currentDebt ?? r.currentDebtAndCapitalLeaseObligation ?? null,
   })) : null;
   const cf = rows.some(r => r.operatingCashFlow != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, operating_activities: r.operatingCashFlow ?? null,
@@ -3713,6 +3720,7 @@ function parseYahooFinancials(summary, period) {
     total_equity:         r.totalStockholderEquity?.raw   ?? null,
     cash_and_equivalents: r.cash?.raw                     ?? null,
     long_term_debt:       r.longTermDebt?.raw             ?? null,
+    short_term_debt:      r.shortLongTermDebt?.raw ?? r.shortTermDebt?.raw ?? null,
   })) : null;
   const cf = cfArr.length ? cfArr.map(r => {
     const opCF  = r.totalCashFromOperatingActivities?.raw    ?? null;
@@ -3734,7 +3742,7 @@ function parseYahooFinancials(summary, period) {
 function validateAndMerge(primary, secondary) {
   if (!secondary || (!secondary.is && !secondary.bs && !secondary.cf)) return primary;
   const IS_F = ['revenue','gross_profit','ebitda','operating_income','net_income','eps'];
-  const BS_F = ['total_assets','total_liabilities','total_equity','cash_and_equivalents','long_term_debt'];
+  const BS_F = ['total_assets','total_liabilities','total_equity','cash_and_equivalents','long_term_debt','short_term_debt'];
   const CF_F = ['operating_activities','investing_activities','financing_activities','capital_expenditure','free_cash_flow','dividends_paid'];
   function valArr(arr1, arr2, fields, maxRows) {
     if (!arr1?.length && !arr2?.length) return null;
@@ -4560,7 +4568,7 @@ async function scrapeFinancials(ticker, period) {
       }) || null;
       return {
         is: mapRows(rows.income, { revenue:['revenue','Revenue'], gross_profit:['grossProfit','Gross Profit'], ebitda:['ebitda','EBITDA'], operating_income:['operatingIncome','Operating Income'], net_income:['netIncome','Net Income'], eps:['eps','EPS'] }),
-        bs: mapRows(rows.balance, { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity'], cash_and_equivalents:['cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'] }),
+        bs: mapRows(rows.balance, { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity'], cash_and_equivalents:['cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'], short_term_debt:['shortTermDebt','currentDebt','Short-Term Debt','Current Debt'] }),
         cf: mapRows(rows.cashflow, { operating_activities:['operatingCashFlow','Operating CF'], investing_activities:['investingCashFlow','Investing CF'], financing_activities:['financingCashFlow','Financing CF'], capital_expenditure:['capex','CapEx'], free_cash_flow:['freeCashFlow','Free Cash Flow'], dividends_paid:['dividendsPaid','Dividends Paid'] }),
       };
     }
@@ -4778,6 +4786,7 @@ function parseArgaamNextData(nd, period) {
     total_equity: pick(r,'totalEquity','TotalEquity','shareholdersEquity','ShareholdersEquity','equity'),
     cash_and_equivalents: pick(r,'cash','Cash','cashAndEquivalents','CashAndEquivalents'),
     long_term_debt: pick(r,'longTermDebt','LongTermDebt'),
+    short_term_debt: pick(r,'shortTermDebt','ShortTermDebt','currentDebt','CurrentDebt','ShortTermLoans','shortTermLoans'),
   })).filter(r => r.total_assets != null) ?? null;
 
   const mapCF = rows => !Array.isArray(rows) ? null : rows.map(r => ({
@@ -4852,6 +4861,7 @@ function parseArgaamAPIData(data, period) {
     total_equity: toSar(pick(r,'TotalEquity','totalEquity','ShareholdersEquity','shareholdersEquity','Equity')),
     cash_and_equivalents: toSar(pick(r,'Cash','cash','CashAndEquivalents','cashAndEquivalents')),
     long_term_debt: toSar(pick(r,'LongTermDebt','longTermDebt')),
+    short_term_debt: toSar(pick(r,'ShortTermDebt','shortTermDebt','CurrentDebt','currentDebt','ShortTermLoans','shortTermLoans')),
   })).filter(r => r.total_assets != null) : null;
 
   return is.length ? { is, bs: bs?.length ? bs : null, cf: null } : empty;
@@ -4953,7 +4963,7 @@ function parseStockAnalysisData(nd, period) {
   const empty = { is: null, bs: null, cf: null };
   if (!nd?.props?.pageProps) return empty;
   const isMap = { revenue:['revenue','Revenue'], gross_profit:['grossProfit','Gross Profit'], ebitda:['ebitda','EBITDA'], operating_income:['operatingIncome','Operating Income'], net_income:['netIncome','netIncomeLoss','Net Income'], eps:['eps','EPS','earningsPerShareBasic'] };
-  const bsMap = { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity','stockholdersEquity'], cash_and_equivalents:['cashAndCashEquivalents','cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'] };
+  const bsMap = { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity','stockholdersEquity'], cash_and_equivalents:['cashAndCashEquivalents','cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'], short_term_debt:['debtCurrent','shortTermDebt','currentDebt','Short-Term Debt','Current Portion of Long-Term Debt'] };
   const cfMap = { operating_activities:['netCashFromOperatingActivities','operatingCashFlow','Operating CF'], investing_activities:['netCashFromInvestingActivities','investingCashFlow','Investing CF'], financing_activities:['netCashFromFinancingActivities','financingCashFlow','Financing CF'], capital_expenditure:['capitalExpendituresNet','capex','CapEx'], free_cash_flow:['freeCashFlow','Free Cash Flow'], dividends_paid:['commonDividendsPaid','dividendsPaid'] };
   return {
     is: mapSARows(nd, period, isMap),
@@ -9417,9 +9427,9 @@ function generateFundManagerAnalysis(is, bs, cf, period, stockObj) {
       const te   = nv(bs[0].total_equity);
       const tl   = nv(bs[0].total_liabilities);
       const cash = nv(bs[0].cash_and_equivalents);
-      const ltd  = nv(bs[0].long_term_debt);
-      // Use net debt (LTD - cash) if available; fall back to total liabilities * 0.35 haircut
-      const netDebt = (ltd!=null&&cash!=null) ? Math.max(0, ltd-cash) : (tl!=null?tl*0.35:null);
+      const ltd  = nv(bs[0].long_term_debt), std = nv(bs[0].short_term_debt);
+      // Use net debt (LT + ST debt − cash) if available; fall back to total liabilities * 0.35 haircut
+      const netDebt = (ltd!=null&&cash!=null) ? Math.max(0, ltd+(std||0)-cash) : (tl!=null?tl*0.35:null);
       const ic = (te!=null&&netDebt!=null) ? te+netDebt : (te!=null?te:null);
       if (ebit!=null&&ic!=null&&ic>0) {
         const nopat = ebit * 0.95; // 5% effective Zakat rate for most Saudi companies
@@ -9803,6 +9813,8 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     }), type:'pct'});
     rows.push({label:'Cash & Equiv.',  tip:TIPS.cash_equiv, vals: bs.map(r => fmtSAR(r.cash_and_equivalents))});
     rows.push({label:'Long-term Debt', tip:TIPS.lt_debt,    vals: bs.map(r => fmtSAR(r.long_term_debt))});
+    if (bs.some(r => r.short_term_debt != null))
+      rows.push({label:'Short-term Debt', tip:'Loans and the current portion of long-term debt due within one year. Counted with long-term debt in D/E and DCF net debt.', vals: bs.map(r => fmtSAR(r.short_term_debt))});
     return rows;
   })() : [];
 
@@ -9851,9 +9863,10 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     if (latestBS) {
       const te = parseFloat(latestBS.total_equity), tl = parseFloat(latestBS.total_liabilities);
       const ltd = parseFloat(latestBS.long_term_debt), ta = parseFloat(latestBS.total_assets);
-      // Prefer long_term_debt/equity to match Yahoo's definition (financial debt only)
+      const std = parseFloat(latestBS.short_term_debt);
+      // Prefer financial debt (LT + ST) / equity — same definition as deriveMetricsFromStatements
       if (!isNaN(te) && te !== 0) {
-        if (!isNaN(ltd)) { stmtDE = (ltd / te) * 100; stmtDELabel = 'D/E (LT debt/eq)'; }
+        if (!isNaN(ltd) || !isNaN(std)) { stmtDE = (((isNaN(ltd)?0:ltd) + (isNaN(std)?0:std)) / te) * 100; stmtDELabel = isNaN(std) ? 'D/E (LT debt/eq)' : 'D/E (fin.debt/eq)'; }
         else if (!isNaN(tl)) { stmtDE = (tl / te) * 100; stmtDELabel = 'D/E (tot.liab/eq)'; }
       }
       if (!isNaN(stmtNI) && !isNaN(te) && te > 0) stmtROE = stmtNI / te;
