@@ -366,7 +366,11 @@ if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   // Only today's price is available: append it to the saved history (same day → replace).
   const u = unionByDay(prevSnap.tasi, { timestamps: [tasi.time], closes: [tasi.price] });
   const n = u.closes.length;
-  const prevClose = tasi.prevClose ?? (n >= 2 ? u.closes[n - 2] : null);
+  // "Change" means vs the PREVIOUS SESSION. Only fall back to the saved history's prior
+  // close when it is recent (≤5 days) — after a gap (e.g. the Sep→Nov freeze) comparing to
+  // a months-old close showed a fake one-day move of −6.6%.
+  const priorRecent = n >= 2 && (u.timestamps[n - 1] - u.timestamps[n - 2]) <= 5 * DAY;
+  const prevClose = tasi.prevClose ?? (priorRecent ? u.closes[n - 2] : null);
   tasi = finishTasi(u.closes, u.timestamps, tasi.price, prevClose);
   console.log(`TASI: appended ${tasi.price} for ${tasi.asOf} to saved history (${n} closes)`);
 } else if (tasi?.quoteOnly) {
