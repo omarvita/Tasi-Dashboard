@@ -15,7 +15,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261130d'; // bump this string on every deploy that matters
+  var V='20261130e'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -447,7 +447,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130d · TASI index history restored: the missing Jul 17 → Nov 29 2026 trading days are rebuilt from the index's own constituent stocks (calibrated on real TASI data, pinned to the real closes on both sides; tested against 4 months of real history: typical error 0.3%), so the TASI chart no longer shows a fake cliff; a note under the chart marks the estimated days. The data job also tries one more Yahoo source for the official history every run and switches to it automatically if it returns · v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts · v20261130b · User guide (⚙ Settings → 📖 Open Full User Guide) updated: new sections for the Market Valuation tools (what each tile means, how verdicts and history are built, current cautions) and Data Freshness & Troubleshooting (warning signs like “⚠ as of”, how to get the latest version); portfolio section now covers NAV history rows and how to fix a mistaken price, Closed Positions, 📸 Snapshot, lump-sum dividends, Div Yield vs Yield on Cost, how TWR is calculated, and known limitations; a table explaining every Settings button (Clear Cache does NOT touch your portfolio); tables no longer overflow on phones</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130e · Portfolio history rebuilt on a proper ledger: each buy, sell, DRIP and NAV entry is now its own transaction and units/cost are recalculated in date order, so backdated entries, CSV imports in any order, and editing or deleting old rows no longer corrupt later rows or invent gains (your existing data was converted automatically, with a backup kept on this device); the edit form now edits date/units/price/fee; a past-dated NAV no longer replaces today’s price (and the NAV form now defaults to today); Google Drive sync matches records by ID so same-day trades aren’t merged, deleted items stay deleted and edited dividends aren’t doubled; TWR uses modified Dietz (mid-month deposits weighted by days invested); Total Return subtracts fees and is measured against everything bought; the TASI benchmark follows your actual cash in/out; DRIP dividends counted once; Add Asset asks for the purchase date and takes ETF cost in USD; auto-filled dividends use units held before the ex-date and skip ones you already entered · v20261130d · TASI index history restored: the missing Jul 17 → Nov 29 2026 trading days are rebuilt from the index's own constituent stocks (calibrated on real TASI data, pinned to the real closes on both sides; tested against 4 months of real history: typical error 0.3%), so the TASI chart no longer shows a fake cliff; a note under the chart marks the estimated days. The data job also tries one more Yahoo source for the official history every run and switches to it automatically if it returns · v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1089,15 +1089,136 @@ let portfolioV3 = null;
 let _portV3FileId = localStorage.getItem('TASI_portv3_gd_id') || null;
 let _portV3SaveTimer = null;
 
+// ── Portfolio ledger engine ────────────────────────────────────────────────
+// History rows used to store only CUMULATIVE qty/cost, copied from "today's holding" at
+// save time — a backdated buy, a CSV import in any order, or editing/deleting an old row
+// left every later row wrong (fake sells, fake realized gains, holdings changing after a
+// Drive sync). Now each row also records its own TRANSACTION (additive fields — Drive
+// schema 3 unchanged, old clients ignore them):
+//   t: 'buy' | 'sell' | 'reinvest' | 'nav'   u: units (buy/sell/reinvest)
+//   price: per-unit price (NAV for 'nav' rows)   id: stable record id   ts: last edit ms
+// and qty / cost / mv / holding are DERIVED by replaying the rows in date order after
+// every change (_pv3Rebuild). Legacy rows are converted once (_pv3MigrateAsset) from the
+// deltas between consecutive rows; for data entered in date order this reproduces the
+// stored numbers exactly. A one-time backup of the pre-migration portfolio is kept in
+// localStorage 'TASI_portfolio_v3_backup_ledger'.
+function _pv3LocalISO(d = new Date()) {   // YYYY-MM-DD in the device's local timezone (not UTC)
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+// JS string literal that is safe inside a double-quoted HTML attribute (onclick="f(${_pv3JsArg(x)})").
+function _pv3JsArg(v) { return escapeHTML(JSON.stringify(String(v))); }
+function _pv3Rid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
+function _pv3Hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+const _pv3RowOrder = (x, y) => (x.h.d || '').localeCompare(y.h.d || '') || (x.h.seq || 0) - (y.h.seq || 0) || x.i - y.i;
+
+// Convert legacy rows (no `t`) to explicit transactions and give every row/dividend a
+// stable id. Deterministic ids for legacy records, so two devices migrating the same data
+// independently produce the SAME ids (otherwise a Drive merge would duplicate them).
+function _pv3MigrateAsset(assetId, a) {
+  let changed = false;
+  const hist = (a.history || []).map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h);
+  let prevQty = 0, prevCost = 0;
+  const seen = {};
+  for (const h of hist) {
+    if (!h.t) {
+      const q = +h.qty || 0, c = +h.cost || 0;
+      if (h.nav) {
+        h.t = 'nav'; if (!(h.price > 0) && q > 0 && h.mv > 0) h.price = +(h.mv / q).toFixed(4);
+      } else {
+        const dq = q - prevQty;
+        if (dq > 1e-9) {
+          h.t = h.reinvest ? 'reinvest' : 'buy'; h.u = +dq.toFixed(6);
+          if (!(h.price > 0)) { const dc = c - prevCost; h.price = dc > 0 ? +(dc / dq).toFixed(4) : 0; }
+        } else if (dq < -1e-9) {
+          h.t = 'sell'; h.u = +(-dq).toFixed(6);
+        } else {   // same units: a valuation (monthly NAV/price) row
+          h.t = 'nav'; if (!(h.price > 0) && q > 0 && h.mv > 0) h.price = +(h.mv / q).toFixed(4);
+        }
+        prevQty = q; prevCost = c;
+      }
+      h.legacy = 1; changed = true;
+    }
+    if (!h.id) {
+      const base = 'L' + _pv3Hash([assetId, h.d, h.t, h.u ?? '', h.price ?? '', h.fee ?? ''].join('|'));
+      seen[base] = (seen[base] || 0) + 1;
+      h.id = seen[base] > 1 ? base + '_' + seen[base] : base; changed = true;
+    }
+  }
+  const dseen = {};
+  for (const dv of (a.dividends || [])) {
+    if (dv.id) continue;
+    const base = 'D' + _pv3Hash([assetId, dv.d, dv.amount ?? '', dv.perUnit ?? ''].join('|'));
+    dseen[base] = (dseen[base] || 0) + 1;
+    dv.id = dseen[base] > 1 ? base + '_' + dseen[base] : base; changed = true;
+  }
+  return changed;
+}
+
+// Replay one asset's rows in date order → qty/cost/mv per row and the current holding.
+// Sells larger than the units held on that date are capped and reported in a.ledgerIssues.
+function _pv3Rebuild(a) {
+  if (!Array.isArray(a.history) || !a.history.length) return;
+  const hist = a.history.map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h);
+  let qty = 0, cost = 0; const issues = [];
+  for (const h of hist) {
+    const u = +h.u || 0, p = +h.price || 0;
+    if (h.t === 'buy' || h.t === 'reinvest') {
+      qty += u; cost += u * p;
+      if (h.t === 'reinvest') { h.reinvest = true; h.reinvestAmt = +(u * p).toFixed(2); } else { delete h.reinvest; delete h.reinvestAmt; }
+    } else if (h.t === 'sell') {
+      let su = u; if (su > qty + 1e-6) { issues.push(h.d); su = qty; }
+      const avg = qty > 0 ? cost / qty : 0; cost -= avg * su; qty -= su;
+      if (qty < 1e-9) { qty = 0; cost = 0; }
+    }
+    if (h.t === 'nav') h.nav = true;
+    const prevStoredQty = +h.qty || 0, prevStoredMv = +h.mv || 0;
+    h.qty = +qty.toFixed(6); h.cost = +Math.max(0, cost).toFixed(2);
+    const px = p > 0 ? p : (prevStoredQty > 0 && prevStoredMv > 0 ? prevStoredMv / prevStoredQty : 0);
+    h.mv = +(qty * px).toFixed(2);
+  }
+  a.history = hist;
+  a.holding = { qty: +qty.toFixed(6), cost: +Math.max(0, cost).toFixed(2), avg: qty > 0 ? +(cost / qty).toFixed(4) : 0 };
+  if (issues.length) a.ledgerIssues = issues; else delete a.ledgerIssues;
+}
+
+// Everything ever bought for an asset, in SAR (buys + reinvestments at cost) — the
+// denominator for Total Return %, so closed positions' gains are measured against what was
+// actually invested in them (not just the open positions' remaining cost).
+function _pv3TotalBought(a) {
+  const fx = _pv3Fx(a); let s = 0;
+  for (const h of (a.history || [])) if ((h.t === 'buy' || h.t === 'reinvest') && h.u > 0 && h.price > 0) s += h.u * h.price;
+  return s * fx;
+}
+
+// Migrate (once) + rebuild every asset. `backup` keeps a copy of the original data before
+// the first migration ever changes it.
+function _pv3NormalizeAll(pf, opts = {}) {
+  if (!pf?.assets) return;
+  let migrated = false;
+  for (const [id, a] of Object.entries(pf.assets)) {
+    const needs = (a.history || []).some(h => !h.t || !h.id) || (a.dividends || []).some(d => !d.id);
+    if (needs && opts.backup && !migrated) {
+      try { if (!localStorage.getItem('TASI_portfolio_v3_backup_ledger'))
+        localStorage.setItem('TASI_portfolio_v3_backup_ledger', JSON.stringify({ savedAt: Date.now(), data: pf })); } catch(e) {}
+    }
+    if (needs) migrated = _pv3MigrateAsset(id, a) || migrated;
+    _pv3Rebuild(a);
+  }
+  return migrated;
+}
+
 function _portV3LoadLS() {
   try {
     const s = localStorage.getItem('TASI_portfolio_v3');
     if (s) { const d = JSON.parse(s); if (d?.schema === 3 && d?.assets) portfolioV3 = d; }
   } catch(e) {}
+  try { if (portfolioV3 && _pv3NormalizeAll(portfolioV3, { backup: true }))
+    localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); } catch(e) {}
 }
 
 function _portV3PersistLS() {
   if (!portfolioV3) return;
+  _pv3NormalizeAll(portfolioV3, { backup: true });   // derive qty/cost/holding from the transactions
   portfolioV3.savedAt = Date.now();   // lets the Drive merge know which copy is newer
   try { localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); }
   catch(e) { showToast('⚠ Could not save locally — browser storage may be full. Export a JSON backup!'); }
@@ -1131,47 +1252,58 @@ async function _portV3GdSave() {
   } catch(e) { console.warn('_portV3GdSave:', e); }
 }
 
-// Deep merge two portfolio v3 objects — history merged by date, navDate takes the newer
-// value, and SCALAR fields (name, ticker, target, sector…) come from whichever copy was
-// saved more recently (savedAt) instead of remote-always-wins, so a stale device that
-// syncs later can't silently revert edits made elsewhere.
+// Deep merge two portfolio v3 objects (this device vs the Drive copy).
+// Records are matched by their stable `id` (not by date — two transactions on the same
+// day used to collapse into one). Deletions are kept as tombstones (`delRows`, `delDivs`
+// per asset, `deletedAssets` at the top level) so a record deleted on one device is not
+// resurrected by the other. When both sides edited the same record, the newer edit (`ts`)
+// wins; with no timestamps, the copy saved more recently wins. Scalar asset fields (name,
+// ticker, target…) come from the more recently saved copy. Afterwards every asset is
+// replayed (_pv3Rebuild) so qty/cost/holding are consistent with the merged transactions.
 function _portV3MergeData(local, remote) {
   if (!remote?.schema || !remote?.assets) return local || remote;
   if (!local?.schema || !local?.assets) return remote;
+  _pv3NormalizeAll(local); _pv3NormalizeAll(remote);   // ids for legacy records (deterministic)
   const localNewer = (local.savedAt || 0) > (remote.savedAt || 0);
+  const tomb = { ...(remote.deletedAssets || {}) };
+  for (const [k, v] of Object.entries(local.deletedAssets || {})) tomb[k] = Math.max(tomb[k] || 0, v);
   const merged = { schema: remote.schema, fx: { ...(local.fx||{}), ...(remote.fx||{}) },
                    savedAt: Math.max(local.savedAt || 0, remote.savedAt || 0) || undefined, assets: {} };
+  if (Object.keys(tomb).length) merged.deletedAssets = tomb;
+  const pick = (x, y) => {   // same record on both sides → newer edit wins
+    const tx = x.ts || 0, ty = y.ts || 0;
+    if (tx !== ty) return tx > ty ? x : y;
+    return localNewer ? x : y;
+  };
+  const mergeList = (lList, rList, dead) => {
+    const m = new Map();
+    for (const rec of (lList || [])) if (!dead.has(rec.id)) m.set(rec.id, rec);
+    for (const rec of (rList || [])) if (!dead.has(rec.id)) m.set(rec.id, m.has(rec.id) ? pick(m.get(rec.id), rec) : rec);
+    return [...m.values()];
+  };
   const allIds = new Set([...Object.keys(local.assets), ...Object.keys(remote.assets)]);
   for (const id of allIds) {
     const l = local.assets[id], r = remote.assets[id];
+    // A deleted asset stays deleted unless a copy was (re)created after the deletion.
+    if (tomb[id] && !(((l?.createdAt) || 0) > tomb[id] || ((r?.createdAt) || 0) > tomb[id])) continue;
     if (!l) { merged.assets[id] = r; continue; }
     if (!r) { merged.assets[id] = l; continue; }
-    // Merge history by date key — remote wins on same-date conflict
-    const histMap = new Map();
-    for (const h of (l.history||[])) if (h.d) histMap.set(h.d, h);
-    for (const h of (r.history||[])) if (h.d) histMap.set(h.d, h);
-    const history = [...histMap.values()].sort((a,b)=>(a.d||'').localeCompare(b.d||''));
-    // Merge dividends by date+amount key (dedup)
-    const divKey = d => (d.d||'') + '_' + (d.amount||0);
-    const divMap = new Map();
-    for (const d of (l.dividends||[])) divMap.set(divKey(d), d);
-    for (const d of (r.dividends||[])) divMap.set(divKey(d), d);
-    const dividends = [...divMap.values()].sort((a,b)=>(a.d||'').localeCompare(b.d||''));
+    const delRows = [...new Set([...(l.delRows || []), ...(r.delRows || [])])].slice(-500);
+    const delDivs = [...new Set([...(l.delDivs || []), ...(r.delDivs || [])])].slice(-500);
+    const history = mergeList(l.history, r.history, new Set(delRows));
+    const dividends = mergeList(l.dividends, r.dividends, new Set(delDivs)).sort((a,b)=>(a.d||'').localeCompare(b.d||''));
     const useRemoteNav = (r.navDate||'') >= (l.navDate||'');
-    const lastH = history[history.length-1];
-    merged.assets[id] = {
+    const asset = {
       ...(localNewer ? { ...r, ...l } : { ...l, ...r }),
       navPrice: useRemoteNav ? (r.navPrice||l.navPrice) : l.navPrice,
       navDate:  useRemoteNav ? (r.navDate ||l.navDate)  : l.navDate,
       history,
-      ...(dividends.length ? { dividends } : {}),
-      holding: lastH ? {
-        qty:  lastH.qty  ?? (r.holding?.qty  || l.holding?.qty  || 0),
-        cost: lastH.cost ?? (r.holding?.cost || l.holding?.cost || 0),
-        avg:  (lastH.qty||0) > 0 ? +((lastH.cost||0)/(lastH.qty||1)).toFixed(4) : (r.holding?.avg||l.holding?.avg||0)
-      } : (r.holding || l.holding)
     };
-    if (!dividends.length) delete merged.assets[id].dividends;
+    if (dividends.length) asset.dividends = dividends; else delete asset.dividends;
+    if (delRows.length) asset.delRows = delRows; else delete asset.delRows;
+    if (delDivs.length) asset.delDivs = delDivs; else delete asset.delDivs;
+    _pv3Rebuild(asset);
+    merged.assets[id] = asset;
   }
   return merged;
 }
@@ -1268,7 +1400,10 @@ function _pv3Fx(asset) {
 // SYMMETRICALLY (it can lower the gain as well as raise it). Auto-priced assets are left alone.
 function _pv3EffSellPrice(asset, prev, h, avgBefore) {
   const p = h.price || 0;
-  if (asset.type !== 'manual') return p;
+  // Only for LEGACY rows (recorded before sells captured the NAV explicitly). A sale entered
+  // with the current form is trusted as typed — the heuristic invented gains on genuine
+  // sells near cost (e.g. sold at 10.03 with a stale 11.50 NAV row before it).
+  if (asset.type !== 'manual' || !h.legacy) return p;
   if (p > 0 && !(avgBefore > 0 && Math.abs(p - avgBefore) / avgBefore < 0.005)) return p;
   const mvNav = (prev?.qty||0) > 1e-9 ? (prev.mv||0) / prev.qty : 0;
   if (mvNav > 0 && (!(p > 0) || !(avgBefore > 0) || Math.abs(mvNav - avgBefore) / avgBefore > 0.005)) return mvNav;
@@ -1361,21 +1496,25 @@ function _portV3TotalCAGR() {
   return _xirr(allCfs);
 }
 
-// Chain-linked monthly total returns, flow-adjusted:
-// r[i] = (mv[i] + dividends received in month i − external cash in during month i) / mv[i−1] − 1
-// Contributions/withdrawals use ACTUAL cash amounts (buys at price, sells at proceeds), so
-// adding money doesn't look like a gain and selling a winner doesn't look like a crash.
+// Chain-linked monthly total returns, MODIFIED DIETZ:
+//   r = (MV_end − MV_start − F + D) / (MV_start + Σ wᵢ·Fᵢ)
+// F = external cash in (buys at cost paid + fees) minus sale proceeds; D = cash dividends;
+// wᵢ = fraction of the month remaining after each flow. Weighting the denominator means
+// money added mid-month only counts for the days it was invested (a 40k deposit on the
+// 3rd no longer turns a +5% month into "+25%").
 function _portV3MonthlyReturns(ts) {
   const rets = [];
   for (let i = 1; i < ts.mv.length; i++) {
-    const mv0 = ts.mv[i-1]; if (!(mv0 > 0)) { rets.push(null); continue; }
-    const hpr = (ts.mv[i] + (ts.divs?.[i]||0) - (ts.flows?.[i]||0)) / mv0 - 1;
+    const mv0 = ts.mv[i-1] || 0, F = ts.flows?.[i] || 0, FW = ts.flowsW?.[i] ?? 0, D = ts.divs?.[i] || 0;
+    const denom = mv0 + FW;
+    if (!(denom > 0) || (mv0 <= 0 && Math.abs(FW) < 1)) { rets.push(null); continue; }
+    const hpr = (ts.mv[i] - mv0 - F + D) / denom;
     rets.push(Math.abs(hpr) > 2 ? null : hpr);   // skip months with data gaps (>200%)
   }
   return rets;
 }
 
-// ── Risk metrics: annualized volatility, max drawdown, Sharpe (4% risk-free) ──
+// ── Risk metrics: annualized volatility, max drawdown, Sharpe (Saudi risk-free rate) ──
 function _portV3RiskMetrics() {
   const ts = _portV3TimeSeries();
   const n = ts.mv.length;
@@ -1388,7 +1527,9 @@ function _portV3RiskMetrics() {
   let idx=1, peak=1, maxDD=0;
   for (const r of rets) { idx *= (1+r); if (idx>peak) peak=idx; maxDD=Math.max(maxDD,(peak-idx)/peak); }
   const cagr = _portV3TotalCAGR();
-  const sharpe = vol>0&&cagr!=null ? (cagr-0.04)/vol : null;
+  // Same Saudi risk-free rate the market ERP uses (one definition across the app)
+  const rf = (typeof SAUDI_RF === 'number') ? SAUDI_RF : 0.055;
+  const sharpe = vol>0&&cagr!=null ? (cagr-rf)/vol : null;
   return { vol, maxDD, sharpe };
 }
 
@@ -1473,14 +1614,17 @@ function _portV3TaxLots(asset) {
   return { open, closed, curPU, fx };
 }
 
-// ── Benchmark: build contribution-matched series from any monthly price map ──
-function _portV3BenchmarkSeries(months, costSeries, priceMap) {
+// ── Benchmark: "if every riyal you put in / took out had gone into the index instead" ──
+// Driven by ACTUAL external cash flows (buys at cost paid + fees, sells at PROCEEDS, DRIP
+// excluded as internal) — the old version shed index units by the cost-basis drop, which
+// flattered the benchmark after profitable sales and could go negative after losses.
+function _portV3BenchmarkSeries(months, flowSeries, priceMap) {
   const keys = Object.keys(priceMap).sort(); if (!keys.length) return null;
   const closeFor = m => { if (priceMap[m]!=null) return priceMap[m]; let c=null; for (const k of keys){if(k<=m)c=priceMap[k];else break;} return c??priceMap[keys[0]]; };
   let units=0; const out=[];
   for (let i=0;i<months.length;i++) {
     const cl=closeFor(months[i]); if(!(cl>0)){out.push(null);continue;}
-    units+=(i===0?(costSeries[0]||0):(costSeries[i]||0)-(costSeries[i-1]||0))/cl;
+    units = Math.max(0, units + (flowSeries[i]||0)/cl);
     out.push(Math.round(units*cl));
   }
   return out;
@@ -1585,42 +1729,37 @@ function _portV3ParseCSVImport() {
 
 function _portV3CommitCSVImport(rows) {
   const assets=portfolioV3?.assets; if(!assets) return;
-  let nTxn=0,nDiv=0;
-  for (const r of rows) {
-    const a=assets[r.assetId]; if(!a) continue;
+  let nTxn=0,nDiv=0; const touched=new Set(); const seq0=Date.now();
+  // Rows are recorded as transactions and the ledger is REPLAYED in date order afterwards,
+  // so a newest-first broker export no longer skips sells (they used to be checked against
+  // the holding in FILE order) and backdated rows don't corrupt later ones.
+  rows.forEach((r,k)=>{
+    const a=assets[r.assetId]; if(!a) return;
     if(r.type==='dividend') {
       a.dividends=a.dividends||[];
-      // Derive perUnit from units held on the dividend date so imported dividends
-      // feed the forward calendar (amount is in SAR; shares-at-date, not current qty)
-      const _dsh=_portV3SharesAt(a,r.date)||a.holding?.qty||0;
-      const _dent={d:r.date,amount:+r.price.toFixed(2),note:r.note||'CSV import'};
-      if(_dsh>0)_dent.perUnit=+(r.price/_dsh).toFixed(4);
-      a.dividends.push(_dent);
-      a.dividends.sort((x,y)=>(x.d||'').localeCompare(y.d||''));
-      nDiv++;
+      const _dent={id:_pv3Rid(),ts:Date.now(),d:r.date,amount:+r.price.toFixed(2),note:r.note||'CSV import'};
+      a.dividends.push(_dent); nDiv++;
+      (a._csvDivs=a._csvDivs||[]).push(_dent);
     } else {
-      a.holding=a.holding||{qty:0,cost:0,avg:0};
-      let qty=a.holding.qty||0,cost=a.holding.cost||0;
-      if(r.type==='sell'){if(r.units>qty+1e-9)continue;const avg=qty>0?cost/qty:0;qty-=r.units;cost-=avg*r.units;}
-      else{qty+=r.units;cost+=r.units*r.price;}
-      a.holding.qty=+qty.toFixed(6);a.holding.cost=+Math.max(0,cost).toFixed(2);
-      a.holding.avg=qty>0?+(a.holding.cost/qty).toFixed(4):0;
-      // Backdated rows must be valued at THEIR OWN price — stamping a 2024 row with today's
-      // live price corrupts the performance/drawdown history and every metric built on mv.
-      const _isRecent=r.date>=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
-      const _pi=_isRecent?_portV3Price(a):null,_fx=_pv3Fx(a);
-      const curP=_fx>1?(_pi?.usdPrice||r.price):(_pi?.sarPrice||r.price);
       a.history=a.history||[];
-      const row={d:r.date,qty:a.holding.qty,price:+r.price.toFixed(4),cost:a.holding.cost,mv:+(a.holding.qty*curP).toFixed(2)};
+      const row={id:_pv3Rid(),ts:Date.now(),seq:seq0+k,d:r.date,t:r.type==='sell'?'sell':r.type==='reinvest'?'reinvest':'buy',u:+r.units.toFixed(6),price:+r.price.toFixed(4)};
       if(r.fee>0)row.fee=+r.fee.toFixed(2);
-      if(r.type==='reinvest'){row.reinvest=true;row.reinvestAmt=+(r.units*r.price).toFixed(2);}
-      a.history.push(row);a.history.sort((x,y)=>(x.d||'').localeCompare(y.d||''));
-      nTxn++;
+      a.history.push(row); nTxn++;
     }
+    touched.add(r.assetId);
+  });
+  const problems=[];
+  for(const id of touched){
+    const a=assets[id]; _pv3Rebuild(a);
+    // perUnit for imported dividends from the units held on that date (after replay)
+    for(const dv of (a._csvDivs||[])){ const sh=_portV3SharesAt(a,dv.d); if(sh>0) dv.perUnit=+(dv.amount/sh).toFixed(4); }
+    delete a._csvDivs;
+    if(a.ledgerIssues?.length) problems.push((a.name||id)+': sell exceeds units held on '+a.ledgerIssues.join(', '));
+    a.dividends?.sort((x,y)=>(x.d||'').localeCompare(y.d||''));
   }
   _portV3PersistLS();_portV3Render();
   document.getElementById('portv3-csv-modal')?.remove();
-  showToast('✓ Imported '+nTxn+' transaction'+(nTxn!==1?'s':'')+' + '+nDiv+' dividend'+(nDiv!==1?'s':''));
+  showToast('✓ Imported '+nTxn+' transaction'+(nTxn!==1?'s':'')+' + '+nDiv+' dividend'+(nDiv!==1?'s':'')+(problems.length?' — ⚠ check: '+problems.join('; '):''));
 }
 
 function _portV3Render() {
@@ -1651,28 +1790,20 @@ function _portV3UpdateNav(assetId, price, date) {
   const a = portfolioV3?.assets?.[assetId]; if (!a) return;
   const p = parseFloat(price);
   if (!isFinite(p) || p <= 0) { showToast('Enter a valid price'); return; }
-  const d = date || new Date().toISOString().slice(0,10);
-  a.navPrice = p;
-  a.navDate = d;
-  // Record the update as a dated VALUATION row in history so (1) past NAV updates are
-  // visible and fixable in the history table (✎ edit / 🗑 delete), and (2) the chart and
-  // TWR track the fund's NAV between transactions instead of staying flat.
-  // qty/cost are taken AS OF the valuation date (last transaction ≤ d) — copying today's
-  // holding onto a backdated row would corrupt the qty sequence for tax lots.
+  const d = date || _pv3LocalISO();
+  // Only a NAV dated on/after the current one becomes the CURRENT price — entering an
+  // older NAV (filling in history) must not replace today's value.
+  if (!a.navDate || d >= a.navDate) { a.navPrice = p; a.navDate = d; }
+  // Record a dated valuation row ('nav') — visible and fixable in the history table, and it
+  // feeds the chart/TWR between transactions. Units come from the ledger replay.
   a.history = a.history || [];
-  const prior = a.history.filter(h => (h.d||'') <= d).sort((x,y)=>(x.d||'').localeCompare(y.d||'')).pop();
-  if (prior && (prior.qty||0) > 0) {
-    const sameDay = a.history.find(h => h.d === d);
-    if (sameDay) {
-      sameDay.mv = +((sameDay.qty ?? prior.qty) * p).toFixed(2);
-    } else {
-      a.history.push({ d, qty: prior.qty, cost: prior.cost, mv: +(prior.qty * p).toFixed(2), nav: true });
-      a.history.sort((x,y) => (x.d||'').localeCompare(y.d||''));
-    }
-  }
+  const ownedBy = a.history.some(h => (h.t === 'buy' || h.t === 'reinvest') && (h.d || '') <= d);
+  const same = a.history.find(h => h.t === 'nav' && h.d === d);
+  if (same) { same.price = +p.toFixed(4); same.ts = Date.now(); }
+  else if (ownedBy) a.history.push({ id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d, t: 'nav', nav: true, price: +p.toFixed(4) });
   _portV3PersistLS();
   _portV3Render();
-  showToast('✓ NAV updated for ' + (a.name || assetId));
+  showToast('✓ NAV updated for ' + (a.name || assetId) + (d < (a.navDate||d) ? ' (historical entry — current price unchanged)' : ''));
 }
 
 function _portV3ExportCSV() {
@@ -1876,7 +2007,7 @@ function _portV3ComputeRows() {
     const pnlPct = cost > 0 ? pnl / cost * 100 : 0;
     const cagr = _portV3AssetCAGR(a);
     const ds = _portV3CashflowsAndStats(a);
-    const totalReturn = pnl + ds.totalDivs + ds.realized;
+    const totalReturn = pnl + ds.totalDivs + ds.realized - ds.fees;
     totalMV += mv; totalCost += cost;
     totalDivs += ds.totalDivs; totalTtmDivs += ds.ttmDivs; totalRealized += ds.realized; totalFees += ds.fees;
     if (pi?.dayChangePct != null && qty > 0) { totalDayChange += (pi.dayChangePct / 100) * mv; dayChangeable++; }
@@ -1910,7 +2041,7 @@ function _portV3ClosedPositions() {
     // NAV-at-sale fallback in _pv3EffSellPrice) so the two views can never disagree.
     const ds = _portV3CashflowsAndStats(a);
     const realized = ds.realized;
-    const totalReturn = realized + ds.totalDivs;
+    const totalReturn = realized + ds.totalDivs - ds.fees;
     const retPct = invested > 0 ? totalReturn / invested * 100 : null;
     const firstBuy = hist[0].d;
     // lastSell = the LAST entry where qty dropped to ≈0 (a position can close, reopen, and
@@ -1928,7 +2059,7 @@ function _portV3ClosedPositions() {
     totRealized += realized; totDivs += ds.totalDivs; totInvested += invested;
   }
   out.sort((x,y)=>(y.lastSell||'').localeCompare(x.lastSell||''));   // most recently closed first
-  return { closed: out, totRealized, totDivs, totInvested, totalReturn: totRealized + totDivs };
+  return { closed: out, totRealized, totDivs, totInvested, totalReturn: out.reduce((s, c) => s + c.totalReturn, 0) };
 }
 
 // Aggregate monthly cost & market value across all assets (cumulative, carry-forward)
@@ -1955,27 +2086,43 @@ function _portV3TimeSeries() {
   // On a sell we shrink the accumulated reinvested amount proportionally so it tracks remaining basis.
   // flow = ACTUAL external cash that month: buys at cost paid + fees, minus sale PROCEEDS (price×units,
   // not the avg-cost basis reduction — otherwise realized gains vanish from TWR). DRIP is internal: no flow.
-  const flowByM = {}, divByM = {}, reinvByM = {};
-  const perAsset = assets.map(a => { const fx = _pv3Fx(a); let cumReinv = 0, prevCost = 0, prevQty = 0;
-    for (const dv of (a.dividends||[])) { const m = (dv.d||'').slice(0,7); if (m) divByM[m] = (divByM[m]||0) + (dv.amount||0); }
+  const flowByM = {}, flowWByM = {}, divByM = {}, reinvByM = {};
+  // Modified Dietz weight of a flow on date d: fraction of its month still remaining.
+  const wOf = d => { const dt = new Date(d + 'T00:00:00Z'); const dim = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+                     return (dim - dt.getUTCDate()) / dim; };
+  const addFlow = (d, m, v) => { flowByM[m] = (flowByM[m]||0) + v; flowWByM[m] = (flowWByM[m]||0) + v * wOf(d); };
+  const perAsset = assets.map(a => { const fx = _pv3Fx(a); let cumReinv = 0, prevCost = 0, prevQty = 0, prevRow = null;
+    const divs = (a.dividends||[]).filter(dv => dv.d).slice().sort((x,y)=>x.d.localeCompare(y.d));
+    for (const dv of divs) { const m = dv.d.slice(0,7); divByM[m] = (divByM[m]||0) + (dv.amount||0); }
     return (a.history||[]).slice()
     .sort((x,y) => (x.d||'').localeCompare(y.d||''))
     .map(h => {
       const c = (h.cost||0), q = (h.qty||0), m = (h.d||'').slice(0,7);
       const dc = c - prevCost, dq = q - prevQty;
-      if (h.reinvest) { cumReinv += (h.reinvestAmt||0); anyDrip = true; reinvByM[m] = (reinvByM[m]||0) + (h.reinvestAmt||0) * fx; }
-      else if (dq < -1e-9) {
-        if (prevCost > 0) cumReinv *= Math.max(0, c / prevCost);           // sell: reduce reinvested basis pro-rata
-        const proceeds = (h.price > 0 ? h.price * (-dq) : -dc) * fx;       // real cash out at sale price
-        flowByM[m] = (flowByM[m]||0) - proceeds;
-      } else if (dc > 1e-9) {
-        flowByM[m] = (flowByM[m]||0) + dc * fx;                            // buy: cash in at cost paid
+      const t = h.t || (h.reinvest ? 'reinvest' : dq < -1e-9 ? 'sell' : dq > 1e-9 ? 'buy' : 'nav');
+      if (t === 'reinvest') {
+        cumReinv += (h.reinvestAmt||0); anyDrip = true;
+        // Net the reinvestment against the dividend it came from (latest one in the 60 days
+        // before) — matching by calendar month double-counted an ex-date in March + DRIP in April.
+        const src = divs.filter(dv => dv.d <= h.d && (Date.parse(h.d) - Date.parse(dv.d)) <= 60 * 864e5).pop();
+        const km = src ? src.d.slice(0,7) : m;
+        reinvByM[km] = (reinvByM[km]||0) + (h.reinvestAmt||0) * fx;
+      } else if (t === 'sell') {
+        if (prevCost > 0) cumReinv *= Math.max(0, c / prevCost);           // reduce reinvested basis pro-rata
+        const units = h.u > 0 ? h.u : -dq;
+        const avgBefore = prevQty > 0 ? prevCost / prevQty : 0;
+        const px = _pv3EffSellPrice(a, prevRow, h, avgBefore);            // same exit price as realized P&L
+        const proceeds = (px > 0 ? px * units : -dc) * fx;                 // real cash out at sale price
+        addFlow(h.d, m, -proceeds);
+      } else if (t === 'buy') {
+        const amt = h.u > 0 && h.price > 0 ? h.u * h.price : dc;
+        if (amt > 1e-9) addFlow(h.d, m, amt * fx);                         // buy: cash in at cost paid
       }
-      if (h.fee > 0) flowByM[m] = (flowByM[m]||0) + h.fee * fx;            // fees are external cash too
-      prevCost = c; prevQty = q;
+      if (h.fee > 0) addFlow(h.d, m, h.fee * fx);                          // fees are external cash too
+      prevCost = c; prevQty = q; prevRow = h;
       return { m, cost: c*fx, cashCost: Math.max(0, c - cumReinv)*fx, mv: (h.mv||0)*fx };
     }); });
-  const cost = [], cashCost = [], mv = [], flows = [], divs = [];
+  const cost = [], cashCost = [], mv = [], flows = [], flowsW = [], divs = [];
   for (const m of months) {
     let c = 0, cc = 0, v = 0;
     for (const hs of perAsset) {
@@ -1984,7 +2131,7 @@ function _portV3TimeSeries() {
       if (last) { c += last.cost; cc += last.cashCost; v += last.mv; }
     }
     cost.push(Math.round(c)); cashCost.push(Math.round(cc)); mv.push(Math.round(v));
-    flows.push(Math.round(flowByM[m]||0));
+    flows.push(Math.round(flowByM[m]||0)); flowsW.push(Math.round(flowWByM[m]||0));
     // Net REINVESTED dividends out of the month's dividend income: a DRIP'd dividend's
     // value already shows up as market-value growth (new units, zero flow), so counting
     // the recorded dividend too would double it in the monthly return. Clamped at 0 for
@@ -1998,7 +2145,7 @@ function _portV3TimeSeries() {
   if (months.length && months[months.length - 1] === new Date().toISOString().slice(0,7)) {
     try { const live = _portV3ComputeRows().totalMV; if (live > 0) mv[mv.length - 1] = Math.round(live); } catch(e) {}
   }
-  return { months, cost, cashCost, mv, flows, divs, anyDrip };
+  return { months, cost, cashCost, mv, flows, flowsW, divs, anyDrip };
 }
 
 // Fair benchmark: if every net contribution had instead been invested in the TASI
@@ -2087,7 +2234,7 @@ function _portV3DrawCharts() {
   const ts = _portV3TimeSeries();
   if (ts.months.length) { ts.mv[ts.mv.length-1] = Math.round(totalMV); ts.cost[ts.cost.length-1] = Math.round(totalCost); }
   const perf = document.getElementById('pv3-perf');
-  const benchSeries = _portV3ActiveBenchmark(ts.months, ts.anyDrip ? ts.cashCost : ts.cost);
+  const benchSeries = _portV3ActiveBenchmark(ts.months, ts.flows);
   const benchLabel = _pv3BenchmarkMode==='spy'?'If same buys in S&P 500':ts.anyDrip?'If same cash in TASI':'If same buys in TASI';
   if (perf && ts.months.length) {
     _portV3Charts.perf = new Chart(perf, {
@@ -2219,8 +2366,9 @@ function _portV3AssetDetail(id) {
   const cashIn = cost - dripTotal;
   const yieldOnCost = cost > 0 ? ttmDivs / cost * 100 : 0;
   const divYield = mv > 0 ? ttmDivs / mv * 100 : 0;   // market yield: TTM dividends ÷ current value
-  const totalReturn = pnl + totalDivs + realized;
-  const totalReturnPct = cost > 0 ? totalReturn/cost*100 : 0;
+  const totalReturn = pnl + totalDivs + realized - feesPaid;
+  const _bought = _pv3TotalBought(a);
+  const totalReturnPct = _bought > 0 ? totalReturn/_bought*100 : (cost > 0 ? totalReturn/cost*100 : 0);
   const _curWeight = (()=>{ const r = _portV3ComputeRows(); return r.totalMV > 0 ? mv/r.totalMV*100 : 0; })();
   const first = hist[0]?.d, isManual = a.type === 'manual' || a.unit === 'gram';
   const pnlC = pnl>=0?'var(--green)':'var(--red)';
@@ -2234,7 +2382,7 @@ function _portV3AssetDetail(id) {
     const hp = h.cost>0&&h.mv>0?((h.mv-h.cost)/h.cost*100):null;
     const hc = hp==null?'var(--tx3)':hp>=0?'var(--green)':'var(--red)';
     return `<tr id="pv3-hist-row-${arrIdx}" style="border-bottom:1px solid var(--b1)">
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${(h.d||'').slice(0,7)}</td>
+      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.qty??'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.price!=null?h.price.toFixed(2):'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.cost!=null?Math.round(h.cost).toLocaleString():'—'}</td>
@@ -2272,7 +2420,7 @@ function _portV3AssetDetail(id) {
           <div class="mclose" onclick="this.closest('.mo').remove()">×</div>
         </div>
       </div></div>
-      <div class="mbody">
+      <div class="mbody">${a.ledgerIssues?.length?`<div style="background:var(--rdim);border:1px solid var(--red);border-radius:5px;padding:7px 10px;margin-bottom:10px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ A sell exceeds the units held on ${a.ledgerIssues.map(escapeHTML).join(', ')} — the excess was ignored. Check the dates/units of this asset's transactions below.</div>`:''}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px;margin-bottom:12px">
           ${stat('Market Value', fmt(mv)+' SAR')}
           ${stat('Invested', fmt(cost)+' SAR', '', dripTotal>0?'Total cost basis including '+fmt(dripTotal)+' SAR reinvested from dividends':'')}
@@ -2281,7 +2429,7 @@ function _portV3AssetDetail(id) {
           ${totalDivs>0?stat('Dividends', '+'+fmt(totalDivs)+' SAR', 'var(--green)', 'Total dividends received'):''}
           ${ttmDivs>0?stat('Yield on Cost', yieldOnCost.toFixed(1)+'%', 'var(--green)', 'Trailing-12-month dividends ÷ amount invested. Income return on the capital you put in.'):''}
           ${ttmDivs>0?stat('Div Yield', divYield.toFixed(1)+'%', 'var(--green)', 'Trailing-12-month dividends ÷ current market value. The income yield at today’s price — the standard "dividend yield".'):''}
-          ${totalDivs>0?stat('Total Return', (totalReturn>=0?'+':'')+fmt(totalReturn)+'<br><span style="font-size:9px">'+(totalReturnPct>=0?'+':'')+totalReturnPct.toFixed(1)+'%</span>', trC, 'Capital P&L + dividends'):''}
+          ${totalDivs>0?stat('Total Return', (totalReturn>=0?'+':'')+fmt(totalReturn)+'<br><span style="font-size:9px">'+(totalReturnPct>=0?'+':'')+totalReturnPct.toFixed(1)+'%</span>', trC, 'Capital P&L + dividends + realized P&L − fees, as a share of everything bought (incl. units since sold)'):''}
           ${realized!=0?stat('Realized P&amp;L', (realized>=0?'+':'')+fmt(realized)+' SAR', realized>=0?'var(--green)':'var(--red)', 'Profit/loss booked on units already sold'):''}
           ${feesPaid>0?stat('Fees Paid', fmt(feesPaid)+' SAR', 'var(--tx2)', 'Total brokerage fees recorded'):''}
           ${stat('Price CAGR', cagr!=null?(cagr*100).toFixed(1)+'%/yr':'—', cagrC, 'Annualized share-price return: (currentPrice / avgCost)^(1/years) − 1. Pure price appreciation since first purchase, ignoring dividends and timing of additional buys.')}
@@ -2305,9 +2453,9 @@ function _portV3AssetDetail(id) {
           <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em">📐 Period Price Return — per-unit price move only (ignores how much you added)</div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">From</span>
-            <input type="date" id="pv3-pr-from" value="${first?first.slice(0,10):new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
+            <input type="date" id="pv3-pr-from" value="${first?first.slice(0,10):_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
             <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">To</span>
-            <input type="date" id="pv3-pr-to" value="${new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
+            <input type="date" id="pv3-pr-to" value="${_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
             <button onclick="_portV3CalcPeriodReturn('${id}')" style="font-family:var(--mono);font-size:9px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Calculate</button>
             <span id="pv3-pr-result" style="font-family:var(--mono);font-size:10px;color:var(--tx2)"></span>
           </div>
@@ -2463,7 +2611,7 @@ function _portV3ShowNavForm2(id) {
   c.innerHTML = symRow + `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:9px;background:var(--adm);border-radius:5px;border:1px solid var(--acc)">
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)">New ${unit}:</span>
     <input type="number" id="pv3-nav2-price" placeholder="${unit}" step="0.01" value="${a.navPrice||''}" style="width:120px;background:var(--bg2);border:1px solid var(--acc);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-    <input type="date" id="pv3-nav2-date" value="${a.navDate||new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
+    <input type="date" id="pv3-nav2-date" value="${_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
     <button onclick="_portV3UpdateNav('${id}',document.getElementById('pv3-nav2-price').value,document.getElementById('pv3-nav2-date').value);_portV3AssetDetail('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save manual</button>
     <div style="flex-basis:100%;font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:4px">${a.navPrice?`Current: ${a.navPrice} ${unit==='SAR/gram'?'SAR/g':'SAR'} · ${a.navDate||'no date'}. `:''}Saving again overwrites this value. Each save is also recorded as a dated ≈ row in the history table below — edit (✎) or delete (🗑) it there to fix a mistake.</div>
   </div>`;
@@ -2505,7 +2653,7 @@ async function _portV3LinkFundSym(id, sym) {
   const r = await _portV3FetchFundNav(sym);
   if (!r) { if (msg) { msg.style.color = 'var(--amb)'; msg.textContent = '⚠ no quote for ' + sym; } return; }
   a.ticker = sym;
-  a.navPrice = r.p; a.navDate = new Date().toISOString().slice(0,10);
+  a.navPrice = r.p; a.navDate = _pv3LocalISO();
   _portV3PersistLS();
   if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ ' + r.name + ' · ' + r.p.toFixed(2) + ' SAR'; }
   showToast('Linked ' + sym + ' — ' + r.p.toFixed(2) + ' SAR. Verify it matches your fund NAV.');
@@ -2574,7 +2722,7 @@ function _portV3TxnForm(id) {
       <input type="number" id="pv3-txn-units" placeholder="${unitLbl}" step="any" style="width:90px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">@</span>
       <input type="number" id="pv3-txn-price" placeholder="price/unit (${ccy})" step="any" style="width:120px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-      <input type="date" id="pv3-txn-date" value="${new Date().toISOString().slice(0,10)}" style="background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
+      <input type="date" id="pv3-txn-date" value="${_pv3LocalISO()}" style="background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <input type="number" id="pv3-txn-fee" placeholder="fee (${ccy})" step="any" title="Brokerage commission (optional)" style="width:80px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <button onclick="_portV3SaveTxn('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
     </div>
@@ -2599,30 +2747,22 @@ function _portV3SaveTxn(id) {
   const side = document.getElementById('pv3-txn-side').value;
   const units = parseFloat(document.getElementById('pv3-txn-units').value);
   const price = parseFloat(document.getElementById('pv3-txn-price').value);
-  const date = document.getElementById('pv3-txn-date').value || new Date().toISOString().slice(0,10);
+  const date = document.getElementById('pv3-txn-date').value || _pv3LocalISO();
   const fee = parseFloat(document.getElementById('pv3-txn-fee')?.value) || 0;
   if (!(units > 0) || !(price > 0)) { showToast('Enter units and price'); return; }
-  a.holding = a.holding || { qty: 0, cost: 0, avg: 0 };
-  let qty = a.holding.qty || 0, cost = a.holding.cost || 0;
-  if (side === 'sell') {
-    if (units > qty + 1e-9) { showToast('Cannot sell more than held'); return; }
-    const avg = qty > 0 ? cost / qty : 0;
-    qty -= units; cost -= avg * units;
-  } else { qty += units; cost += units * price; }
-  a.holding.qty = +qty.toFixed(6); a.holding.cost = +Math.max(0,cost).toFixed(2);
-  a.holding.avg = qty > 0 ? +(a.holding.cost / qty).toFixed(4) : 0;
-  // Backdated rows are valued at their own price — today's live price would corrupt the mv history
-  const _isRecent = date >= new Date(Date.now()-7*86400000).toISOString().slice(0,10);
-  const _pi = _isRecent ? _portV3Price(a) : null;
-  const _fx = _pv3Fx(a);
-  // Store mv in native currency (USD for USD assets, SAR otherwise)
-  const curPrice = _fx > 1 ? (_pi?.usdPrice || price) : (_pi?.sarPrice || price);
+  // Record the TRANSACTION itself; qty/cost for this row and every later row are derived
+  // by replaying the ledger in date order (so backdated entries are handled correctly).
   a.history = a.history || [];
-  const row = { d: date, qty: a.holding.qty, price: +price.toFixed(4), cost: a.holding.cost, mv: +(a.holding.qty * curPrice).toFixed(2) };
+  const row = { id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d: date,
+                t: side === 'reinvest' ? 'reinvest' : side === 'sell' ? 'sell' : 'buy',
+                u: +units.toFixed(6), price: +price.toFixed(4) };
   if (fee > 0) row.fee = +fee.toFixed(2);
-  if (side === 'reinvest') { row.reinvest = true; row.reinvestAmt = +(units * price).toFixed(2); }
   a.history.push(row);
-  a.history.sort((x,y) => (x.d||'').localeCompare(y.d||''));
+  _pv3Rebuild(a);
+  if (row.t === 'sell' && (a.ledgerIssues || []).includes(date)) {
+    a.history = a.history.filter(h => h !== row); _pv3Rebuild(a);
+    showToast('Cannot sell more units than you held on ' + date); return;
+  }
   _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
   showToast('✓ ' + (side === 'sell' ? 'Sold ' : 'Bought ') + units + ' @ ' + price + (fee>0?(' (fee '+fee+')'):''));
 }
@@ -2649,6 +2789,8 @@ function _portV3RemoveAsset(id) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   if (!confirm('Remove "' + (a.name||id) + '" from your portfolio? This cannot be undone.')) return;
   delete portfolioV3.assets[id];
+  // Tombstone so the Drive copy on another device doesn't bring it back on the next sync
+  (portfolioV3.deletedAssets = portfolioV3.deletedAssets || {})[id] = Date.now();
   _portV3PersistLS();
   document.getElementById('portv3-asset-modal')?.remove();
   _portV3Render();
@@ -2662,7 +2804,7 @@ function _portV3AddDivForm(id) {
   c.innerHTML = `<div style="margin-bottom:12px;padding:10px;background:var(--bg2);border-radius:5px;border:1px solid var(--b2)">
     <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-bottom:7px;text-transform:uppercase;letter-spacing:.05em">Add Dividend</div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-      <input type="date" id="pv3-div-date" value="${new Date().toISOString().slice(0,10)}" style="${_PV3_INP};width:130px;padding:5px 7px">
+      <input type="date" id="pv3-div-date" value="${_pv3LocalISO()}" style="${_PV3_INP};width:130px;padding:5px 7px">
       <input type="number" id="pv3-div-punit" placeholder="SAR per unit" step="any" style="${_PV3_INP};width:120px;padding:5px 7px" oninput="const pu=parseFloat(this.value)||0;const tot=document.getElementById('pv3-div-total');if(tot&&pu>0)tot.value=(pu*${qty}).toFixed(2)">
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">× ${qty} =</span>
       <input type="number" id="pv3-div-total" placeholder="Total SAR" step="any" style="${_PV3_INP};width:100px;padding:5px 7px" oninput="const t=parseFloat(this.value)||0;const pu=document.getElementById('pv3-div-punit');if(pu&&t>0&&${qty}>0)pu.value=(t/${qty}).toFixed(4)">
@@ -2681,8 +2823,8 @@ function _portV3SaveDiv(id) {
   const note = document.getElementById('pv3-div-note')?.value.trim();
   if (!(total > 0)) { showToast('Enter the total dividend amount (SAR)'); return; }
   a.dividends = a.dividends || [];
-  const dateStr = d || new Date().toISOString().slice(0,10);
-  const entry = { d: dateStr, amount: +total.toFixed(2) };
+  const dateStr = d || _pv3LocalISO();
+  const entry = { id: _pv3Rid(), ts: Date.now(), d: dateStr, amount: +total.toFixed(2) };
   // Store per-unit so the dividend feeds the forward calendar / yield projections.
   // If not entered, derive it: total ÷ units held on the dividend date (fall back to current qty).
   if (perUnit > 0) {
@@ -2717,19 +2859,24 @@ async function _portV3BuildAutoDivs(a) {
   if (!sched.length) return out;
   out.hadSchedule = true;
   const fx = _pv3Fx(a);
-  const haveDates = new Set((a.dividends||[]).map(d => (d.d||'').slice(0,10)));
+  // Already recorded? Manual entries are often dated on the PAYMENT date (2–4 weeks after
+  // the ex-date), so an exact-date match missed them and the dividend was added twice.
+  const haveDays = (a.dividends||[]).map(d => Date.parse((d.d||'').slice(0,10) + 'T00:00:00Z') / 864e5).filter(isFinite);
+  const already = iso => { const x = Date.parse(iso + 'T00:00:00Z') / 864e5; return haveDays.some(y => Math.abs(y - x) <= 25); };
   const firstBuy = (a.history||[]).map(h=>h.d).filter(Boolean).sort()[0] || null;
   for (const e of sched) {
     const exDate = (e.date||'').slice(0,10);
     if (!exDate) continue;
     if (firstBuy && exDate < firstBuy) continue;          // before you owned any shares
-    if (haveDates.has(exDate)) continue;                   // already recorded
-    const shares = _portV3SharesAt(a, exDate);
+    if (already(exDate)) continue;                         // already recorded (±25 days)
+    // Entitlement = units held BEFORE the ex-date (buying ON the ex-date doesn't qualify)
+    const dayBefore = new Date(Date.parse(exDate + 'T00:00:00Z') - 864e5).toISOString().slice(0,10);
+    const shares = _portV3SharesAt(a, dayBefore);
     if (!(shares > 0)) { out.skippedNoShares++; continue; }
     const perUnitSar = (e.amount || 0) * fx;               // Yahoo per-share is in the asset's native ccy
     const total = perUnitSar * shares;
     if (!(total > 0)) continue;
-    out.added.push({ d: exDate, amount: +total.toFixed(2), perUnit: +perUnitSar.toFixed(4), note: 'Auto · Yahoo (' + shares + ' sh × ' + (e.amount||0).toFixed(4) + (fx!==1?(' '+(a.ccy||'USD')+' ×'+fx):'') + ')' });
+    out.added.push({ id: _pv3Rid(), ts: Date.now(), d: exDate, amount: +total.toFixed(2), perUnit: +perUnitSar.toFixed(4), note: 'Auto · Yahoo (' + shares + ' sh × ' + (e.amount||0).toFixed(4) + (fx!==1?(' '+(a.ccy||'USD')+' ×'+fx):'') + ')' });
   }
   return out;
 }
@@ -2805,74 +2952,79 @@ function _portV3DeleteDiv(id, idx) {
   const a = portfolioV3?.assets?.[id]; if (!a?.dividends?.[idx]) return;
   const amt = (a.dividends[idx].amount||0).toFixed(0);
   if (!confirm('Delete dividend of ' + amt + ' SAR?')) return;
-  a.dividends.splice(idx, 1);
+  const [gone] = a.dividends.splice(idx, 1);
+  if (gone?.id) (a.delDivs = a.delDivs || []).push(gone.id);   // tombstone: stays deleted after Drive sync
   _portV3PersistLS();
   _portV3AssetDetail(id);
+}
+
+// After deleting/editing a NAV row, the current manual price must follow the newest
+// remaining NAV row (or be cleared) — otherwise a mistaken price survives.
+function _pv3SyncNavPrice(a) {
+  const navRows = (a.history || []).filter(h => h.t === 'nav' && h.price > 0).sort((x,y)=>(x.d||'').localeCompare(y.d||''));
+  const last = navRows[navRows.length - 1];
+  if (last && (!a.navDate || last.d >= a.navDate || !navRows.some(h => h.d === a.navDate))) {
+    a.navPrice = last.price; a.navDate = last.d;
+  } else if (!last && a.navDate && !(a.history || []).some(h => h.d === a.navDate)) {
+    delete a.navPrice; delete a.navDate;
+  }
 }
 
 function _portV3DeleteHistRow(id, idx) {
   const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
   const row = a.history[idx];
-  const label = (row.d||'').slice(0,7);
+  const label = (row.d||'').slice(0,10);
   if (!confirm('Delete history entry for ' + label + '? This cannot be undone.')) return;
   a.history.splice(idx, 1);
-  // Deleting the NAV row that supplies the CURRENT manual price must also roll the price
-  // back — otherwise the mistaken price survives the deletion. Fall back to the newest
-  // remaining ≈ row, or clear the manual price entirely.
-  if (row.nav && a.navDate === row.d) {
-    const prevNav = a.history.filter(h => h.nav && (h.qty||0) > 0).pop();
-    if (prevNav) { a.navPrice = +((prevNav.mv||0)/prevNav.qty).toFixed(4); a.navDate = prevNav.d; }
-    else { delete a.navPrice; delete a.navDate; }
-  }
-  if (a.history.length) {
-    const last = a.history[a.history.length-1];
-    a.holding = { qty: last.qty||0, cost: last.cost||0, avg: (last.qty||0)>0?+((last.cost||0)/(last.qty||1)).toFixed(4):0 };
-  }
+  if (row.id) (a.delRows = a.delRows || []).push(row.id);   // tombstone for Drive sync
+  if (row.t === 'nav' && a.navDate === row.d) { delete a.navPrice; delete a.navDate; _pv3SyncNavPrice(a); }
+  _pv3Rebuild(a);
   _portV3PersistLS();
   _portV3AssetDetail(id);
+  if (a.ledgerIssues?.length) showToast('⚠ After this change a sell exceeds the units held on ' + a.ledgerIssues.join(', '));
 }
 
+// Edit the TRANSACTION (date, units, price, fee) — or the NAV for a valuation row. Running
+// totals are recomputed by the ledger replay.
 function _portV3EditHistRow(id, idx) {
   const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
   const h = a.history[idx];
   const tr = document.getElementById('pv3-hist-row-' + idx); if (!tr) return;
+  const isNav = h.t === 'nav';
+  const inp = (fid, ph, val, w) => `<input type="number" id="${fid}" placeholder="${ph}" value="${val ?? ''}" step="any" style="${_PV3_INP};width:${w}px;padding:4px 6px;font-size:9px">`;
   tr.innerHTML = `<td colspan="7" style="padding:4px">
     <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;background:var(--adm);padding:7px;border-radius:4px;border:1px solid var(--acc)">
+      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)">${isNav ? '≈ NAV' : h.t === 'sell' ? 'Sell' : h.t === 'reinvest' ? '♻ DRIP' : 'Buy'}</span>
       <input type="date" id="pv3-he-d" value="${h.d||''}" style="${_PV3_INP};width:120px;padding:4px 6px;font-size:9px">
-      <input type="number" id="pv3-he-qty" placeholder="units" value="${h.qty??''}" step="any" style="${_PV3_INP};width:75px;padding:4px 6px;font-size:9px">
-      <input type="number" id="pv3-he-price" placeholder="price" value="${h.price??''}" step="any" style="${_PV3_INP};width:78px;padding:4px 6px;font-size:9px">
-      <input type="number" id="pv3-he-cost" placeholder="cost" value="${h.cost??''}" step="any" style="${_PV3_INP};width:80px;padding:4px 6px;font-size:9px">
-      <input type="number" id="pv3-he-mv" placeholder="mkt val" value="${h.mv??''}" step="any" style="${_PV3_INP};width:80px;padding:4px 6px;font-size:9px">
-      <button onclick="_portV3SaveHistEdit('${id}',${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
-      <button onclick="_portV3AssetDetail('${id}')" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
+      ${isNav ? '' : inp('pv3-he-u', 'units', h.u, 75)}
+      ${inp('pv3-he-price', isNav ? 'NAV' : 'price/unit', h.price, 80)}
+      ${isNav ? '' : inp('pv3-he-fee', 'fee', h.fee, 60)}
+      <button onclick="_portV3SaveHistEdit(${_pv3JsArg(id)},${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
+      <button onclick="_portV3AssetDetail(${_pv3JsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
     </div>
   </td>`;
 }
 
 function _portV3SaveHistEdit(id, idx) {
-  const a = portfolioV3?.assets?.[id]; if (!a?.history) return;
-  const h = a.history[idx] || {};
+  const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
+  const h = a.history[idx];
+  const before = { d: h.d, u: h.u, price: h.price, fee: h.fee };
   const d     = document.getElementById('pv3-he-d')?.value || h.d;
-  const qty   = parseFloat(document.getElementById('pv3-he-qty')?.value);
+  const u     = parseFloat(document.getElementById('pv3-he-u')?.value);
   const price = parseFloat(document.getElementById('pv3-he-price')?.value);
-  const cost  = parseFloat(document.getElementById('pv3-he-cost')?.value);
-  const mv    = parseFloat(document.getElementById('pv3-he-mv')?.value);
-  a.history[idx] = {
-    ...h,   // preserve flags the form doesn't edit (reinvest, reinvestAmt, fee, nav)
-    d,
-    qty:   isNaN(qty)   ? h.qty   : +qty.toFixed(6),
-    price: isNaN(price) ? h.price : +price.toFixed(4),
-    cost:  isNaN(cost)  ? h.cost  : +cost.toFixed(2),
-    mv:    isNaN(mv)    ? h.mv    : +mv.toFixed(2)
-  };
-  a.history.sort((x,y) => (x.d||'').localeCompare(y.d||''));
-  // Editing the NAV row that supplies the current manual price keeps them in sync
-  if (h.nav && a.navDate === h.d) {
-    const row = a.history.find(r => r.nav && r.d === (d || h.d));
-    if (row && (row.qty||0) > 0 && row.mv > 0) { a.navPrice = +(row.mv/row.qty).toFixed(4); a.navDate = row.d; }
+  const fee   = parseFloat(document.getElementById('pv3-he-fee')?.value);
+  const wasCurrentNav = h.t === 'nav' && a.navDate === h.d;
+  h.d = d;
+  if (h.t !== 'nav' && u > 0) h.u = +u.toFixed(6);
+  if (price > 0) h.price = +price.toFixed(4);
+  if (h.t !== 'nav') { if (fee > 0) h.fee = +fee.toFixed(2); else if (document.getElementById('pv3-he-fee')?.value === '') delete h.fee; }
+  h.ts = Date.now(); delete h.legacy;   // explicitly confirmed by the user
+  _pv3Rebuild(a);
+  if (h.t === 'sell' && (a.ledgerIssues || []).includes(h.d)) {
+    Object.assign(h, before); if (before.fee == null) delete h.fee; _pv3Rebuild(a);
+    showToast('Cannot sell more units than you held on ' + d); return;
   }
-  const last = a.history[a.history.length-1];
-  if (last) { a.holding = { qty: last.qty||0, cost: last.cost||0, avg: (last.qty||0)>0?+((last.cost||0)/(last.qty||1)).toFixed(4):0 }; }
+  if (h.t === 'nav') { if (wasCurrentNav) { a.navPrice = h.price; a.navDate = h.d; } _pv3SyncNavPrice(a); }
   _portV3PersistLS();
   _portV3AssetDetail(id);
   showToast('✓ History row updated');
@@ -2884,8 +3036,8 @@ function _portV3CalcPeriodReturn(id) {
   const hist = (a?.history||[]).slice().sort((x,y)=>(x.d||'').localeCompare(y.d||''));
   if (!hist.length) { resultEl.textContent = 'No history data'; return; }
   const fromD = document.getElementById('pv3-pr-from')?.value || hist[0]?.d;
-  const toD   = document.getElementById('pv3-pr-to')?.value || new Date().toISOString().slice(0,10);
-  const today = new Date().toISOString().slice(0,10);
+  const toD   = document.getElementById('pv3-pr-to')?.value || _pv3LocalISO();
+  const today = _pv3LocalISO();
   const nearest = (date) => {
     const before = hist.filter(h=>(h.d||'')<=date);
     return before.length ? before[before.length-1] : hist[0];
@@ -2944,7 +3096,7 @@ function _portV3ExpandChart(type, id) {
   } else if (type === 'perf') {
     const ts = _portV3TimeSeries(); const { totalMV, totalCost } = _portV3ComputeRows();
     if (ts.months.length) { ts.mv[ts.mv.length-1]=Math.round(totalMV); ts.cost[ts.cost.length-1]=Math.round(totalCost); }
-    const benchSeries2 = _portV3ActiveBenchmark(ts.months, ts.anyDrip ? ts.cashCost : ts.cost);
+    const benchSeries2 = _portV3ActiveBenchmark(ts.months, ts.flows);
     const benchLabel2 = _pv3BenchmarkMode==='spy'?'If same buys in S&P 500':ts.anyDrip?'If same cash in TASI':'If same buys in TASI';
     new Chart(el, { type:'line', data:{ labels:ts.months,
       datasets:[{ label:'Value', data:ts.mv, borderColor:th.blue, backgroundColor:'rgba(91,155,213,0.14)', fill:true, tension:0.25, pointRadius:0, borderWidth:2 },
@@ -3038,8 +3190,10 @@ function _portV3AddAssetForm() {
         <div id="pv3-na-ticker-wrap">${_pv3Field('Ticker', `<input id="pv3-na-ticker" list="pv3-na-tickers" placeholder="e.g. 4347 or IBIT" style="${_PV3_INP}" oninput="_portV3TickerAutoFill()"><datalist id="pv3-na-tickers">${tasiTickers.map(t=>`<option value="${t}">`).join('')}</datalist>`)}</div>
         <div style="display:flex;gap:8px">
           <div style="flex:1">${_pv3Field('<span id="pv3-na-qtylbl">Units held</span>', `<input id="pv3-na-qty" type="number" step="any" placeholder="0" style="${_PV3_INP}">`)}</div>
-          <div style="flex:1">${_pv3Field('Avg cost / unit (SAR)', `<input id="pv3-na-avg" type="number" step="any" placeholder="0.00" style="${_PV3_INP}">`)}</div>
+          <div style="flex:1">${_pv3Field('<span id="pv3-na-avglbl">Avg cost / unit (SAR)</span>', `<input id="pv3-na-avg" type="number" step="any" placeholder="0.00" style="${_PV3_INP}">`)}</div>
         </div>
+        ${_pv3Field('Bought on (first purchase date)', `<input id="pv3-na-date" type="date" value="${_pv3LocalISO()}" style="${_PV3_INP}">`)}
+        <div style="font-family:var(--mono);font-size:8.5px;color:var(--tx3);margin-top:-6px">Use your real purchase date — performance (TWR, chart) is measured from it. For several purchases, add the first here and the rest with ＋ Buy.</div>
         <div id="pv3-na-nav-wrap" style="display:none">${_pv3Field('<span id="pv3-na-navlbl">Current NAV (SAR)</span>', `<input id="pv3-na-nav" type="number" step="any" placeholder="current price" style="${_PV3_INP}">`)}</div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
           <button onclick="_portV3SaveNewAsset()" style="font-family:var(--mono);font-size:11px;padding:8px 18px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:5px;cursor:pointer">Add to Portfolio</button>
@@ -3065,6 +3219,8 @@ function _portV3AddTypeChange() {
   if (navWrap) navWrap.style.display = isAuto ? 'none' : '';
   if (qtyLbl) qtyLbl.textContent = t === 'gold' ? 'Grams held' : 'Units held';
   if (navLbl) navLbl.textContent = t === 'gold' ? 'Current SAR / gram' : 'Current NAV (SAR)';
+  const avgLbl = document.getElementById('pv3-na-avglbl');
+  if (avgLbl) avgLbl.textContent = t === 'yahoo' ? 'Avg cost / unit (USD)' : t === 'gold' ? 'Avg cost / gram (SAR)' : 'Avg cost / unit (SAR)';
 }
 function _portV3SaveNewAsset() {
   if (!portfolioV3) portfolioV3 = { schema: 3, fx: { USDSAR: 3.75 }, assets: {} };
@@ -3079,27 +3235,34 @@ function _portV3SaveNewAsset() {
   if (!name) { showToast('Enter a name'); return; }
   if (isAuto && !ticker) { showToast('Enter a ticker'); return; }
   if (!isAuto && !(nav > 0)) { showToast('Enter the current price/NAV'); return; }
-  let id, asset = { name, history: [] };
-  const today = new Date().toISOString().slice(0,10);
-  const cost = +(qty * avg).toFixed(2);
+  let id, asset = { name, history: [], createdAt: Date.now() };
+  const today = _pv3LocalISO();
+  const bought = document.getElementById('pv3-na-date')?.value || today;
+  if (bought > today) { showToast('Purchase date is in the future'); return; }
+  // The first purchase is an explicit 'buy' at the user's average cost, dated on the real
+  // purchase date — valuing it at TODAY's price on TODAY's date booked the whole historical
+  // gain as a single month's return. For USD assets (ETF) the cost is entered and stored in
+  // USD (it used to be labelled SAR but stored as USD — a 3.75× error).
+  const firstRow = { id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d: bought, t: 'buy', u: +qty.toFixed(6), price: +avg.toFixed(4) };
   if (type === 'tasi') {
     if (!ticker.endsWith('.SR')) ticker += '.SR';
     id = ticker.replace('.SR','');
-    const live = _portV3Price({ type: 'tasi', ticker })?.sarPrice;
-    asset = { ...asset, type: 'tasi', ccy: 'SAR', ticker, unit: 'share', holding: { qty, cost, avg } };
-    asset.history.push({ d: today, qty, price: avg, cost, mv: +(qty * (live || avg)).toFixed(2) });
+    asset = { ...asset, type: 'tasi', ccy: 'SAR', ticker, unit: 'share' };
   } else if (type === 'yahoo') {
     id = ticker;
-    asset = { ...asset, type: 'yahoo', ccy: 'USD', ticker, unit: 'share', holding: { qty, cost, avg } };
-    const live = _portV3Price({ type: 'yahoo', ticker })?.sarPrice;
-    asset.history.push({ d: today, qty, price: avg, cost, mv: +(qty * (live || avg)).toFixed(2) });
+    asset = { ...asset, type: 'yahoo', ccy: 'USD', ticker, unit: 'share' };
   } else {
     const isGold = type === 'gold';
     id = (name.replace(/[^a-zA-Z0-9]/g,'_').slice(0,20) || 'ASSET').toUpperCase();
-    asset = { ...asset, type: 'manual', ccy: 'SAR', unit: isGold ? 'gram' : 'unit', navPrice: nav, navDate: today, holding: { qty, cost, avg } };
-    asset.history.push({ d: today, qty, price: avg, cost, mv: +(qty * nav).toFixed(2) });
+    asset = { ...asset, type: 'manual', ccy: 'SAR', unit: isGold ? 'gram' : 'unit', navPrice: nav, navDate: today };
   }
+  if (qty > 0) asset.history.push(firstRow);
+  // Funds/gold: today's NAV as a valuation row so the current value is part of the history
+  if (type !== 'tasi' && type !== 'yahoo' && qty > 0) asset.history.push({ id: _pv3Rid(), ts: Date.now(), seq: Date.now() + 1, d: today, t: 'nav', nav: true, price: +nav.toFixed(4) });
+  _pv3Rebuild(asset);
+  if (!asset.holding) asset.holding = { qty: 0, cost: 0, avg: 0 };
   if (portfolioV3.assets[id]) id = id + '_' + Date.now().toString(36).slice(-4);
+  if (portfolioV3.deletedAssets?.[id]) delete portfolioV3.deletedAssets[id];   // re-added after a delete
   portfolioV3.assets[id] = asset;
   _portV3PersistLS();
   document.getElementById('portv3-add-modal')?.remove();
@@ -5178,8 +5341,9 @@ function renderPortfolioV3HTML() {
   const totalPnL = totalMV - totalCost;
   const totalPnLPct = totalCost > 0 ? totalPnL / totalCost * 100 : 0;
   const totalDayPct = totalMV > 0 ? totalDayChange / (totalMV - totalDayChange) * 100 : 0;
-  const totalReturnAll = totalPnL + totalDivs + totalRealized;
-  const totalReturnPctAll = totalCost > 0 ? totalReturnAll / totalCost * 100 : 0;
+  const totalReturnAll = totalPnL + totalDivs + totalRealized - totalFees;
+  const _boughtAll = Object.values(portfolioV3?.assets || {}).reduce((s, a) => s + _pv3TotalBought(a), 0);
+  const totalReturnPctAll = _boughtAll > 0 ? totalReturnAll / _boughtAll * 100 : (totalCost > 0 ? totalReturnAll / totalCost * 100 : 0);
   const yieldOnCost = totalCost > 0 ? totalTtmDivs / totalCost * 100 : 0;
   const portCAGR = _portV3TotalCAGR();
   const portTWR = _portV3TWR();
@@ -5202,7 +5366,7 @@ function renderPortfolioV3HTML() {
     <div class="mi"><div class="mil">P&amp;L</div><div class="miv" style="color:${pnlC}">${totalPnL>=0?'+':''}${totalPnL.toFixed(0)} SAR<br><span style="font-size:9px">${totalPnL>=0?'+':''}${totalPnLPct.toFixed(1)}%</span></div></div>
     <div class="mi"><div class="mil" data-tip="Money-weighted annualized return (XIRR) across all assets since first purchase. INCLUDES dividends, realized gains and fees. (The per-asset table column shows price-only CAGR, which excludes dividends.)">Portfolio CAGR ⓘ</div><div class="miv" style="color:${cagrC}">${portCAGR!=null?(portCAGR*100).toFixed(1)+'%/yr':'—'}</div></div>
     ${portTWR!=null?`<div class="mi"><div class="mil" data-tip="Time-Weighted Return (modified Dietz) — removes the effect of when you added money. This is the 'skill' return: how well you picked, independent of contribution timing. Compare it to Portfolio CAGR: if TWR > CAGR you timed contributions poorly; if TWR < CAGR you added money at good times.">TWR (annualized)</div><div class="miv" style="color:${twrC}">${(portTWR*100).toFixed(1)}%/yr</div></div>`:''}
-    <div class="mi"><div class="mil" data-tip="Capital gain + dividends received + realized gains, as a share of cost.">Total Return</div><div class="miv" style="color:${trAllC}">${totalReturnAll>=0?'+':''}${fmtSAR(totalReturnAll)} SAR<br><span style="font-size:9px">${totalReturnPctAll>=0?'+':''}${totalReturnPctAll.toFixed(1)}%</span></div></div>
+    <div class="mi"><div class="mil" data-tip="Capital gain + dividends received + realized gains − fees, as a share of everything you have bought (including positions since sold).">Total Return</div><div class="miv" style="color:${trAllC}">${totalReturnAll>=0?'+':''}${fmtSAR(totalReturnAll)} SAR<br><span style="font-size:9px">${totalReturnPctAll>=0?'+':''}${totalReturnPctAll.toFixed(1)}%</span></div></div>
     ${totalDivs>0?`<div class="mi"><div class="mil" data-tip="Total dividends received. Yield = trailing-12-month dividends ÷ total cost.">Dividends</div><div class="miv" style="color:var(--green);font-size:12px">+${fmtSAR(totalDivs)}<br><span style="font-size:9px">${yieldOnCost.toFixed(2)}% yield</span></div></div>`:''}
     ${totalRealized!=0?`<div class="mi"><div class="mil" data-tip="Profit/loss booked on units already sold.">Realized P&amp;L</div><div class="miv" style="color:${totalRealized>=0?'var(--green)':'var(--red)'};font-size:12px">${totalRealized>=0?'+':''}${fmtSAR(totalRealized)}</div></div>`:''}
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
