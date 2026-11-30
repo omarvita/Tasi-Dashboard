@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (72 assertions) and `node tests/portfolio_ledger.test.cjs` (21 ledger
+  Tests: `node tests/run_tests.mjs` (92 assertions) and `node tests/portfolio_ledger.test.cjs` (21 ledger
   scenarios: migration exactness, backdating, CSV order, Drive merge, modified Dietz, DRIP, benchmark). Both run in CI.
 - Commit messages end with the attribution lines the system reminder specifies.
 - `gh auth status` reports an invalid token but `gh api …` and `git push` work.
@@ -81,41 +81,42 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [x] "Today" via toISOString is UTC (Riyadh 00:00–03:00 = yesterday).
 
 ### Batch 3 — stock scoring/valuation
-- [ ] **`short_term_debt` never fetched** (no `CurrentDebt` in Yahoo timeseries list ~3595; parsers
+- [x] **`short_term_debt` never fetched** (no `CurrentDebt` in Yahoo timeseries list ~3595; parsers
   only map long_term_debt). D/E and DCF net debt are LT-only. Add CurrentDebt/ShortLongTermDebt.
-- [ ] **Stale/fabricated P/E**: hardcoded seed P/E kept (~11969/11985 EPS=price/livePE); P/E never
+- [x] **Stale/fabricated P/E**: hardcoded seed P/E kept (~11969/11985 EPS=price/livePE); P/E never
   nulled when EPS<0; negative forwardPE fallback scores "+22 very cheap".
-- [ ] **Semi-annual TTM** detection requires `qIS.length < 4`; with ≥4 half-year rows the 4-quarter
+- [x] **Semi-annual TTM** detection requires `qIS.length < 4`; with ≥4 half-year rows the 4-quarter
   sum doubles/triples REIT/insurer earnings. Check row spacing, not count.
-- [ ] Negative FCF skips dividend-trap check; safety badge passes `fcfCover==null` as Safe.
-- [ ] Buffett treats missing FCF/dy as bad (−14/−6); risk rating treats missing FCF as good.
-- [ ] PEG cyclical guard bypass when EPS 2y ago ≤0. WACC beta not relevered (leverage lowers WACC).
-- [ ] Composite FV drops zero-floored DCF/EV results (leveraged firms never read negative).
-- [ ] Persistent cash burners get positive base FCF (40% of OCF). Banks get Yahoo D/E & FCF scoring.
+- [x] Negative FCF skips dividend-trap check; safety badge passes `fcfCover==null` as Safe.
+- [x] Buffett treats missing FCF/dy as bad (−14/−6); risk rating treats missing FCF as good.
+- [x] PEG cyclical guard bypass when EPS 2y ago ≤0. WACC beta not relevered (leverage lowers WACC).
+- [x] Composite FV drops zero-floored DCF/EV results (leveraged firms never read negative).
+- [x] Persistent cash burners get positive base FCF (40% of OCF). Banks get Yahoo D/E & FCF scoring.
 - [x] Sector comparison "ROE vs sector avg" uses a mean → shows −81% (outliers); use median.
 - [x] Dividend history panel says "No dividend history" for payers (e.g. 2320.SR) — investigate.
-- [ ] Closes are unadjusted (`quote.close`) → ex-div drops look like losses; use adjclose.
+- [ ] DEFERRED: closes are unadjusted (`quote.close`) → ex-div drops look like losses. Switching to adjclose
+  must be done in BOTH the client and the snapshot spark fetch at once (date-merge would otherwise mix series).
 
 ### Batch 4 — market module
-- [ ] Market P/E excludes loss-makers (12.7 vs 16.5 incl.) and P/E≥60; tile/history/chart use 3
+- [x] Market P/E excludes loss-makers (12.7 vs 16.5 incl.) and P/E≥60; tile/history/chart use 3
   different methods; percentile ranks tile vs a different method. One shared P/E function.
-- [ ] "CAPE" = 1/avg(past E/P) — barely moves with today's price. Real CAPE = today's cap ÷ avg
+- [x] "CAPE" = 1/avg(past E/P) — barely moves with today's price. Real CAPE = today's cap ÷ avg
   inflation-adjusted total earnings (`earn` series exists). Label "3.9-yr CAPE".
-- [ ] TTM `_stmtTimeline` sums non-consecutive quarters (big banks missing Q3-2025).
-- [ ] Look-ahead (fiscal end date as availability), hist. mktcap ignores rights issues/splits.
-- [ ] Overall Score saturates near 0; breadth is ⅓ of a "valuation" score — split trend gauge.
-- [ ] Risk-free rate defined 3 ways (0.055 ERP, user WACC rf, 0.04 Sharpe).
+- [x] TTM `_stmtTimeline` sums non-consecutive quarters (big banks missing Q3-2025).
+- [x] Look-ahead (fiscal end date as availability), hist. mktcap ignores rights issues/splits.
+- [x] Overall Score saturates near 0; breadth is ⅓ of a "valuation" score — split trend gauge.
+- [x] Risk-free rate defined 3 ways (0.055 ERP, user WACC rf, 0.04 Sharpe).
 
 ### Batch 5 — security/robustness
 - [x] Unescaped proxy text `dataDate` into innerHTML (~9041).
-- [ ] onclick handlers interpolate asset ids with escapeHTML (wrong context); validate ids.
-- [ ] JSON import replaces whole portfolio with no confirmation/validation, then overwrites Drive.
-- [ ] CSP allows all of cdn.jsdelivr.net + unsafe-inline; no connect-src.
+- [x] onclick handlers interpolate asset ids with escapeHTML (wrong context); validate ids.
+- [x] JSON import replaces whole portfolio with no confirmation/validation, then overwrites Drive.
+- [x] CSP allows all of cdn.jsdelivr.net + unsafe-inline; no connect-src.
 - [x] Portfolio "🔍 Screener" button passed an allData index to openModal (opens wrong stock).
-- [ ] Hidden market charts rebuilt ~7×/load (`_enrichPriceHistory` calls `_renderMPEChart` ungated).
-- [ ] v1 portfolio still runs and can replace the v3 panel; v1 ✕ deletes without confirm.
-- [ ] Public repo names holdings (IBIT/fund codes in fetch script comments/list).
-- [ ] Contrast `--tx3` 2.6:1, many 7px labels; undefined CSS vars `--grn --amber --tx1`.
+- [x] Hidden market charts rebuilt ~7×/load (`_enrichPriceHistory` calls `_renderMPEChart` ungated).
+- [x] v1 portfolio still runs and can replace the v3 panel; v1 ✕ deletes without confirm.
+- [x] Public repo names holdings (IBIT/fund codes in fetch script comments/list).
+- [x] Contrast `--tx3` 2.6:1, many 7px labels; undefined CSS vars `--grn --amber --tx1`.
 
 ### Better methods (after bugs)
 Stocks: sector-relative percentile scoring with each factor counted once; normalized 5y earnings
@@ -154,3 +155,18 @@ z-scores separate from trend gauge, earnings-revision breadth.
   (`flowsW`), benchmark from `ts.flows`, Total Return = (pnl+divs+realized−fees)/`_pv3TotalBought`,
   Sharpe uses SAUDI_RF, NAV form defaults to today, Add Asset has "Bought on" + USD cost for ETFs.
   NEVER bypass `_pv3Rebuild` when changing history — push explicit rows then persist.
+- 2026-11-30 (v20261130f): Batches 3/4/5 done via 3 worktree agents, reviewed + merged.
+  Scoring: `short_term_debt` from Yahoo CurrentDebt (7 parsers + fetch_statements), `_quotePE` (no seed P/E;
+  pe=null when EPS<=0), `_isQuarterlySeq` (TTM by row spacing), negative FCF = 0x dividend cover, missing data
+  neutral, banks neutral on D/E & FCF, PEG turnaround neutral, Hamada-relevered beta (no D/E haircut; banks
+  WACC=ke), DCF N/A for persistent negative FCF, zero-equity methods warned not dropped, DDM uses D1, bank P/B
+  (ROE−g)/(ke−g). Market: one P/E definition incl. loss-makers (`_mktPEEligible`/`_mktPEFinalize`), median shown;
+  CAPE = cap ÷ per-company avg real earnings ("N-yr CAPE"); `_stmtTimeline` consecutive quarters + 45/90-day
+  publication lag + 550-day staleness; Valuation Score (P/E,DY,P/B,P/S) + Trend Gauge (`_computeTrendScore`);
+  ERP uses Settings rf (`_mktRiskFree`); history fields `trend`,`pd`,`capeYrs` added. Security: `_jsArg` for all
+  inline handler args, JSON import validate+confirm+backup (`TASI_portfolio_v3_backup`), CSP pinned to Chart.js
+  path (no connect-src on purpose), hidden-chart rebuilds gated, v1 panel can't clobber v3, holdings removed
+  from comments/guide examples, --tx3 contrast AA, 8px labels. Chart render fns guard `typeof Chart`.
+  OPEN: TASI_Dashboard_test.html still in repo (stale copy sharing storage keys + Drive caches) — owner to decide;
+  adjclose (deferred); historical mktcap vs rights issues/splits; `_epsTimeline` quarterly sums lack spacing check.
+  Next: "Better methods" list.
