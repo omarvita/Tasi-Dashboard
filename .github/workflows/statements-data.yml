@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: statements-data
@@ -45,4 +46,19 @@ jobs:
             git commit -m "chore: statements snapshot $(date -u +'%Y-%m-%d %H:%M UTC')"
             git pull --rebase origin main
             git push origin main
+          fi
+
+      # A dead statements pipeline silently ages every fundamental — file an issue.
+      - name: Open issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Statements workflow failed"
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number --jq '.[0].number' || echo "")
+          BODY="Run failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} ($(date -u +'%Y-%m-%d %H:%M UTC')). Financial statements stop refreshing until this is fixed."
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
           fi

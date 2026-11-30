@@ -76,10 +76,11 @@ async function fetchJSON(url, tries = 3) {
     try {
       const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(20000) });
       if (r.status === 429) { await sleep(4000 * (i + 1)); continue; }
+      if (r.status === 404) { const e = new Error('HTTP 404'); e.permanent = true; throw e; }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.json();
     } catch (e) {
-      if (i === tries - 1) throw e;
+      if (i === tries - 1 || e.permanent) throw e;   // 404 won't fix itself — don't waste retries
       await sleep(2000 * (i + 1));
     }
   }
@@ -162,9 +163,12 @@ async function fetchStatement(ticker, period) {
     const data = await fetchJSON(url);
     return parseTimeseries(data, period);
   } catch (e) {
+    // Was swallowed silently — tally reasons so a broken Yahoo endpoint shows up in the log.
+    const k = String(e?.message || e).slice(0, 80); fetchErrors[k] = (fetchErrors[k] || 0) + 1;
     return null;
   }
 }
+const fetchErrors = {};
 
 // ── main ──
 const tickers = extractTickers();
@@ -175,6 +179,7 @@ let prevSnap = null;
 try { prevSnap = JSON.parse(readFileSync(join(ROOT, 'data', 'statements_snapshot.json'), 'utf8')); } catch {}
 
 const statements = {};
+const carriedSince = {};   // ticker → ms since its statements stopped refreshing (additive field)
 let ok = 0, carried = 0, failed = 0;
 const CONCURRENCY = 4;
 for (let i = 0; i < tickers.length; i += CONCURRENCY) {
@@ -194,6 +199,7 @@ for (let i = 0; i < tickers.length; i += CONCURRENCY) {
     } else if (prevSnap?.statements?.[t]) {
       statements[t] = prevSnap.statements[t];
       carried++;
+      carriedSince[t] = prevSnap?.carriedSince?.[t] || Date.now();   // when it LAST failed to refresh
     } else {
       failed++;
     }
@@ -203,12 +209,15 @@ for (let i = 0; i < tickers.length; i += CONCURRENCY) {
 }
 
 console.log(`Statements: ${ok} fetched · ${carried} carried from previous snapshot · ${failed} unavailable`);
+if (Object.keys(fetchErrors).length) console.warn('Fetch errors:', JSON.stringify(fetchErrors));
+const longCarried = Object.entries(carriedSince).filter(([, ts]) => Date.now() - ts > 60 * 864e5).map(([t]) => t);
+if (longCarried.length) console.warn(`Statements not refreshed for >60 days (${longCarried.length}): ${longCarried.join(', ')}`);
 if (ok < tickers.length * 0.3) {
   console.error(`Only ${ok}/${tickers.length} fetched — refusing to overwrite snapshot with bad data`);
   process.exit(1);
 }
 
-const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements };
+const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements, carriedSince };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 writeFileSync(join(ROOT, 'data', 'statements_snapshot.json'), JSON.stringify(snapshot));
 console.log(`Wrote data/statements_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB)`);
