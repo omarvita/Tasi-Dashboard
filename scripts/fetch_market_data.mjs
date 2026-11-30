@@ -358,9 +358,9 @@ const gdp = (await fetchGDP()) || prevSnap?.gdp || null;
 if (gdp) console.log(`GDP: ${Object.keys(gdp).length} years (latest ${Math.max(...Object.keys(gdp).map(Number))})`);
 else console.warn('GDP: unavailable this run — dashboard will use its hardcoded table');
 
-// ── Portfolio assets that aren't on Tadawul — priced from Yahoo for the portfolio view. ──
-// IBIT = iShares Bitcoin ETF (USD/share). Kept separate from `quotes` so they never
-// enter the TASI universe / breadth / delisting logic.
+// ── Non-Tadawul tickers (USD-quoted, e.g. US ETFs) priced from Yahoo so the dashboard's
+// portfolio view can value any asset whose ticker appears here. Kept separate from
+// `quotes` so they never enter the TASI universe / breadth / delisting logic.
 const EXTERNAL = ['IBIT'];
 const [extQuotes, extCloses] = [await fetchQuotes(EXTERNAL, auth), await fetchCloses(EXTERNAL)];
 const external = {};
@@ -370,12 +370,12 @@ for (const s of EXTERNAL) {
   else if (prevSnap?.external?.[s]) external[s] = prevSnap.external[s]; // carry forward on a failed fetch
 }
 
-// Saudi open-ended mutual funds (e.g. Al Rajhi 012060.SR / 012044.SR / 012061.SR)
-// are NOT carried by Yahoo Finance — verified empirically: every 6-digit fund code
-// returns no quote from v7/quote or spark, while listed equities/REITs/ETFs (4-digit)
-// and IBIT/gold work fine. Sites like Stock Events show these funds via a private
-// data feed, not Yahoo. Leave this list empty unless a fund is confirmed on Yahoo;
-// the dashboard prices fund holdings manually or via its own client-side fallback.
+// Saudi open-ended mutual funds (6-digit Tadawul codes, 0120XX.SR style) are NOT
+// carried by Yahoo Finance — verified empirically: the 6-digit fund codes tried
+// return no quote from v7/quote or spark, while listed equities/REITs (4-digit),
+// US ETFs and gold work fine. Some apps show these funds via a private data feed,
+// not Yahoo. Leave this list empty unless a fund is confirmed on Yahoo; the
+// dashboard prices funds manually or via its own client-side fallback.
 const SAR_FUNDS = [];
 if (SAR_FUNDS.length) {
   const [fq, fc] = [await fetchQuotes(SAR_FUNDS, auth), await fetchCloses(SAR_FUNDS)];
