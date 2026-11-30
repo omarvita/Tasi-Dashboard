@@ -795,10 +795,16 @@ function loadWatchlist() {
 
 // ── PRICE ALERTS ──
 let priceAlerts = {}; // ticker -> {target, dir} dir='below'|'above'
+// Returns true when the alert was stored. An empty/invalid price used to be saved as NaN
+// (serialised as null), and `price >= null` made an "above" alert fire on every load.
 function setAlert(ticker, target, dir='below') {
-  priceAlerts[ticker] = {target: parseFloat(target), dir};
+  const t = parseFloat(target);
+  if (!isFinite(t) || t <= 0) { showToast('Enter a valid alert price'); return false; }
+  if (dir !== 'below' && dir !== 'above') dir = 'below';
+  priceAlerts[ticker] = {target: t, dir};
   try { localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch(e){}
   gdScheduleWatchlistSave();
+  return true;
 }
 function removeAlert(ticker) {
   delete priceAlerts[ticker];
@@ -909,7 +915,8 @@ function checkAlerts() {
   const triggered = [];
   allData.forEach(d => {
     const alert = priceAlerts[d.ticker];
-    if(!alert || !d.price) return;
+    // skip malformed alerts (older builds stored NaN→null targets for empty input)
+    if(!alert || !d.price || !(alert.target > 0)) return;
     const hit = (alert.dir === 'below' && d.price <= alert.target)
              || (alert.dir === 'above' && d.price >= alert.target);
     if(!hit) return;
@@ -5295,7 +5302,7 @@ function renderPortfolioV3HTML() {
     ${totalRealized!=0?`<div class="mi"><div class="mil" data-tip="Profit/loss booked on units already sold.">Realized P&amp;L</div><div class="miv" style="color:${totalRealized>=0?'var(--green)':'var(--red)'};font-size:12px">${totalRealized>=0?'+':''}${fmtSAR(totalRealized)}</div></div>`:''}
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
     ${dayChangeable>0?`<div class="mi"><div class="mil">Today (Live)</div><div class="miv" style="color:${totalDayChange>=0?'var(--green)':'var(--red)'}">${totalDayChange>=0?'+':''}${totalDayChange.toFixed(0)} SAR<br><span style="font-size:9px">${totalDayPct>=0?'+':''}${totalDayPct.toFixed(2)}%</span></div></div>`:''}
-    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(best.id)})"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:var(--green)">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">+${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(best.id)})"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:${best.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">${best.pnlPct>=0?'+':''}${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
     ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Annualized standard deviation of monthly portfolio returns × √12. Measures how much the portfolio's value fluctuates month-to-month.">Volatility</div><div class="miv" style="color:var(--tx2)">${(risk.vol*100).toFixed(1)}%/yr</div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Largest peak-to-trough decline in portfolio value (from highest point to lowest point before recovering). Lower is better.">Max Drawdown</div><div class="miv" style="color:${risk.maxDD>0.2?'var(--red)':risk.maxDD>0.1?'var(--amb)':'var(--tx2)'}">${(risk.maxDD*100).toFixed(1)}%</div></div>`:''}
@@ -5530,7 +5537,7 @@ function renderPortfolioHTML(stats) {
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">DIVERSIFICATION</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${divColor}">${sectorCount} sectors<span style="font-size:9px;color:var(--tx3);font-weight:400"> — ${sectorCount>=4?'well diversified':sectorCount>=2?'moderate':'concentrated'}</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">SIGNAL MIX</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--tx)">${buys} BUY · ${stats.positions.length-buys-sells} HOLD · <span style="color:${sells>0?'var(--red)':'var(--tx3)'}">${sells} WATCH</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">ANNUAL INCOME</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.totalAnnualDiv.toFixed(0)} SAR<span style="font-size:9px;color:var(--tx3);font-weight:400"> est. dividends</span></div></div>
-    ${stats.bestPos ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">BEST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.bestPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.bestPos.pnlPct>=0?'+':''}${stats.bestPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
+    ${stats.bestPos ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">BEST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${stats.bestPos.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(stats.bestPos.ticker.replace('.SR',''))}<span style="font-size:9px;font-weight:400"> ${stats.bestPos.pnlPct>=0?'+':''}${stats.bestPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
     ${stats.worstPos && stats.worstPos.ticker !== stats.bestPos?.ticker ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">WORST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${stats.worstPos.pnlPct>=0?'var(--green)':'var(--red)'}">${stats.worstPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.worstPos.pnlPct>=0?'+':''}${stats.worstPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
   </div>
   ${sellWarning ? `<div style="margin-top:8px;padding:6px 8px;background:#1a0000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ Watch signal (score below 45) on: ${sellWarning} — review these positions</div>` : ''}
@@ -5869,7 +5876,7 @@ function buildAlertPanel(d) {
     </select>
     <input type="number" id="alert-price" value="${alert?.target||''}" placeholder="Price SAR" step="0.01"
       style="width:110px;background:var(--bg3);border:1px solid var(--b2);border-radius:5px;color:var(--tx);font-family:var(--mono);font-size:11px;padding:4px 8px;outline:none">
-    <button onclick="setAlert(${_jsArg(d.ticker)},document.getElementById('alert-price').value,document.getElementById('alert-dir').value);showToast('Alert set for '+window._alertStockName)"
+    <button onclick="if(setAlert(${_jsArg(d.ticker)},document.getElementById('alert-price').value,document.getElementById('alert-dir').value))showToast('Alert set for '+window._alertStockName)"
       style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Set Alert</button>
     ${alert?`<button onclick="removeAlert(${_jsArg(d.ticker)});showToast('Alert removed')" style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
     <span style="font-family:var(--mono);font-size:10px;color:var(--amb)">Current: ${alert.dir} ${alert.target} SAR</span>`:''}
@@ -14802,8 +14809,13 @@ function _autoRefreshTick() {
   // Force=true bypasses the morning cache so the data is genuinely fresh; the tail
   // of refreshAll already saves prices to IndexedDB + Drive. Statements are saved
   // explicitly so "everything possible" lands on Drive after the scheduled run.
+  const _arStart = Date.now();
   refreshAll(true).then(() => {
-    if (allData.some(d => d.priceLoaded)) {
+    // Fresh-success signal: a quote obtained DURING this run (_livePrice is reset at the
+    // start of refreshAll; _priceTs is stamped with the fetch time). The old check —
+    // any d.priceLoaded — was already true from the previous load, so a total failure
+    // still marked the day done and the 30-min retry never ran.
+    if (allData.some(d => d._livePrice || (d._priceTs || 0) >= _arStart)) {
       // Mark the day done only after a refresh that produced data — a total failure
       // (offline, all sources down) leaves the key unset so the 30-min retry kicks in.
       localStorage.setItem('tasi_auto_refresh_last', key);
