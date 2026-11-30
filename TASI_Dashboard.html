@@ -6854,18 +6854,28 @@ function scorePEG(pe,eg,annIS,sector){
   // Use 2-year EPS CAGR from statements if available — smooths the one-off recovery
   // spikes that single-year eg produces (common for cyclicals coming off a trough).
   let pegGrowthRate = eg;
-  const hasCagr = annIS?.length >= 3;
-  if (hasCagr) {
+  // cagrOk = the 2-yr CAGR was actually computed (≥3 annual rows AND positive EPS at both
+  // ends). Having 3 rows is not enough: with EPS two years back ≤ 0 or missing the code
+  // used to fall silently back to single-year eg, bypassing the cyclical guard below.
+  let cagrOk = false, turnaround = false;
+  if (annIS?.length >= 3) {
     const eps0 = parseFloat(annIS[0]?.eps), eps2 = parseFloat(annIS[2]?.eps);
     if (!isNaN(eps0) && !isNaN(eps2) && eps2 > 0 && eps0 > 0) {
       pegGrowthRate = Math.pow(eps0 / eps2, 1/2) - 1; // 2-year CAGR (annIS[0] → annIS[2])
+      cagrOk = true;
+    } else if (!isNaN(eps2) && eps2 <= 0) {
+      turnaround = true; // growth from a loss base is undefined, whatever the sector
     }
   }
   // Cyclical sectors: single-year YoY earnings swings (trough→recovery or peak→bust)
   // produce wildly misleading PEGs. Require the 2-year CAGR path; without it, return
-  // neutral so one-off spikes don't score the stock as a growth bargain.
-  if (_PEG_CYCLICAL.has(sector) && !hasCagr) {
-    return {score:50, peg:null, steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why:`Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need ≥3 annual rows for 2-yr CAGR`}]};
+  // neutral so one-off spikes don't score the stock as a growth bargain. A turnaround
+  // (EPS two years ago ≤ 0) is neutral for every sector for the same reason.
+  if (turnaround || (_PEG_CYCLICAL.has(sector) && !cagrOk)) {
+    const why = turnaround
+      ? `EPS two years ago was ≤ 0 — growth off a loss base is not a usable PEG input (turnaround); scored neutral`
+      : `Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need 3 annual years with positive EPS for a 2-yr CAGR`;
+    return {score:50, peg:null, steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why}]};
   }
   // Cap growth at 25% — Saudi banks/telecoms rarely sustain above this;
   // uncapped inputs from one-off earnings spikes produce misleadingly low PEGs.
