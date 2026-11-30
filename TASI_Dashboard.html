@@ -1206,14 +1206,14 @@ async function _portV3GdLoad() {
   return false;
 }
 
-// Current SAR price info for a v3 asset — live TASI, snapshot IBIT (USD→SAR), manual NAV
+// Current SAR price info for a v3 asset — live TASI, snapshot external quote (USD→SAR), manual NAV
 function _portV3Price(asset) {
   if (asset.type === 'tasi' && asset.ticker) {
     const d = (typeof allData !== 'undefined' ? allData : []).find(s => s.ticker === asset.ticker);
     if (d?.price > 0) return { sarPrice: d.price, dayChangePct: d.change ?? null, live: true };
   }
-  // Any asset carrying a Yahoo ticker in the snapshot's `external` map: IBIT (USD)
-  // and Saudi mutual funds (SAR, 6-digit code .SR e.g. XXXXXX.SR). Honour the
+  // Any asset carrying a Yahoo ticker in the snapshot's `external` map: USD-listed ETFs
+  // and Saudi mutual funds (SAR, 6-digit Tadawul code + .SR). Honour the
   // quote's own currency — only USD quotes get scaled by the peg.
   if (asset.ticker) {
     const ext = _snapshotData?.external?.[asset.ticker];
@@ -1257,7 +1257,7 @@ function _portV3Price(asset) {
 }
 
 // SAR-per-native conversion for an asset's STORED cost/value/price figures.
-// USD assets (e.g. IBIT) store native USD; live prices are already converted to SAR,
+// USD assets (US-listed ETFs) store native USD; live prices are already converted to SAR,
 // so the stored cost basis, history mv/cost/price and avg must be scaled by the
 // (pegged) USD/SAR rate to compare apples-to-apples with SAR market value.
 function _pv3Fx(asset) {
@@ -1521,14 +1521,14 @@ async function _portV3SetBenchmark(mode) {
 let _pv3CsvPending = null; // rows parsed by the last Preview, consumed by the Import button
 function _portV3ShowCSVImport() {
   document.getElementById('portv3-csv-modal')?.remove();
-  const example='date,asset,type,units,price,fee,note\n2025-01-15,1120SR,buy,100,50.00,50,\n2025-06-01,1120SR,dividend,,2000,,Q2 2025\n2025-03-20,IBIT,buy,10,45.00,,';
+  const example='date,asset,type,units,price,fee,note\n2025-01-15,2222SR,buy,100,28.00,50,\n2025-06-01,2222SR,dividend,,200,,Q2 2025\n2025-03-20,SPY,buy,10,560.00,,';
   document.body.insertAdjacentHTML('beforeend',`<div class="mo" id="portv3-csv-modal" onclick="if(event.target===this)this.remove()" style="z-index:1400">
     <div class="modal" style="width:740px;max-width:96vw">
       <div class="mhead"><div class="mhtop"><div class="mtitle">📥 Bulk CSV Import</div><div class="mclose" onclick="this.closest('.mo').remove()">×</div></div></div>
       <div class="mbody">
         <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:8px;line-height:1.6">
           Columns: <b>date · asset · type · units · price · fee · note</b><br>
-          <b>asset</b> = ticker (1120SR, IBIT) or asset ID &nbsp;·&nbsp; <b>type</b> = buy | sell | reinvest | dividend<br>
+          <b>asset</b> = ticker (2222SR, SPY) or asset ID &nbsp;·&nbsp; <b>type</b> = buy | sell | reinvest | dividend<br>
           Dividend rows: leave units blank, put total SAR in <i>price</i> column.
         </div>
         <textarea id="pv3-csv-text" rows="9" placeholder="${example}" style="width:100%;box-sizing:border-box;font-family:var(--mono);font-size:8.5px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);padding:8px;outline:none;resize:vertical"></textarea>
@@ -2108,6 +2108,11 @@ function _portV3Sector(a) {
   if (a.unit === 'gram') return 'Gold';
   const n = ((a.name||'') + ' ' + (a.ticker||'')).toLowerCase();
   if (/reit|عقاري|ريت|real ?estate/.test(n)) return 'Real Estate';
+  // Listed REITs whose name lacks "REIT": use the screener's own sector data
+  if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
+    const sd = allData.find(s => s.ticker === a.ticker);
+    if (sd && (sd.isReit || sd.sector === 'REITs')) return 'Real Estate';
+  }
   if (/sukuk|صكوك|murabaha|مرابحة|income|دخل|fixed/.test(n)) return 'Sukuk / Income';
   if (a.type === 'yahoo') return 'Global / ETF';
   if (a.type === 'manual') return 'Funds';
@@ -2519,11 +2524,11 @@ function _portV3ShowNavForm2(id) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const c = document.getElementById('pv3-detail-forms'); if (!c) return;
   const unit = a.unit === 'gram' ? 'SAR/gram' : 'NAV price';
-  // Saudi mutual funds carry a 6-digit Tadawul code on Yahoo (e.g. XXXXXX.SR).
+  // Saudi mutual funds carry a 6-digit Tadawul code on Yahoo (0120XX.SR style).
   // Linking one lets the fund auto-price from Yahoo, same as a TASI stock.
   const symRow = a.unit === 'gram' ? '' : `<div style="margin-bottom:8px;padding:9px;background:var(--bg2);border-radius:5px;border:1px solid var(--b2)">
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)" title="6-digit Tadawul fund code + .SR, e.g. XXXXXX.SR. Find it in the Stock Events URL when viewing the fund.">🔗 Yahoo symbol:</span>
+      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)" title="6-digit Tadawul fund code + .SR, e.g. 0120XX.SR. Find it in the Stock Events URL when viewing the fund.">🔗 Yahoo symbol:</span>
       <input type="text" id="pv3-fund-sym" placeholder="e.g. 0120XX.SR" value="${escapeHTML(a.ticker||'')}" style="width:130px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <button onclick="_portV3LinkFundSym(${_jsArg(id)},document.getElementById('pv3-fund-sym').value)" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Link &amp; fetch NAV</button>
       <button onclick="_portV3ProbeFundCodes(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
@@ -3106,7 +3111,7 @@ function _portV3AddAssetForm() {
           <option value="manual">Fund / manual NAV (SAR)</option>
           <option value="gold">Gold (SAR per gram)</option></select>`)}
         ${_pv3Field('Name', `<input id="pv3-na-name" placeholder="e.g. Al Rajhi REIT" style="${_PV3_INP}" oninput="this._userEdited=true">`)}
-        <div id="pv3-na-ticker-wrap">${_pv3Field('Ticker', `<input id="pv3-na-ticker" list="pv3-na-tickers" placeholder="e.g. 1120 or SPY" style="${_PV3_INP}" oninput="_portV3TickerAutoFill()"><datalist id="pv3-na-tickers">${tasiTickers.map(t=>`<option value="${t}">`).join('')}</datalist>`)}</div>
+        <div id="pv3-na-ticker-wrap">${_pv3Field('Ticker', `<input id="pv3-na-ticker" list="pv3-na-tickers" placeholder="e.g. 2222, or a US ETF ticker" style="${_PV3_INP}" oninput="_portV3TickerAutoFill()"><datalist id="pv3-na-tickers">${tasiTickers.map(t=>`<option value="${t}">`).join('')}</datalist>`)}</div>
         <div style="display:flex;gap:8px">
           <div style="flex:1">${_pv3Field('<span id="pv3-na-qtylbl">Units held</span>', `<input id="pv3-na-qty" type="number" step="any" placeholder="0" style="${_PV3_INP}">`)}</div>
           <div style="flex:1">${_pv3Field('Avg cost / unit (SAR)', `<input id="pv3-na-avg" type="number" step="any" placeholder="0.00" style="${_PV3_INP}">`)}</div>
