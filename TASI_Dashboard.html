@@ -6,10 +6,12 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<!-- CSP: only these two hosts may supply <script src>; injected external scripts from any
-     other origin are blocked. Inline scripts stay allowed (the whole app is inline), so keep
-     connect/img/style unrestricted to avoid breaking the many data-source fetches. -->
-<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://accounts.google.com; object-src 'none'; base-uri 'none'">
+<!-- CSP: external <script src> is limited to the exact Chart.js 4.4.1 package path on
+     jsDelivr (a path prefix — any other npm package on that CDN is blocked) and Google
+     Identity Services. Inline scripts stay allowed (the whole app is inline). connect-src
+     is deliberately NOT set: the app fetches from ~15 data hosts + rotating CORS proxies +
+     Google OAuth/Drive, and a missed host would silently break data loading. -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/chart.js@4.4.1/ https://accounts.google.com; object-src 'none'; base-uri 'none'">
 <title>TASI Stock Screener — Tadawul Full Market Dashboard</title>
 <script>
 // Auto-version check: forces a fresh load when a new version is deployed,
@@ -32,7 +34,9 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous" defer></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 <style>
-:root{--bg:#0a0c0f;--bg2:#111418;--bg3:#181c22;--b1:#232830;--b2:#2d3440;--tx:#e8eaed;--tx2:#8a9ab5;--tx3:#4a5568;--green:#22c55e;--gdim:#14532d;--red:#ef4444;--rdim:#7f1d1d;--amb:#f59e0b;--adim:#78350f;--blue:#60a5fa;--pur:#a855f7;--pdim:#3b0764;--acc:#00d4aa;--adm:#003d30;--mono:'IBM Plex Mono',monospace;--sans:'IBM Plex Sans Arabic',sans-serif}
+/* --tx3 (muted text) must stay ≥4.5:1 (WCAG AA) on --bg/--bg2/--bg3: dark #7d8a9e ≈4.9–5.6:1
+   (was #4a5568 ≈2.3–2.6:1); light-theme value in toggleTheme() is #636a76 ≈4.9–5.5:1. */
+:root{--bg:#0a0c0f;--bg2:#111418;--bg3:#181c22;--b1:#232830;--b2:#2d3440;--tx:#e8eaed;--tx2:#8a9ab5;--tx3:#7d8a9e;--green:#22c55e;--gdim:#14532d;--red:#ef4444;--rdim:#7f1d1d;--amb:#f59e0b;--adim:#78350f;--blue:#60a5fa;--pur:#a855f7;--pdim:#3b0764;--acc:#00d4aa;--adm:#003d30;--mono:'IBM Plex Mono',monospace;--sans:'IBM Plex Sans Arabic',sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--tx);font-family:var(--sans);min-height:100vh}
 /* TOPBAR */
@@ -270,7 +274,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   .metrics { grid-template-columns: repeat(4,1fr); gap: 4px; }
   .mc { padding: 6px 7px; }
   .mc-v { font-size: 13px; }
-  .mc-l { font-size: 7px; }
+  .mc-l { font-size: 8px; }
   #market-bar { overflow-x:auto; flex-wrap:nowrap; font-size:9px; gap:8px; padding:5px 10px; scrollbar-width:none; }
   #market-bar::-webkit-scrollbar { display:none; }
   .secperf { font-size:8px; gap:4px; padding:5px 10px; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; }
@@ -287,7 +291,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
      display:none, so positions are stable). ⊞ All Columns still shows the
      classic table with horizontal scroll. */
   .col-co,.col-pe,.col-eg,.col-fu,.col-te,.col-bu,.col-vw,.col-sig { display:none !important; }
-  .mob-sig { display:inline-block !important; font-size:7px; padding:1px 4px; margin-left:5px; vertical-align:1px; }
+  .mob-sig { display:inline-block !important; font-size:8px; padding:1px 4px; margin-left:5px; vertical-align:1px; }
   table { table-layout:auto; }
   td { padding:7px 2px !important; vertical-align:middle !important; }
   th { padding:6px 2px !important; font-size:8px; vertical-align:middle !important; }
@@ -318,7 +322,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   body:not(.mob-full) tr.data-row td:nth-child(8)::before,
   body:not(.mob-full) tr.data-row td:nth-child(12)::before,
   body:not(.mob-full) tr.data-row td:nth-child(14)::before {
-    display:block; font-family:var(--mono); font-size:7px; color:var(--tx3);
+    display:block; font-family:var(--mono); font-size:8px; color:var(--tx3);
     letter-spacing:.08em; margin-bottom:1px;
   }
   body:not(.mob-full) tr.data-row td:nth-child(8)::before  { content:'PEG'; }
@@ -425,7 +429,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 #pw-lock .pw-box{background:var(--bg2);border:1px solid var(--b2);border-radius:12px;padding:32px 36px;width:320px;text-align:center}
 #pw-lock .pw-title{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--acc);margin-bottom:4px}
 #pw-lock .pw-sub{font-size:11px;color:var(--tx3);margin-bottom:20px}
-#pw-lock input{width:100%;box-sizing:border-box;padding:10px 12px;background:var(--bg3);border:1px solid var(--b2);border-radius:6px;color:var(--tx1);font-family:var(--mono);font-size:14px;margin-bottom:12px;outline:none}
+#pw-lock input{width:100%;box-sizing:border-box;padding:10px 12px;background:var(--bg3);border:1px solid var(--b2);border-radius:6px;color:var(--tx);font-family:var(--mono);font-size:14px;margin-bottom:12px;outline:none}
 #pw-lock input:focus{border-color:var(--acc)}
 #pw-lock button{width:100%;padding:10px;background:var(--acc);color:#000;border:none;border-radius:6px;font-family:var(--mono);font-size:13px;font-weight:700;cursor:pointer}
 #pw-lock .pw-err{font-size:11px;color:var(--red);min-height:16px;margin-top:-8px}
@@ -737,7 +741,7 @@ async function setDashboardPassword() {
   if (!pw) {
     localStorage.removeItem('TASI_pw_hash');
     sessionStorage.removeItem('TASI_authed');
-    if (logEl) logEl.innerHTML = '<span style="color:var(--grn)">✓ Password removed — dashboard is now open access</span>';
+    if (logEl) logEl.innerHTML = '<span style="color:var(--green)">✓ Password removed — dashboard is now open access</span>';
     return;
   }
   const confirm = prompt('Confirm new password:');
@@ -748,7 +752,7 @@ async function setDashboardPassword() {
   const hash = await _sha256(pw);
   localStorage.setItem('TASI_pw_hash', hash);
   sessionStorage.setItem('TASI_authed', hash); // keep current session unlocked
-  if (logEl) logEl.innerHTML = '<span style="color:var(--grn)">✓ Password set — required on next visit / new tab</span>';
+  if (logEl) logEl.innerHTML = '<span style="color:var(--green)">✓ Password set — required on next visit / new tab</span>';
 }
 
 // Run password check immediately (before any other JS)
@@ -791,10 +795,16 @@ function loadWatchlist() {
 
 // ── PRICE ALERTS ──
 let priceAlerts = {}; // ticker -> {target, dir} dir='below'|'above'
+// Returns true when the alert was stored. An empty/invalid price used to be saved as NaN
+// (serialised as null), and `price >= null` made an "above" alert fire on every load.
 function setAlert(ticker, target, dir='below') {
-  priceAlerts[ticker] = {target: parseFloat(target), dir};
+  const t = parseFloat(target);
+  if (!isFinite(t) || t <= 0) { showToast('Enter a valid alert price'); return false; }
+  if (dir !== 'below' && dir !== 'above') dir = 'below';
+  priceAlerts[ticker] = {target: t, dir};
   try { localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch(e){}
   gdScheduleWatchlistSave();
+  return true;
 }
 function removeAlert(ticker) {
   delete priceAlerts[ticker];
@@ -905,7 +915,8 @@ function checkAlerts() {
   const triggered = [];
   allData.forEach(d => {
     const alert = priceAlerts[d.ticker];
-    if(!alert || !d.price) return;
+    // skip malformed alerts (older builds stored NaN→null targets for empty input)
+    if(!alert || !d.price || !(alert.target > 0)) return;
     const hit = (alert.dir === 'below' && d.price <= alert.target)
              || (alert.dir === 'above' && d.price >= alert.target);
     if(!hit) return;
@@ -1105,8 +1116,6 @@ let _portV3SaveTimer = null;
 function _pv3LocalISO(d = new Date()) {   // YYYY-MM-DD in the device's local timezone (not UTC)
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
-// JS string literal that is safe inside a double-quoted HTML attribute (onclick="f(${_pv3JsArg(x)})").
-function _pv3JsArg(v) { return escapeHTML(JSON.stringify(String(v))); }
 function _pv3Rid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 function _pv3Hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 const _pv3RowOrder = (x, y) => (x.h.d || '').localeCompare(y.h.d || '') || (x.h.seq || 0) - (y.h.seq || 0) || x.i - y.i;
@@ -1336,14 +1345,14 @@ async function _portV3GdLoad() {
   return false;
 }
 
-// Current SAR price info for a v3 asset — live TASI, snapshot IBIT (USD→SAR), manual NAV
+// Current SAR price info for a v3 asset — live TASI, snapshot external quote (USD→SAR), manual NAV
 function _portV3Price(asset) {
   if (asset.type === 'tasi' && asset.ticker) {
     const d = (typeof allData !== 'undefined' ? allData : []).find(s => s.ticker === asset.ticker);
     if (d?.price > 0) return { sarPrice: d.price, dayChangePct: d.change ?? null, live: true };
   }
-  // Any asset carrying a Yahoo ticker in the snapshot's `external` map: IBIT (USD)
-  // and Saudi mutual funds (SAR, 6-digit code .SR e.g. XXXXXX.SR). Honour the
+  // Any asset carrying a Yahoo ticker in the snapshot's `external` map: USD-listed ETFs
+  // and Saudi mutual funds (SAR, 6-digit Tadawul code + .SR). Honour the
   // quote's own currency — only USD quotes get scaled by the peg.
   if (asset.ticker) {
     const ext = _snapshotData?.external?.[asset.ticker];
@@ -1387,7 +1396,7 @@ function _portV3Price(asset) {
 }
 
 // SAR-per-native conversion for an asset's STORED cost/value/price figures.
-// USD assets (e.g. IBIT) store native USD; live prices are already converted to SAR,
+// USD assets (US-listed ETFs) store native USD; live prices are already converted to SAR,
 // so the stored cost basis, history mv/cost/price and avg must be scaled by the
 // (pegged) USD/SAR rate to compare apples-to-apples with SAR market value.
 function _pv3Fx(asset) {
@@ -1660,16 +1669,17 @@ async function _portV3SetBenchmark(mode) {
 }
 
 // ── CSV bulk import ──
+let _pv3CsvPending = null; // rows parsed by the last Preview, consumed by the Import button
 function _portV3ShowCSVImport() {
   document.getElementById('portv3-csv-modal')?.remove();
-  const example='date,asset,type,units,price,fee,note\n2025-01-15,1120SR,buy,100,50.00,50,\n2025-06-01,1120SR,dividend,,2000,,Q2 2025\n2025-03-20,IBIT,buy,10,45.00,,';
+  const example='date,asset,type,units,price,fee,note\n2025-01-15,2222SR,buy,100,28.00,50,\n2025-06-01,2222SR,dividend,,200,,Q2 2025\n2025-03-20,SPY,buy,10,560.00,,';
   document.body.insertAdjacentHTML('beforeend',`<div class="mo" id="portv3-csv-modal" onclick="if(event.target===this)this.remove()" style="z-index:1400">
     <div class="modal" style="width:740px;max-width:96vw">
       <div class="mhead"><div class="mhtop"><div class="mtitle">📥 Bulk CSV Import</div><div class="mclose" onclick="this.closest('.mo').remove()">×</div></div></div>
       <div class="mbody">
         <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:8px;line-height:1.6">
           Columns: <b>date · asset · type · units · price · fee · note</b><br>
-          <b>asset</b> = ticker (1120SR, IBIT) or asset ID &nbsp;·&nbsp; <b>type</b> = buy | sell | reinvest | dividend<br>
+          <b>asset</b> = ticker (2222SR, SPY) or asset ID &nbsp;·&nbsp; <b>type</b> = buy | sell | reinvest | dividend<br>
           Dividend rows: leave units blank, put total SAR in <i>price</i> column.
         </div>
         <textarea id="pv3-csv-text" rows="9" placeholder="${example}" style="width:100%;box-sizing:border-box;font-family:var(--mono);font-size:8.5px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);padding:8px;outline:none;resize:vertical"></textarea>
@@ -1689,7 +1699,9 @@ function _portV3ParseCSVImport() {
   const lookup={};
   for (const [id,a] of Object.entries(assets)) {
     lookup[id.toLowerCase()]=id;
-    if(a.ticker){lookup[a.ticker.toLowerCase()]=id;lookup[a.ticker.replace('.SR','').toLowerCase()]=id;}
+    // "2222SR" (the documented CSV form, dot dropped) must resolve too — assets added in
+    // the app are keyed "2222", so without this alias the help-text example never matched.
+    if(a.ticker){lookup[a.ticker.toLowerCase()]=id;lookup[a.ticker.replace('.SR','').toLowerCase()]=id;lookup[a.ticker.replace('.','').toLowerCase()]=id;}
     if(a.name) lookup[a.name.toLowerCase()]=id;
   }
   const lines=text.split('\n').filter(l=>l.trim()&&!l.trim().startsWith('#'));
@@ -1723,11 +1735,15 @@ function _portV3ParseCSVImport() {
       <td style="padding:2px 5px;text-align:right">${r.fee||'—'}</td>
       <td style="padding:2px 5px;color:var(--tx3)">${escapeHTML(r.note||'')}</td>
     </tr>`).join('')}</tbody></table></div>`;
-  html+=`<button onclick="_portV3CommitCSVImport(${JSON.stringify(rows).replace(/"/g,'&quot;')})" style="font-family:var(--mono);font-size:10px;padding:5px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Import ${rows.length} row${rows.length!==1?'s':''}</button>`;
+  // Parsed rows are stashed in memory; the button calls a no-arg commit. (Embedding the
+  // rows as JSON in the onclick attribute let a crafted note/quote break out of it.)
+  _pv3CsvPending = rows;
+  html+=`<button onclick="_portV3CommitCSVImport()" style="font-family:var(--mono);font-size:10px;padding:5px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Import ${rows.length} row${rows.length!==1?'s':''}</button>`;
   document.getElementById('pv3-csv-preview').innerHTML=html;
 }
 
 function _portV3CommitCSVImport(rows) {
+  if (!Array.isArray(rows)) { rows = _pv3CsvPending || []; _pv3CsvPending = null; }
   const assets=portfolioV3?.assets; if(!assets) return;
   let nTxn=0,nDiv=0; const touched=new Set(); const seq0=Date.now();
   // Rows are recorded as transactions and the ledger is REPLAYED in date order afterwards,
@@ -1764,7 +1780,51 @@ function _portV3CommitCSVImport(rows) {
 
 function _portV3Render() {
   const el = document.getElementById('portfolio-panel');
-  if (el) { el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
+  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
+}
+
+// Strip HTML-tag-looking substrings from every string value (deep). Keys — asset ids
+// included — are left untouched so Drive/localStorage ids never change. Only things that
+// look like tags (<x…>, </x…>, <!…>) are removed, so a note like "sold < cost" survives.
+function _pv3StripTags(v) {
+  if (typeof v === 'string') return v.replace(/<\/?[a-zA-Z!][^>]*>?/g, '');
+  if (Array.isArray(v)) return v.map(_pv3StripTags);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v)) { if (k !== '__proto__') out[k] = _pv3StripTags(v[k]); }
+    return out;
+  }
+  return v;
+}
+// Structural check of a portfolio v3 file before it may replace the live portfolio.
+// Returns { ok:true, counts } or { ok:false, error }.
+function _portV3ValidateImport(data) {
+  const isObj = o => o != null && typeof o === 'object' && !Array.isArray(o);
+  if (!isObj(data)) return { ok: false, error: 'file is not a JSON object' };
+  if (data.schema !== 3) return { ok: false, error: 'schema is ' + JSON.stringify(data.schema ?? null) + ', expected 3' };
+  if (!isObj(data.assets)) return { ok: false, error: '"assets" is missing or not an object' };
+  const ids = Object.keys(data.assets);
+  if (!ids.length) return { ok: false, error: 'the file contains no assets' };
+  let txns = 0, navRows = 0, divs = 0;
+  for (const id of ids) {
+    if (id === '__proto__' || id === 'constructor' || id === 'prototype') return { ok: false, error: 'invalid asset id "' + id + '"' };
+    const a = data.assets[id];
+    if (!isObj(a)) return { ok: false, error: 'asset "' + id + '" is not an object' };
+    const hasHist = Array.isArray(a.history), hasHolding = isObj(a.holding);
+    if (!hasHist && !hasHolding) return { ok: false, error: 'asset "' + id + '" has neither a history array nor a holding' };
+    if (a.history != null && !hasHist) return { ok: false, error: 'asset "' + id + '": history is not an array' };
+    if (a.dividends != null && !Array.isArray(a.dividends)) return { ok: false, error: 'asset "' + id + '": dividends is not an array' };
+    for (const h of a.history || []) {
+      if (!isObj(h)) return { ok: false, error: 'asset "' + id + '" has a malformed history row' };
+      if (h.nav) navRows++; else txns++;
+    }
+    for (const d of a.dividends || []) {
+      if (!isObj(d)) return { ok: false, error: 'asset "' + id + '" has a malformed dividend row' };
+      divs++;
+    }
+  }
+  if (data.fx != null && !isObj(data.fx)) return { ok: false, error: '"fx" is not an object' };
+  return { ok: true, counts: { assets: ids.length, txns, navRows, divs } };
 }
 
 function _portV3ImportFile() {
@@ -1775,12 +1835,32 @@ function _portV3ImportFile() {
     if (!file) return;
     try {
       const text = await file.text();
-      const data = JSON.parse(text);
-      if (data?.schema !== 3 || !data?.assets) { showToast('⚠ Not a valid portfolio v3 file'); return; }
-      portfolioV3 = data;
+      let data;
+      try { data = JSON.parse(text); } catch(pe) { showToast('⚠ Not valid JSON: ' + pe.message); return; }
+      const v = _portV3ValidateImport(data);
+      if (!v.ok) { showToast('⚠ Not a valid portfolio v3 file — ' + v.error, 6000); return; }
+      const c = v.counts;
+      const sa = data.savedAt != null ? new Date(data.savedAt) : null;
+      const saTxt = sa && !isNaN(sa) ? sa.toLocaleString() : 'unknown';
+      const curN = Object.keys(portfolioV3?.assets || {}).length;
+      const msg = 'Replace your portfolio with this file?\n\n'
+        + 'File: ' + (file.name || 'portfolio.json') + '\n'
+        + 'Saved: ' + saTxt + '\n'
+        + c.assets + ' assets · ' + c.txns + ' transactions' + (c.navRows ? ' (+' + c.navRows + ' NAV rows)' : '') + ' · ' + c.divs + ' dividends\n\n'
+        + (curN ? 'Your current portfolio (' + curN + ' assets) will be REPLACED. A backup copy is kept on this device.' : 'No portfolio is loaded on this device yet.')
+        + (GD_TOKEN ? '\nThe Google Drive copy will also be overwritten.' : '');
+      if (!confirm(msg)) { showToast('Import cancelled'); return; }
+      if (portfolioV3?.assets && curN) {
+        try {
+          localStorage.setItem('TASI_portfolio_v3_backup', JSON.stringify({ backedUpAt: Date.now(), reason: 'json-import', portfolio: portfolioV3 }));
+        } catch(be) {
+          if (!confirm('⚠ Could not save a backup of your current portfolio (browser storage full?).\n\nReplace it anyway? Consider exporting a JSON backup first.')) return;
+        }
+      }
+      portfolioV3 = _pv3StripTags(data);
       _portV3PersistLS();
       _portV3Render();
-      showToast('✓ Portfolio loaded — ' + Object.keys(data.assets).length + ' assets');
+      showToast('✓ Portfolio loaded — ' + c.assets + ' assets, ' + c.txns + ' transactions, ' + c.divs + ' dividends');
     } catch(ex) { showToast('⚠ Error reading file: ' + ex.message); }
   };
   inp.click();
@@ -2184,6 +2264,11 @@ function _portV3Sector(a) {
   if (a.unit === 'gram') return 'Gold';
   const n = ((a.name||'') + ' ' + (a.ticker||'')).toLowerCase();
   if (/reit|عقاري|ريت|real ?estate/.test(n)) return 'Real Estate';
+  // Listed REITs whose name lacks "REIT": use the screener's own sector data
+  if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
+    const sd = allData.find(s => s.ticker === a.ticker);
+    if (sd && (sd.isReit || sd.sector === 'REITs')) return 'Real Estate';
+  }
   if (/sukuk|صكوك|murabaha|مرابحة|income|دخل|fixed/.test(n)) return 'Sukuk / Income';
   if (a.type === 'yahoo') return 'Global / ETF';
   if (a.type === 'manual') return 'Funds';
@@ -2389,8 +2474,8 @@ function _portV3AssetDetail(id) {
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.mv!=null?Math.round(h.mv).toLocaleString():'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:${hc}">${hp!=null?(hp>=0?'+':'')+hp.toFixed(1)+'%':'—'}</td>
       <td style="padding:2px 4px;text-align:right;white-space:nowrap">
-        <button onclick="_portV3EditHistRow('${id}',${arrIdx})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
-        <button onclick="_portV3DeleteHistRow('${id}',${arrIdx})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
+        <button onclick="_portV3EditHistRow(${_jsArg(id)},${arrIdx})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
+        <button onclick="_portV3DeleteHistRow(${_jsArg(id)},${arrIdx})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
       </td>
     </tr>`;
   }).join('');
@@ -2403,7 +2488,7 @@ function _portV3AssetDetail(id) {
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${d.perUnit?d.perUnit.toFixed(4):''}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx3)">${escapeHTML(d.note||'')}</td>
       <td style="padding:2px 4px;text-align:right">
-        <button onclick="_portV3DeleteDiv('${id}',${arrIdx})" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
+        <button onclick="_portV3DeleteDiv(${_jsArg(id)},${arrIdx})" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
       </td>
     </tr>`;
   }).join('');
@@ -2413,10 +2498,10 @@ function _portV3AssetDetail(id) {
       <div class="mhead"><div class="mhtop">
         <div>
           <div class="mtitle" style="font-size:14px" id="portv3-asset-title">${escapeHTML(a.name||id)}</div>
-          <div class="msub">${a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
+          <div class="msub">${escapeHTML(a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type)} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker('${a.ticker}')" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
+          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker(${_jsArg(a.ticker)})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
           <div class="mclose" onclick="this.closest('.mo').remove()">×</div>
         </div>
       </div></div>
@@ -2439,14 +2524,14 @@ function _portV3AssetDetail(id) {
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-family:var(--mono);font-size:9px;color:var(--tx3)">
           <span>🎯 Target allocation</span>
-          <input type="number" id="pv3-target-${id}" value="${a.target||''}" placeholder="—" step="any" style="width:62px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none">
+          <input type="number" id="pv3-target-${escapeHTML(id)}" value="${escapeHTML(a.target||'')}" placeholder="—" step="any" style="width:62px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none">
           <span>%&ensp;·&ensp;current ${_curWeight.toFixed(1)}%</span>
-          <button onclick="_portV3SetTarget('${id}',document.getElementById('pv3-target-${id}').value)" style="font-family:var(--mono);font-size:9px;padding:3px 10px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Set</button>
+          <button onclick="_portV3SetTarget(${_jsArg(id)},document.getElementById(${_jsArg('pv3-target-'+id)}).value)" style="font-family:var(--mono);font-size:9px;padding:3px 10px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Set</button>
         </div>
 
         <div style="height:200px;margin-bottom:10px;position:relative">
           <canvas id="pv3-detail-chart"></canvas>
-          <button onclick="_portV3ExpandChart('detail','${id}')" title="Full-size chart" style="position:absolute;top:4px;right:4px;background:var(--bg3);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);font-size:9px;padding:2px 6px;cursor:pointer;font-family:var(--mono)">⛶</button>
+          <button onclick="_portV3ExpandChart('detail',${_jsArg(id)})" title="Full-size chart" style="position:absolute;top:4px;right:4px;background:var(--bg3);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);font-size:9px;padding:2px 6px;cursor:pointer;font-family:var(--mono)">⛶</button>
         </div>
 
         <div style="background:var(--bg3);border:1px solid var(--b2);border-radius:5px;padding:9px;margin-bottom:12px">
@@ -2456,21 +2541,21 @@ function _portV3AssetDetail(id) {
             <input type="date" id="pv3-pr-from" value="${first?first.slice(0,10):_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
             <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">To</span>
             <input type="date" id="pv3-pr-to" value="${_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
-            <button onclick="_portV3CalcPeriodReturn('${id}')" style="font-family:var(--mono);font-size:9px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Calculate</button>
+            <button onclick="_portV3CalcPeriodReturn(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Calculate</button>
             <span id="pv3-pr-result" style="font-family:var(--mono);font-size:10px;color:var(--tx2)"></span>
           </div>
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-          <button onclick="_portV3TxnForm('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">＋ Buy / Sell / DRIP</button>
-          ${isManual?`<button onclick="_portV3ShowNavForm2('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">↻ Update ${a.unit==='gram'?'SAR/gram':'NAV'}</button>`:''}
-          <button onclick="_portV3AddDivForm('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">💰 Add Dividend</button>
-          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends('${id}')" title="Fetch dividend history from Yahoo and fill amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
-          <button onclick="_portV3RemoveAsset('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer;margin-left:auto">🗑 Remove</button>
+          <button onclick="_portV3TxnForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">＋ Buy / Sell / DRIP</button>
+          ${isManual?`<button onclick="_portV3ShowNavForm2(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">↻ Update ${a.unit==='gram'?'SAR/gram':'NAV'}</button>`:''}
+          <button onclick="_portV3AddDivForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">💰 Add Dividend</button>
+          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends(${_jsArg(id)})" title="Fetch dividend history from Yahoo and fill amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
+          <button onclick="_portV3RemoveAsset(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer;margin-left:auto">🗑 Remove</button>
         </div>
         <div id="pv3-detail-forms"></div>
 
-        <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">Transaction / Monthly History${fx!==1?` <span style="text-transform:none;color:var(--amber)">· prices &amp; values below are in ${a.ccy||'USD'} (native); summary cards above are converted to SAR ×${fx}</span>`:''}</div>
+        <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">Transaction / Monthly History${fx!==1?` <span style="text-transform:none;color:var(--amb)">· prices &amp; values below are in ${a.ccy||'USD'} (native); summary cards above are converted to SAR ×${fx}</span>`:''}</div>
         <div style="overflow-x:auto;max-height:200px;overflow-y:auto;margin-bottom:12px">
           <table style="width:100%;border-collapse:collapse">
             <thead><tr style="border-bottom:1px solid var(--b2)">
@@ -2596,14 +2681,14 @@ function _portV3ShowNavForm2(id) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const c = document.getElementById('pv3-detail-forms'); if (!c) return;
   const unit = a.unit === 'gram' ? 'SAR/gram' : 'NAV price';
-  // Saudi mutual funds carry a 6-digit Tadawul code on Yahoo (e.g. XXXXXX.SR).
+  // Saudi mutual funds carry a 6-digit Tadawul code on Yahoo (0120XX.SR style).
   // Linking one lets the fund auto-price from Yahoo, same as a TASI stock.
   const symRow = a.unit === 'gram' ? '' : `<div style="margin-bottom:8px;padding:9px;background:var(--bg2);border-radius:5px;border:1px solid var(--b2)">
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)" title="6-digit Tadawul fund code + .SR, e.g. XXXXXX.SR. Find it in the Stock Events URL when viewing the fund.">🔗 Yahoo symbol:</span>
-      <input type="text" id="pv3-fund-sym" placeholder="e.g. XXXXXX.SR" value="${a.ticker||''}" style="width:130px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-      <button onclick="_portV3LinkFundSym('${id}',document.getElementById('pv3-fund-sym').value)" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Link &amp; fetch NAV</button>
-      <button onclick="_portV3ProbeFundCodes('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
+      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)" title="6-digit Tadawul fund code + .SR, e.g. 0120XX.SR. Find it in the Stock Events URL when viewing the fund.">🔗 Yahoo symbol:</span>
+      <input type="text" id="pv3-fund-sym" placeholder="e.g. 0120XX.SR" value="${escapeHTML(a.ticker||'')}" style="width:130px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
+      <button onclick="_portV3LinkFundSym(${_jsArg(id)},document.getElementById('pv3-fund-sym').value)" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Link &amp; fetch NAV</button>
+      <button onclick="_portV3ProbeFundCodes(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
       <span id="pv3-fund-sym-msg" style="font-family:var(--mono);font-size:9px;color:var(--tx3)"></span>
     </div>
     <div id="pv3-probe-results" style="margin-top:6px;font-family:var(--mono);font-size:9px;color:var(--tx3)"></div>
@@ -2612,7 +2697,7 @@ function _portV3ShowNavForm2(id) {
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)">New ${unit}:</span>
     <input type="number" id="pv3-nav2-price" placeholder="${unit}" step="0.01" value="${a.navPrice||''}" style="width:120px;background:var(--bg2);border:1px solid var(--acc);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
     <input type="date" id="pv3-nav2-date" value="${_pv3LocalISO()}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-    <button onclick="_portV3UpdateNav('${id}',document.getElementById('pv3-nav2-price').value,document.getElementById('pv3-nav2-date').value);_portV3AssetDetail('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save manual</button>
+    <button onclick="_portV3UpdateNav(${_jsArg(id)},document.getElementById('pv3-nav2-price').value,document.getElementById('pv3-nav2-date').value);_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save manual</button>
     <div style="flex-basis:100%;font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:4px">${a.navPrice?`Current: ${a.navPrice} ${unit==='SAR/gram'?'SAR/g':'SAR'} · ${a.navDate||'no date'}. `:''}Saving again overwrites this value. Each save is also recorded as a dated ≈ row in the history table below — edit (✎) or delete (🗑) it there to fix a mistake.</div>
   </div>`;
   document.getElementById(a.unit==='gram'?'pv3-nav2-price':'pv3-fund-sym')?.focus();
@@ -2705,7 +2790,7 @@ async function _portV3ProbeFundCodes(id) {
   if (knownNav > 0) hits.sort((a,b) => (a.delta||99) - (b.delta||99));
   el.innerHTML = hits.map(h => {
     const match = knownNav > 0 && h.delta < 1 ? ' ← closest match' : '';
-    return `<span style="cursor:pointer;color:${match?'var(--green)':'var(--acc)'}" onclick="document.getElementById('pv3-fund-sym').value='${h.sym}'">${h.sym}</span> <span style="color:var(--tx2)">${h.p.toFixed(2)} SAR</span> <span style="color:var(--tx3)">${escapeHTML(h.name||'')}${match}</span><br>`;
+    return `<span style="cursor:pointer;color:${match?'var(--green)':'var(--acc)'}" onclick="document.getElementById('pv3-fund-sym').value=${_jsArg(h.sym)}">${h.sym}</span> <span style="color:var(--tx2)">${h.p.toFixed(2)} SAR</span> <span style="color:var(--tx3)">${escapeHTML(h.name||'')}${match}</span><br>`;
   }).join('');
   if (msg) { msg.style.color = 'var(--tx3)'; msg.textContent = `${hits.length} codes found — click one to select`; }
 }
@@ -2724,7 +2809,7 @@ function _portV3TxnForm(id) {
       <input type="number" id="pv3-txn-price" placeholder="price/unit (${ccy})" step="any" style="width:120px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <input type="date" id="pv3-txn-date" value="${_pv3LocalISO()}" style="background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <input type="number" id="pv3-txn-fee" placeholder="fee (${ccy})" step="any" title="Brokerage commission (optional)" style="width:80px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-      <button onclick="_portV3SaveTxn('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
+      <button onclick="_portV3SaveTxn(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
     </div>
     <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:6px">Enter prices in ${ccy}. For TASI/ETF the price is informational — live price drives current value. <strong style="color:var(--amb)">For manual funds/gold, the sell price is used to calculate realized P&L — enter the NAV/price at time of sale.</strong> Fees are tracked separately as a return drag.</div>
   </div>`;
@@ -2809,7 +2894,7 @@ function _portV3AddDivForm(id) {
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">× ${qty} =</span>
       <input type="number" id="pv3-div-total" placeholder="Total SAR" step="any" style="${_PV3_INP};width:100px;padding:5px 7px" oninput="const t=parseFloat(this.value)||0;const pu=document.getElementById('pv3-div-punit');if(pu&&t>0&&${qty}>0)pu.value=(t/${qty}).toFixed(4)">
       <input id="pv3-div-note" placeholder="Note (e.g. Q4 2024)" style="${_PV3_INP};width:130px;padding:5px 7px">
-      <button onclick="_portV3SaveDiv('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
+      <button onclick="_portV3SaveDiv(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
     </div>
   </div>`;
   document.getElementById('pv3-div-punit')?.focus();
@@ -2999,8 +3084,8 @@ function _portV3EditHistRow(id, idx) {
       ${isNav ? '' : inp('pv3-he-u', 'units', h.u, 75)}
       ${inp('pv3-he-price', isNav ? 'NAV' : 'price/unit', h.price, 80)}
       ${isNav ? '' : inp('pv3-he-fee', 'fee', h.fee, 60)}
-      <button onclick="_portV3SaveHistEdit(${_pv3JsArg(id)},${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
-      <button onclick="_portV3AssetDetail(${_pv3JsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="_portV3SaveHistEdit(${_jsArg(id)},${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
+      <button onclick="_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
     </div>
   </td>`;
 }
@@ -3187,7 +3272,7 @@ function _portV3AddAssetForm() {
           <option value="manual">Fund / manual NAV (SAR)</option>
           <option value="gold">Gold (SAR per gram)</option></select>`)}
         ${_pv3Field('Name', `<input id="pv3-na-name" placeholder="e.g. Al Rajhi REIT" style="${_PV3_INP}" oninput="this._userEdited=true">`)}
-        <div id="pv3-na-ticker-wrap">${_pv3Field('Ticker', `<input id="pv3-na-ticker" list="pv3-na-tickers" placeholder="e.g. 1120 or SPY" style="${_PV3_INP}" oninput="_portV3TickerAutoFill()"><datalist id="pv3-na-tickers">${tasiTickers.map(t=>`<option value="${t}">`).join('')}</datalist>`)}</div>
+        <div id="pv3-na-ticker-wrap">${_pv3Field('Ticker', `<input id="pv3-na-ticker" list="pv3-na-tickers" placeholder="e.g. 2222, or a US ETF ticker" style="${_PV3_INP}" oninput="_portV3TickerAutoFill()"><datalist id="pv3-na-tickers">${tasiTickers.map(t=>`<option value="${t}">`).join('')}</datalist>`)}</div>
         <div style="display:flex;gap:8px">
           <div style="flex:1">${_pv3Field('<span id="pv3-na-qtylbl">Units held</span>', `<input id="pv3-na-qty" type="number" step="any" placeholder="0" style="${_PV3_INP}">`)}</div>
           <div style="flex:1">${_pv3Field('<span id="pv3-na-avglbl">Avg cost / unit (SAR)</span>', `<input id="pv3-na-avg" type="number" step="any" placeholder="0.00" style="${_PV3_INP}">`)}</div>
@@ -3484,6 +3569,16 @@ function getDivConsistency(ticker) { return DIV_CONSISTENCY[ticker] || {years:0,
 // ── HTML ESCAPING ──
 function escapeHTML(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// A JS string LITERAL that is safe inside a double-quoted inline-handler attribute:
+//   onclick="fn(${_jsArg(id)})"
+// escapeHTML alone is the wrong context — the browser decodes &#39; back to ' BEFORE
+// running the handler, so '${escapeHTML(id)}' still lets a quote in an id break out.
+// JSON.stringify makes a valid JS string (quotes/backslashes/newlines escaped);
+// escapeHTML then protects the attribute; the browser's decode restores the literal.
+// U+2028/U+2029 are escaped too (legal in JSON, line terminators in older JS engines).
+function _jsArg(v) {
+  return escapeHTML(JSON.stringify(String(v ?? '')).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));
 }
 
 // ── TOAST NOTIFICATIONS ──
@@ -5156,12 +5251,12 @@ function toggleTheme() {
   if(isDark) {
     r.style.setProperty('--bg','#0a0c0f'); r.style.setProperty('--bg2','#111418');
     r.style.setProperty('--bg3','#181c22'); r.style.setProperty('--tx','#e8eaed');
-    r.style.setProperty('--tx2','#8a9ab5'); r.style.setProperty('--tx3','#4a5568');
+    r.style.setProperty('--tx2','#8a9ab5'); r.style.setProperty('--tx3','#7d8a9e');
     r.style.setProperty('--b1','#232830'); r.style.setProperty('--b2','#2d3440');
   } else {
     r.style.setProperty('--bg','#f4f6f9'); r.style.setProperty('--bg2','#ffffff');
     r.style.setProperty('--bg3','#f0f2f5'); r.style.setProperty('--tx','#1a1f2e');
-    r.style.setProperty('--tx2','#4a5568'); r.style.setProperty('--tx3','#9ca3af');
+    r.style.setProperty('--tx2','#4a5568'); r.style.setProperty('--tx3','#636a76');
     r.style.setProperty('--b1','#e5e7eb'); r.style.setProperty('--b2','#d1d5db');
   }
   const btn = document.getElementById('theme-btn');
@@ -5317,7 +5412,7 @@ function showPortfolioPanel() {
         </div>
       </div>
     </div>
-    <div class="mbody" id="portfolio-panel">
+    <div class="mbody" id="portfolio-panel" data-pv="${useV3 ? 'v3' : 'v1'}">
       ${bodyContent}
     </div>
   </div></div>`;
@@ -5371,8 +5466,8 @@ function renderPortfolioV3HTML() {
     ${totalRealized!=0?`<div class="mi"><div class="mil" data-tip="Profit/loss booked on units already sold.">Realized P&amp;L</div><div class="miv" style="color:${totalRealized>=0?'var(--green)':'var(--red)'};font-size:12px">${totalRealized>=0?'+':''}${fmtSAR(totalRealized)}</div></div>`:''}
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
     ${dayChangeable>0?`<div class="mi"><div class="mil">Today (Live)</div><div class="miv" style="color:${totalDayChange>=0?'var(--green)':'var(--red)'}">${totalDayChange>=0?'+':''}${totalDayChange.toFixed(0)} SAR<br><span style="font-size:9px">${totalDayPct>=0?'+':''}${totalDayPct.toFixed(2)}%</span></div></div>`:''}
-    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail('${best.id}')"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:var(--green)">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">+${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
-    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail('${worst.id}')"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(best.id)})"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:${best.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">${best.pnlPct>=0?'+':''}${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Annualized standard deviation of monthly portfolio returns × √12. Measures how much the portfolio's value fluctuates month-to-month.">Volatility</div><div class="miv" style="color:var(--tx2)">${(risk.vol*100).toFixed(1)}%/yr</div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Largest peak-to-trough decline in portfolio value (from highest point to lowest point before recovering). Lower is better.">Max Drawdown</div><div class="miv" style="color:${risk.maxDD>0.2?'var(--red)':risk.maxDD>0.1?'var(--amb)':'var(--tx2)'}">${(risk.maxDD*100).toFixed(1)}%</div></div>`:''}
     ${risk?.sharpe!=null?`<div class="mi"><div class="mil" data-tip="Sharpe Ratio = (Portfolio CAGR − 4% risk-free) ÷ Volatility. Above 1 = good risk-adjusted return; below 0 = not compensated for risk.">Sharpe Ratio</div><div class="miv" style="color:${sharpeC}">${risk.sharpe.toFixed(2)}</div></div>`:''}
@@ -5406,7 +5501,7 @@ function renderPortfolioV3HTML() {
       </div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:8.5px">
         <thead><tr style="border-bottom:1px solid var(--b2)">${['Asset','Freq','Est. next','Per unit','Est. total'].map(h=>`<th style="text-align:left;padding:2px 6px;color:var(--tx3);font-weight:400">${h}</th>`).join('')}</tr></thead>
-        <tbody>${divCal.upcoming.slice(0,8).map(c=>`<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail('${c.id}')">
+        <tbody>${divCal.upcoming.slice(0,8).map(c=>`<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(c.id)})">
           <td style="padding:2px 6px">${escapeHTML(shortNm(c.a))}</td>
           <td style="padding:2px 6px;color:var(--tx3)">${freqLabel(c.freqM)}</td>
           <td style="padding:2px 6px;color:${c.overdue?'var(--amb)':c.nextStr<=new Date(Date.now()+60*86400000).toISOString().slice(0,10)?'var(--green)':'var(--tx2)'}">${fmtDate(c.nextStr)}${c.overdue?' ⚠':''}</td>
@@ -5443,7 +5538,7 @@ function renderPortfolioV3HTML() {
           const drift = curPct - tgt;
           const deltaSAR = totalMV*tgt/100 - r.mv;
           const dc = Math.abs(drift)<1?'var(--tx3)':drift>0?'var(--amb)':'var(--blue)';
-          return `<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail('${r.id}')">
+          return `<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(r.id)})">
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:left">${escapeHTML(shortNm(r.a))}</td>
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:right">${curPct.toFixed(1)}%</td>
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:right">${tgt.toFixed(1)}%</td>
@@ -5485,7 +5580,7 @@ function renderPortfolioV3HTML() {
     const cagrStr = cagr != null ? (cagr*100).toFixed(1)+'%' : '—';
     const tkBadge = a.type === 'tasi' ? `<span class="tk" style="font-size:10px">${(a.ticker||'').replace('.SR','')}</span> ` : '';
     const nameCell = `${tkBadge}<span style="font-size:${a.type==='tasi'?9:10}px;color:${a.type==='tasi'?'var(--tx3)':'var(--tx)'}">${escapeHTML(a.name||id)}</span>`;
-    html += `<tr style="cursor:pointer" onclick="_portV3AssetDetail('${id}')" title="Click for chart, history &amp; transactions">
+    html += `<tr style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(id)})" title="Click for chart, history &amp; transactions">
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
       <td>${typeBadge(a)}</td>
       <td style="font-family:var(--mono);font-size:10px">${unitStr}</td>
@@ -5528,7 +5623,7 @@ function renderPortfolioV3HTML() {
       const realC = c.realized >= 0 ? 'var(--green)' : 'var(--red)';
       const annC = c.annual == null ? 'var(--tx3)' : c.annual >= 0 ? 'var(--green)' : 'var(--red)';
       const held = `${(c.firstBuy||'').slice(0,7)}<br><span style="font-size:8px;color:var(--tx3)">→ ${(c.lastSell||'').slice(0,7)}</span>`;
-      html += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail('${c.id}')" title="Click for full history, transactions &amp; realized tax lots">
+      html += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail(${_jsArg(c.id)})" title="Click for full history, transactions &amp; realized tax lots">
         <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||c.id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
         <td>${typeBadge(a)}</td>
         <td style="font-family:var(--mono);font-size:9px;color:var(--tx2)">${held}</td>
@@ -5585,27 +5680,31 @@ function renderPortfolioHTML(stats) {
   }
 
   // ── FUND MANAGER HEALTH CHECK ──
-  const buys = stats.positions.filter(p=>p.signal.label==='BUY').length;
-  const sells = stats.positions.filter(p=>p.signal.label==='SELL').length;
+  // getSig() labels are 'Buy' / 'Hold' / 'Watch' (there is no SELL signal) — the old
+  // 'BUY'/'SELL' comparison never matched, so the mix always read "0 BUY · N HOLD · 0 SELL".
+  // A position with no score (combined==null) falls to 'Watch' in getSig; don't flag it.
+  const _isWatch = p => p.signal?.label === 'Watch' && p.combined != null;
+  const buys = stats.positions.filter(p=>p.signal?.label==='Buy').length;
+  const sells = stats.positions.filter(_isWatch).length;
   const top1Pct = stats.positions[0] ? (stats.positions[0].weight*100).toFixed(0) : 0;
   const top3Pct = stats.positions.slice(0,3).reduce((s,p)=>s+p.weight,0)*100;
   const concRisk = top1Pct > 40 ? 'High' : top3Pct > 70 ? 'Medium' : 'Low';
   const concColor = concRisk==='High'?'var(--red)':concRisk==='Medium'?'var(--amb)':'var(--green)';
   const sectorCount = stats.sectorBreakdown.length;
   const divColor = sectorCount >= 4 ? 'var(--green)' : sectorCount >= 2 ? 'var(--amb)' : 'var(--red)';
-  const sellWarning = stats.positions.filter(p=>p.signal.label==='SELL').map(p=>p.ticker.replace('.SR','')).join(', ');
+  const sellWarning = stats.positions.filter(_isWatch).map(p=>escapeHTML(p.ticker.replace('.SR',''))).join(', ');
 
   html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:8px;padding:10px 12px;margin-bottom:12px">
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:8px">Fund Manager Health Check</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">CONCENTRATION RISK</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${concColor}">${concRisk}<span style="font-size:9px;color:var(--tx3);font-weight:400"> — top position ${top1Pct}%</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">DIVERSIFICATION</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${divColor}">${sectorCount} sectors<span style="font-size:9px;color:var(--tx3);font-weight:400"> — ${sectorCount>=4?'well diversified':sectorCount>=2?'moderate':'concentrated'}</span></div></div>
-    <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">SIGNAL MIX</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--tx)">${buys} BUY · ${stats.positions.length-buys-sells} HOLD · <span style="color:${sells>0?'var(--red)':'var(--tx3)'}">${sells} SELL</span></div></div>
+    <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">SIGNAL MIX</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--tx)">${buys} BUY · ${stats.positions.length-buys-sells} HOLD · <span style="color:${sells>0?'var(--red)':'var(--tx3)'}">${sells} WATCH</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">ANNUAL INCOME</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.totalAnnualDiv.toFixed(0)} SAR<span style="font-size:9px;color:var(--tx3);font-weight:400"> est. dividends</span></div></div>
-    ${stats.bestPos ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">BEST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.bestPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.bestPos.pnlPct>=0?'+':''}${stats.bestPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
+    ${stats.bestPos ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">BEST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${stats.bestPos.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(stats.bestPos.ticker.replace('.SR',''))}<span style="font-size:9px;font-weight:400"> ${stats.bestPos.pnlPct>=0?'+':''}${stats.bestPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
     ${stats.worstPos && stats.worstPos.ticker !== stats.bestPos?.ticker ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">WORST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${stats.worstPos.pnlPct>=0?'var(--green)':'var(--red)'}">${stats.worstPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.worstPos.pnlPct>=0?'+':''}${stats.worstPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
   </div>
-  ${sellWarning ? `<div style="margin-top:8px;padding:6px 8px;background:#1a0000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ SELL signal on: ${sellWarning} — review these positions</div>` : ''}
+  ${sellWarning ? `<div style="margin-top:8px;padding:6px 8px;background:#1a0000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ Watch signal (score below 45) on: ${sellWarning} — review these positions</div>` : ''}
   ${top1Pct > 30 ? `<div style="margin-top:6px;padding:6px 8px;background:#1a1000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--amb)">⚠ ${stats.positions[0].ticker.replace('.SR','')} is ${top1Pct}% of portfolio — consider reducing concentration</div>` : ''}
   ${(()=>{ // Sector concentration — common Saudi retail pattern is an all-banks portfolio
     const top = stats.sectorBreakdown[0];
@@ -5663,7 +5762,7 @@ function renderPortfolioHTML(stats) {
         eventHtml = `<span style="color:var(--acc)" title="Est. next earnings">📋 ${daysEarn}d</span>`;
       }
       return `<tr>
-        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModalByTicker('${p.ticker}')">${p.ticker.replace('.SR','')}</td>
+        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModalByTicker(${_jsArg(p.ticker)})">${escapeHTML(p.ticker.replace('.SR',''))}</td>
         <td style="max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(p.name)}">${escapeHTML(p.name.split(' ').slice(0,2).join(' '))}</td>
         <td style="font-family:var(--mono);color:${p.weight>0.30?'var(--amb)':'var(--tx)'}">${(p.weight*100).toFixed(1)}%</td>
         <td style="font-family:var(--mono)">${p.shares}</td>
@@ -5677,8 +5776,8 @@ function renderPortfolioHTML(stats) {
         <td><span class="badge ${p.signal.cls}">${p.signal.label}</span></td>
         <td style="font-family:var(--mono);font-size:9px;white-space:nowrap">${eventHtml}</td>
         <td style="white-space:nowrap">
-          <button onclick="_portOpenSell('${p.ticker}')" style="font-size:9px;font-family:var(--mono);color:var(--red);background:transparent;border:1px solid var(--red);border-radius:3px;cursor:pointer;padding:2px 7px;margin-right:3px" title="Sell shares">Sell</button>
-          <button onclick="setPortfolioPosition('${p.ticker}',0,0);document.getElementById('portfolio-panel').innerHTML=renderPortfolioHTML(getPortfolioStats())" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
+          <button onclick="_portOpenSell(${_jsArg(p.ticker)})" style="font-size:9px;font-family:var(--mono);color:var(--red);background:transparent;border:1px solid var(--red);border-radius:3px;cursor:pointer;padding:2px 7px;margin-right:3px" title="Sell shares">Sell</button>
+          <button onclick="_portRemovePosition(${_jsArg(p.ticker)})" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -5786,7 +5885,7 @@ function _portFilter(q) {
   res.innerHTML = matches.map(d => {
     const sig = getSig(d.combined, d.buffett);
     const priceStr = d.price ? d.price.toFixed(2)+' SAR' : '—';
-    return `<div onclick="_portSelectStock('${d.ticker}')" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--b1);display:flex;justify-content:space-between;align-items:center"
+    return `<div onclick="_portSelectStock(${_jsArg(d.ticker)})" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--b1);display:flex;justify-content:space-between;align-items:center"
       onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">
       <div>
         <span style="font-family:var(--mono);font-size:10px;color:var(--acc);font-weight:600">${d.ticker.replace('.SR','')}</span>
@@ -5857,9 +5956,24 @@ function _portConfirmSell(overrideShares) {
   document.getElementById('portfolio-panel').innerHTML = renderPortfolioHTML(getPortfolioStats());
 }
 
+// Legacy v1 panel refresh. Called on every Drive load (gdLoadPortfolio) and by the v1
+// position setters — it must NEVER replace an open v3 panel with the old v1 view.
+// The panel records which view it shows in data-pv (set by showPortfolioPanel / _portV3Render).
 function renderPortfolioPanel() {
   const el = document.getElementById('portfolio-panel');
-  if(el) el.innerHTML = renderPortfolioHTML(getPortfolioStats());
+  if (!el) return;
+  const isV3 = el.dataset.pv ? el.dataset.pv === 'v3' : !!(portfolioV3?.schema === 3 && portfolioV3?.assets);
+  if (isV3) return;
+  el.innerHTML = renderPortfolioHTML(getPortfolioStats());
+}
+// v1 ✕ button: removing a whole position is irreversible — ask first.
+function _portRemovePosition(ticker) {
+  const pos = portfolio[ticker];
+  if (!pos) return;
+  if (!confirm(`Remove your entire ${String(ticker).replace('.SR','')} position (${pos.shares} shares)?\n\nThis cannot be undone.`)) return;
+  setPortfolioPosition(ticker, 0, 0);
+  const el = document.getElementById('portfolio-panel');
+  if (el && el.dataset.pv !== 'v3') el.innerHTML = renderPortfolioHTML(getPortfolioStats());
 }
 
 // Export current positions to a CSV file (for records / backup / import elsewhere)
@@ -5926,9 +6040,9 @@ function buildAlertPanel(d) {
     </select>
     <input type="number" id="alert-price" value="${alert?.target||''}" placeholder="Price SAR" step="0.01"
       style="width:110px;background:var(--bg3);border:1px solid var(--b2);border-radius:5px;color:var(--tx);font-family:var(--mono);font-size:11px;padding:4px 8px;outline:none">
-    <button onclick="setAlert('${d.ticker}',document.getElementById('alert-price').value,document.getElementById('alert-dir').value);showToast('Alert set for '+window._alertStockName)"
+    <button onclick="if(setAlert(${_jsArg(d.ticker)},document.getElementById('alert-price').value,document.getElementById('alert-dir').value))showToast('Alert set for '+window._alertStockName)"
       style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Set Alert</button>
-    ${alert?`<button onclick="removeAlert('${d.ticker}');showToast('Alert removed')" style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
+    ${alert?`<button onclick="removeAlert(${_jsArg(d.ticker)});showToast('Alert removed')" style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
     <span style="font-family:var(--mono);font-size:10px;color:var(--amb)">Current: ${alert.dir} ${alert.target} SAR</span>`:''}
   </div>`;
 }
@@ -7450,9 +7564,12 @@ async function _enrichPriceHistory() {
       await new Promise(r => setTimeout(r, _PAUSE));
       // Refresh the market P/E chart every 40 stocks so the chart begins showing real
       // divergence between mean/median/wtd-avg as per-stock history fills in.
+      // Only while the valuation tools are OPEN — rebuilding a hidden chart (full
+      // history reconstruction) ~7× per load just burned the phone's CPU/battery.
+      // The cache is still invalidated so opening the panel rebuilds from fresh data.
       if (enriched > 0 && (i + _BATCH) % 40 === 0) {
         _mktValHistCache = null;
-        try { _renderMPEChart(); } catch(e) {}
+        if (marketPEChartVisible) { try { _renderMPEChart(); } catch(e) {} }
       }
     }
     // Single retry pass for any stocks that failed (proxy rotation, transient timeout)
@@ -7489,7 +7606,7 @@ async function _enrichPriceHistory() {
     if (enriched > 0) {
       console.log(`[PriceHistory] Extended history for ${enriched} stocks — final market chart refresh.`);
       _mktValHistCache = null;
-      try { _renderMPEChart(); } catch(e) {}
+      if (marketPEChartVisible) { try { _renderMPEChart(); } catch(e) {} }
       try { gdSaveBulkPrices(); } catch(e) {}
     }
   } finally { _priceHistInFlight = false; }
@@ -7784,8 +7901,8 @@ function renderCustomTickerList(){
     (manual.length ? manual.map(x =>
       `<span style="display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9px;background:var(--bg3);border:1px solid var(--b1);border-radius:4px;padding:3px 6px;margin:2px 4px 2px 0">
         ${escapeHTML(x.t)} ${escapeHTML(x.n)}
-        <span onclick="recheckCustomTicker('${x.t}')" style="cursor:pointer;color:var(--tx3)" title="Re-fetch name from Yahoo Finance">⟳</span>
-        <span onclick="removeCustomTicker('${x.t}')" style="cursor:pointer;color:var(--red)" title="Remove">✕</span>
+        <span onclick="recheckCustomTicker(${_jsArg(x.t)})" style="cursor:pointer;color:var(--tx3)" title="Re-fetch name from Yahoo Finance">⟳</span>
+        <span onclick="removeCustomTicker(${_jsArg(x.t)})" style="cursor:pointer;color:var(--red)" title="Remove">✕</span>
       </span>`).join('') : '') +
     `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px">${manual.length} manually added · ${autoN} auto-discovered (persisted)</div>`;
 }
@@ -10567,7 +10684,7 @@ async function buildDCF(d, _opts={}) {
   <div style="display:flex;gap:10px;flex-wrap:wrap">
     <div style="flex:1;min-width:90px;text-align:center;background:var(--bg3);border-radius:7px;padding:10px 8px;border:1px solid var(--b1)">
       <div ${T('price')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:5px;cursor:help">Market Price</div>
-      <div style="font-size:24px;font-weight:700;color:var(--tx1);font-family:var(--mono)">${d.price.toFixed(2)}</div>
+      <div style="font-size:24px;font-weight:700;color:var(--tx);font-family:var(--mono)">${d.price.toFixed(2)}</div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--tx3)">SAR</div>
     </div>
     <div style="flex:1;min-width:90px;text-align:center;background:var(--bg3);border-radius:7px;padding:10px 8px;border:1px solid ${uColor}55">
@@ -10604,7 +10721,7 @@ async function buildDCF(d, _opts={}) {
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
       <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px">TARGET RANGE</div>
-      <div style="font-size:13px;font-weight:600;color:var(--tx1);font-family:var(--mono)">${d.analystLow?.toFixed(1)||'?'} – ${d.analystHigh?.toFixed(1)||'?'}</div>
+      <div style="font-size:13px;font-weight:600;color:var(--tx);font-family:var(--mono)">${d.analystLow?.toFixed(1)||'?'} – ${d.analystHigh?.toFixed(1)||'?'}</div>
       <div style="font-family:var(--mono);font-size:8px;color:var(--tx3)">Low – High SAR</div>
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
@@ -14008,7 +14125,8 @@ function setMPERange(r) {
   // 2Y+ ranges need deeper index history. Fetch it when we don't have enough yet.
   const needLong = (r === '2Y' || r === '5Y' || r === '10Y' || r === 'All');
   if (needLong && (tasiIndex.closes || []).length < 2000 && typeof fetchTASIIndexLong === 'function') {
-    fetchTASIIndexLong().then(() => { _mktValHistCache = null; _renderMPEChart(); }).catch(()=>{});
+    // async: the panel may have been closed by the time the long history arrives
+    fetchTASIIndexLong().then(() => { _mktValHistCache = null; if (marketPEChartVisible) _renderMPEChart(); }).catch(()=>{});
   }
   _renderMPEChart();
 }
@@ -14871,8 +14989,13 @@ function _autoRefreshTick() {
   // Force=true bypasses the morning cache so the data is genuinely fresh; the tail
   // of refreshAll already saves prices to IndexedDB + Drive. Statements are saved
   // explicitly so "everything possible" lands on Drive after the scheduled run.
+  const _arStart = Date.now();
   refreshAll(true).then(() => {
-    if (allData.some(d => d.priceLoaded)) {
+    // Fresh-success signal: a quote obtained DURING this run (_livePrice is reset at the
+    // start of refreshAll; _priceTs is stamped with the fetch time). The old check —
+    // any d.priceLoaded — was already true from the previous load, so a total failure
+    // still marked the day done and the 30-min retry never ran.
+    if (allData.some(d => d._livePrice || (d._priceTs || 0) >= _arStart)) {
       // Mark the day done only after a refresh that produced data — a total failure
       // (offline, all sources down) leaves the key unset so the 30-min retry kicks in.
       localStorage.setItem('tasi_auto_refresh_last', key);
