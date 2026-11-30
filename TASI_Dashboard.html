@@ -6435,7 +6435,8 @@ function scoreFundamental(d){
     else if(de<b3)add("Debt/Equity",de.toFixed(0)+"%",+2,"Elevated debt","Manageable for stable regulated businesses (utilities, telecoms, REITs with long-term leases). Dangerous for cyclical businesses during downturns. Key metric: interest coverage ratio (EBIT ÷ interest expense). If it falls below 3x during a revenue decline, refinancing risk becomes real."+_ds);
     else if(de<b4)add("Debt/Equity",de.toFixed(0)+"%",-8,"High debt","Interest payments consume a significant portion of operating profit. One credit rating downgrade and refinancing costs spike — potentially creating a vicious cycle. Particularly dangerous in rising rate environments. Monitor quarterly cash flow and upcoming debt maturities carefully."+_ds);
     else add("Debt/Equity",de.toFixed(0)+"%",-14,"Very high debt","Red flag. Heavy leverage that magnifies losses in bad years. Even a small revenue decline can trigger covenant breaches, forced asset sales, or equity dilution. Acceptable only for regulated utilities with fully contracted, guaranteed revenue — and even then requires careful scrutiny of debt maturity schedule."+_ds);
-  } else add("Debt/Equity","N/A (bank)",+3,"Bank — assessed on capital ratios","Banks operate with structural leverage by design. SAMA regulates under Basel III. Look at: Tier 1 Capital Ratio (strong if above 14%), Non-Performing Loan ratio (excellent if below 1.5%), Net Interest Margin (good above 3%), and Return on Assets (strong above 1.5%). These replace D/E for banks.");
+  } else if(d.sector!=='Banking'&&d.sector!=='Insurance') add("Debt/Equity","N/A",0,"No D/E data — scored neutral","Leverage could not be determined from the loaded sources, so it is neither rewarded nor penalised. Check the balance sheet (Financials tab) for borrowings before investing — debt is a key risk on TASI in a high-rate environment.");
+  else add("Debt/Equity","N/A (bank)",+3,"Bank — assessed on capital ratios","Banks operate with structural leverage by design. SAMA regulates under Basel III. Look at: Tier 1 Capital Ratio (strong if above 14%), Non-Performing Loan ratio (excellent if below 1.5%), Net Interest Margin (good above 3%), and Return on Assets (strong above 1.5%). These replace D/E for banks.");
 
   if(dy!=null){
     // Payout ratio = DPS ÷ EPS = (dy × price) ÷ (price ÷ pe) = dy × pe. REITs distribute
@@ -6471,7 +6472,10 @@ function scoreFundamental(d){
     else add("Dividend Yield","0%",-2,"No dividend paid","Company retains all earnings. Acceptable for genuine high-growth compounders reinvesting at high ROE. Not acceptable for mature, slow-growth businesses — suggests poor capital allocation or undisclosed cash flow problems. Review cash flow statement directly to understand where retained earnings are deployed.");
   }
 
-  if(fcf!=null){
+  if(d.sector==='Banking'||d.sector==='Insurance'){
+    // Bank/insurer FCF reflects deposit, loan and float flows — not owner earnings. Neutral.
+    add("Free Cashflow","N/A (financial co.)",0,"Bank/insurer — FCF not meaningful, not scored","For banks and insurers, operating cash flow is dominated by customer deposits, loan growth and insurance float. A bank expanding its loan book reports 'negative FCF' while being perfectly healthy, so FCF is excluded from their score. Use ROE, capital adequacy and the dividend record instead.");
+  } else if(fcf!=null){
     if(fcf)add("Free Cashflow","Positive",+8,"Positive free cashflow","The company generates real cash after all capital expenditure. Buffett: earnings are opinion, cashflow is fact. Positive FCF means it can self-fund growth, pay dividends, reduce debt, and buy back shares — all without external financing. The most reliable measure of business quality.");
     else add("Free Cashflow","Negative",-6,"Negative free cashflow","Spending more than it earns after capital investment. Must raise debt or issue equity to fund operations. Acceptable during a known high-investment phase (ACWA Power building plants, hospital expanding). Dangerous for mature businesses — means the core model does not generate cash on its own.");
   }
@@ -6666,7 +6670,13 @@ function scoreBuffett(d){
 
   // ── Dividend ──
   crit.paysDividend=(dy!=null&&dy>=dyT);
-  if(!dy||dy===0){
+  if(dy==null||!Number.isFinite(dy)){
+    // Unknown yield is a data gap, not "no dividend" — neutral instead of −6.
+    crit.paysDividend=null;
+    add("Dividend & Capital Return","No data",0,"No dividend data — scored neutral (not assumed zero).",
+      "The dividend yield is not available from the loaded sources, so this criterion is neither rewarded nor penalised. Check the company's dividend history on Tadawul or Argaam before relying on income from it.",
+      null);
+  } else if(dy===0){
     add("Dividend & Capital Return","0%",-6,"No dividend. Buffett prefers businesses that return cash to owners.",
       `Buffett Book: 'Management's most important job is... deciding what to do with the company's earnings.' No dividend is acceptable ONLY if management reinvests at high ROE (>15%). If ROE is ${d.roe!=null?(d.roe*100).toFixed(1)+"%":"unknown"} — ${(d.roe||0)>0.15?"reinvestment at this ROE is creating value":"consider whether retained earnings are being allocated wisely"}.`,
       "paysDividend");
@@ -6685,8 +6695,19 @@ function scoreBuffett(d){
   }
 
   // ── FCF ──
-  crit.positiveFCF=!!fcf;
-  if(fcf){
+  // Banks/insurers: FCF swings with deposit, loan and float flows — not an owner-earnings
+  // signal, so it is scored neutral. Unknown FCF (null) is a data gap → neutral, not −14.
+  const _finCoB = d.sector==='Banking' || d.sector==='Insurance';
+  crit.positiveFCF=(_finCoB||fcf==null)?null:!!fcf;
+  if(_finCoB){
+    add("Free Cashflow","N/A (financial co.)",0,"Bank/insurer — FCF is driven by deposit and loan flows; not scored.",
+      "For banks and insurers, operating cash flow mostly reflects customer deposits, loan growth and insurance float — not the cash the business earns for owners. A bank growing its loan book shows 'negative FCF' while being perfectly healthy. Judge them on ROE, capital ratios and dividend record instead.",
+      null);
+  } else if(fcf==null){
+    add("Free Cashflow","No data",0,"No free-cash-flow data — scored neutral (not assumed negative).",
+      "Free cash flow could not be determined from the loaded sources, so this criterion is neither rewarded nor penalised. Open the Financials tab to load the cash-flow statement and complete the check.",
+      null);
+  } else if(fcf){
     add("Free Cashflow","Positive",+14,"FCF positive. Buffett's cardinal signal of durable business quality.",
       "Buffett Book Chapter 6: 'The really good business... generates cash in excess of its operational needs.' Positive FCF after all capex is the ultimate proof that accounting profits are real. Buffett famously says 'I don't care about accounting profits, I care about owner earnings.' FCF is owner earnings. A company with positive FCF can grow, pay dividends, buy back shares, and survive recessions.",
       "positiveFCF");
@@ -6773,7 +6794,10 @@ function scoreBuffett(d){
     }
   }
 
-  crit.hasMoat=[crit.highROE,crit.goodMargins,crit.lowDebt,crit.positiveFCF].filter(Boolean).length>=3;
+  // FCF is not applicable to banks/insurers — don't let its neutral (null) status block the
+  // moat test for them (their high-ROE + high-margin pair carried it before). Unknown FCF for
+  // other sectors still can't count as a pass.
+  crit.hasMoat=[crit.highROE,crit.goodMargins,crit.lowDebt,(_finCoB&&crit.positiveFCF==null)?true:crit.positiveFCF].filter(Boolean).length>=3;
   // Normalize: raw score ranges roughly -100 to +160
   const normalized = Math.round(((p - (-100)) / (160 - (-100))) * 100);
   return{buffett:Math.min(100,Math.max(0,normalized)),criteria:crit,steps};
@@ -7162,7 +7186,10 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     // Live fundamentals — same field mapping as fetchStockFull
     if (fd?.returnOnEquity?.raw != null) tgt.roe = fd.returnOnEquity.raw;
     if (fd?.profitMargins?.raw != null)  tgt.npm = fd.profitMargins.raw;
-    if (fd?.debtToEquity?.raw != null)   tgt.de  = fd.debtToEquity.raw;
+    // Banks/insurers: Yahoo's D/E counts deposits/policy reserves as debt (often 400%+) —
+    // they are not assessed on D/E anywhere else (applyDerivedMetrics skips it), so skip here too.
+    const _finCo = tgt.sector === 'Banking' || tgt.sector === 'Insurance';
+    if (fd?.debtToEquity?.raw != null && !_finCo) tgt.de = fd.debtToEquity.raw;
     if (sd?.dividendYield?.raw != null)  tgt.dy  = sd.dividendYield.raw;
     if (fd?.currentRatio?.raw != null)   tgt.cr  = fd.currentRatio.raw;
     if (fd?.revenueGrowth?.raw != null)  tgt.rg  = fd.revenueGrowth.raw;
@@ -8063,7 +8090,8 @@ async function fetchStockFull(stock) {
       if(sd?.priceToBook?.raw)      result.pb=sd.priceToBook.raw;
       if(fd?.returnOnEquity?.raw)   result.roe=fd.returnOnEquity.raw;
       if(fd?.profitMargins?.raw)    result.npm=fd.profitMargins.raw;
-      if(fd?.debtToEquity?.raw)     result.de=fd.debtToEquity.raw;
+      // Skip for banks/insurers — Yahoo's D/E includes deposits / policy reserves.
+      if(fd?.debtToEquity?.raw && stock.sector!=='Banking' && stock.sector!=='Insurance') result.de=fd.debtToEquity.raw;
       if(sd?.dividendYield?.raw)    result.dy=sd.dividendYield.raw;
       if(fd?.currentRatio?.raw)     result.cr=fd.currentRatio.raw;
       if(fd?.revenueGrowth?.raw)    result.rg=fd.revenueGrowth.raw;
@@ -8674,12 +8702,15 @@ async function openModal(idx){
         const realD = allData.find(a => a.ticker === d.ticker);
         if (realD && f) {
           const keys = ['pe','pb','roe','npm','de','dy','fcf','cr','rg','eg','beta','w52high','w52low','w52change','mktCap','eps','fwdEps','dataDate','finPeriod','ttmRev','ttmNI','sharesOutstanding','assets'];
-          keys.forEach(k => { if (f[k] != null) realD[k] = f[k]; });
+          const _finCoM = realD.sector === 'Banking' || realD.sector === 'Insurance';
+          // Older caches hold Yahoo's deposit-inflated D/E for banks/insurers — don't apply it.
+          keys.forEach(k => { if (k === 'de' && _finCoM) return; if (f[k] != null) realD[k] = f[k]; });
           // Update rev/ni from Yahoo TTM values (more accurate than hardcoded STOCKS data)
           if (f.ttmRev) realD.rev = f.ttmRev / 1e9;
           if (f.ttmNI)  realD.ni  = f.ttmNI  / 1e9;
           // Recompute P/E from current live price + cached EPS — P/E shifts daily with price
           if(realD.eps > 0 && realD.price > 0) realD.pe = +(realD.price / realD.eps).toFixed(2);
+          else if(realD.eps != null && realD.eps <= 0) realD.pe = null; // loss-maker — P/E undefined
           // Recompute net margin from cached TTM values — stays consistent with live rev/NI
           if(f.ttmRev > 0 && f.ttmNI != null) realD.npm = f.ttmNI / f.ttmRev;
           // Restore earningsTrend and DCF result from Drive if available
@@ -8983,9 +9014,12 @@ function computeRiskRating(d) {
     else                   add('Profitability', 0, `Net margin ${(d.npm*100).toFixed(1)}% — solid`);
   } else add('Profitability', 0, 'no margin data');
 
-  // Free cash flow
-  if (d.fcf === false)  add('Cash Flow', 1, 'Negative free cash flow', 'Negative FCF');
-  else                  add('Cash Flow', 0, 'Positive / unknown free cash flow');
+  // Free cash flow — unknown is reported as a data gap (neutral), not as "positive";
+  // banks/insurers are excluded (FCF reflects deposit/loan flows, not cash generation).
+  if (d.sector === 'Banking' || d.sector === 'Insurance') add('Cash Flow', 0, 'n/a for banks/insurers (deposit-driven cash flow)');
+  else if (d.fcf === false) add('Cash Flow', 1, 'Negative free cash flow', 'Negative FCF');
+  else if (d.fcf === true)  add('Cash Flow', 0, 'Positive free cash flow');
+  else                      add('Cash Flow', 0, 'no free-cash-flow data');
 
   // Earnings trend
   if (d.eg != null && d.eg < -0.10) add('Earnings Trend', 2, `Earnings ${(d.eg*100).toFixed(0)}% — declining`, 'Declining earnings');
@@ -10811,11 +10845,13 @@ function buildBuffett(d){
       const detail=step?.detail||"See score breakdown tab for detailed analysis of this criterion.";
       const raw=step?.raw||"—";
       const pts=step?.delta;
-      const ptsStr=pts!=null?(pts>0?`<span style="color:var(--green);font-family:var(--mono);font-size:9px">+${pts}pts</span>`:`<span style="color:var(--red);font-family:var(--mono);font-size:9px">${pts}pts</span>`):"";
-      return`<div style="background:var(--bg3);border:1px solid ${passed2?"#166534":"#991b1b"};border-radius:6px;overflow:hidden">
+      const ptsStr=pts!=null?(pts>0?`<span style="color:var(--green);font-family:var(--mono);font-size:9px">+${pts}pts</span>`:pts<0?`<span style="color:var(--red);font-family:var(--mono);font-size:9px">${pts}pts</span>`:`<span style="color:var(--tx3);font-family:var(--mono);font-size:9px">0pts</span>`):"";
+      // null = not assessable (no data / not applicable) — amber, neither pass nor fail
+      const _na=passed2===null;
+      return`<div style="background:var(--bg3);border:1px solid ${_na?"#92400e":passed2?"#166534":"#991b1b"};border-radius:6px;overflow:hidden">
         <div onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='block'?'none':'block';this.querySelector('.arr').textContent=this.nextElementSibling.style.display==='block'?'▲':'▼'"
           style="display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer">
-          <div style="width:8px;height:8px;border-radius:50%;background:${passed2?"var(--green)":"var(--red)"};flex-shrink:0"></div>
+          <div style="width:8px;height:8px;border-radius:50%;background:${_na?"var(--amb)":passed2?"var(--green)":"var(--red)"};flex-shrink:0"></div>
           <div style="flex:1">
             <span style="font-size:10px;color:var(--tx)">${meta.label}</span>
             <span style="font-size:9px;color:var(--tx3);margin-left:6px">${meta.chapter}</span>
@@ -11996,6 +12032,8 @@ async function refreshAll(forceRefresh=false){
         if (F.mktCap > 0) d.mktCap = F.mktCap;
         if (F.sharesOutstanding > 0) d.sharesOutstanding = F.sharesOutstanding;
         for (const k of ['roe','npm','de','dy','fcf','cr','rg','eg','assets','beta']) {
+          // Older caches hold Yahoo's deposit-inflated D/E for banks/insurers — don't apply it.
+          if (k === 'de' && (d.sector === 'Banking' || d.sector === 'Insurance')) continue;
           if (F[k] != null) d[k] = F[k];
         }
         if (F.ttmRev > 0) { d.ttmRev = F.ttmRev; d.rev = F.ttmRev/1e9; }
