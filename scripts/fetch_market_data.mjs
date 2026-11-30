@@ -127,28 +127,61 @@ async function fetchCloses(tickers) {
 
 // ── 5. TASI index — 10y daily so the snapshot seeds enough history to clear the
 // dashboard's < 2000-close threshold (no redundant fetchTASIIndexLong on every load). ──
+// From ~2026-09 this returned null on EVERY run with nothing in the log (the `return null`
+// paths inside try never logged) and the carry-forward silently froze the index for months.
+// Now: several request variants, a logged reason for each failure, and a FRESHNESS check —
+// a payload whose last close is >10 days old is treated as a failure, not as data.
 async function fetchTasi() {
-  try {
-    const j = await fetchJSON('https://query1.finance.yahoo.com/v8/finance/chart/%5ETASI.SR?range=10y&interval=1d');
-    const res = j?.chart?.result?.[0];
-    if (!res) return null;
-    const ts = res.timestamp || [];
-    const cl = res.indicators?.quote?.[0]?.close || [];
-    const vi = cl.map((v, k) => v != null ? k : null).filter(k => k !== null);
-    const closes = vi.map(k => r2(cl[k]));
-    const timestamps = vi.map(k => ts[k]);
-    if (closes.length < 10) return null;
-    const price = res.meta?.regularMarketPrice ?? closes[closes.length - 1];
-    // meta.chartPreviousClose is the close before the RANGE START (10y ago here) —
-    // regularMarketPreviousClose is yesterday's close, which is what "change" means.
-    const prev = res.meta?.regularMarketPreviousClose ?? closes[closes.length - 2];
-    const change = prev ? r2((price - prev) / prev * 100) : null;
-    // YTD as a FRACTION (0.073 = +7.3%) — matches the dashboard's tasiIndex convention
-    const yr = new Date().getFullYear();
-    const y0 = timestamps.findIndex(t => new Date(t * 1000).getFullYear() === yr);
-    const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
-    return { price: r2(price), change, closes, timestamps, ytdReturn };
-  } catch (e) { console.warn(`TASI index: ${e.message}`); return null; }
+  const attempts = [
+    ['query1', '%5ETASI.SR', '10y'], ['query2', '%5ETASI.SR', '10y'],
+    ['query1', '%5ETASI.SR', '5y'],  ['query2', '%5ETASI.SR', '2y'],
+  ];
+  for (const [host, sym, range] of attempts) {
+    const tag = `TASI ${host}/${range}`;
+    try {
+      const j = await fetchJSON(`https://${host}.finance.yahoo.com/v8/finance/chart/${sym}?range=${range}&interval=1d`);
+      const res = j?.chart?.result?.[0];
+      if (!res) { console.warn(`${tag}: no result (${JSON.stringify(j?.chart?.error || j).slice(0, 200)})`); continue; }
+      const ts = res.timestamp || [];
+      const cl = res.indicators?.quote?.[0]?.close || [];
+      const vi = cl.map((v, k) => v != null ? k : null).filter(k => k !== null);
+      const closes = vi.map(k => r2(cl[k]));
+      const timestamps = vi.map(k => ts[k]);
+      if (closes.length < 10) { console.warn(`${tag}: only ${closes.length} closes`); continue; }
+      const lastMs = timestamps[timestamps.length - 1] * 1000;
+      if (Date.now() - lastMs > 10 * 864e5) {
+        console.warn(`${tag}: stale payload — last close ${new Date(lastMs).toISOString().slice(0, 10)}`); continue;
+      }
+      const price = res.meta?.regularMarketPrice ?? closes[closes.length - 1];
+      // meta.chartPreviousClose is the close before the RANGE START —
+      // regularMarketPreviousClose is yesterday's close, which is what "change" means.
+      const prev = res.meta?.regularMarketPreviousClose ?? closes[closes.length - 2];
+      const change = prev ? r2((price - prev) / prev * 100) : null;
+      // YTD as a FRACTION (0.073 = +7.3%) — matches the dashboard's tasiIndex convention
+      const yr = new Date().getFullYear();
+      const y0 = timestamps.findIndex(t => new Date(t * 1000).getFullYear() === yr);
+      const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
+      console.log(`${tag}: OK ${closes.length} closes, last ${new Date(lastMs).toISOString().slice(0, 10)}`);
+      return { price: r2(price), change, closes, timestamps, ytdReturn,
+               asOf: new Date(lastMs).toISOString().slice(0, 10) };
+    } catch (e) { console.warn(`${tag}: ${e.message}`); }
+  }
+  return null;
+}
+
+// Keep the full 10y history even when only a shorter fallback range succeeded: union the
+// previous snapshot's OLDER closes with the fresh ones by date (fresh wins on overlap).
+// The dashboard keeps whichever series is longer, so a fresh-but-shorter series would
+// otherwise be ignored by browsers that already cached the longer stale one.
+function mergeTasiHistory(fresh, prev) {
+  if (!fresh || !prev?.timestamps?.length) return fresh;
+  const firstFresh = fresh.timestamps[0];
+  const older = [];
+  for (let i = 0; i < prev.timestamps.length; i++) if (prev.timestamps[i] < firstFresh) older.push(i);
+  if (!older.length) return fresh;
+  return { ...fresh,
+    timestamps: [...older.map(i => prev.timestamps[i]), ...fresh.timestamps],
+    closes:     [...older.map(i => prev.closes[i]),     ...fresh.closes] };
 }
 
 // ── 6. Saudi nominal GDP from the World Bank (NY.GDP.MKTP.CN = GDP in current ──
@@ -294,7 +327,15 @@ if (Object.keys(closes).length < tickers.length * 0.3 && prevSnap?.closes) {
   for (const [t, c] of Object.entries(prevSnap.closes)) if (!closes[t]) { closes[t] = c; cf++; }
   if (cf) console.warn(`Closes sparse this run — carried ${cf} close-series forward from previous snapshot`);
 }
-if (!tasi && prevSnap?.tasi) { tasi = prevSnap.tasi; console.warn('TASI index missing this run — carried forward from previous snapshot'); }
+if (tasi) {
+  tasi = mergeTasiHistory(tasi, prevSnap?.tasi);
+} else if (prevSnap?.tasi) {
+  // Carry forward, but SAY so in the data: the dashboard can show the index as stale
+  // instead of presenting a weeks-old level as today's.
+  const t = prevSnap.tasi, lastTs = t.timestamps?.[t.timestamps.length - 1];
+  tasi = { ...t, stale: true, asOf: t.asOf || (lastTs ? new Date(lastTs * 1000).toISOString().slice(0, 10) : null) };
+  console.warn(`TASI index missing this run — carried forward, marked stale (as of ${tasi.asOf})`);
+}
 
 const nq = Object.keys(quotes).length, nc = Object.keys(closes).length;
 console.log(`Quotes: ${nq} (${derived} derived from closes) · Closes: ${nc} · TASI: ${tasi ? 'OK' : 'MISSING'}`);

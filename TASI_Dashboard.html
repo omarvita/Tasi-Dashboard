@@ -15,7 +15,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20260707c'; // bump this string on every deploy that matters
+  var V='20261130a'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -447,7 +447,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20260707c · Fix: TWR no longer double-counts a DRIP’d dividend when you record both the dividend and the ♻ Reinvest transaction (the correct way) — the reinvested amount is netted out of that month’s dividend income since its value already appears as new units. All four recording styles (cash dividend; dividend + plain buy; DRIP only; dividend + DRIP) now produce the same correct monthly return · v20260707b · CAPE chart now explains its spans: a caption under the big number reads e.g. “line 2.5yr · data 3.5yr — each point averages ≥1yr of prior earnings history, so the line starts ~1yr after the data does” · v20260707a · CAPE rebuilt on real history: the Shiller CAPE (tile + chart) is now computed from the same statement-based daily earnings-yield reconstruction as the P/E history chart (rolling ≤10-year inflation-adjusted window, minimum 1 year of lookback) instead of the app’s own 33-day usage log — so the CAPE chart now spans years like the P/E chart, the tile shows the real averaging span, a note appears when the plotted span is far shorter than the selected range button, chart y-axes get 10% headroom so near-flat short series no longer look like cliffs, and the Overall Score tooltip now correctly states that CAPE &amp; ERP are excluded from the blend (they double-weight the earnings-yield signal)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130a · Fixes from a full code review: dividend history no longer shows “none” when Yahoo just couldn’t be reached (lighter request + retry, and a clear “couldn’t load — Retry” message); TASI index header now falls back to the server snapshot instead of showing “—”, and shows “⚠ as of DATE” when the index feed is stale; index price history now merges by date so newer prices are never discarded; the data job retries the TASI index several ways and logs why it fails; portfolio TWR, Volatility, Max Drawdown and Sharpe now use today’s live value (they were stuck on stored values); CAGR no longer goes blank on big losses; 🔍 Screener button opens the right stock; sector comparison uses medians (no more −81% sector ROE); safer handling of data from proxies · v20260707c · Fix: TWR no longer double-counts a DRIP’d dividend when you record both the dividend and the ♻ Reinvest transaction (the correct way) — the reinvested amount is netted out of that month’s dividend income since its value already appears as new units. All four recording styles (cash dividend; dividend + plain buy; DRIP only; dividend + DRIP) now produce the same correct monthly return · v20260707b · CAPE chart now explains its spans: a caption under the big number reads e.g. “line 2.5yr · data 3.5yr — each point averages ≥1yr of prior earnings history, so the line starts ~1yr after the data does”</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1068,11 +1068,20 @@ function _xirr(cfs) {
     r -= step;
     if (Math.abs(step) < 1e-9) break;
   }
-  if (!isFinite(r) || r <= -0.999) return null;
-  // Reject unconverged roots: verify the NPV residual is actually ~0 at the returned rate
-  let resid = 0, scale = 0;
-  for (let i = 0; i < cfs.length; i++) { resid += cfs[i].v / Math.pow(1 + r, yrs[i]); scale += Math.abs(cfs[i].v); }
-  return (scale > 0 && Math.abs(resid) < Math.max(1, scale) * 1e-4) ? r : null;
+  const npv = x => { let s = 0; for (let i = 0; i < cfs.length; i++) s += cfs[i].v / Math.pow(1 + x, yrs[i]); return s; };
+  let scale = 0; for (const c of cfs) scale += Math.abs(c.v);
+  const tol = Math.max(1, scale) * 1e-4;
+  if (isFinite(r) && r > -0.999 && Math.abs(npv(r)) < tol) return r;
+  // Newton from 0.1 overshoots past −100% on big losses (−50% in a year returned null, so
+  // CAGR showed "—" exactly when a position was losing). Fall back to bisection on a bracket.
+  let lo = -0.9999, hi = 10, flo = npv(lo), fhi = npv(hi);
+  if (!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null;
+  for (let n = 0; n < 200; n++) {
+    const mid = (lo + hi) / 2, fm = npv(mid);
+    if (Math.abs(fm) < tol || (hi - lo) < 1e-10) return mid;
+    if (fm * flo > 0) { lo = mid; flo = fm; } else { hi = mid; }
+  }
+  return (lo + hi) / 2;
 }
 
 // ── Portfolio v3 (schema 3) state + persistence ──
@@ -1982,6 +1991,13 @@ function _portV3TimeSeries() {
     // users who mark the DRIP without recording the dividend (mv growth alone is right).
     divs.push(Math.round(Math.max(0, (divByM[m]||0) - (reinvByM[m]||0))));
   }
+  // History rows only store mv on transaction/NAV dates, so a buy-and-hold TASI stock or
+  // auto-priced gold kept its purchase-day value forever: TWR/Vol/MaxDD read 0% while XIRR
+  // showed the real gain. End the series at the LIVE portfolio value (same total the
+  // summary cards use) so every metric built on it sees today's price.
+  if (months.length && months[months.length - 1] === new Date().toISOString().slice(0,7)) {
+    try { const live = _portV3ComputeRows().totalMV; if (live > 0) mv[mv.length - 1] = Math.round(live); } catch(e) {}
+  }
   return { months, cost, cashCost, mv, flows, divs, anyDrip };
 }
 
@@ -2252,7 +2268,7 @@ function _portV3AssetDetail(id) {
           <div class="msub">${a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          ${a.type==='tasi'?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModal((typeof allData!=='undefined'?allData:[]).findIndex(f=>f.ticker==='${escapeHTML(a.ticker||'')}'))" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
+          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker('${a.ticker}')" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
           <div class="mclose" onclick="this.closest('.mo').remove()">×</div>
         </div>
       </div></div>
@@ -2697,7 +2713,8 @@ async function _portV3BuildAutoDivs(a) {
   const out = { added: [], skippedNoShares: 0, hadSchedule: false };
   if (!a?.ticker) return out;
   const sched = await fetchDividendSchedule(a.ticker);
-  if (!sched || !sched.length) return out;
+  if (sched === null) { out.fetchFailed = true; return out; }
+  if (!sched.length) return out;
   out.hadSchedule = true;
   const fx = _pv3Fx(a);
   const haveDates = new Set((a.dividends||[]).map(d => (d.d||'').slice(0,10)));
@@ -2724,7 +2741,8 @@ async function _portV3AutoDividends(id) {
   const btn = document.getElementById('pv3-autodiv-btn');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Fetching…'; }
   try {
-    const { added, skippedNoShares, hadSchedule } = await _portV3BuildAutoDivs(a);
+    const { added, skippedNoShares, hadSchedule, fetchFailed } = await _portV3BuildAutoDivs(a);
+    if (fetchFailed) { showToast('⚠ Couldn\'t reach Yahoo — try again in a minute'); return; }
     if (!hadSchedule) { showToast('No dividend history found on Yahoo for ' + a.ticker); return; }
     if (!added.length) {
       showToast(skippedNoShares>0 ? 'No new dividends to add (you held 0 shares on the remaining ex-dates)' : 'All dividends already recorded — nothing new');
@@ -4376,9 +4394,18 @@ async function fetchDividendSchedule(ticker) {
     }
   }
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=10y&events=div`;
-    const data = await fetchWithProxy(url);
-    const events = data?.chart?.result?.[0]?.events?.dividends;
+    // Monthly bars: Yahoo still returns every dividend event, but the payload is ~20×
+    // smaller than 10y of DAILY bars — the old request often timed out on the free CORS
+    // proxies, and the failure was then shown as "no dividend history". Retry once on
+    // the query2 host. Returns null on FAILURE, [] only when Yahoo answered with no events.
+    let data = null;
+    for (const host of ['query1', 'query2']) {
+      const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1mo&range=max&events=div`;
+      const r = await fetchWithProxy(url);
+      if (r?.chart?.result?.[0]) { data = r; break; }
+    }
+    if (!data) return null;
+    const events = data.chart.result[0].events?.dividends;
     if (!events) return [];
     const price = data?.chart?.result?.[0]?.meta?.regularMarketPrice;
     const schedule = Object.values(events)
@@ -4391,7 +4418,7 @@ async function fetchDividendSchedule(ticker) {
       }));
     gdSetStatement(ticker, { dividendSchedule: schedule, divUpdated: Date.now() });
     return schedule;
-  } catch(e) { return []; }
+  } catch(e) { return null; }
 }
 
 // ── ENRICH FUNDAMENTALS FROM STATEMENTS ──
@@ -5030,9 +5057,16 @@ function getSectorStats(sector) {
   };
   return {count:peers.length, avgCombined:Math.round(avg('combined')),
           avgFund:Math.round(avg('fundamental')), avgBuffett:Math.round(avg('buffett')),
-          avgPE:  (p=>p.length?p.reduce((s,d)=>s+d.pe,0)/p.length:null)(peers.filter(p=>p.pe>0)),
-          avgROE: (p=>p.length?p.reduce((s,d)=>s+d.roe,0)/p.length:null)(peers.filter(p=>p.roe!=null)),
+          // MEDIANS, not means: one distressed peer (e.g. ROE −2000% on near-zero equity)
+          // dragged the sector "average" ROE to −81% and made every peer look superior.
+          avgPE:  _median(peers.filter(p=>p.pe>0).map(p=>p.pe)),
+          avgROE: _median(peers.filter(p=>p.roe!=null&&isFinite(p.roe)).map(p=>p.roe)),
           rank};
+}
+function _median(arr){
+  if(!arr.length) return null;
+  const s=[...arr].sort((a,b)=>a-b), m=Math.floor(s.length/2);
+  return s.length%2 ? s[m] : (s[m-1]+s[m])/2;
 }
 
 // ── PDF / PRINT REPORT ──
@@ -5074,7 +5108,7 @@ function printReport(ticker) {
   </div>
   <h2>Valuation</h2>
   <table><tr><th>Metric</th><th>Value</th><th>Sector Avg</th><th>Assessment</th></tr>
-    <tr><td>P/E Ratio</td><td>${d.pe?.toFixed(1)||'—'}</td><td>${stats?stats.avgPE.toFixed(1):'—'}</td><td>${d.pe?d.pe<15?'✓ Attractive':d.pe<25?'Fair':'Expensive':'—'}</td></tr>
+    <tr><td>P/E Ratio</td><td>${d.pe?.toFixed(1)||'—'}</td><td>${stats?.avgPE!=null?stats.avgPE.toFixed(1):'—'}</td><td>${d.pe?d.pe<15?'✓ Attractive':d.pe<25?'Fair':'Expensive':'—'}</td></tr>
     <tr><td>P/B Ratio</td><td>${d.pb?.toFixed(2)||'—'}</td><td>—</td><td>${d.pb?d.pb<1.5?'✓ Below book':d.pb<3?'Fair':'Premium':'—'}</td></tr>
     <tr><td>PEG Ratio</td><td>${peg?.toFixed(2)||'—'}</td><td>—</td><td>${peg?peg<1?'✓ Undervalued vs growth':peg<2?'Fair':'Expensive':'—'}</td></tr>
     <tr><td>Dividend Yield</td><td>${d.dy?(d.dy*100).toFixed(2)+'%':'—'}</td><td>—</td><td>${div_c.years>0?`${div_c.years} consecutive years${div_c.growing?', growing':''}`:d.dy?'Paid':'No dividend'}</td></tr>
@@ -5465,7 +5499,7 @@ function renderPortfolioHTML(stats) {
         eventHtml = `<span style="color:var(--acc)" title="Est. next earnings">📋 ${daysEarn}d</span>`;
       }
       return `<tr>
-        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModal(window._fd?.findIndex(f=>f.ticker==='${p.ticker}'))">${p.ticker.replace('.SR','')}</td>
+        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModalByTicker('${p.ticker}')">${p.ticker.replace('.SR','')}</td>
         <td style="max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(p.name)}">${escapeHTML(p.name.split(' ').slice(0,2).join(' '))}</td>
         <td style="font-family:var(--mono);color:${p.weight>0.30?'var(--amb)':'var(--tx)'}">${(p.weight*100).toFixed(1)}%</td>
         <td style="font-family:var(--mono)">${p.shares}</td>
@@ -5708,7 +5742,7 @@ function buildPeerComparison(d) {
     <div class="mi"><div class="mil">Buffett Rank</div><div class="miv">${stats.rank(d,'buffett')}</div></div>
   </div>
   <div class="mgrid4" style="margin-top:5px">
-    <div class="mi"><div class="mil">ROE vs Sector Avg</div><div class="miv ${d.roe>stats.avgROE?'pos':'neg'}">${d.roe?(d.roe*100).toFixed(1)+'%':'—'} vs ${(stats.avgROE*100).toFixed(1)}%</div></div>
+    <div class="mi"><div class="mil">ROE vs Sector Median</div><div class="miv ${d.roe>stats.avgROE?'pos':'neg'}">${d.roe?(d.roe*100).toFixed(1)+'%':'—'} vs ${stats.avgROE!=null?(stats.avgROE*100).toFixed(1)+'%':'—'}</div></div>
     <div class="mi"><div class="mil">Div. Consistency</div><div class="miv">${div_c.years>0?div_c.years+'yr'+( div_c.growing?' ↑':''):'None'}</div></div>
     <div class="mi"><div class="mil">Vision 2030</div><div class="miv" style="color:${v2030>=70?'var(--green)':v2030>=40?'var(--amb)':'var(--tx3)'}">${v2030}/100</div></div>
     <div class="mi"><div class="mil">Watchlisted</div><div class="miv">${watchlist.has(d.ticker)?'★ Yes':'☆ No'}</div></div>
@@ -8026,7 +8060,10 @@ async function fetchStockFull(stock) {
       if(latestBS?.totalAssets?.raw) result.assets = latestBS.totalAssets.raw / 1e9;
       // Earnings date from latest income statement — stored separately from dataDate (which is overwritten by price refresh)
       const latestIS = qs.incomeStatementHistory?.incomeStatementHistory?.[0];
-      if(latestIS?.endDate?.fmt) { result.dataDate = latestIS.endDate.fmt; result.finPeriod = latestIS.endDate.fmt; }
+      // Arrives through third-party CORS proxies and is later rendered via innerHTML —
+      // accept only a plain YYYY-MM-DD date so a rewritten response can't inject markup.
+      const _endFmt = String(latestIS?.endDate?.fmt || '');
+      if(/^\d{4}-\d{2}-\d{2}$/.test(_endFmt)) { result.dataDate = _endFmt; result.finPeriod = _endFmt; }
       // Financial statements
       result.rawYahoo = {
         incomeStatementHistory:qs.incomeStatementHistory,
@@ -8515,6 +8552,20 @@ function _renderModalShell(d) {
   <div class="mbody" id="mbody"><div id="panel-content"></div></div>`;
 }
 
+// Open a stock by TICKER. openModal(idx) indexes the current filtered/sorted table
+// (window._fd); callers outside the table must not pass an allData index — that opened
+// whichever stock sat at that row. If the stock is filtered out of the table, append it
+// to a copy of the list so it can still open.
+function openModalByTicker(tk){
+  let fd = window._fd || [];
+  let i = fd.findIndex(s => s.ticker === tk);
+  if (i < 0) {
+    const s = (typeof allData !== 'undefined' ? allData : []).find(x => x.ticker === tk);
+    if (!s) { showToast('Stock not found in screener'); return; }
+    window._fd = fd.concat([s]); i = window._fd.length - 1;
+  }
+  openModal(i);
+}
 async function openModal(idx){
   window._curIdx=idx;
   const d=window._fd?.[idx];if(!d)return;
@@ -8753,8 +8804,12 @@ function switchTab(tab){
     fetchDividendSchedule(d.ticker).then(sched=>{
       const el=document.getElementById('div-sched-'+d.ticker);
       if(!el)return;
-      if(!sched||!sched.length){
-        el.innerHTML='<span style="color:var(--tx3)">No dividend history found for this stock.</span>';return;
+      if(sched===null){
+        // Fetch FAILED (proxies down) — not the same as "pays no dividends".
+        el.innerHTML='<span style="color:var(--amb)">⚠ Couldn\'t reach Yahoo for dividend data right now.</span> <span onclick="switchTab(\'overview\')" style="cursor:pointer;color:var(--acc);text-decoration:underline">Retry</span>';return;
+      }
+      if(!sched.length){
+        el.innerHTML='<span style="color:var(--tx3)">No dividend payments recorded on Yahoo for this stock.</span>';return;
       }
       const totalPerYear={};
       sched.forEach(e=>{const yr=e.date.slice(0,4);totalPerYear[yr]=(totalPerYear[yr]||0)+e.amount;});
@@ -11537,17 +11592,33 @@ async function loadRepoSnapshot() {
       // thing keeping the displayed P/E and the scores consistent.
       if (snapNewer) { try { recomputeAllScores(d); } catch(e) { try { d.combined = calcCombined(d); } catch(e2) {} } }
     }
-    // TASI index from the snapshot — same merge rule as fetchTASIIndex (never clobber longer history)
+    // TASI index from the snapshot — merged BY DATE (union, newer wins), not "longer wins":
+    // a cached long-but-stale series used to block every newer, shorter one forever.
     const st = snap.tasi;
     if (st?.price > 0) {
-      const keepOld = (tasiIndex.closes || []).length > (st.closes || []).length;
+      const m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, st.closes, st.timestamps);
       tasiIndex = {
         price: tasiIndex.price ?? st.price,
         change: tasiIndex.change ?? st.change,
-        closes:     keepOld ? tasiIndex.closes     : (st.closes || []),
-        timestamps: keepOld ? tasiIndex.timestamps : (st.timestamps || []),
+        closes: m.c, timestamps: m.t,
         ytdReturn:  tasiIndex.ytdReturn ?? st.ytdReturn,
       };
+      // The header used to be filled ONLY by the browser's live fetch (often blocked on the
+      // free proxies → "TASI — · YTD —"). Fill it from the snapshot when still empty, and
+      // flag a stale index with its real date instead of passing it off as today's level.
+      const lvlEl = document.getElementById('tasi-idx-level');
+      if (lvlEl && lvlEl.textContent.trim() === '—') {
+        const lastT = (st.timestamps || [])[st.timestamps?.length - 1];
+        const asOf = st.asOf || (lastT ? new Date((lastT < 1e12 ? lastT * 1000 : lastT)).toISOString().slice(0,10) : null);
+        const stale = st.stale || (lastT && Date.now() - (lastT < 1e12 ? lastT * 1000 : lastT) > 5 * 864e5);
+        lvlEl.textContent = st.price.toLocaleString('en-SA', {maximumFractionDigits:0});
+        const chgEl = document.getElementById('tasi-idx-chg');
+        if (chgEl) chgEl.innerHTML = stale
+          ? `<span style="color:var(--amb)" title="The TASI index feed has not updated since ${asOf}. Individual stock prices are current.">⚠ as of ${asOf}</span>`
+          : (st.change != null ? `<span style="color:${st.change>=0?'var(--green)':'var(--red)'}">${st.change>=0?'+':''}${st.change.toFixed(2)}%</span>` : '—');
+        const ytdEl = document.getElementById('tasi-idx-ytd');
+        if (ytdEl && !stale && st.ytdReturn != null) ytdEl.innerHTML = `<span style="color:var(--tx3)">YTD: <span style="color:${st.ytdReturn>=0?'var(--green)':'var(--red)'}">${st.ytdReturn>=0?'+':''}${(st.ytdReturn*100).toFixed(1)}%</span></span>`;
+      }
     }
     if (applied > 0) {
       allData.forEach(_deriveSharesMktCap);
@@ -12567,6 +12638,19 @@ async function fetchTASIIndexLong() {
   } catch(e) {}
 }
 
+// Union two close series by trading DAY (b wins on the same day), sorted oldest→newest.
+// Input timestamps may be seconds or ms; output is always SECONDS (Yahoo/snapshot unit).
+function _mergeSeriesByDate(c1, t1, c2, t2) {
+  const map = new Map();
+  const add = (c, t) => { for (let i = 0; i < (t||[]).length; i++) {
+    const v = c?.[i], ts = t[i]; if (!(v > 0) || !ts) continue;
+    const sec = ts < 1e12 ? ts : Math.round(ts / 1000);
+    map.set(Math.floor(sec / 86400), [sec, v]); } };
+  add(c1, t1); add(c2, t2);
+  const rows = [...map.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]);
+  return { t: rows.map(r => r[0]), c: rows.map(r => r[1]) };
+}
+
 function _applyTASICloses(closes, timestamps) {
   tasiIndex.closes = closes;
   tasiIndex.timestamps = timestamps;
@@ -12901,11 +12985,12 @@ async function fetchTASIIndex() {
   if (!price) { console.warn('[TASI] All index sources failed'); return; }
   // Merge — never clobber. A 1y chart fetch (or a quote-only success with closes=[])
   // must not wipe the 10y history that fetchTASIIndexLong / Drive restore loaded.
-  const _keepOld = (tasiIndex.closes||[]).length > closes.length;
+  // Merge BY DATE: keeps the long history AND adds the newer closes (the old "longer wins"
+  // rule discarded fresh data whenever a longer cached series existed).
+  const _m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, closes, timestamps);
   tasiIndex = {
     price, change,
-    closes:     _keepOld ? tasiIndex.closes     : closes,
-    timestamps: _keepOld ? tasiIndex.timestamps : timestamps,
+    closes: _m.c, timestamps: _m.t,
     ytdReturn:  ytdReturn ?? tasiIndex.ytdReturn,
   };
 
