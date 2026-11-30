@@ -830,6 +830,7 @@
 
       <h3>1. Sector-Relative P/E</h3>
       <p>The dashboard computes the <strong>median P/E ratio</strong> of every stock in the same TASI sector, using TTM earnings. Each stock's P/E is then expressed as a percentage of that sector median.</p>
+      <p>A <strong>negative or missing P/E</strong> (a loss-making company, or no earnings data) scores <strong>neutral</strong> — it is neither treated as "cheap" nor penalised twice (losses are already penalised through ROE and margin). Missing data in general (unknown FCF, unknown dividend yield, unknown D/E) is scored neutral rather than assumed bad, and banks/insurers are not scored on D/E or free cash flow, which for them reflect deposit and loan flows.</p>
 
       <table class="score-table">
         <thead>
@@ -1075,8 +1076,10 @@
 
       <h4>Cost of Equity (ke)</h4>
       <div class="formula">
-        ke = Risk-Free Rate + Beta × Equity Risk Premium (ERP)
+        ke = Risk-Free Rate + Beta<sub>levered</sub> × Equity Risk Premium (ERP)<br>
+        Beta<sub>levered</sub> = Beta<sub>unlevered</sub> × (1 + (1 − tax) × Debt/Equity)
       </div>
+      <p>Beta is <strong>re-levered</strong> for each company's own financial debt (long-term + short-term, deposits excluded for banks), so a more indebted company carries a higher cost of equity. Banks are valued at WACC = cost of equity (their leverage is structural).</p>
 
       <ul>
         <li><strong>Risk-Free Rate:</strong> Defaults to the yield on Saudi government Sukuk (typically 4–5.5% in 2024–2025). Adjustable in Settings.</li>
@@ -1108,6 +1111,7 @@
         <li><strong>Operating cash flow proxy</strong> — Operating CF when CapEx data is unavailable</li>
         <li><strong>Net Income estimate</strong> — NI × assumed FCF conversion ratio (sector-specific) when cash flow data is absent</li>
       </ol>
+      <p>If free cash flow has been <strong>negative in most recent years</strong>, the DCF is marked <em>not applicable</em> rather than built on an invented positive figure, and the composite fair value is flagged as an upper bound. If the DCF or EV/EBITDA method says the equity is worth ≤ 0 at the current assumptions, it is shown with a red warning and excluded from the blend (it is no longer dropped silently). The bank dividend model uses next year's dividend (D1), and the bank P/B target is (ROE − g) ÷ (ke − g).</p>
 
       <h3>Cyclical normalization</h3>
       <p>For <strong>Petrochemicals, Chemicals, Materials, Building Materials, and Energy</strong>, using the most recent year's FCF as the DCF base can produce wildly unstable valuations — boom years suggest massive upside; bust years suggest the company is worthless. Instead, the dashboard uses the <strong>5-year average FCF</strong> as the base for the explicit forecast period. This "normalised" FCF represents a mid-cycle estimate of the company's true cash-generating capacity.</p>
@@ -1196,12 +1200,12 @@
       <div class="formula">
         TTM Revenue = Q_most_recent + Q_{-1} + Q_{-2} + Q_{-3}
       </div>
-      <p>The dashboard sums the 4 most recent quarterly Income Statement rows for Revenue, Net Income, Operating Income, and EBITDA. The same logic applies to Cash Flow (Operating CF, CapEx, FCF).</p>
+      <p>The dashboard sums the 4 most recent quarterly Income Statement rows for Revenue, Net Income, Operating Income, and EBITDA. The same logic applies to Cash Flow (Operating CF, CapEx, FCF). The 4 rows must be <strong>consecutive quarters</strong> (each about 3 months apart, spanning about 9 months); if a quarter is missing, the latest annual figure is used instead of summing non-consecutive periods.</p>
 
       <h3>Semi-annual reporting (common Saudi practice)</h3>
       <p>Many Saudi companies — particularly mid-caps in Real Estate, Food, and Consumer sectors — report on a <strong>semi-annual basis</strong> rather than quarterly. Additionally, some companies report cumulative figures (H1 = Jan–Jun, and the annual report includes the full year), while others report period-specific figures (H1 = Jan–Jun, H2 = Jul–Dec separately).</p>
 
-      <p>The dashboard automatically detects which style a company uses by examining revenue ratios between consecutive periods:</p>
+      <p>A company is treated as a semi-annual reporter when its recent statement rows are about 6 months apart — decided by the <strong>spacing</strong> of the rows, not how many rows exist (previously, once four half-year rows had accumulated they were wrongly summed as "four quarters", doubling or tripling REIT and insurer earnings). The dashboard then detects which style the company uses by examining revenue ratios between consecutive periods:</p>
 
       <ul>
         <li>If the H2 figure is roughly half the annual figure, the company uses <strong>period-style</strong> reporting — sum H1 + H2 for the annual total.</li>
@@ -1334,7 +1338,7 @@
           <tr>
             <td class="metric">Global ETF</td>
             <td>ETF / Yahoo (USD, auto-priced)</td>
-            <td>Yahoo Finance price in USD (e.g. IBIT), converted to SAR at the USD/SAR peg (3.75). Carried in the 3×/day market snapshot.</td>
+            <td>Yahoo Finance price in USD (a US-listed ETF), converted to SAR at the USD/SAR peg (3.75). Carried in the 3×/day market snapshot.</td>
           </tr>
           <tr>
             <td class="metric">Manual fund</td>
@@ -1350,7 +1354,7 @@
       </table>
 
       <h3>Adding positions &amp; transactions</h3>
-      <p>When adding an asset, enter the <strong>Bought on</strong> date of your first purchase (performance is measured from it) and the average cost in the asset's own currency — <strong>USD for ETFs</strong> like IBIT, SAR otherwise. An asset holds a <strong>transaction log</strong>, not just a single buy line. Use <strong>＋ Buy / Sell / DRIP</strong> on an asset to record each event:</p>
+      <p>When adding an asset, enter the <strong>Bought on</strong> date of your first purchase (performance is measured from it) and the average cost in the asset's own currency — <strong>USD for US-listed ETFs</strong>, SAR otherwise. An asset holds a <strong>transaction log</strong>, not just a single buy line. Use <strong>＋ Buy / Sell / DRIP</strong> on an asset to record each event:</p>
       <ul>
         <li><strong>Side:</strong> Buy, Sell, or ♻ Reinvest (DRIP).</li>
         <li><strong>Units / Grams:</strong> Quantity for this transaction.</li>
@@ -1365,12 +1369,12 @@
       <h3>Linking a fund to a Yahoo symbol</h3>
       <p>Manual funds can be linked to a Yahoo Finance symbol so the NAV fetches automatically. On a fund asset, open <strong>↻ Update NAV</strong> and use:</p>
       <ul>
-        <li><strong>🔗 Yahoo symbol</strong> + <strong>Link &amp; fetch NAV</strong> — enter a symbol (e.g. <code>XXXXXX.SR</code>) and it fetches the live NAV to confirm the match, then refreshes on every portfolio open.</li>
+        <li><strong>🔗 Yahoo symbol</strong> + <strong>Link &amp; fetch NAV</strong> — enter the fund's 6-digit Tadawul code with <code>.SR</code> (e.g. <code>0120XX.SR</code>) and it fetches the live NAV to confirm the match, then refreshes on every portfolio open.</li>
         <li><strong>🔍 Find code</strong> — probes a range of <code>012XXX.SR</code> codes on Yahoo and lists those returning a valid NAV, so you can identify an unknown fund code.</li>
       </ul>
       <div class="callout warn">
         <div class="callout-title">Most Saudi open-ended funds are not on Yahoo Finance</div>
-        Many Saudi mutual funds (including several mutual funds) are not carried by Yahoo Finance at all, so linking will return "no quote." For those, keep the fund as a <strong>manual NAV</strong> and update it yourself periodically. Gold and USD ETFs like IBIT <em>do</em> auto-price.
+        Many Saudi mutual funds are not carried by Yahoo Finance at all, so linking will return "no quote." For those, keep the fund as a <strong>manual NAV</strong> and update it yourself periodically. Gold and US-listed ETFs <em>do</em> auto-price.
       </div>
 
       <h3>Dividends</h3>
@@ -1465,6 +1469,7 @@
       <ul>
         <li><strong>📥 CSV Import</strong> — bulk-import transactions. Columns: <code>date · asset · type · units · price · fee · note</code>, where <code>asset</code> is a ticker or asset ID and <code>type</code> is <code>buy | sell | reinvest | dividend</code>. For a dividend row, leave units blank and put the total SAR in the price column. A preview table validates each row before import.</li>
         <li><strong>⬇ Export CSV</strong> / <strong>⬇ Export JSON</strong> — download your holdings (CSV) or a full backup of the portfolio (JSON).</li>
+        <li><strong>📂 Import File</strong> (JSON) — the file is checked first, then you are shown what it contains (assets, transactions, dividends, save date) and asked to confirm. Your current portfolio is backed up on this device before it is replaced.</li>
       </ul>
 
       <h3>Sync &amp; persistence</h3>
@@ -1500,8 +1505,9 @@
       <h3>RISKY criteria (any one applies)</h3>
       <ul>
         <li>EPS payout ratio <strong>above 90%</strong> — nearly all earnings are being paid out, leaving no cushion for earnings shortfalls.</li>
-        <li>FCF cover <strong>below 1.0×</strong> — the company is paying more in dividends than it generates in free cash flow, effectively funding dividends from debt or cash reserves. This is unsustainable.</li>
+        <li>FCF cover <strong>below 1.0×</strong> — the company is paying more in dividends than it generates in free cash flow, effectively funding dividends from debt or cash reserves. This is unsustainable. <strong>Negative free cash flow while paying a dividend counts as 0× cover</strong> (fully uncovered).</li>
       </ul>
+      <p>If free cash flow is <strong>unknown</strong>, the badge shows WATCH ("insufficient data") — never SAFE.</p>
 
       <div class="callout">
         <div class="callout-title">REITs are excluded from D/E penalties</div>
@@ -1626,14 +1632,15 @@
       <table class="score-table">
         <thead><tr><th>Tile</th><th>What it measures</th><th>How to read it</th></tr></thead>
         <tbody>
-          <tr><td class="metric">Market P/E</td><td>Total market value ÷ total earnings of profitable companies (cap-weighted, ex-Aramco, ex-REITs).</td><td>Lower = cheaper. See the caution below about loss-makers.</td></tr>
+          <tr><td class="metric">Market P/E</td><td>Total market value ÷ total trailing-12-month earnings of all companies (ex-Aramco, ex-REITs), <strong>including loss-makers</strong> — the same way index P/Es are quoted. The tile also shows the median company P/E.</td><td>Lower = cheaper. The tile, its history and the chart all use this one definition.</td></tr>
           <tr><td class="metric">Buffett Indicator</td><td>Total market value ÷ Saudi GDP for that year (World Bank actuals, IMF forecast for the current year).</td><td>&lt;80% undervalued · 80–110% fair · &gt;150% overvalued (Saudi-calibrated).</td></tr>
-          <tr><td class="metric">Earnings Yield / ERP</td><td>1 ÷ P/E, and that yield minus the Saudi risk-free rate (5.5%).</td><td>ERP above +2% = stocks attractive vs government sukuk.</td></tr>
+          <tr><td class="metric">Earnings Yield / ERP</td><td>1 ÷ P/E, and that yield minus the risk-free rate (your WACC risk-free setting if set, otherwise 5.5%).</td><td>ERP above +2% = stocks attractive vs government sukuk.</td></tr>
           <tr><td class="metric">Dividend Yield, P/B, P/S</td><td>Market-wide yield, price-to-book and price-to-sales.</td><td>Steadier than P/E when earnings swing.</td></tr>
           <tr><td class="metric">Breadth &gt;SMA-50 / &gt;SMA-200</td><td>Share of stocks above their 50- and 200-day averages.</td><td>&gt;60% healthy uptrend · &lt;40% weak / bear regime. A <em>trend</em> signal, not valuation.</td></tr>
           <tr><td class="metric">52W High/Low</td><td>Of stocks near a 52-week extreme, the % near their high.</td><td>Momentum / sentiment gauge.</td></tr>
-          <tr><td class="metric">CAPE</td><td>Cyclically-adjusted P/E: the market's earnings averaged over several years (inflation-adjusted) instead of just the last year.</td><td>&lt;16 historically cheap · &gt;27 expensive. Uses ~3.5–4 years of statements (a full Shiller CAPE uses 10).</td></tr>
-          <tr><td class="metric">Overall Score</td><td>0–100 blend of P/E, dividend yield, P/B, P/S and both breadth measures (CAPE and ERP are excluded — they repeat the P/E signal).</td><td>0 = cheap / fearful · 100 = expensive / greedy.</td></tr>
+          <tr><td class="metric">N-yr CAPE</td><td>Cyclically-adjusted P/E: today's market value ÷ each company's average inflation-adjusted earnings over up to 10 years (labelled with the actual average window, e.g. "3.6-yr CAPE"). Moves with today's price like a P/E, but uses smoothed earnings.</td><td>&lt;16 historically cheap · &gt;27 expensive (full Shiller CAPE uses 10 years; this one grows toward that as statement history accumulates).</td></tr>
+          <tr><td class="metric">Valuation Score</td><td>0–100 from P/E, dividend yield, P/B and P/S only — each ranked within its own history once enough history exists. CAPE and ERP are excluded (they repeat the P/E signal).</td><td>0 = cheapest in its history · 100 = most expensive.</td></tr>
+          <tr><td class="metric">Trend Gauge</td><td>0–100 from breadth &gt;SMA-50, breadth &gt;SMA-200 and the 52-week high/low ratio.</td><td>0 = weak / downtrend · 100 = strong. Kept separate from valuation: a market can be cheap <em>and</em> falling.</td></tr>
         </tbody>
       </table>
 
@@ -1641,14 +1648,13 @@
       <p>Labels such as <em>"Cheap · 12th %ile"</em> compare today's reading with the market's own reconstructed history: 12th percentile means only 12% of past readings were lower. This needs at least ~3 months of history; until then fixed rule-of-thumb thresholds are used.</p>
 
       <h3>Where the history comes from</h3>
-      <p>The history charts are rebuilt from the companies' <em>actual reported</em> financial statements combined with daily prices — no estimates or projections. A date is only plotted when companies covering at least half of the market's value have reported data for it, so the lines start around 2022–2023, when statement coverage begins.</p>
+      <p>The history charts are rebuilt from the companies' <em>actual reported</em> financial statements combined with daily prices — no estimates or projections. A date is only plotted when companies covering at least half of the market's value have reported data for it, so the lines start around 2023, when statement coverage begins. To avoid hindsight, a quarterly result only counts from 45 days after its quarter ends (90 days for annual results) — when it would actually have been published.</p>
 
-      <div class="callout warn">
-        <div class="callout-title">Current cautions</div>
+      <div class="callout">
+        <div class="callout-title">Reading the market tools</div>
         <ul style="margin:6px 0 0 18px">
-          <li><strong>Market P/E reads low:</strong> loss-making companies (e.g. a large petrochemical in a loss year) are left out of the earnings total, so the P/E can look cheaper than the true market-wide figure. A corrected calculation is planned.</li>
-          <li><strong>CAPE</strong> currently moves only slowly with today's price; treat it as a smoothed P/E until it is rebuilt.</li>
-          <li><strong>Overall Score</strong> can sit near 0 in a weak market because breadth (a trend measure) is a third of the blend.</li>
+          <li>Big one-off losses (e.g. a large write-down at one company) now <em>raise</em> the market P/E for a while, as they should — check the median P/E alongside it.</li>
+          <li>History covers about 3–4 years, so "cheapest in its history" means within that window, not decades.</li>
           <li>Use these tiles for context on <em>how expensive the market is</em>, not as buy/sell timing signals.</li>
         </ul>
       </div>
@@ -1945,7 +1951,7 @@
     <div class="footer">
       <p>TASI Dashboard &mdash; <span>User Guide</span></p>
       <p style="margin-top:6px;">Covers 240+ Tadawul-listed stocks &middot; Educational &amp; research use only &middot; Not financial advice</p>
-      <p style="margin-top:6px; color: var(--border);">guide.html &middot; v1.2 &middot; updated 2026-11-30</p>
+      <p style="margin-top:6px; color: var(--border);">guide.html &middot; v1.3 &middot; updated 2026-11-30</p>
     </div>
 
   </main>
