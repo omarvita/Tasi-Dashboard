@@ -6203,7 +6203,7 @@ const TIPS = {
   ev:             'Enterprise Value — total acquisition cost of the business. Formula: PV of FCFs + Terminal Value. Compare to EBITDA for relative valuation (EV/EBITDA).',
   net_debt:       'Total financial debt minus cash. Positive = more debt than cash; negative = net cash position. Subtracted from EV to derive equity value.',
   intrinsic:      'Estimated fair value per share from the DCF model. Compare to market price to assess over/under-valuation. Treat as a range, not a precise target.',
-  ddm:            'Dividend Discount Model — values a stock as present value of all future dividends. Formula: DPS ÷ (ke − g). Preferred for mature dividend-paying companies.',
+  ddm:            'Dividend Discount Model — values a stock as present value of all future dividends. Formula: D1 ÷ (ke − g), where D1 = current DPS × (1 + g) is next year\'s dividend. Preferred for mature dividend-paying companies.',
   payout:         'Dividend Payout Ratio — dividends paid as % of earnings. Above 80% may be unsustainable in a downturn; below 50% leaves room for dividend growth.',
   sust_g:         'Sustainable dividend growth rate. Formula: ROE × (1 − Payout Ratio). This is the rate dividends can grow without external financing.',
   roic:           'Return on Invested Capital — the true test of capital efficiency. Formula: NOPAT ÷ (Debt + Equity). If ROIC > WACC, the company creates shareholder value.',
@@ -6231,7 +6231,7 @@ const TIPS = {
   fcf_growth:     'Projected annual FCF growth rate for the 5-year forecast. Based on historical earnings growth and analyst estimates. Small changes have a large valuation impact.',
   tax_zakat:      'Saudi domestic companies pay Zakat (~2.5% of net assets ≈ 5% effective income rate). Some subsidiaries pay 20% CIT. Reduces effective cost of debt via tax shield.',
   div_safety:     'Dividend Safety — can the company keep paying? Payout = dividends per share ÷ EPS (below 70% is comfortable, above 90% leaves no buffer). FCF cover = free cash flow ÷ dividends paid (above 1.2x means dividends are funded by real cash, not debt). Consistency = years of uninterrupted payments. REITs are excluded: CMA rules require them to distribute 90%+ of income, so these thresholds don\'t apply.',
-  de_ratio:       'Debt-to-Equity ratio used in WACC — how much debt the company uses relative to equity. High D/E raises WACC, which lowers the DCF fair value. For Saudi non-banks this is sourced from the balance sheet; deposits are excluded.',
+  de_ratio:       'Debt-to-Equity ratio used in WACC — financial debt (long- + short-term) relative to equity, capped at 300%. More debt gives cheaper after-tax debt more weight, but also raises the equity beta (Hamada relevering), so equity holders demand a higher return. Banks/insurers are valued on an equity basis (D/E 0) — deposits are not debt.',
   fcf:            'The base Free Cash Flow input for DCF projections — operating cash flow minus capital expenditure. Sourced from the most recent annual report or trailing 12 months. The quality of the entire DCF output depends on this starting figure.',
   pe_relative:    'Compares this stock\'s P/E to its sector peers. Fair value = EPS × sector median P/E. A premium to peers may be justified by higher growth; a discount may signal an overlooked opportunity or a genuine risk.',
   ev_ebitda_method:'EV/EBITDA values the whole business (equity + net debt) as a multiple of operating profit before interest, tax, depreciation and amortisation. Fair value = (EBITDA × sector target multiple − net debt) ÷ shares. Best for asset-heavy cyclical companies.',
@@ -6243,7 +6243,7 @@ const TIPS = {
   ev_ebitda_cur:  'Enterprise Value ÷ EBITDA — the company\'s current market multiple. Enterprise Value = market cap + net debt. Lower values vs the sector target suggest undervaluation.',
   ev_sector_tgt:  'The sector\'s typical EV/EBITDA multiple, used as a fair-value anchor. Fair value equity = EBITDA × this target − net debt, divided by shares outstanding.',
   pb_current:     'Price-to-Book ratio — share price ÷ net asset value per share. Below 1.0 means trading below balance-sheet liquidation value. A persistently low P/B can signal low ROE expectations.',
-  pb_sector_tgt:  'The sector\'s typical P/B range used as a fair-value anchor. Multiplying book value per share by this target gives the P/B-based fair value estimate.',
+  pb_sector_tgt:  'The sector\'s typical P/B range used as a fair-value anchor. Multiplying book value per share by this target gives the P/B-based fair value estimate. Banks use the justified P/B = (ROE − g) ÷ (ke − g), with the same growth g as the DDM.',
   pb_fair_val:    'P/B-derived fair value = Book Value Per Share × Sector Target P/B. Most reliable for asset-heavy sectors where book value closely tracks economic value.',
   upside_label:   'Percentage gap between the method\'s fair value estimate and the current market price. Positive = model sees upside (potentially undervalued); negative = model sees downside (potentially overvalued). Treat as a range, not a price target.',
   upside:         'Difference between DCF intrinsic value and current market price as a percentage. Positive = undervalued vs model; negative = overvalued. Treat as a range, not a precise target.',
@@ -10169,8 +10169,21 @@ async function buildDCF(d, _opts={}) {
     } else if (!isNaN(fcfRaw)) { baseFCF = fcfRaw; fcfSource = 'financial statements'; }
     if (annualData.is?.length) { const rv = parseFloat(annualData.is[0].revenue); if (!isNaN(rv)) stmtRevenue = rv; }
   }
-  // Negative FCF often means a CapEx-heavy expansion cycle, not a failing business.
-  // Fall back to operating CF (normalized) or NI-based estimate for a meaningful DCF.
+  // Negative FCF in ONE year often means a CapEx-heavy expansion cycle, not a failing
+  // business — fall back to operating CF (normalized) or an NI-based estimate.
+  // But when FCF was negative in most recent years the company is a persistent cash
+  // burner: the OCF fallback (≥40% of OCF regardless of capex) fabricated a positive base
+  // and a positive DCF. Then the FCF-DCF is marked not applicable instead.
+  let dcfNA = null; // reason the FCF-DCF is deliberately not run (null = run it)
+  if (baseFCF !== null && baseFCF < 0 && annualData?.cf?.length) {
+    const _recent = annualData.cf.slice(0, 3).map(r => parseFloat(r.free_cash_flow)).filter(v => !isNaN(v));
+    const _negN = _recent.filter(v => v < 0).length;
+    if (_recent.length >= 2 && _negN * 2 > _recent.length) {
+      dcfNA = `persistent negative FCF — ${_negN} of the last ${_recent.length} years`;
+      baseFCF = null;
+      fcfSource = `not applicable (${dcfNA})`;
+    }
+  }
   if (baseFCF !== null && baseFCF < 0 && annualData?.cf?.length) {
     const opCF = parseFloat(annualData.cf[0].operating_activities);
     const capex = parseFloat(annualData.cf[0].capital_expenditure);
@@ -10190,7 +10203,7 @@ async function buildDCF(d, _opts={}) {
       baseFCF = null; // truly unresolvable
     }
   }
-  if (baseFCF === null && d.ni != null && d.ni > 0) {
+  if (baseFCF === null && !dcfNA && d.ni != null && d.ni > 0) {
     // Sector-specific NI→FCF conversion — reflects how much of accounting profit
     // becomes distributable cash after capex, working capital, and D&A adjustments.
     const niFcfFactor = _NI_FCF[d.sector] ?? 0.55;
@@ -10240,31 +10253,50 @@ async function buildDCF(d, _opts={}) {
   // 0.65: keeps stock-specific information without letting a cross-market artifact
   // halve the cost of equity.
   const _yBetaOk = d.beta != null && d.beta > 0.1 && d.beta < 2.5;
-  const beta = _yBetaOk ? Math.max(0.65, (d.beta + sectorBeta) / 2) : sectorBeta;
-  const betaSource = _yBetaOk ? `Yahoo (${d.beta.toFixed(2)}) blended with sector` : `sector default (${d.sector||'unknown'})`;
-  const ke = rfRate + beta * erp;
-  // Sector-specific liabilities→financial-debt haircuts.
-  // d.de = (total_liabilities / total_equity) × 100 — overstates financial leverage.
-  // Each sector factor converts total-liabilities/equity to net-financial-debt/equity.
-  const LIAB_TO_FINDEBT = {
-    'Banking':0.05,'Insurance':0.10,       // deposits/reserves ≠ financial debt
-    'REITs':0.65,'Real Estate':0.50,        // mostly mortgage/sukuk debt
-    'Telecom':0.50,'Utilities':0.50,        // network capex bonds
-    'Energy':0.45,'Petrochemicals':0.40,'Chemicals':0.35,
-    'Transportation':0.40,'Industrial':0.35,'Building Materials':0.35,
-    'Materials':0.35,'Technology':0.30,'Healthcare':0.30,'Consumer':0.30,
+  const betaBlend = _yBetaOk ? Math.max(0.65, (d.beta + sectorBeta) / 2) : sectorBeta;
+  // ── Capital structure ──
+  // d.de is FINANCIAL debt ÷ equity × 100 (statements: LT + ST debt; Yahoo debtToEquity:
+  // total debt). The old 0.30–0.65 "liabilities → financial debt" haircut assumed d.de was
+  // total liabilities ÷ equity and so understated leverage 2–3×; it is gone. Banks/insurers
+  // are valued on an equity basis: deposits / policy reserves are operating liabilities,
+  // not capital, so their WACC = cost of equity (D/E 0) unless the user overrides it.
+  const _finCo = d.sector === 'Banking' || d.sector === 'Insurance';
+  // Sector-typical book financial D/E for Saudi peers — the leverage at which SECTOR_BETA
+  // (and therefore the Yahoo/sector blend) is treated as levered. Also the fallback D/E
+  // when the stock has no D/E data (then beta is left unchanged by the relevering).
+  const SECTOR_TYPICAL_DE = {
+    'Energy':0.25,'Petrochemicals':0.40,'Chemicals':0.40,'Materials':0.40,'Building Materials':0.25,
+    'Real Estate':0.60,'REITs':0.60,'Telecom':0.60,'Utilities':1.50,'Technology':0.20,
+    'Healthcare':0.40,'Consumer':0.50,'Transportation':0.80,'Industrial':0.50,
   };
-  let deRatio;
+  const _deSector = SECTOR_TYPICAL_DE[d.sector] ?? 0.50;
+  let deRatio, deSource;
   const _deOverride = d._deOverride != null ? d._deOverride / 100 : null;
   if (_deOverride != null) {
-    deRatio = _deOverride;
-  } else if (d.de != null) {
-    const sectorHaircut = LIAB_TO_FINDEBT[d.sector] ?? 0.35;
-    deRatio = (d.de / 100) * sectorHaircut;
+    deRatio = _deOverride; deSource = 'override';
+  } else if (_finCo) {
+    deRatio = 0; deSource = 'n/a — equity basis (deposits ≠ debt)';
+  } else if (d.de != null && Number.isFinite(d.de)) {
+    // Negative D/E only arises from negative equity → treat as maximum leverage.
+    deRatio = d.de >= 0 ? d.de / 100 : 3.0;
+    deSource = d.de >= 0 ? 'fin. debt ÷ equity' : 'negative equity — capped';
   } else {
-    deRatio = 0.3;
+    deRatio = _deSector; deSource = 'sector typical (no D/E data)';
   }
-  deRatio = Math.min(deRatio, 2.0); // cap at 200% D/E to avoid distortion for financials
+  deRatio = Math.min(Math.max(deRatio, 0), 3.0); // cap at 300% D/E
+  // ── Beta relevering (Hamada) ──
+  //   βU = βblend ÷ (1 + (1−t)·D/E_sector)      unlever at sector-typical leverage
+  //   βL = βU × (1 + (1−t)·D/E_firm)             relever at this firm's leverage
+  // Without it more debt only LOWERED WACC (cheap after-tax debt gets more weight) while
+  // equity risk stayed flat, so leveraged firms got inflated fair values. βL keeps the
+  // 0.65 floor (same rationale as the blend: no cross-market artifact halving ke) and is
+  // capped at 3.0. Banks/insurers keep the blended beta (no D/E relevering for them).
+  const betaUnlev = _finCo ? betaBlend : betaBlend / (1 + (1 - taxRate) * _deSector);
+  const beta = _finCo ? betaBlend
+    : Math.min(3.0, Math.max(0.65, betaUnlev * (1 + (1 - taxRate) * deRatio)));
+  const betaSource = (_yBetaOk ? `Yahoo ${d.beta.toFixed(2)} blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
+    + (_finCo ? '' : `; relevered: βu ${betaUnlev.toFixed(2)} @ sector D/E ${(_deSector*100).toFixed(0)}% → D/E ${(deRatio*100).toFixed(0)}%`);
+  const ke = rfRate + beta * erp;
   const eWeight = 1 / (1 + deRatio);
   const dWeight = deRatio / (1 + deRatio);
   const _baseWacc = ke * eWeight + kd * dWeight * (1 - taxRate);
@@ -10321,10 +10353,51 @@ async function buildDCF(d, _opts={}) {
   let fcfProj=[], pvFCFs=[], sumPvFCF=0, termVal=0, pvTerm=0;
   let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0';
   let equityValue=0, shareCount=null, intrinsicPS=null, upside=null;
+  let dcfEquityRaw=null; // EV − net debt before the ≤0 floor (for the exclusion warning)
   // 3-stage growth fade: run at full rate Y1-2, then fade toward terminal by Y5.
   // Applying peak CAGR flat for 5 years overstates DCF because no company sustains
   // its historical growth rate indefinitely. Fade multipliers: 100% / 100% / 65% / 45% / 28%.
   const _FADE = [1.00, 1.00, 0.65, 0.45, 0.28];
+  // Net debt and share count are needed by EV/EBITDA and P/B as well, so they are computed
+  // even when the FCF-DCF is not run (no FCF data / persistent cash burner) — previously a
+  // stock without a DCF also lost its net debt (EV/EBITDA then ignored all debt).
+  {
+    const bsRow = annualData?.bs?.[0];
+    const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
+    // Banks/insurers: keep the long-term-borrowings-only definition — any short-term
+    // funding line is deposit/interbank-like and must not be counted as financial debt.
+    const stDebt = (!_finCo && bsRow?.short_term_debt != null) ? parseFloat(bsRow.short_term_debt) : NaN;
+    const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
+    const eqBS   = bsRow?.total_equity != null ? parseFloat(bsRow.total_equity) : NaN;
+    if (!isNaN(ltDebt) || !isNaN(stDebt)) {
+      // Prefer explicit balance-sheet debt lines (most accurate)
+      const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
+      const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
+      netDebt = totalDebt - cash;
+      netDebtNote = `LT debt ${((isNaN(ltDebt)?0:ltDebt)/1e9).toFixed(1)}B + ST ${((isNaN(stDebt)?0:stDebt)/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
+    } else if (d.de != null && Number.isFinite(d.de) && d.de >= 0 && !_finCo) {
+      // Fallback: debt = D/E × book EQUITY (D/E is debt ÷ equity — the old code multiplied
+      // by total ASSETS, overstating debt by the assets/equity multiple, then haircut it).
+      const eqBook = eqBS > 0 ? eqBS : (d.mktCap > 0 && d.pb > 0 ? d.mktCap / d.pb : NaN);
+      if (eqBook > 0) {
+        const totalDebt = (d.de / 100) * eqBook;
+        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
+        netDebt = totalDebt - cash;
+        netDebtNote = `est. debt = D/E ${d.de.toFixed(0)}% × equity ${(eqBook/1e9).toFixed(1)}B = ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
+      }
+    }
+  }
+  shareCount = d.sharesOutstanding
+    || (d.mktCap && d.price && d.price > 0 ? d.mktCap / d.price : null);
+  // derive shares from IS rows: any row with both eps and net_income
+  if (!shareCount && annualData?.is) {
+    for (const r of annualData.is) {
+      const ep = parseFloat(r.eps), ni = parseFloat(r.net_income);
+      if (!isNaN(ep) && ep !== 0 && !isNaN(ni) && ni !== 0) { shareCount = ni / ep; break; }
+    }
+  }
+  // last resort: derive from hardcoded/Yahoo fundamentals (covers stocks with no statement cache)
+  if (!shareCount && d.ni && d.eps && d.eps > 0) shareCount = (d.ni * 1e9) / d.eps;
   if (baseFCF !== null) {
     let fcf = baseFCF;
     for (let i=0;i<5;i++) { fcf *= (1+growthRate*_FADE[i]); fcfProj.push(fcf); }
@@ -10334,41 +10407,14 @@ async function buildDCF(d, _opts={}) {
     termVal = fcfProj[4] * (1 + termGrowth) / tvSpread;
     pvTerm = termVal / Math.pow(1+wacc, 5);
     enterpriseValue = sumPvFCF + pvTerm;
-    {
-      const bsRow = annualData?.bs?.[0];
-      const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
-      const stDebt = bsRow?.short_term_debt  != null ? parseFloat(bsRow.short_term_debt)  : NaN;
-      const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
-      if (!isNaN(ltDebt) || !isNaN(stDebt)) {
-        // Prefer explicit balance-sheet debt lines (most accurate)
-        const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
-        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
-        netDebt = totalDebt - cash;
-        netDebtNote = `LT debt ${((isNaN(ltDebt)?0:ltDebt)/1e9).toFixed(1)}B + ST ${((isNaN(stDebt)?0:stDebt)/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
-      } else if (d.assets && d.de != null) {
-        // Fallback: estimate from D/E ratio × assets with sector haircut
-        const sectorHaircut = LIAB_TO_FINDEBT[d.sector] ?? 0.35;
-        const totalDebt = (d.de / 100) * sectorHaircut * (d.assets * 1e9);
-        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
-        netDebt = totalDebt - cash;
-        netDebtNote = `est. debt (${(sectorHaircut*100).toFixed(0)}% liab. haircut) ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
-      }
-    }
-    equityValue = Math.max(enterpriseValue - netDebt, 0);
-    shareCount = d.sharesOutstanding
-      || (d.mktCap && d.price && d.price > 0 ? d.mktCap / d.price : null);
-    // derive shares from IS rows: any row with both eps and net_income
-    if (!shareCount && annualData?.is) {
-      for (const r of annualData.is) {
-        const ep = parseFloat(r.eps), ni = parseFloat(r.net_income);
-        if (!isNaN(ep) && ep !== 0 && !isNaN(ni) && ni !== 0) { shareCount = ni / ep; break; }
-      }
-    }
-    // last resort: derive from hardcoded/Yahoo fundamentals (covers stocks with no statement cache)
-    if (!shareCount && d.ni && d.eps && d.eps > 0) shareCount = (d.ni * 1e9) / d.eps;
+    dcfEquityRaw = enterpriseValue - netDebt;
+    equityValue = Math.max(dcfEquityRaw, 0);
     intrinsicPS = shareCount ? equityValue / shareCount : null;
     upside = (intrinsicPS && d.price) ? (intrinsicPS - d.price) / d.price : null;
   }
+  // FCF-DCF says the debt exceeds the value of the cash flows → equity ≤ 0. It stays out of
+  // the composite blend (fv > 0 filter) but is now reported instead of vanishing silently.
+  const dcfNonPos = baseFCF !== null && !!shareCount && dcfEquityRaw != null && dcfEquityRaw <= 0;
 
   // ── DDM FOR BANKS AND REITs ──
   // Banks: D/E 400–600% (deposits) → FCF-DCF useless. REITs: must distribute ≥90% of income.
@@ -10376,6 +10422,7 @@ async function buildDCF(d, _opts={}) {
   const isBanking = d.sector === 'Banking';
   const isReitDCF = d.isReit ?? (d.sector === 'REITs');
   let ddmPS=null, ddmUpside=null, ddmNotes='';
+  let ddmG=null, ddmD0=null, ddmD1=null, ddmPayout=null; // shared with the bank DDM card and justified P/B
   if ((isBanking || isReitDCF) && d.dy && d.price && d.price > 0) {
     const dps = d.dy * d.price;
     // REITs distribute ≥90% by regulation; banks modeled from ROE × retention
@@ -10389,10 +10436,14 @@ async function buildDCF(d, _opts={}) {
       ? Math.min(0.035, ke - 0.005)
       : Math.min((d.roe||0.12) * (1-payoutRatio), 0.04, ke - 0.005);
     if (ke > gSustain + 0.003 && dps > 0) {
+      // Gordon growth prices NEXT year's dividend: P = D1 ÷ (ke − g), D1 = D0 × (1 + g).
+      // (Using the trailing D0 understated the DDM value by the factor 1 + g.)
       // Spread floor 2% — same protection the FCF-DCF terminal value uses
-      ddmPS = dps / Math.max(ke - gSustain, 0.02);
+      const d1 = dps * (1 + gSustain);
+      ddmPS = d1 / Math.max(ke - gSustain, 0.02);
       ddmUpside = (ddmPS - d.price) / d.price;
-      ddmNotes = `DPS ≈ ${dps.toFixed(3)} SAR · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
+      ddmG = gSustain; ddmD0 = dps; ddmD1 = d1; ddmPayout = payoutRatio;
+      ddmNotes = `D0 ≈ ${dps.toFixed(3)} SAR → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
     }
   }
 
@@ -10446,8 +10497,10 @@ async function buildDCF(d, _opts={}) {
   const mktCapEst = d.mktCap || (d.price && shareCount ? d.price * shareCount : null);
   const evCurrent = mktCapEst ? mktCapEst + netDebt : null;
   const currentEVEBITDA = (evCurrent && ebitda && ebitda > 0) ? evCurrent / ebitda : null;
-  const _evFairValueRaw = (ebitda && sectorEVEBITDA && shareCount && ebitda > 0)
-    ? Math.max((ebitda * sectorEVEBITDA - netDebt) / shareCount, 0) : null;
+  const _evEquityRaw = (ebitda && sectorEVEBITDA && shareCount && ebitda > 0) ? ebitda * sectorEVEBITDA - netDebt : null;
+  const _evFairValueRaw = _evEquityRaw != null ? Math.max(_evEquityRaw / shareCount, 0) : null;
+  // Same ≤0-equity reporting as the DCF (only when the thin-margin guard below wouldn't drop it anyway)
+  const evNonPos = _evEquityRaw != null && _evEquityRaw <= 0 && !(d.npm != null && d.npm < 0.04);
   // Guard: skip when net margin is too thin (estimated EBITDA is unreliable)
   // or when result wildly exceeds current price (almost always a data/unit error).
   const evFairValue = _evFairValueRaw == null ? null
@@ -10467,11 +10520,16 @@ async function buildDCF(d, _opts={}) {
   const totalEquityStmt = annualData?.bs?.[0]?.total_equity ? parseFloat(annualData.bs[0].total_equity) : null;
   const bvpsFromStmt = (totalEquityStmt && shareCount) ? totalEquityStmt / shareCount : null;
   const bookValuePS = bvpsFromStmt || bvpsFromRatio;
-  // For banks use Gordon-Growth justified P/B = ROE / ke (Gordon 1962).
-  // This ties the target multiple directly to sustainable profitability rather than a static peer average.
-  let effectivePBTarget = sectorPBMid;
+  // For banks use the Gordon-Growth justified P/B = (ROE − g) ÷ (ke − g), with the SAME g as
+  // the DDM (ROE / ke alone is the zero-growth special case and is inconsistent with a DDM
+  // that assumes growth). Without a DDM g (no dividend data) the sector terminal growth is
+  // used. Denominator floored at the same 2% spread; ROE ≤ g → no meaningful target.
+  let effectivePBTarget = sectorPBMid, pbTargetNote = null;
   if (isBanking && d.roe != null && ke > 0) {
-    effectivePBTarget = Math.min(d.roe / ke, 3.5); // cap at 3.5× — avoids outlier distortion
+    const gPB = ddmG != null ? ddmG : Math.min(termGrowth, ke - 0.005);
+    const jpb = (d.roe - gPB) / Math.max(ke - gPB, 0.02);
+    effectivePBTarget = jpb > 0 ? Math.min(jpb, 3.5) : null; // cap at 3.5× — avoids outlier distortion
+    pbTargetNote = `justified (ROE ${(d.roe*100).toFixed(1)}% − g ${(gPB*100).toFixed(2)}%) ÷ (ke ${(ke*100).toFixed(1)}% − g)`;
   }
   const pbFairValue = (bookValuePS && effectivePBTarget && bookValuePS > 0) ? bookValuePS * effectivePBTarget : null;
   const pbUpside = (pbFairValue && d.price) ? (pbFairValue - d.price) / d.price : null;
@@ -10497,7 +10555,9 @@ async function buildDCF(d, _opts={}) {
   }
 
   // ── PRIMARY VALUATION ──
-  const primaryPS = compositeFV ?? ((isBanking || isReitDCF) ? (ddmPS ?? intrinsicPS) : intrinsicPS);
+  // A DCF that implies equity ≤ 0 (intrinsicPS 0) is never used as the headline fair value.
+  const _dcfPSpos = intrinsicPS > 0 ? intrinsicPS : null;
+  const primaryPS = compositeFV ?? ((isBanking || isReitDCF) ? (ddmPS ?? _dcfPSpos) : _dcfPSpos);
   const primaryUpside = compositeUpside ?? ((isBanking || isReitDCF) ? (ddmUpside ?? upside) : upside);
   const primaryMethod = compositeFV
     ? `Composite (${_methods.map(m=>m.name).join('+')})`
@@ -10654,7 +10714,7 @@ async function buildDCF(d, _opts={}) {
   if (pbFairValue && d.price && bookValuePS) {
     const pbUColor = pbUpside > 0.10 ? 'var(--green)' : pbUpside > -0.10 ? 'var(--amb)' : 'var(--red)';
     const pbLabel = pbUpside > 0.10 ? '▲ Trading below book target' : pbUpside > -0.10 ? '● In line with book target' : '▼ Trading above book target';
-    const curPBColor = d.pb && d.pb < sectorPBMid * 0.8 ? 'var(--green)' : d.pb && d.pb > sectorPBMid * 1.2 ? 'var(--red)' : 'var(--amb)';
+    const curPBColor = d.pb && d.pb < effectivePBTarget * 0.8 ? 'var(--green)' : d.pb && d.pb > effectivePBTarget * 1.2 ? 'var(--red)' : 'var(--amb)';
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div ${T('pb_method')} style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:8px;cursor:help">P/B Valuation — Book Value Anchor ⓘ</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -10663,8 +10723,8 @@ async function buildDCF(d, _opts={}) {
       <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:${curPBColor}">${d.pb?d.pb.toFixed(2)+'×':'—'}</div>
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
-      <div ${T('pb_sector_tgt')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">Sector Target P/B</div>
-      <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--tx2)">${sectorPBMid}×</div>
+      <div ${T('pb_sector_tgt')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">${pbTargetNote?'Justified P/B':'Sector Target P/B'}</div>
+      <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--tx2)">${(+effectivePBTarget.toFixed(2))}×</div>
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
       <div ${T('pb_fair_val')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">P/B Fair Value</div>
@@ -10677,7 +10737,7 @@ async function buildDCF(d, _opts={}) {
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:2px 10px;font-family:var(--mono);font-size:9px">
     <span style="color:${pbUColor};font-weight:600">${pbLabel}</span>
-    <span style="color:var(--tx3)">Book value ${bookValuePS.toFixed(2)} SAR/share × ${sectorPBMid}× = ${pbFairValue.toFixed(2)} SAR · ${bvpsFromStmt?'from statements':'from P/B ratio'}</span>
+    <span style="color:var(--tx3)">Book value ${bookValuePS.toFixed(2)} SAR/share × ${(+effectivePBTarget.toFixed(2))}× = ${pbFairValue.toFixed(2)} SAR · ${bvpsFromStmt?'from statements':'from P/B ratio'}${pbTargetNote?` · target ${pbTargetNote}`:''}</span>
   </div>
 </div>`;
   }
@@ -10707,6 +10767,20 @@ async function buildDCF(d, _opts={}) {
 </div>`;
   }
 
+  // EXCLUDED-METHOD WARNING — a leveraged firm whose DCF / EV-EBITDA equity is ≤ 0 used to
+  // drop out of the blend silently, leaving only the friendlier methods in the headline.
+  {
+    const _excl = [];
+    if (dcfNonPos) _excl.push(`FCF-DCF implies equity ≤ 0 at these assumptions — excluded from composite (EV ${(enterpriseValue/1e9).toFixed(1)}B − net debt ${(netDebt/1e9).toFixed(1)}B = ${(dcfEquityRaw/1e9).toFixed(1)}B)`);
+    if (evNonPos)  _excl.push(`EV/EBITDA implies equity ≤ 0 at the ${sectorEVEBITDA}× sector multiple — excluded from composite (EBITDA ${(ebitda/1e9).toFixed(2)}B × ${sectorEVEBITDA} − net debt ${(netDebt/1e9).toFixed(1)}B = ${(_evEquityRaw/1e9).toFixed(1)}B)`);
+    // Persistent cash burner: the remaining multiples (P/E, EV/EBITDA, P/B) ignore the capex
+    // that keeps FCF negative, so the composite is an optimistic upper bound.
+    if (dcfNA)     _excl.push(`FCF-DCF not applicable (${dcfNA}) — the composite relies on earnings/EBITDA/book multiples, which ignore the capex consuming the cash; treat it as an upper bound`);
+    if (_excl.length) html += `<div style="background:#1a0505;border:1px solid var(--red);border-radius:7px;padding:9px 12px;margin-bottom:10px;font-family:var(--mono);font-size:9px;color:var(--red);line-height:1.6">
+  ${_excl.map(t => `⚠ ${t}`).join('<br>')}<br><span style="color:var(--tx2)">${(dcfNonPos||evNonPos) ? 'Debt is larger than the value these cash flows/earnings support. ' : ''}${compositeFV ? 'The fair value above rests only on the remaining methods — treat it with extra caution.' : 'No other method produced a fair value.'}</span>
+</div>`;
+  }
+
   // MODEL INPUTS TABLE
   html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div data-tip="Assumptions driving all DCF, DDM, and WACC calculations. Risk-Free Rate and ERP set the cost-of-equity baseline; Beta adjusts for this stock's sensitivity to the market. WACC is the all-in hurdle rate — the higher it is, the lower the fair value." style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px;cursor:help">Model Inputs ⓘ</div>
@@ -10717,7 +10791,8 @@ async function buildDCF(d, _opts={}) {
     <div class="mi"><div class="mil" ${T('ke')}>Cost of Equity (ke)</div><div class="miv" style="color:var(--acc)">${(ke*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('kd')}>Cost of Debt</div><div class="miv">${(kd*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('tax_zakat')}>Tax/Zakat Rate</div><div class="miv" style="color:var(--acc)">${(taxRate*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> (${taxRate===0?'Zakat':taxRate===0.07?'Zakat+shield':'CIT'})</span></div></div>
-    <div class="mi"><div class="mil" ${T('de_ratio')}>D/E Ratio (fin.)</div><div class="miv">${(deRatio*100).toFixed(0)}%${isBanking?'<span style="font-size:8px;color:var(--amb)"> (incl. deposits)</span>':''}<span style="font-size:8px;color:var(--tx3)"> ${d._deOverride!=null?'(override)':'(est.)'}</span></div></div>
+    <div class="mi"><div class="mil" ${T('de_ratio')}>D/E Ratio (fin.)</div><div class="miv">${(deRatio*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> (${deSource}${!_finCo&&_deOverride==null&&d.de>300?'; capped at 300%':''})</span></div></div>
+    <div class="mi"><div class="mil">Capital Weights</div><div class="miv" style="font-size:10px">E ${(eWeight*100).toFixed(0)}% · D ${(dWeight*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> → WACC = ke×E + kd×(1−t)×D</span></div></div>
     <div class="mi"><div class="mil" ${T('wacc')}>WACC</div><div class="miv" style="color:var(--acc);font-weight:600">${(wacc*100).toFixed(1)}%${_scPremNote?`<span style="font-size:8px;color:var(--amb);font-weight:400;margin-left:3px">${_scPremNote}</span>`:''}</div></div>
     <div class="mi"><div class="mil" ${T('term_growth')}>Terminal Growth</div><div class="miv">${(termGrowth*100).toFixed(1)}%${(wacc-termGrowth)<0.02?'<span title="WACC − terminal growth is below 2%, so the terminal value uses a floored 2% spread instead of the displayed figures — the model is deliberately more conservative than these inputs imply." style="font-size:8px;color:var(--amb);cursor:help;margin-left:3px">⚠ 2% spread floor</span>':''}</div></div>
     <div class="mi"><div class="mil" ${T('fcf_growth')}>FCF Growth (5Y)</div><div class="miv ${growthRate>=0?'pos':'neg'}">${growthRate>=0?'+':''}${(growthRate*100).toFixed(1)}%<span style="font-size:8px;color:var(--tx3);font-weight:400;margin-left:4px">${growthSource}</span></div></div>
@@ -10731,7 +10806,9 @@ async function buildDCF(d, _opts={}) {
 
   if (baseFCF === null) {
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:10px 12px;font-family:var(--mono);font-size:10px;color:var(--amb)">
-  ⚠ No Free Cash Flow data available — Yahoo Finance and Argaam returned no data for this stock.</div>`;
+  ⚠ ${dcfNA
+      ? `FCF-DCF not applicable — ${dcfNA}. A DCF needs a positive cash-flow base; inventing one from operating cash flow would overstate value for a business that keeps consuming cash. Fair value above uses the other methods only.`
+      : 'No Free Cash Flow data available — Yahoo Finance and Argaam returned no data for this stock.'}</div>`;
     html += `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:10px;border-top:1px solid var(--b1);padding-top:8px">Not financial advice.</div>`;
     return html;
   }
@@ -10762,19 +10839,18 @@ async function buildDCF(d, _opts={}) {
     <div class="mi"><div class="mil" ${T('term_value')}>PV of Terminal Value</div><div class="miv">${Math.abs(pvTerm)>=1e9?(pvTerm/1e9).toFixed(1)+'B':(pvTerm/1e6).toFixed(0)+'M'} SAR</div></div>
     <div class="mi"><div class="mil" ${T('ev')}>Enterprise Value</div><div class="miv" style="color:var(--acc);font-weight:600">${(enterpriseValue/1e9).toFixed(1)}B SAR</div></div>
     <div class="mi"><div class="mil" ${T('net_debt')}>Net Debt</div><div class="miv" style="font-size:9px">${(netDebt/1e9).toFixed(1)}B SAR <span style="color:var(--tx3)">(${netDebtNote})</span></div></div>
-    <div class="mi"><div class="mil" ${T('equity_value')}>Equity Value</div><div class="miv">${(equityValue/1e9).toFixed(1)}B SAR</div></div>
+    <div class="mi"><div class="mil" ${T('equity_value')}>Equity Value</div><div class="miv">${dcfNonPos?`≤ 0 <span style="font-size:8px;color:var(--red)">(${(dcfEquityRaw/1e9).toFixed(1)}B — excluded from composite)</span>`:`${(equityValue/1e9).toFixed(1)}B SAR`}</div></div>
     ${shareCount?`<div class="mi"><div class="mil" ${T('shares_out')}>Shares Outstanding</div><div class="miv">${(shareCount/1e9).toFixed(2)}B</div></div>`:''}
-    ${intrinsicPS!=null?`<div class="mi ${isBanking?'':'hl'}"><div class="mil" ${T('intrinsic')}>FCF Intrinsic/Share</div><div class="miv" style="color:${isBanking?'var(--tx3)':'var(--acc)'};font-weight:600;font-size:${isBanking?12:16}px">${intrinsicPS.toFixed(2)} SAR${isBanking?' <span style="font-size:8px">(ignore)</span>':''}</div></div>`:''}
+    ${intrinsicPS>0?`<div class="mi ${isBanking?'':'hl'}"><div class="mil" ${T('intrinsic')}>FCF Intrinsic/Share</div><div class="miv" style="color:${isBanking?'var(--tx3)':'var(--acc)'};font-weight:600;font-size:${isBanking?12:16}px">${intrinsicPS.toFixed(2)} SAR${isBanking?' <span style="font-size:8px">(ignore)</span>':''}</div></div>`:''}
     ${d.price?`<div class="mi"><div class="mil">Current Price</div><div class="miv">${d.price.toFixed(2)} SAR</div></div>`:''}
     ${upside!=null&&!isBanking?`<div class="mi hl"><div class="mil" ${T('upside')}>Upside / Downside</div><div class="miv" style="font-size:16px;font-weight:600;color:${upside>0.10?'var(--green)':upside>-0.10?'var(--amb)':'var(--red)'}">${upside>=0?'+':''}${(upside*100).toFixed(1)}%</div></div>`:''}
   </div></div>`;
 
   // DDM BREAKDOWN FOR BANKS
   if (isBanking && ddmPS) {
-    const dps=d.dy*d.price, pe=d.pe||15;
-    const payoutRatio=Math.min(d.dy*pe,0.95);
+    // Same inputs the DDM actually used (the card used to recompute g without the 4% cap).
+    const dps=ddmD0, d1=ddmD1, payoutRatio=ddmPayout, gSustain=ddmG;
     const roe=d.roe||0.12;
-    const gSustain=Math.min(roe*(1-payoutRatio),ke-0.005);
     const uClr=ddmUpside>0.10?'var(--green)':ddmUpside>-0.10?'var(--amb)':'var(--red)';
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px">Dividend Discount Model — Bank Fair Value</div>
@@ -10788,7 +10864,7 @@ async function buildDCF(d, _opts={}) {
     <div class="mi hl"><div class="mil" ${T('ddm')}>DDM Fair Value</div><div class="miv" style="color:${uClr};font-weight:600;font-size:16px">${ddmPS.toFixed(2)} SAR</div></div>
     <div class="mi hl"><div class="mil" ${T('upside')}>DDM Upside</div><div class="miv" style="font-size:16px;font-weight:600;color:${uClr}">${ddmUpside>=0?'+':''}${(ddmUpside*100).toFixed(1)}%</div></div>
   </div>
-  <div style="font-size:8px;color:var(--tx3);margin-top:6px">Formula: ${dps.toFixed(3)} ÷ (${(ke*100).toFixed(2)}% − ${(gSustain*100).toFixed(2)}%) = ${ddmPS.toFixed(2)} SAR</div>
+  <div style="font-size:8px;color:var(--tx3);margin-top:6px">Formula: D1 = ${dps.toFixed(3)} × (1 + ${(gSustain*100).toFixed(2)}%) = ${d1.toFixed(3)} SAR; ${d1.toFixed(3)} ÷ ${(ke-gSustain)<0.02?'2.00% (spread floor)':`(${(ke*100).toFixed(2)}% − ${(gSustain*100).toFixed(2)}%)`} = ${ddmPS.toFixed(2)} SAR</div>
 </div>`;
   }
 
@@ -10811,7 +10887,7 @@ async function buildDCF(d, _opts={}) {
   html += `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px;border-top:1px solid var(--b1);padding-top:8px;line-height:1.7">
     <strong style="color:var(--tx2)">Saudi DCF Assumptions:</strong><br>
     Risk-free rate (5.5%): 10Y SAR sukuk yield (SAMA, June 2026). ERP (6.0%): Damodaran 2026 Saudi. Terminal growth (2.5%): Vision 2030 nominal GDP.<br>
-    Beta: sector defaults when Yahoo Finance unavailable (Banking 0.80, Energy 0.80, Real Estate 1.20, Telecom 0.85). Growth cap: cyclicals 15%, growth stocks 22%, others 20%.<br>
+    Beta: sector defaults when Yahoo Finance unavailable (Banking 0.80, Energy 0.80, Real Estate 1.20, Telecom 0.85), then relevered from sector-typical to the company's own D/E (Hamada; banks/insurers on an equity basis). Growth cap: cyclicals 15%, growth stocks 22%, others 20%.<br>
     Composite: sector-weighted blend — cyclicals favour EV/EBITDA (40%), banks favour DDM+P/B (75%), growth stocks favour DCF (50%). Each method is a range estimate, not a price target. NOT financial advice.<br>
     ⚠ A 1% ke change shifts fair value 15–30%. This is a range, not a price target. NOT financial advice.
   </div>`;
