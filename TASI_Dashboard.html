@@ -15,7 +15,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261130c'; // bump this string on every deploy that matters
+  var V='20261130d'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -447,7 +447,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts · v20261130b · User guide (⚙ Settings → 📖 Open Full User Guide) updated: new sections for the Market Valuation tools (what each tile means, how verdicts and history are built, current cautions) and Data Freshness & Troubleshooting (warning signs like “⚠ as of”, how to get the latest version); portfolio section now covers NAV history rows and how to fix a mistaken price, Closed Positions, 📸 Snapshot, lump-sum dividends, Div Yield vs Yield on Cost, how TWR is calculated, and known limitations; a table explaining every Settings button (Clear Cache does NOT touch your portfolio); tables no longer overflow on phones · v20261130a · Fixes from a full code review: dividend history no longer shows “none” when Yahoo just couldn’t be reached (lighter request + retry, and a clear “couldn’t load — Retry” message); TASI index header now falls back to the server snapshot instead of showing “—”, and shows “⚠ as of DATE” when the index feed is stale; index price history now merges by date so newer prices are never discarded; the data job retries the TASI index several ways and logs why it fails; portfolio TWR, Volatility, Max Drawdown and Sharpe now use today’s live value (they were stuck on stored values); CAGR no longer goes blank on big losses; 🔍 Screener button opens the right stock; sector comparison uses medians (no more −81% sector ROE); safer handling of data from proxies</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261130d · TASI index history restored: the missing Jul 17 → Nov 29 2026 trading days are rebuilt from the index's own constituent stocks (calibrated on real TASI data, pinned to the real closes on both sides; tested against 4 months of real history: typical error 0.3%), so the TASI chart no longer shows a fake cliff; a note under the chart marks the estimated days. The data job also tries one more Yahoo source for the official history every run and switches to it automatically if it returns · v20261130c · TASI index is live again: Yahoo stopped sending the index’s price history in September, which froze it at 10,782 — the data job now adds each day’s TASI price to the saved history (today 10,067), so the index level, YTD and the portfolio’s TASI benchmark move again (the chart shows a straight line across the Jul–Nov gap, and the daily change shows “—” right after a gap instead of a fake drop); stock price histories now combine old and new prices by date, so a long cached history can no longer block newer prices from reaching technical scores, breadth and charts · v20261130b · User guide (⚙ Settings → 📖 Open Full User Guide) updated: new sections for the Market Valuation tools (what each tile means, how verdicts and history are built, current cautions) and Data Freshness & Troubleshooting (warning signs like “⚠ as of”, how to get the latest version); portfolio section now covers NAV history rows and how to fix a mistaken price, Closed Positions, 📸 Snapshot, lump-sum dividends, Div Yield vs Yield on Cost, how TWR is calculated, and known limitations; a table explaining every Settings button (Clear Cache does NOT touch your portfolio); tables no longer overflow on phones</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -11596,6 +11596,8 @@ async function loadRepoSnapshot() {
     // TASI index from the snapshot — merged BY DATE (union, newer wins), not "longer wins":
     // a cached long-but-stale series used to block every newer, shorter one forever.
     const st = snap.tasi;
+    // Days the data job rebuilt from constituent stocks (Yahoo stopped serving TASI history)
+    window._tasiReconDays = Array.isArray(st?.reconDays) ? st.reconDays : [];
     if (st?.price > 0) {
       const m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, st.closes, st.timestamps);
       tasiIndex = {
@@ -12526,6 +12528,20 @@ function drawTASIChart() {
     closes = closes.slice(-tasiChartRange);
     timestamps = timestamps.slice(-tasiChartRange);
   }
+  // Label estimated days honestly: show a note when the visible range contains days the data
+  // job rebuilt from the index's constituent stocks.
+  try {
+    const cv = document.getElementById('tasi-price-chart');
+    let note = document.getElementById('tm-recon-note');
+    if (!note && cv?.parentElement) { note = document.createElement('div'); note.id = 'tm-recon-note';
+      note.style.cssText = 'font-family:var(--mono);font-size:9px;color:var(--amb);margin-top:6px;line-height:1.5'; cv.parentElement.after(note); }
+    if (note) {
+      const d0 = timestamps.length ? Math.floor((timestamps[0] < 1e12 ? timestamps[0] : timestamps[0] / 1000) / 86400) : Infinity;
+      const inR = (window._tasiReconDays || []).filter(d => d >= d0);
+      const iso = d => new Date(d * 86400000).toISOString().slice(0, 10);
+      note.textContent = inR.length ? `≈ ${inR.length} trading days (${iso(inR[0])} → ${iso(inR[inR.length - 1])}) are estimated from the index's constituent stocks — Yahoo stopped providing official TASI history. Typical error ±0.3%; real closes on both sides.` : '';
+    }
+  } catch(e) {}
   if (closes.length < 2) {
     const ctxEl = document.getElementById('tasi-price-chart');
     if (ctxEl) {

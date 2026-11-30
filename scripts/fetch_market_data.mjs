@@ -170,6 +170,21 @@ async function fetchTasi() {
       return finishTasi(closes, timestamps, r2(qPrice), prev);
     } catch (e) { console.warn(`${tag}: ${e.message}`); }
   }
+  // Yahoo's SPARK endpoint (serves the per-stock histories that still work) for the index.
+  for (const sym of ['^TASI.SR', '^TASI']) {
+    try {
+      const sp = await fetchCloses([sym]);
+      const s = sp[sym] || Object.values(sp)[0];
+      if (!s?.c?.length || s.c.length < 10) { console.warn(`TASI spark ${sym}: ${s?.c?.length || 0} closes`); continue; }
+      const lastSec = s.t[s.t.length - 1];
+      if (!isFresh(lastSec, 10)) { console.warn(`TASI spark ${sym}: stale — last ${isoDay(lastSec)}`); continue; }
+      console.log(`TASI spark ${sym}: OK ${s.c.length} closes, last ${isoDay(lastSec)}`);
+      const price = quote && quote.time > lastSec ? quote.price : s.c[s.c.length - 1];
+      const ts = [...s.t], cl = [...s.c];
+      if (price !== s.c[s.c.length - 1]) { ts.push(quote.time); cl.push(price); }
+      return finishTasi(cl, ts, price, quote?.prevClose ?? cl[cl.length - 2]);
+    } catch (e) { console.warn(`TASI spark ${sym}: ${e.message}`); }
+  }
   // Second history source: Stooq daily CSV (Date,Open,High,Low,Close,Volume).
   try {
     const r = await fetch('https://stooq.com/q/d/l/?s=%5Etasi&i=d', { headers: UA, signal: AbortSignal.timeout(20000) });
@@ -206,6 +221,86 @@ function finishTasi(closes, timestamps, price, prevClose) {
   const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
   return { price: r2(price), change, closes, timestamps, ytdReturn,
            asOf: isoDay(timestamps[timestamps.length - 1]) };
+}
+
+// ── TASI gap reconstruction from the constituents ────────────────────────────
+// When the index's own history has holes (Yahoo stopped serving ^TASI.SR history in
+// 2026), rebuild the missing days from the stocks we DO have daily closes for. TASI is
+// a (free-float) cap-weighted index of these same stocks, so a cap-weighted basket
+// tracks it closely. Free-float weights aren't published here, so the daily index return
+// is modelled as  r = bA·r(Aramco) + bX·r(cap-weighted ex-Aramco basket)  with bA, bX
+// fitted by least squares on recent days where real TASI closes exist. Each rebuilt
+// stretch is then pinned to the REAL index at both ends (the cumulative residual is
+// spread evenly in log terms), so it can never drift away from actual TASI levels.
+// Rebuilt days are listed in tasi.reconDays (day numbers) so the UI can label them.
+function tasiReturnModel(closes, quotes) {
+  const shares = {}, byDay = {};
+  for (const [tk, s] of Object.entries(closes || {})) {
+    const q = quotes?.[tk]; if (!(q?.p > 0) || !(q?.mc > 0) || !s?.t?.length) continue;
+    shares[tk] = q.mc / q.p;                         // constant-share assumption (fine over months)
+    const m = new Map(); for (let i = 0; i < s.t.length; i++) if (s.c[i] > 0) m.set(Math.floor(s.t[i] / DAY), s.c[i]);
+    byDay[tk] = m;
+  }
+  const allDays = [...new Set(Object.values(byDay).flatMap(m => [...m.keys()]))].sort((a, b) => a - b);
+  const comp = new Map();   // day → [r_aramco|null, r_exAramco|null] vs previous trading day
+  for (let k = 1; k < allDays.length; k++) {
+    const a = allDays[k - 1], b = allDays[k]; let ra = null, num = 0, den = 0;
+    for (const [tk, m] of Object.entries(byDay)) {
+      const pa = m.get(a), pb = m.get(b); if (!(pa > 0) || !(pb > 0)) continue;
+      const r = pb / pa - 1; if (Math.abs(r) > 0.3) continue;   // split / rights-issue glitch
+      if (tk === '2222.SR') ra = r; else { const w = shares[tk] * pa; num += w * r; den += w; }
+    }
+    comp.set(b, [ra, den > 0 ? num / den : null]);
+  }
+  return { allDays, comp };
+}
+
+function fitTasiBetas(tasiMap, model, fromDay) {
+  let saa = 0, sax = 0, sxx = 0, sya = 0, syx = 0, n = 0;
+  const td = [...tasiMap.keys()].sort((a, b) => a - b);
+  for (let k = 1; k < td.length; k++) {
+    const a = td[k - 1], b = td[k]; if (b < fromDay || b - a > 5) continue;
+    const c = model.comp.get(b); if (!c || c[0] == null || c[1] == null) continue;
+    const y = tasiMap.get(b) / tasiMap.get(a) - 1, [xa, xx] = c;
+    saa += xa * xa; sax += xa * xx; sxx += xx * xx; sya += y * xa; syx += y * xx; n++;
+  }
+  const det = saa * sxx - sax * sax;
+  if (n < 60 || Math.abs(det) < 1e-12) return null;
+  return { bA: (sya * sxx - syx * sax) / det, bX: (syx * saa - sya * sax) / det, n };
+}
+
+function fillTasiGaps(tasi, closes, quotes) {
+  if (!tasi?.timestamps?.length || tasi.timestamps.length < 100) return tasi;
+  const model = tasiReturnModel(closes, quotes);
+  const tasiMap = new Map(); tasi.timestamps.forEach((t, i) => tasiMap.set(Math.floor(t / DAY), tasi.closes[i]));
+  const recon = new Set(tasi.reconDays || []);
+  // Fit only on REAL index days (never on previously rebuilt ones), over the last ~2 years.
+  const realMap = new Map([...tasiMap].filter(([d]) => !recon.has(d)));
+  const lastDay = Math.max(...tasiMap.keys());
+  const betas = fitTasiBetas(realMap, model, lastDay - 730);
+  if (!betas) { console.warn('TASI recon: not enough overlap to calibrate'); return tasi; }
+  const td = [...tasiMap.keys()].sort((a, b) => a - b);
+  let filled = 0;
+  for (let k = 1; k < td.length; k++) {
+    const A = td[k - 1], B = td[k]; if (B - A <= 7) continue;           // normal weekend/holiday
+    const seq = model.allDays.filter(d => d > A && d < B);
+    if (!seq.length) continue;
+    // compound the modelled returns from the real level at A, through B
+    const path = []; let lvl = tasiMap.get(A);
+    for (const d of [...seq, B]) {
+      const c = model.comp.get(d); const r = c && c[1] != null ? betas.bA * (c[0] ?? 0) + betas.bX * c[1] : 0;
+      lvl *= 1 + r; path.push(lvl);
+    }
+    const drift = Math.log(tasiMap.get(B) / path[path.length - 1]);    // pin to the real close at B
+    const n = seq.length + 1;
+    seq.forEach((d, i) => { tasiMap.set(d, r2(path[i] * Math.exp(drift * (i + 1) / n))); recon.add(d); filled++; });
+    console.log(`TASI recon: filled ${seq.length} days ${isoDay(A * DAY)}→${isoDay(B * DAY)} (end drift before pinning ${(drift * 100).toFixed(2)}%)`);
+  }
+  if (!filled) return tasi;
+  const days = [...tasiMap.keys()].sort((a, b) => a - b);
+  console.log(`TASI recon: model r = ${betas.bA.toFixed(3)}·Aramco + ${betas.bX.toFixed(3)}·exAramco (n=${betas.n})`);
+  return { ...tasi, timestamps: days.map(d => d * DAY + 7 * 3600), closes: days.map(d => tasiMap.get(d)),
+           reconDays: [...recon].filter(d => tasiMap.has(d)).sort((a, b) => a - b) };
 }
 
 // Union two series by trading DAY (fresh wins on the same day), oldest→newest. Keeps the
@@ -372,12 +467,16 @@ if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   const priorRecent = n >= 2 && (u.timestamps[n - 1] - u.timestamps[n - 2]) <= 5 * DAY;
   const prevClose = tasi.prevClose ?? (priorRecent ? u.closes[n - 2] : null);
   tasi = finishTasi(u.closes, u.timestamps, tasi.price, prevClose);
+  if (prevSnap.tasi.reconDays?.length) tasi.reconDays = prevSnap.tasi.reconDays;   // keep rebuilt-day flags
   console.log(`TASI: appended ${tasi.price} for ${tasi.asOf} to saved history (${n} closes)`);
 } else if (tasi?.quoteOnly) {
   tasi = finishTasi([tasi.price], [tasi.time], tasi.price, tasi.prevClose);
 } else if (tasi) {
+  // Real history arrived: it wins over previously REBUILT days on overlap — drop their flags.
+  const freshDays = new Set(tasi.timestamps.map(t => Math.floor(t / DAY)));
   const u = unionByDay(prevSnap?.tasi, tasi);
-  tasi = { ...tasi, timestamps: u.timestamps, closes: u.closes };
+  const keepRecon = (prevSnap?.tasi?.reconDays || []).filter(d => !freshDays.has(d));
+  tasi = { ...tasi, timestamps: u.timestamps, closes: u.closes, ...(keepRecon.length ? { reconDays: keepRecon } : {}) };
 } else if (prevSnap?.tasi) {
   // Carry forward, but SAY so in the data: the dashboard can show the index as stale
   // instead of presenting a weeks-old level as today's.
@@ -385,6 +484,10 @@ if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   tasi = { ...t, stale: true, asOf: t.asOf || (lastTs ? new Date(lastTs * 1000).toISOString().slice(0, 10) : null) };
   console.warn(`TASI index missing this run — carried forward, marked stale (as of ${tasi.asOf})`);
 }
+
+// Fill any multi-week holes in the index history from the constituents (pinned to real
+// closes at both ends). Never throws — a failure just leaves the gap.
+if (tasi && !tasi.stale) { try { tasi = fillTasiGaps(tasi, closes, quotes); } catch (e) { console.warn(`TASI recon: ${e.message}`); } }
 
 const nq = Object.keys(quotes).length, nc = Object.keys(closes).length;
 console.log(`Quotes: ${nq} (${derived} derived from closes) · Closes: ${nc} · TASI: ${tasi ? 'OK' : 'MISSING'}`);
