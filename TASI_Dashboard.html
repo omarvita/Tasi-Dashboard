@@ -6,10 +6,12 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<!-- CSP: only these two hosts may supply <script src>; injected external scripts from any
-     other origin are blocked. Inline scripts stay allowed (the whole app is inline), so keep
-     connect/img/style unrestricted to avoid breaking the many data-source fetches. -->
-<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://accounts.google.com; object-src 'none'; base-uri 'none'">
+<!-- CSP: external <script src> is limited to the exact Chart.js 4.4.1 package path on
+     jsDelivr (a path prefix — any other npm package on that CDN is blocked) and Google
+     Identity Services. Inline scripts stay allowed (the whole app is inline). connect-src
+     is deliberately NOT set: the app fetches from ~15 data hosts + rotating CORS proxies +
+     Google OAuth/Drive, and a missed host would silently break data loading. -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/chart.js@4.4.1/ https://accounts.google.com; object-src 'none'; base-uri 'none'">
 <title>TASI Stock Screener — Tadawul Full Market Dashboard</title>
 <script>
 // Auto-version check: forces a fresh load when a new version is deployed,
@@ -1630,7 +1632,7 @@ function _portV3CommitCSVImport(rows) {
 
 function _portV3Render() {
   const el = document.getElementById('portfolio-panel');
-  if (el) { el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
+  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
 }
 
 // Strip HTML-tag-looking substrings from every string value (deep). Keys — asset ids
@@ -5233,7 +5235,7 @@ function showPortfolioPanel() {
         </div>
       </div>
     </div>
-    <div class="mbody" id="portfolio-panel">
+    <div class="mbody" id="portfolio-panel" data-pv="${useV3 ? 'v3' : 'v1'}">
       ${bodyContent}
     </div>
   </div></div>`;
@@ -5500,27 +5502,31 @@ function renderPortfolioHTML(stats) {
   }
 
   // ── FUND MANAGER HEALTH CHECK ──
-  const buys = stats.positions.filter(p=>p.signal.label==='BUY').length;
-  const sells = stats.positions.filter(p=>p.signal.label==='SELL').length;
+  // getSig() labels are 'Buy' / 'Hold' / 'Watch' (there is no SELL signal) — the old
+  // 'BUY'/'SELL' comparison never matched, so the mix always read "0 BUY · N HOLD · 0 SELL".
+  // A position with no score (combined==null) falls to 'Watch' in getSig; don't flag it.
+  const _isWatch = p => p.signal?.label === 'Watch' && p.combined != null;
+  const buys = stats.positions.filter(p=>p.signal?.label==='Buy').length;
+  const sells = stats.positions.filter(_isWatch).length;
   const top1Pct = stats.positions[0] ? (stats.positions[0].weight*100).toFixed(0) : 0;
   const top3Pct = stats.positions.slice(0,3).reduce((s,p)=>s+p.weight,0)*100;
   const concRisk = top1Pct > 40 ? 'High' : top3Pct > 70 ? 'Medium' : 'Low';
   const concColor = concRisk==='High'?'var(--red)':concRisk==='Medium'?'var(--amb)':'var(--green)';
   const sectorCount = stats.sectorBreakdown.length;
   const divColor = sectorCount >= 4 ? 'var(--green)' : sectorCount >= 2 ? 'var(--amb)' : 'var(--red)';
-  const sellWarning = stats.positions.filter(p=>p.signal.label==='SELL').map(p=>p.ticker.replace('.SR','')).join(', ');
+  const sellWarning = stats.positions.filter(_isWatch).map(p=>escapeHTML(p.ticker.replace('.SR',''))).join(', ');
 
   html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:8px;padding:10px 12px;margin-bottom:12px">
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:8px">Fund Manager Health Check</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">CONCENTRATION RISK</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${concColor}">${concRisk}<span style="font-size:9px;color:var(--tx3);font-weight:400"> — top position ${top1Pct}%</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">DIVERSIFICATION</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${divColor}">${sectorCount} sectors<span style="font-size:9px;color:var(--tx3);font-weight:400"> — ${sectorCount>=4?'well diversified':sectorCount>=2?'moderate':'concentrated'}</span></div></div>
-    <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">SIGNAL MIX</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--tx)">${buys} BUY · ${stats.positions.length-buys-sells} HOLD · <span style="color:${sells>0?'var(--red)':'var(--tx3)'}">${sells} SELL</span></div></div>
+    <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">SIGNAL MIX</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--tx)">${buys} BUY · ${stats.positions.length-buys-sells} HOLD · <span style="color:${sells>0?'var(--red)':'var(--tx3)'}">${sells} WATCH</span></div></div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">ANNUAL INCOME</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.totalAnnualDiv.toFixed(0)} SAR<span style="font-size:9px;color:var(--tx3);font-weight:400"> est. dividends</span></div></div>
     ${stats.bestPos ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">BEST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:var(--green)">${stats.bestPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.bestPos.pnlPct>=0?'+':''}${stats.bestPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
     ${stats.worstPos && stats.worstPos.ticker !== stats.bestPos?.ticker ? `<div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:2px">WORST PERFORMER</div><div style="font-family:var(--mono);font-size:12px;font-weight:600;color:${stats.worstPos.pnlPct>=0?'var(--green)':'var(--red)'}">${stats.worstPos.ticker.replace('.SR','')}<span style="font-size:9px;font-weight:400"> ${stats.worstPos.pnlPct>=0?'+':''}${stats.worstPos.pnlPct.toFixed(1)}%</span></div></div>` : ''}
   </div>
-  ${sellWarning ? `<div style="margin-top:8px;padding:6px 8px;background:#1a0000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ SELL signal on: ${sellWarning} — review these positions</div>` : ''}
+  ${sellWarning ? `<div style="margin-top:8px;padding:6px 8px;background:#1a0000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ Watch signal (score below 45) on: ${sellWarning} — review these positions</div>` : ''}
   ${top1Pct > 30 ? `<div style="margin-top:6px;padding:6px 8px;background:#1a1000;border-radius:4px;font-family:var(--mono);font-size:9px;color:var(--amb)">⚠ ${stats.positions[0].ticker.replace('.SR','')} is ${top1Pct}% of portfolio — consider reducing concentration</div>` : ''}
   ${(()=>{ // Sector concentration — common Saudi retail pattern is an all-banks portfolio
     const top = stats.sectorBreakdown[0];
@@ -5593,7 +5599,7 @@ function renderPortfolioHTML(stats) {
         <td style="font-family:var(--mono);font-size:9px;white-space:nowrap">${eventHtml}</td>
         <td style="white-space:nowrap">
           <button onclick="_portOpenSell(${_jsArg(p.ticker)})" style="font-size:9px;font-family:var(--mono);color:var(--red);background:transparent;border:1px solid var(--red);border-radius:3px;cursor:pointer;padding:2px 7px;margin-right:3px" title="Sell shares">Sell</button>
-          <button onclick="setPortfolioPosition(${_jsArg(p.ticker)},0,0);document.getElementById('portfolio-panel').innerHTML=renderPortfolioHTML(getPortfolioStats())" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
+          <button onclick="_portRemovePosition(${_jsArg(p.ticker)})" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -5772,9 +5778,24 @@ function _portConfirmSell(overrideShares) {
   document.getElementById('portfolio-panel').innerHTML = renderPortfolioHTML(getPortfolioStats());
 }
 
+// Legacy v1 panel refresh. Called on every Drive load (gdLoadPortfolio) and by the v1
+// position setters — it must NEVER replace an open v3 panel with the old v1 view.
+// The panel records which view it shows in data-pv (set by showPortfolioPanel / _portV3Render).
 function renderPortfolioPanel() {
   const el = document.getElementById('portfolio-panel');
-  if(el) el.innerHTML = renderPortfolioHTML(getPortfolioStats());
+  if (!el) return;
+  const isV3 = el.dataset.pv ? el.dataset.pv === 'v3' : !!(portfolioV3?.schema === 3 && portfolioV3?.assets);
+  if (isV3) return;
+  el.innerHTML = renderPortfolioHTML(getPortfolioStats());
+}
+// v1 ✕ button: removing a whole position is irreversible — ask first.
+function _portRemovePosition(ticker) {
+  const pos = portfolio[ticker];
+  if (!pos) return;
+  if (!confirm(`Remove your entire ${String(ticker).replace('.SR','')} position (${pos.shares} shares)?\n\nThis cannot be undone.`)) return;
+  setPortfolioPosition(ticker, 0, 0);
+  const el = document.getElementById('portfolio-panel');
+  if (el && el.dataset.pv !== 'v3') el.innerHTML = renderPortfolioHTML(getPortfolioStats());
 }
 
 // Export current positions to a CSV file (for records / backup / import elsewhere)
@@ -7365,9 +7386,12 @@ async function _enrichPriceHistory() {
       await new Promise(r => setTimeout(r, _PAUSE));
       // Refresh the market P/E chart every 40 stocks so the chart begins showing real
       // divergence between mean/median/wtd-avg as per-stock history fills in.
+      // Only while the valuation tools are OPEN — rebuilding a hidden chart (full
+      // history reconstruction) ~7× per load just burned the phone's CPU/battery.
+      // The cache is still invalidated so opening the panel rebuilds from fresh data.
       if (enriched > 0 && (i + _BATCH) % 40 === 0) {
         _mktValHistCache = null;
-        try { _renderMPEChart(); } catch(e) {}
+        if (marketPEChartVisible) { try { _renderMPEChart(); } catch(e) {} }
       }
     }
     // Single retry pass for any stocks that failed (proxy rotation, transient timeout)
@@ -7404,7 +7428,7 @@ async function _enrichPriceHistory() {
     if (enriched > 0) {
       console.log(`[PriceHistory] Extended history for ${enriched} stocks — final market chart refresh.`);
       _mktValHistCache = null;
-      try { _renderMPEChart(); } catch(e) {}
+      if (marketPEChartVisible) { try { _renderMPEChart(); } catch(e) {} }
       try { gdSaveBulkPrices(); } catch(e) {}
     }
   } finally { _priceHistInFlight = false; }
@@ -13907,7 +13931,8 @@ function setMPERange(r) {
   // 2Y+ ranges need deeper index history. Fetch it when we don't have enough yet.
   const needLong = (r === '2Y' || r === '5Y' || r === '10Y' || r === 'All');
   if (needLong && (tasiIndex.closes || []).length < 2000 && typeof fetchTASIIndexLong === 'function') {
-    fetchTASIIndexLong().then(() => { _mktValHistCache = null; _renderMPEChart(); }).catch(()=>{});
+    // async: the panel may have been closed by the time the long history arrives
+    fetchTASIIndexLong().then(() => { _mktValHistCache = null; if (marketPEChartVisible) _renderMPEChart(); }).catch(()=>{});
   }
   _renderMPEChart();
 }
