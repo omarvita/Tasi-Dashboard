@@ -6445,21 +6445,24 @@ function scoreFundamental(d){
     // FCF cover = free_cash_flow ÷ |dividends_paid|. A cover above 1.2x means dividends
     // are funded by real cash; below 1.0x the company is paying from debt or reserves.
     const _cf0 = d.rawTwelveData?.annual?.cf?.[0];
-    const _fcfV = _cf0?.free_cash_flow, _divV = _cf0?.dividends_paid;
-    const fcfCoverScore = (!isReitDiv && _fcfV != null && _fcfV > 0 && _divV != null && Math.abs(_divV) > 0)
-      ? _fcfV / Math.abs(_divV) : null;
+    const _fcfV = _num(_cf0?.free_cash_flow), _divV = _num(_cf0?.dividends_paid);
+    // Negative/zero FCF while paying a dividend = cover 0 (fully uncovered). It used to be
+    // left null, so the worst case — dividends funded entirely by debt — was never flagged.
+    const _fcfNeg = _fcfV != null && _fcfV <= 0;
+    const fcfCoverScore = (!isReitDiv && _fcfV != null && _divV != null && Math.abs(_divV) > 0)
+      ? (_fcfNeg ? 0 : _fcfV / Math.abs(_divV)) : null;
     const unsustainable = (payoutR != null && payoutR > 0.90) || (fcfCoverScore != null && fcfCoverScore < 1.0);
     const fcfSafe = fcfCoverScore != null && fcfCoverScore >= 1.2;
-    const fcfStr = fcfCoverScore != null ? ` · FCF cover ${fcfCoverScore.toFixed(1)}x` : '';
+    const fcfStr = fcfCoverScore != null ? (_fcfNeg ? ' · FCF negative — dividend uncovered' : ` · FCF cover ${fcfCoverScore.toFixed(1)}x`) : '';
     if(dy>0.06){
       if(unsustainable)
-        add("Dividend Yield",(dy*100).toFixed(2)+"%",-6,`Yield-trap risk — ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':'low FCF cover'}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield looks attractive but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — above the 90% sustainability threshold`:''}${fcfCoverScore!=null&&fcfCoverScore<1?` FCF cover is only ${fcfCoverScore.toFixed(1)}x — dividends exceed free cash flow`:''}. When a company pays out more than it earns, the dividend is funded by debt or reserves and is a prime candidate to be cut in a downturn. High yields driven by a falling share price are the classic value trap.`);
+        add("Dividend Yield",(dy*100).toFixed(2)+"%",-6,`Yield-trap risk — ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':(_fcfNeg?'negative FCF':'low FCF cover')}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield looks attractive but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — above the 90% sustainability threshold`:''}${fcfCoverScore!=null&&fcfCoverScore<1?(_fcfNeg?' free cash flow is negative, so none of the dividend is funded by cash generation':` FCF cover is only ${fcfCoverScore.toFixed(1)}x — dividends exceed free cash flow`):''}. When a company pays out more than it earns, the dividend is funded by debt or reserves and is a prime candidate to be cut in a downturn. High yields driven by a falling share price are the classic value trap.`);
       else
         add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfSafe?+12:+10,"High dividend yield above 6%",`Excellent income well above Saudi government bond yields of 4–5%${payoutR!=null?`, with a sustainable ~${(payoutR*100).toFixed(0)}% payout`:''}${fcfStr}. ${fcfSafe?'FCF more than covers the dividend — this yield is genuinely funded by real cash generation.':'Still verify it is covered by free cashflow, not financed by debt or asset sales.'} Sustainable high yield from FCF is rare and valuable.`);
     }
     else if(dy>0.04){
       if(unsustainable)
-        add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfCoverScore!=null&&fcfCoverScore<1?-4:0,`Good yield but ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':'low FCF cover'}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield is strong, but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — leaving little buffer`:''}${fcfCoverScore!=null&&fcfCoverScore<1?` FCF cover is only ${fcfCoverScore.toFixed(1)}x — the dividend costs more than the company generates in free cash`:''}. The dividend is vulnerable to an earnings dip. Confirm 3+ years of consistent coverage before relying on this income.`);
+        add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfCoverScore!=null&&fcfCoverScore<1?-4:0,`Good yield but ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':(_fcfNeg?'negative FCF':'low FCF cover')}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield is strong, but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — leaving little buffer`:''}${fcfCoverScore!=null&&fcfCoverScore<1?(_fcfNeg?' free cash flow is negative, so the dividend is paid from debt or reserves':` FCF cover is only ${fcfCoverScore.toFixed(1)}x — the dividend costs more than the company generates in free cash`):''}. The dividend is vulnerable to an earnings dip. Confirm 3+ years of consistent coverage before relying on this income.`);
       else
         add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfSafe?+9:+7,"Good dividend yield 4–6%",`Strong income above risk-free rates${payoutR!=null?` with a sustainable ~${(payoutR*100).toFixed(0)}% payout`:''}${fcfStr}. ${fcfSafe?'Dividend is well-covered by free cash flow.':'Verify the dividend has been consistent and covered by operating cashflow, not financed by debt or asset sales.'} Combined with price appreciation, total returns can reach 10–15% annually.`);
     }
@@ -9048,13 +9051,18 @@ function buildOverview(d){
       const payoutEPS=(d.eps>0)?dps/d.eps:null;
       let fcfCover=null;
       const cf0=d.rawTwelveData?.annual?.cf?.[0];
-      if(cf0&&cf0.free_cash_flow>0&&cf0.dividends_paid!=null&&Math.abs(cf0.dividends_paid)>0) fcfCover=cf0.free_cash_flow/Math.abs(cf0.dividends_paid);
+      const _fcf0=_num(cf0?.free_cash_flow), _div0=_num(cf0?.dividends_paid);
+      // FCF ≤ 0 while paying a dividend → cover 0 (uncovered → Risky). Unknown FCF stays null
+      // and can never earn "Safe" — it shows Watch (insufficient data) instead.
+      const fcfNeg=_fcf0!=null&&_fcf0<=0;
+      if(_fcf0!=null&&_div0!=null&&Math.abs(_div0)>0) fcfCover=fcfNeg?0:_fcf0/Math.abs(_div0);
       if(payoutEPS==null&&fcfCover==null) return '';
       const risky=(payoutEPS!=null&&payoutEPS>0.9)||(fcfCover!=null&&fcfCover<1);
-      const safe=!risky&&(payoutEPS!=null&&payoutEPS<0.7)&&(fcfCover==null||fcfCover>1.2)&&cons.years>=3;
+      const safe=!risky&&(payoutEPS!=null&&payoutEPS<0.7)&&(fcfCover!=null&&fcfCover>1.2)&&cons.years>=3;
+      const noData=!risky&&!safe&&fcfCover==null;
       const label=risky?'Risky':safe?'Safe':'Watch';
       const col=risky?'var(--red)':safe?'var(--green)':'var(--amb)';
-      const det=[payoutEPS!=null?`payout ${(payoutEPS*100).toFixed(0)}%`:null,fcfCover!=null?`FCF cover ${fcfCover.toFixed(1)}x`:null,cons.years?cons.years+'y record':null].filter(Boolean).join(' · ');
+      const det=[payoutEPS!=null?`payout ${(payoutEPS*100).toFixed(0)}%`:null,fcfCover!=null?(fcfNeg?'FCF negative':`FCF cover ${fcfCover.toFixed(1)}x`):'FCF cover n/a — insufficient data',cons.years?cons.years+'y record':null].filter(Boolean).join(' · ');
       // Build detailed breakdown rows shown on click
       function _brkRow(icon,val,thresh,note){return `<div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:5px"><span style="font-family:var(--mono);font-size:9px;color:var(--tx3);width:72px;flex-shrink:0;padding-top:1px">${thresh}</span><span style="font-size:10px">${icon} ${val}</span></div><div style="font-size:9px;color:var(--tx3);margin:-3px 0 5px 78px">${note}</div>`;}
       const payRow=payoutEPS!=null?_brkRow(
@@ -9067,12 +9075,13 @@ function buildOverview(d){
       ):'';
       const fcfRow=fcfCover!=null?_brkRow(
         fcfCover>=1.2?'✓':fcfCover>=1.0?'⚠':'✗',
-        `${fcfCover.toFixed(2)}× FCF cover`,
+        fcfNeg?'Negative FCF':`${fcfCover.toFixed(2)}× FCF cover`,
         'FCF cover',
-        fcfCover>=1.2?'Above 1.2× — dividend genuinely funded by free cash'
+        fcfNeg?'Free cash flow is negative — the whole dividend is funded from debt or reserves'
+        :fcfCover>=1.2?'Above 1.2× — dividend genuinely funded by free cash'
         :fcfCover>=1.0?'1.0–1.2× — marginal; little surplus after dividend'
         :`${fcfCover.toFixed(2)}× — dividends exceed FCF; funded from debt or reserves`
-      ):'';
+      ):_brkRow('?','FCF cover unknown','FCF cover','No cash-flow statement with FCF and dividends paid is loaded — cannot confirm the dividend is cash-funded. Open the Financials tab to fetch statements.');
       const hisRow=_brkRow(
         cons.years>=3?'✓':cons.years>=1?'⚠':'✗',
         cons.years?`${cons.years} consecutive year${cons.years>1?'s':''} of payments`:'No payment history found',
@@ -9084,6 +9093,7 @@ function buildOverview(d){
       const brkId=`dsb_${d.ticker.replace(/\W/g,'_')}`;
       const whyText=risky?'One or more risk thresholds breached. High probability of a dividend cut if earnings or cash flow soften.'
         :safe?'All three sustainability checks pass. Dividend is well-supported by earnings, cash flow, and a consistent track record.'
+        :noData?'Insufficient data — free-cash-flow coverage is unknown, so the dividend cannot be rated Safe. Load the financial statements to complete the check.'
         :'Borderline metrics. Monitor closely — a downturn in earnings or FCF could tip this into Risky territory.';
       return `<div class="mi" style="cursor:pointer;user-select:none;position:relative" onclick="(function(el){var b=document.getElementById('${brkId}');if(!b)return;var open=b.style.display!=='none';b.style.display=open?'none':'block';el.querySelector('.dsb-arrow').textContent=open?'▸ details':'▾ hide'})(this)">
         <div class="mil" ${T('div_safety')}>Div. Safety</div>
