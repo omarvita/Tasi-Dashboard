@@ -3843,6 +3843,7 @@ async function fetchFMPStatements(ticker, period) {
       total_equity:         r.totalStockholdersEquity   ?? null,
       cash_and_equivalents: r.cashAndCashEquivalents    ?? null,
       long_term_debt:       r.longTermDebt              ?? null,
+      short_term_debt:      r.shortTermDebt             ?? null,
     })) : null;
     const cf = Array.isArray(cfData) && cfData.length ? cfData.map(r => ({
       fiscal_date:          r.date,
@@ -3873,6 +3874,9 @@ async function fetchYahooTimeseries(ticker, period) {
     `${prefix}OperatingIncome`, `${prefix}NetIncome`, `${prefix}BasicEPS`,
     `${prefix}TotalAssets`, `${prefix}TotalLiabilitiesNetMinorityInterest`,
     `${prefix}StockholdersEquity`, `${prefix}CashAndCashEquivalents`, `${prefix}LongTermDebt`,
+    // Short-term / current portion of financial debt — without it D/E and DCF net debt
+    // were long-term-only (understated leverage for firms funded with short-term loans).
+    `${prefix}CurrentDebt`, `${prefix}CurrentDebtAndCapitalLeaseObligation`,
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
@@ -3929,6 +3933,9 @@ function parseYahooTimeseries(data, period) {
     total_equity: r.stockholdersEquity ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
+    // CurrentDebt excludes leases (matches LongTermDebt, which also excludes them);
+    // the lease-inclusive line is only a fallback when Yahoo omits the plain one.
+    short_term_debt: r.currentDebt ?? r.currentDebtAndCapitalLeaseObligation ?? null,
   })) : null;
   const cf = rows.some(r => r.operatingCashFlow != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, operating_activities: r.operatingCashFlow ?? null,
@@ -3971,6 +3978,7 @@ function parseYahooFinancials(summary, period) {
     total_equity:         r.totalStockholderEquity?.raw   ?? null,
     cash_and_equivalents: r.cash?.raw                     ?? null,
     long_term_debt:       r.longTermDebt?.raw             ?? null,
+    short_term_debt:      r.shortLongTermDebt?.raw ?? r.shortTermDebt?.raw ?? null,
   })) : null;
   const cf = cfArr.length ? cfArr.map(r => {
     const opCF  = r.totalCashFromOperatingActivities?.raw    ?? null;
@@ -3992,7 +4000,7 @@ function parseYahooFinancials(summary, period) {
 function validateAndMerge(primary, secondary) {
   if (!secondary || (!secondary.is && !secondary.bs && !secondary.cf)) return primary;
   const IS_F = ['revenue','gross_profit','ebitda','operating_income','net_income','eps'];
-  const BS_F = ['total_assets','total_liabilities','total_equity','cash_and_equivalents','long_term_debt'];
+  const BS_F = ['total_assets','total_liabilities','total_equity','cash_and_equivalents','long_term_debt','short_term_debt'];
   const CF_F = ['operating_activities','investing_activities','financing_activities','capital_expenditure','free_cash_flow','dividends_paid'];
   function valArr(arr1, arr2, fields, maxRows) {
     if (!arr1?.length && !arr2?.length) return null;
@@ -4818,7 +4826,7 @@ async function scrapeFinancials(ticker, period) {
       }) || null;
       return {
         is: mapRows(rows.income, { revenue:['revenue','Revenue'], gross_profit:['grossProfit','Gross Profit'], ebitda:['ebitda','EBITDA'], operating_income:['operatingIncome','Operating Income'], net_income:['netIncome','Net Income'], eps:['eps','EPS'] }),
-        bs: mapRows(rows.balance, { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity'], cash_and_equivalents:['cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'] }),
+        bs: mapRows(rows.balance, { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity'], cash_and_equivalents:['cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'], short_term_debt:['shortTermDebt','currentDebt','Short-Term Debt','Current Debt'] }),
         cf: mapRows(rows.cashflow, { operating_activities:['operatingCashFlow','Operating CF'], investing_activities:['investingCashFlow','Investing CF'], financing_activities:['financingCashFlow','Financing CF'], capital_expenditure:['capex','CapEx'], free_cash_flow:['freeCashFlow','Free Cash Flow'], dividends_paid:['dividendsPaid','Dividends Paid'] }),
       };
     }
@@ -5036,6 +5044,7 @@ function parseArgaamNextData(nd, period) {
     total_equity: pick(r,'totalEquity','TotalEquity','shareholdersEquity','ShareholdersEquity','equity'),
     cash_and_equivalents: pick(r,'cash','Cash','cashAndEquivalents','CashAndEquivalents'),
     long_term_debt: pick(r,'longTermDebt','LongTermDebt'),
+    short_term_debt: pick(r,'shortTermDebt','ShortTermDebt','currentDebt','CurrentDebt','ShortTermLoans','shortTermLoans'),
   })).filter(r => r.total_assets != null) ?? null;
 
   const mapCF = rows => !Array.isArray(rows) ? null : rows.map(r => ({
@@ -5110,6 +5119,7 @@ function parseArgaamAPIData(data, period) {
     total_equity: toSar(pick(r,'TotalEquity','totalEquity','ShareholdersEquity','shareholdersEquity','Equity')),
     cash_and_equivalents: toSar(pick(r,'Cash','cash','CashAndEquivalents','cashAndEquivalents')),
     long_term_debt: toSar(pick(r,'LongTermDebt','longTermDebt')),
+    short_term_debt: toSar(pick(r,'ShortTermDebt','shortTermDebt','CurrentDebt','currentDebt','ShortTermLoans','shortTermLoans')),
   })).filter(r => r.total_assets != null) : null;
 
   return is.length ? { is, bs: bs?.length ? bs : null, cf: null } : empty;
@@ -5211,7 +5221,7 @@ function parseStockAnalysisData(nd, period) {
   const empty = { is: null, bs: null, cf: null };
   if (!nd?.props?.pageProps) return empty;
   const isMap = { revenue:['revenue','Revenue'], gross_profit:['grossProfit','Gross Profit'], ebitda:['ebitda','EBITDA'], operating_income:['operatingIncome','Operating Income'], net_income:['netIncome','netIncomeLoss','Net Income'], eps:['eps','EPS','earningsPerShareBasic'] };
-  const bsMap = { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity','stockholdersEquity'], cash_and_equivalents:['cashAndCashEquivalents','cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'] };
+  const bsMap = { total_assets:['totalAssets','Total Assets'], total_liabilities:['totalLiabilities','Total Liabilities'], total_equity:['totalEquity','Total Equity','stockholdersEquity'], cash_and_equivalents:['cashAndCashEquivalents','cash','Cash'], long_term_debt:['longTermDebt','Long-Term Debt'], short_term_debt:['debtCurrent','shortTermDebt','currentDebt','Short-Term Debt','Current Portion of Long-Term Debt'] };
   const cfMap = { operating_activities:['netCashFromOperatingActivities','operatingCashFlow','Operating CF'], investing_activities:['netCashFromInvestingActivities','investingCashFlow','Investing CF'], financing_activities:['netCashFromFinancingActivities','financingCashFlow','Financing CF'], capital_expenditure:['capitalExpendituresNet','capex','CapEx'], free_cash_flow:['freeCashFlow','Free Cash Flow'], dividends_paid:['commonDividendsPaid','dividendsPaid'] };
   return {
     is: mapSARows(nd, period, isMap),
@@ -6471,7 +6481,7 @@ const TIPS = {
   ev:             'Enterprise Value — total acquisition cost of the business. Formula: PV of FCFs + Terminal Value. Compare to EBITDA for relative valuation (EV/EBITDA).',
   net_debt:       'Total financial debt minus cash. Positive = more debt than cash; negative = net cash position. Subtracted from EV to derive equity value.',
   intrinsic:      'Estimated fair value per share from the DCF model. Compare to market price to assess over/under-valuation. Treat as a range, not a precise target.',
-  ddm:            'Dividend Discount Model — values a stock as present value of all future dividends. Formula: DPS ÷ (ke − g). Preferred for mature dividend-paying companies.',
+  ddm:            'Dividend Discount Model — values a stock as present value of all future dividends. Formula: D1 ÷ (ke − g), where D1 = current DPS × (1 + g) is next year\'s dividend. Preferred for mature dividend-paying companies.',
   payout:         'Dividend Payout Ratio — dividends paid as % of earnings. Above 80% may be unsustainable in a downturn; below 50% leaves room for dividend growth.',
   sust_g:         'Sustainable dividend growth rate. Formula: ROE × (1 − Payout Ratio). This is the rate dividends can grow without external financing.',
   roic:           'Return on Invested Capital — the true test of capital efficiency. Formula: NOPAT ÷ (Debt + Equity). If ROIC > WACC, the company creates shareholder value.',
@@ -6499,7 +6509,7 @@ const TIPS = {
   fcf_growth:     'Projected annual FCF growth rate for the 5-year forecast. Based on historical earnings growth and analyst estimates. Small changes have a large valuation impact.',
   tax_zakat:      'Saudi domestic companies pay Zakat (~2.5% of net assets ≈ 5% effective income rate). Some subsidiaries pay 20% CIT. Reduces effective cost of debt via tax shield.',
   div_safety:     'Dividend Safety — can the company keep paying? Payout = dividends per share ÷ EPS (below 70% is comfortable, above 90% leaves no buffer). FCF cover = free cash flow ÷ dividends paid (above 1.2x means dividends are funded by real cash, not debt). Consistency = years of uninterrupted payments. REITs are excluded: CMA rules require them to distribute 90%+ of income, so these thresholds don\'t apply.',
-  de_ratio:       'Debt-to-Equity ratio used in WACC — how much debt the company uses relative to equity. High D/E raises WACC, which lowers the DCF fair value. For Saudi non-banks this is sourced from the balance sheet; deposits are excluded.',
+  de_ratio:       'Debt-to-Equity ratio used in WACC — financial debt (long- + short-term) relative to equity, capped at 300%. More debt gives cheaper after-tax debt more weight, but also raises the equity beta (Hamada relevering), so equity holders demand a higher return. Banks/insurers are valued on an equity basis (D/E 0) — deposits are not debt.',
   fcf:            'The base Free Cash Flow input for DCF projections — operating cash flow minus capital expenditure. Sourced from the most recent annual report or trailing 12 months. The quality of the entire DCF output depends on this starting figure.',
   pe_relative:    'Compares this stock\'s P/E to its sector peers. Fair value = EPS × sector median P/E. A premium to peers may be justified by higher growth; a discount may signal an overlooked opportunity or a genuine risk.',
   ev_ebitda_method:'EV/EBITDA values the whole business (equity + net debt) as a multiple of operating profit before interest, tax, depreciation and amortisation. Fair value = (EBITDA × sector target multiple − net debt) ÷ shares. Best for asset-heavy cyclical companies.',
@@ -6511,7 +6521,7 @@ const TIPS = {
   ev_ebitda_cur:  'Enterprise Value ÷ EBITDA — the company\'s current market multiple. Enterprise Value = market cap + net debt. Lower values vs the sector target suggest undervaluation.',
   ev_sector_tgt:  'The sector\'s typical EV/EBITDA multiple, used as a fair-value anchor. Fair value equity = EBITDA × this target − net debt, divided by shares outstanding.',
   pb_current:     'Price-to-Book ratio — share price ÷ net asset value per share. Below 1.0 means trading below balance-sheet liquidation value. A persistently low P/B can signal low ROE expectations.',
-  pb_sector_tgt:  'The sector\'s typical P/B range used as a fair-value anchor. Multiplying book value per share by this target gives the P/B-based fair value estimate.',
+  pb_sector_tgt:  'The sector\'s typical P/B range used as a fair-value anchor. Multiplying book value per share by this target gives the P/B-based fair value estimate. Banks use the justified P/B = (ROE − g) ÷ (ke − g), with the same growth g as the DDM.',
   pb_fair_val:    'P/B-derived fair value = Book Value Per Share × Sector Target P/B. Most reliable for asset-heavy sectors where book value closely tracks economic value.',
   upside_label:   'Percentage gap between the method\'s fair value estimate and the current market price. Positive = model sees upside (potentially undervalued); negative = model sees downside (potentially overvalued). Treat as a range, not a price target.',
   upside:         'Difference between DCF intrinsic value and current market price as a percentage. Positive = undervalued vs model; negative = overvalued. Treat as a range, not a precise target.',
@@ -6629,7 +6639,10 @@ function scoreFundamental(d){
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → use latest TTM).
   const _cyc = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
 
-  if(pe!=null){
+  // Only a POSITIVE P/E is a valuation. A negative P/E (loss) used to fall into the
+  // absolute "pe < 12 → +22 very cheap" band; loss-makers are already penalised by the
+  // ROE / net-margin criteria, so P/E itself is scored neutral when it is ≤ 0 or missing.
+  if(pe!=null && Number.isFinite(pe) && pe>0){
     const secMed = (d.sector && sectorMedianPE[d.sector] && pe > 0 && pe < 200) ? sectorMedianPE[d.sector] : null;
     if(secMed){
       // Sector-relative P/E scoring
@@ -6649,7 +6662,8 @@ function scoreFundamental(d){
       else if(pe<=40)add("P/E Ratio",pe.toFixed(1),-5,"Premium valuation (P/E 28–40)","Expensive by most standards. The market has priced in strong growth already. You need consistent 15%+ earnings growth just to keep the stock flat. Any earnings miss triggers a sharp correction.");
       else add("P/E Ratio",pe.toFixed(1),-18,"Very expensive (P/E > 40)","Speculative valuation. You would need 25%+ annual earnings growth sustained for many years to justify this price. Most companies fail at this. On TASI this signals either a high-growth tech/healthcare company or a bubble. Treat with extreme caution.");
     }
-  } else add("P/E Ratio","N/A",-5,"No earnings data available","P/E cannot be calculated — company may be loss-making or data is unavailable. Check Tadawul.com.sa directly for the latest income statement. Cannot assess valuation without this — treat as a significant data gap and investigate before any investment decision.");
+  } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
+  else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
 
   if(pb!=null){
     if(pb<1)add("P/B Ratio",pb.toFixed(2),+16,"Trading below book value","You buy SAR 1 of net assets for less than SAR 1 — classic deep value. Strong asset protection on your downside. Check asset quality: cash and receivables are high quality, while property and equipment are less liquid. Rare on TASI and worth investigating carefully.");
@@ -6699,7 +6713,8 @@ function scoreFundamental(d){
     else if(de<b3)add("Debt/Equity",de.toFixed(0)+"%",+2,"Elevated debt","Manageable for stable regulated businesses (utilities, telecoms, REITs with long-term leases). Dangerous for cyclical businesses during downturns. Key metric: interest coverage ratio (EBIT ÷ interest expense). If it falls below 3x during a revenue decline, refinancing risk becomes real."+_ds);
     else if(de<b4)add("Debt/Equity",de.toFixed(0)+"%",-8,"High debt","Interest payments consume a significant portion of operating profit. One credit rating downgrade and refinancing costs spike — potentially creating a vicious cycle. Particularly dangerous in rising rate environments. Monitor quarterly cash flow and upcoming debt maturities carefully."+_ds);
     else add("Debt/Equity",de.toFixed(0)+"%",-14,"Very high debt","Red flag. Heavy leverage that magnifies losses in bad years. Even a small revenue decline can trigger covenant breaches, forced asset sales, or equity dilution. Acceptable only for regulated utilities with fully contracted, guaranteed revenue — and even then requires careful scrutiny of debt maturity schedule."+_ds);
-  } else add("Debt/Equity","N/A (bank)",+3,"Bank — assessed on capital ratios","Banks operate with structural leverage by design. SAMA regulates under Basel III. Look at: Tier 1 Capital Ratio (strong if above 14%), Non-Performing Loan ratio (excellent if below 1.5%), Net Interest Margin (good above 3%), and Return on Assets (strong above 1.5%). These replace D/E for banks.");
+  } else if(d.sector!=='Banking'&&d.sector!=='Insurance') add("Debt/Equity","N/A",0,"No D/E data — scored neutral","Leverage could not be determined from the loaded sources, so it is neither rewarded nor penalised. Check the balance sheet (Financials tab) for borrowings before investing — debt is a key risk on TASI in a high-rate environment.");
+  else add("Debt/Equity","N/A (bank)",+3,"Bank — assessed on capital ratios","Banks operate with structural leverage by design. SAMA regulates under Basel III. Look at: Tier 1 Capital Ratio (strong if above 14%), Non-Performing Loan ratio (excellent if below 1.5%), Net Interest Margin (good above 3%), and Return on Assets (strong above 1.5%). These replace D/E for banks.");
 
   if(dy!=null){
     // Payout ratio = DPS ÷ EPS = (dy × price) ÷ (price ÷ pe) = dy × pe. REITs distribute
@@ -6709,21 +6724,24 @@ function scoreFundamental(d){
     // FCF cover = free_cash_flow ÷ |dividends_paid|. A cover above 1.2x means dividends
     // are funded by real cash; below 1.0x the company is paying from debt or reserves.
     const _cf0 = d.rawTwelveData?.annual?.cf?.[0];
-    const _fcfV = _cf0?.free_cash_flow, _divV = _cf0?.dividends_paid;
-    const fcfCoverScore = (!isReitDiv && _fcfV != null && _fcfV > 0 && _divV != null && Math.abs(_divV) > 0)
-      ? _fcfV / Math.abs(_divV) : null;
+    const _fcfV = _num(_cf0?.free_cash_flow), _divV = _num(_cf0?.dividends_paid);
+    // Negative/zero FCF while paying a dividend = cover 0 (fully uncovered). It used to be
+    // left null, so the worst case — dividends funded entirely by debt — was never flagged.
+    const _fcfNeg = _fcfV != null && _fcfV <= 0;
+    const fcfCoverScore = (!isReitDiv && _fcfV != null && _divV != null && Math.abs(_divV) > 0)
+      ? (_fcfNeg ? 0 : _fcfV / Math.abs(_divV)) : null;
     const unsustainable = (payoutR != null && payoutR > 0.90) || (fcfCoverScore != null && fcfCoverScore < 1.0);
     const fcfSafe = fcfCoverScore != null && fcfCoverScore >= 1.2;
-    const fcfStr = fcfCoverScore != null ? ` · FCF cover ${fcfCoverScore.toFixed(1)}x` : '';
+    const fcfStr = fcfCoverScore != null ? (_fcfNeg ? ' · FCF negative — dividend uncovered' : ` · FCF cover ${fcfCoverScore.toFixed(1)}x`) : '';
     if(dy>0.06){
       if(unsustainable)
-        add("Dividend Yield",(dy*100).toFixed(2)+"%",-6,`Yield-trap risk — ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':'low FCF cover'}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield looks attractive but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — above the 90% sustainability threshold`:''}${fcfCoverScore!=null&&fcfCoverScore<1?` FCF cover is only ${fcfCoverScore.toFixed(1)}x — dividends exceed free cash flow`:''}. When a company pays out more than it earns, the dividend is funded by debt or reserves and is a prime candidate to be cut in a downturn. High yields driven by a falling share price are the classic value trap.`);
+        add("Dividend Yield",(dy*100).toFixed(2)+"%",-6,`Yield-trap risk — ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':(_fcfNeg?'negative FCF':'low FCF cover')}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield looks attractive but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — above the 90% sustainability threshold`:''}${fcfCoverScore!=null&&fcfCoverScore<1?(_fcfNeg?' free cash flow is negative, so none of the dividend is funded by cash generation':` FCF cover is only ${fcfCoverScore.toFixed(1)}x — dividends exceed free cash flow`):''}. When a company pays out more than it earns, the dividend is funded by debt or reserves and is a prime candidate to be cut in a downturn. High yields driven by a falling share price are the classic value trap.`);
       else
         add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfSafe?+12:+10,"High dividend yield above 6%",`Excellent income well above Saudi government bond yields of 4–5%${payoutR!=null?`, with a sustainable ~${(payoutR*100).toFixed(0)}% payout`:''}${fcfStr}. ${fcfSafe?'FCF more than covers the dividend — this yield is genuinely funded by real cash generation.':'Still verify it is covered by free cashflow, not financed by debt or asset sales.'} Sustainable high yield from FCF is rare and valuable.`);
     }
     else if(dy>0.04){
       if(unsustainable)
-        add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfCoverScore!=null&&fcfCoverScore<1?-4:0,`Good yield but ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':'low FCF cover'}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield is strong, but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — leaving little buffer`:''}${fcfCoverScore!=null&&fcfCoverScore<1?` FCF cover is only ${fcfCoverScore.toFixed(1)}x — the dividend costs more than the company generates in free cash`:''}. The dividend is vulnerable to an earnings dip. Confirm 3+ years of consistent coverage before relying on this income.`);
+        add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfCoverScore!=null&&fcfCoverScore<1?-4:0,`Good yield but ${payoutR!=null?(payoutR*100).toFixed(0)+'% payout':(_fcfNeg?'negative FCF':'low FCF cover')}${fcfStr}`,`A ${(dy*100).toFixed(2)}% yield is strong, but ${payoutR!=null&&payoutR>0.9?`the payout ratio is ~${(payoutR*100).toFixed(0)}% of earnings — leaving little buffer`:''}${fcfCoverScore!=null&&fcfCoverScore<1?(_fcfNeg?' free cash flow is negative, so the dividend is paid from debt or reserves':` FCF cover is only ${fcfCoverScore.toFixed(1)}x — the dividend costs more than the company generates in free cash`):''}. The dividend is vulnerable to an earnings dip. Confirm 3+ years of consistent coverage before relying on this income.`);
       else
         add("Dividend Yield",(dy*100).toFixed(2)+"%",fcfSafe?+9:+7,"Good dividend yield 4–6%",`Strong income above risk-free rates${payoutR!=null?` with a sustainable ~${(payoutR*100).toFixed(0)}% payout`:''}${fcfStr}. ${fcfSafe?'Dividend is well-covered by free cash flow.':'Verify the dividend has been consistent and covered by operating cashflow, not financed by debt or asset sales.'} Combined with price appreciation, total returns can reach 10–15% annually.`);
     }
@@ -6732,7 +6750,10 @@ function scoreFundamental(d){
     else add("Dividend Yield","0%",-2,"No dividend paid","Company retains all earnings. Acceptable for genuine high-growth compounders reinvesting at high ROE. Not acceptable for mature, slow-growth businesses — suggests poor capital allocation or undisclosed cash flow problems. Review cash flow statement directly to understand where retained earnings are deployed.");
   }
 
-  if(fcf!=null){
+  if(d.sector==='Banking'||d.sector==='Insurance'){
+    // Bank/insurer FCF reflects deposit, loan and float flows — not owner earnings. Neutral.
+    add("Free Cashflow","N/A (financial co.)",0,"Bank/insurer — FCF not meaningful, not scored","For banks and insurers, operating cash flow is dominated by customer deposits, loan growth and insurance float. A bank expanding its loan book reports 'negative FCF' while being perfectly healthy, so FCF is excluded from their score. Use ROE, capital adequacy and the dividend record instead.");
+  } else if(fcf!=null){
     if(fcf)add("Free Cashflow","Positive",+8,"Positive free cashflow","The company generates real cash after all capital expenditure. Buffett: earnings are opinion, cashflow is fact. Positive FCF means it can self-fund growth, pay dividends, reduce debt, and buy back shares — all without external financing. The most reliable measure of business quality.");
     else add("Free Cashflow","Negative",-6,"Negative free cashflow","Spending more than it earns after capital investment. Must raise debt or issue equity to fund operations. Acceptable during a known high-investment phase (ACWA Power building plants, hospital expanding). Dangerous for mature businesses — means the core model does not generate cash on its own.");
   }
@@ -6927,7 +6948,13 @@ function scoreBuffett(d){
 
   // ── Dividend ──
   crit.paysDividend=(dy!=null&&dy>=dyT);
-  if(!dy||dy===0){
+  if(dy==null||!Number.isFinite(dy)){
+    // Unknown yield is a data gap, not "no dividend" — neutral instead of −6.
+    crit.paysDividend=null;
+    add("Dividend & Capital Return","No data",0,"No dividend data — scored neutral (not assumed zero).",
+      "The dividend yield is not available from the loaded sources, so this criterion is neither rewarded nor penalised. Check the company's dividend history on Tadawul or Argaam before relying on income from it.",
+      null);
+  } else if(dy===0){
     add("Dividend & Capital Return","0%",-6,"No dividend. Buffett prefers businesses that return cash to owners.",
       `Buffett Book: 'Management's most important job is... deciding what to do with the company's earnings.' No dividend is acceptable ONLY if management reinvests at high ROE (>15%). If ROE is ${d.roe!=null?(d.roe*100).toFixed(1)+"%":"unknown"} — ${(d.roe||0)>0.15?"reinvestment at this ROE is creating value":"consider whether retained earnings are being allocated wisely"}.`,
       "paysDividend");
@@ -6946,8 +6973,19 @@ function scoreBuffett(d){
   }
 
   // ── FCF ──
-  crit.positiveFCF=!!fcf;
-  if(fcf){
+  // Banks/insurers: FCF swings with deposit, loan and float flows — not an owner-earnings
+  // signal, so it is scored neutral. Unknown FCF (null) is a data gap → neutral, not −14.
+  const _finCoB = d.sector==='Banking' || d.sector==='Insurance';
+  crit.positiveFCF=(_finCoB||fcf==null)?null:!!fcf;
+  if(_finCoB){
+    add("Free Cashflow","N/A (financial co.)",0,"Bank/insurer — FCF is driven by deposit and loan flows; not scored.",
+      "For banks and insurers, operating cash flow mostly reflects customer deposits, loan growth and insurance float — not the cash the business earns for owners. A bank growing its loan book shows 'negative FCF' while being perfectly healthy. Judge them on ROE, capital ratios and dividend record instead.",
+      null);
+  } else if(fcf==null){
+    add("Free Cashflow","No data",0,"No free-cash-flow data — scored neutral (not assumed negative).",
+      "Free cash flow could not be determined from the loaded sources, so this criterion is neither rewarded nor penalised. Open the Financials tab to load the cash-flow statement and complete the check.",
+      null);
+  } else if(fcf){
     add("Free Cashflow","Positive",+14,"FCF positive. Buffett's cardinal signal of durable business quality.",
       "Buffett Book Chapter 6: 'The really good business... generates cash in excess of its operational needs.' Positive FCF after all capex is the ultimate proof that accounting profits are real. Buffett famously says 'I don't care about accounting profits, I care about owner earnings.' FCF is owner earnings. A company with positive FCF can grow, pay dividends, buy back shares, and survive recessions.",
       "positiveFCF");
@@ -7034,7 +7072,10 @@ function scoreBuffett(d){
     }
   }
 
-  crit.hasMoat=[crit.highROE,crit.goodMargins,crit.lowDebt,crit.positiveFCF].filter(Boolean).length>=3;
+  // FCF is not applicable to banks/insurers — don't let its neutral (null) status block the
+  // moat test for them (their high-ROE + high-margin pair carried it before). Unknown FCF for
+  // other sectors still can't count as a pass.
+  crit.hasMoat=[crit.highROE,crit.goodMargins,crit.lowDebt,(_finCoB&&crit.positiveFCF==null)?true:crit.positiveFCF].filter(Boolean).length>=3;
   // Normalize: raw score ranges roughly -100 to +160
   const normalized = Math.round(((p - (-100)) / (160 - (-100))) * 100);
   return{buffett:Math.min(100,Math.max(0,normalized)),criteria:crit,steps};
@@ -7091,18 +7132,28 @@ function scorePEG(pe,eg,annIS,sector){
   // Use 2-year EPS CAGR from statements if available — smooths the one-off recovery
   // spikes that single-year eg produces (common for cyclicals coming off a trough).
   let pegGrowthRate = eg;
-  const hasCagr = annIS?.length >= 3;
-  if (hasCagr) {
+  // cagrOk = the 2-yr CAGR was actually computed (≥3 annual rows AND positive EPS at both
+  // ends). Having 3 rows is not enough: with EPS two years back ≤ 0 or missing the code
+  // used to fall silently back to single-year eg, bypassing the cyclical guard below.
+  let cagrOk = false, turnaround = false;
+  if (annIS?.length >= 3) {
     const eps0 = parseFloat(annIS[0]?.eps), eps2 = parseFloat(annIS[2]?.eps);
     if (!isNaN(eps0) && !isNaN(eps2) && eps2 > 0 && eps0 > 0) {
       pegGrowthRate = Math.pow(eps0 / eps2, 1/2) - 1; // 2-year CAGR (annIS[0] → annIS[2])
+      cagrOk = true;
+    } else if (!isNaN(eps2) && eps2 <= 0) {
+      turnaround = true; // growth from a loss base is undefined, whatever the sector
     }
   }
   // Cyclical sectors: single-year YoY earnings swings (trough→recovery or peak→bust)
   // produce wildly misleading PEGs. Require the 2-year CAGR path; without it, return
-  // neutral so one-off spikes don't score the stock as a growth bargain.
-  if (_PEG_CYCLICAL.has(sector) && !hasCagr) {
-    return {score:50, peg:null, steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why:`Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need ≥3 annual rows for 2-yr CAGR`}]};
+  // neutral so one-off spikes don't score the stock as a growth bargain. A turnaround
+  // (EPS two years ago ≤ 0) is neutral for every sector for the same reason.
+  if (turnaround || (_PEG_CYCLICAL.has(sector) && !cagrOk)) {
+    const why = turnaround
+      ? `EPS two years ago was ≤ 0 — growth off a loss base is not a usable PEG input (turnaround); scored neutral`
+      : `Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need 3 annual years with positive EPS for a 2-yr CAGR`;
+    return {score:50, peg:null, steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why}]};
   }
   // Cap growth at 25% — Saudi banks/telecoms rarely sustain above this;
   // uncapped inputs from one-off earnings spikes produce misleadingly low PEGs.
@@ -7132,6 +7183,22 @@ function scorePEG(pe,eg,annIS,sector){
 // ════════════════════════════════════════════════════════════════════
 function _num(v){ if(v==null) return null; const n=typeof v==='number'?v:parseFloat(String(v).replace(/,/g,'')); return isNaN(n)?null:n; }
 
+// True only when the 4 most recent period-end dates (newest first; ISO strings or ms
+// timestamps) are consecutive ~quarterly periods: every gap 60–120 days and the
+// newest→4th span 230–320 days (three quarter-steps ≈ 273d). Semi-annual filers (REITs,
+// some insurers) keep H1/FY rows in the "quarterly" cache — summing four of those as
+// "4 quarters" doubled (standalone halves) or tripled (cumulative H1+FY) TTM figures.
+// A quarterly filer with a missing quarter also fails, so it falls back to annual data.
+function _isQuarterlySeq(dates){
+  if (!Array.isArray(dates) || dates.length < 4) return false;
+  const t = dates.slice(0,4).map(v => typeof v === 'number' ? v : Date.parse(v));
+  if (t.some(x => !Number.isFinite(x) || x <= 0)) return false;
+  const DAY = 864e5;
+  for (let i = 0; i < 3; i++) { const g = (t[i] - t[i+1]) / DAY; if (g < 60 || g > 120) return false; }
+  const span = (t[0] - t[3]) / DAY;
+  return span >= 230 && span <= 320;
+}
+
 function deriveMetricsFromStatements(annual, quarterly){
   const out = {};
   const aIS = annual?.is, aBS = annual?.bs, aCF = annual?.cf;
@@ -7143,12 +7210,22 @@ function deriveMetricsFromStatements(annual, quarterly){
   // ~6 months apart instead of the usual 4 rows × 3 months.
   // Without this path, all four TTM calculations (revenue, NI, FCF, EPS) fall
   // back to the single latest annual row, losing the most current half-year data.
+  // Decided by row SPACING, not row count: the cache accumulates history, so a
+  // semi-annual filer soon has ≥4 half-year rows — the old `length < 4` test then
+  // sent them to the 4-quarter sums (TTM ×2 standalone / ×3 cumulative).
+  const qIS4 = Array.isArray(qIS) && _isQuarterlySeq(qIS.map(r => r?.fiscal_date));
+  const qCF4 = Array.isArray(qCF) && _isQuarterlySeq(qCF.map(r => r?.fiscal_date));
   let semiAnnual = false, saSrcMonth = 0, isCumulStyle = false;
-  if (Array.isArray(qIS) && qIS.length >= 2 && qIS.length < 4) {
-    const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date;
+  if (Array.isArray(qIS) && qIS.length >= 2 && !qIS4) {
+    const _mo = (a, b) => Math.abs(new Date(a) - new Date(b)) / (1000*60*60*24*30.44);
+    const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date, d2 = qIS[2]?.fiscal_date;
     if (d0 && d1) {
-      const gapMonths = Math.abs(new Date(d0) - new Date(d1)) / (1000*60*60*24*30.44);
+      const gapMonths = _mo(d0, d1);
       semiAnnual = gapMonths >= 4.5 && gapMonths <= 7.5;
+      // A 3rd row must also sit ~6 months further back. Otherwise this is a quarterly
+      // filer with a missing quarter (e.g. Dec, Jun, Mar): treating Dec+Jun as "H2+H1"
+      // would halve TTM — fall back to the annual FY instead.
+      if (semiAnnual && d2) { const g12 = _mo(d1, d2); if (!(g12 >= 4.5 && g12 <= 7.5)) semiAnnual = false; }
     }
     if (semiAnnual) {
       saSrcMonth = parseInt((qIS[0]?.fiscal_date || '').slice(5, 7)); // month of most-recent period
@@ -7179,11 +7256,14 @@ function deriveMetricsFromStatements(annual, quarterly){
   //     cumulative style → prior Dec row is the FY (12 months); use it as proxy.
   //     period style     → Jun + Dec = H1 + H2 = 12 months; sum them.
   //   Jun row only → annualize (×2); labelled so the UI shows the approximation.
+  const _saP0 = (qIS?.[0]?.fiscal_date || '').slice(0, 7), _saP1 = (qIS?.[1]?.fiscal_date || '').slice(0, 7);
   function saVal(rows, field) {
     if (!semiAnnual || !Array.isArray(rows) || !rows.length) return null;
+    // Rows must be the same periods the style test ran on (qIS); else fall back to annual.
+    if ((rows[0]?.fiscal_date || '').slice(0, 7) !== _saP0) return null;
     const v0 = _num(rows[0]?.[field]);
     if (v0 == null) return null;
-    const v1 = (rows.length >= 2) ? _num(rows[1]?.[field]) : null;
+    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? _num(rows[1]?.[field]) : null;
     if (saSrcMonth === 12) {
       if (isCumulStyle) return v0;                           // Dec = FY (12 months)
       return v1 != null ? v0 + v1 : v0 * 2;                  // standalone: H2 + prior H1 (or annualise)
@@ -7194,7 +7274,7 @@ function deriveMetricsFromStatements(annual, quarterly){
 
   // ── TTM revenue & net income ──────────────────────────────────────────────
   let ttmRev=null, ttmNI=null, ttmSource=null;
-  if (Array.isArray(qIS) && qIS.length>=4){
+  if (qIS4){
     const last4=qIS.slice(0,4); let rev=0,ni=0,revN=0,niN=0;
     for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
@@ -7227,7 +7307,7 @@ function deriveMetricsFromStatements(annual, quarterly){
 
   // ── FCF TTM ───────────────────────────────────────────────────────────────
   let ttmFCF=null;
-  if (Array.isArray(qCF) && qCF.length>=4){ const f4=qCF.slice(0,4); let s=0,cnt=0; for(const q of f4){const v=_num(q.free_cash_flow); if(v!=null){s+=v;cnt++;}} if(cnt===4) ttmFCF=s; } // require all 4 quarters — summing 3 understates TTM FCF ~25%; else fall through to annual
+  if (qCF4){ const f4=qCF.slice(0,4); let s=0,cnt=0; for(const q of f4){const v=_num(q.free_cash_flow); if(v!=null){s+=v;cnt++;}} if(cnt===4) ttmFCF=s; } // require all 4 quarters — summing 3 understates TTM FCF ~25%; else fall through to annual
   if (ttmFCF==null && semiAnnual) {
     const f = saVal(qCF,'free_cash_flow');
     if (f!=null) ttmFCF=f;
@@ -7247,7 +7327,7 @@ function deriveMetricsFromStatements(annual, quarterly){
   // Sum last 4 quarters' basic EPS (most current), else latest annual EPS.
   // Falls back to NI/shares per quarter when basicEPS is missing.
   let ttmEPS=null;
-  if (Array.isArray(qIS) && qIS.length>=4){
+  if (qIS4){
     const e4=qIS.slice(0,4); let s=0,n=0;
     let stmtShares=null;
     for(const q of e4){ const ep=_num(q.eps), ni=_num(q.net_income); if(ep>0 && ni>0) { stmtShares=ni/ep; break; } }
@@ -7313,6 +7393,12 @@ function applyDerivedMetrics(d){
   if (eps>0){
     d.eps = +eps.toFixed(4);
     if (d.price>0){ d.pe = +(d.price/eps).toFixed(2); d.livepeLoaded=true; changed=true; }
+  } else if ((m.eps!=null && m.eps<=0 && !(m.ttmNI>0)) || (m.eps==null && m.ttmNI!=null && m.ttmNI<=0)) {
+    // Loss-maker (TTM EPS / net income ≤ 0): P/E is undefined. Clear any older positive P/E
+    // (seed, stale quote) so the screener doesn't score a loss-maker as "cheap".
+    if (m.eps!=null) d.eps = +m.eps.toFixed(4);
+    if (d.pe!=null) { d.pe = null; changed=true; }
+    d.livepeLoaded = true;
   }
 
   // Cross-derive mktCap ↔ sharesOutstanding — whichever is missing.
@@ -7388,7 +7474,10 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     // Live fundamentals — same field mapping as fetchStockFull
     if (fd?.returnOnEquity?.raw != null) tgt.roe = fd.returnOnEquity.raw;
     if (fd?.profitMargins?.raw != null)  tgt.npm = fd.profitMargins.raw;
-    if (fd?.debtToEquity?.raw != null)   tgt.de  = fd.debtToEquity.raw;
+    // Banks/insurers: Yahoo's D/E counts deposits/policy reserves as debt (often 400%+) —
+    // they are not assessed on D/E anywhere else (applyDerivedMetrics skips it), so skip here too.
+    const _finCo = tgt.sector === 'Banking' || tgt.sector === 'Insurance';
+    if (fd?.debtToEquity?.raw != null && !_finCo) tgt.de = fd.debtToEquity.raw;
     if (sd?.dividendYield?.raw != null)  tgt.dy  = sd.dividendYield.raw;
     if (fd?.currentRatio?.raw != null)   tgt.cr  = fd.currentRatio.raw;
     if (fd?.revenueGrowth?.raw != null)  tgt.rg  = fd.revenueGrowth.raw;
@@ -7405,16 +7494,23 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     if (sd?.marketCap?.raw > 0) tgt.mktCap = sd.marketCap.raw;
     // EPS → P/E from live price (matches Yahoo + modal)
     let eps = dk?.trailingEps?.raw;
+    let qSum = null; // 4-quarter EPS sum (null unless 4 consecutive quarters are available)
     if (!(eps > 0)) {
       const q4 = (qs.incomeStatementHistoryQuarterly?.incomeStatementHistory || []).slice(0,4);
-      if (q4.length === 4 && shares > 0) {
+      // Spacing check: semi-annual filers' "quarterly" rows are half-years — summing 4 doubles EPS.
+      if (q4.length === 4 && shares > 0 && _isQuarterlySeq(q4.map(q => (q.endDate?.raw || 0) * 1000))) {
         let s = 0, n = 0;
         for (const q of q4) { const e = q.basicEps?.raw ?? (q.netIncome?.raw != null ? q.netIncome.raw/shares : null); if (e != null) { s += e; n++; } }
-        if (n === 4 && s > 0) eps = +s.toFixed(4);
+        if (n === 4) { qSum = s; if (s > 0) eps = +s.toFixed(4); }
       }
     }
     if (eps > 0) { tgt.eps = eps; if (price > 0) { tgt.pe = +(price/eps).toFixed(2); tgt.livepeLoaded = true; } }
     else if (sd?.trailingPE?.raw > 0) { tgt.pe = +sd.trailingPE.raw.toFixed(2); tgt.livepeLoaded = true; }
+    else if ((eps != null && eps <= 0) || (qSum != null && qSum <= 0)) {
+      // Loss-maker: trailing EPS ≤ 0 → P/E undefined. Clear any older positive P/E (seed/stale).
+      tgt.eps = +(eps != null && eps <= 0 ? eps : qSum).toFixed(4);
+      tgt.pe = null; tgt.livepeLoaded = true;
+    }
     if (tgt.roe != null || tgt.npm != null || tgt.fcf != null || tgt.eps != null) tgt.noHardcodedData = false;
     // ── Statement-derived criteria: the SAME numbers the modal computes ──
     // The modal (buildFinancials → applyDerivedMetrics) re-derives ROE/D-E/CR/FCF/P-B/DY
@@ -8278,11 +8374,15 @@ async function fetchStockFull(stock) {
     if(qs){
       const sd=qs.summaryDetail, fd=qs.financialData, dk=qs.defaultKeyStatistics;
       // Live fundamentals
-      if(sd?.trailingPE?.raw!=null||sd?.forwardPE?.raw!=null) result.pe=sd.trailingPE?.raw??sd.forwardPE?.raw;
+      // Positive multiples only — a negative forward P/E (expected loss) is not a valuation
+      // and used to score as "very cheap". Forward P/E is a last resort when trailing is absent.
+      if(sd?.trailingPE?.raw>0) result.pe=sd.trailingPE.raw;
+      else if(sd?.forwardPE?.raw>0) result.pe=sd.forwardPE.raw;
       if(sd?.priceToBook?.raw)      result.pb=sd.priceToBook.raw;
       if(fd?.returnOnEquity?.raw)   result.roe=fd.returnOnEquity.raw;
       if(fd?.profitMargins?.raw)    result.npm=fd.profitMargins.raw;
-      if(fd?.debtToEquity?.raw)     result.de=fd.debtToEquity.raw;
+      // Skip for banks/insurers — Yahoo's D/E includes deposits / policy reserves.
+      if(fd?.debtToEquity?.raw && stock.sector!=='Banking' && stock.sector!=='Insurance') result.de=fd.debtToEquity.raw;
       if(sd?.dividendYield?.raw)    result.dy=sd.dividendYield.raw;
       if(fd?.currentRatio?.raw)     result.cr=fd.currentRatio.raw;
       if(fd?.revenueGrowth?.raw)    result.rg=fd.revenueGrowth.raw;
@@ -8324,19 +8424,22 @@ async function fetchStockFull(stock) {
         const qStmts = qs.incomeStatementHistoryQuarterly?.incomeStatementHistory || [];
         const last4 = qStmts.slice(0, 4);
         const shares = result.sharesOutstanding || dk?.sharesOutstanding?.raw;
-        if(last4.length === 4 && shares > 0) {
+        // Spacing check: semi-annual filers' "quarterly" rows are half-years — summing 4 doubles EPS.
+        if(last4.length === 4 && shares > 0 && _isQuarterlySeq(last4.map(q => (q.endDate?.raw || 0) * 1000))) {
           // Require all 4 quarters to avoid partial-year EPS being treated as TTM
           let ttmEPS = 0, n = 0;
           for (const q of last4) {
             const e = q.basicEps?.raw ?? (q.netIncome?.raw != null ? q.netIncome.raw / shares : null);
             if (e != null) { ttmEPS += e; n++; }
           }
-          if(n === 4 && ttmEPS > 0) result.eps = +ttmEPS.toFixed(4);
+          if(n === 4 && (ttmEPS > 0 || result.eps == null)) result.eps = +ttmEPS.toFixed(4);
         }
       }
       // Compute P/E from live price / trailing EPS — matches Yahoo Finance app exactly.
       // Overrides API trailingPE which can be stale or absent for Saudi (.SR) stocks.
       if(result.eps > 0 && stock.price > 0) result.pe = +(stock.price / result.eps).toFixed(2);
+      // Loss-maker (trailing EPS ≤ 0): P/E is undefined — clear it (incl. a seed / forward P/E).
+      else if(result.eps != null && result.eps <= 0) { result.pe = null; result.peLoss = true; }
       // Total assets from most recent balance sheet
       const latestBS = qs.balanceSheetHistory?.balanceSheetStatements?.[0];
       if(latestBS?.totalAssets?.raw) result.assets = latestBS.totalAssets.raw / 1e9;
@@ -8890,12 +8993,15 @@ async function openModal(idx){
         const realD = allData.find(a => a.ticker === d.ticker);
         if (realD && f) {
           const keys = ['pe','pb','roe','npm','de','dy','fcf','cr','rg','eg','beta','w52high','w52low','w52change','mktCap','eps','fwdEps','dataDate','finPeriod','ttmRev','ttmNI','sharesOutstanding','assets'];
-          keys.forEach(k => { if (f[k] != null) realD[k] = f[k]; });
+          const _finCoM = realD.sector === 'Banking' || realD.sector === 'Insurance';
+          // Older caches hold Yahoo's deposit-inflated D/E for banks/insurers — don't apply it.
+          keys.forEach(k => { if (k === 'de' && _finCoM) return; if (f[k] != null) realD[k] = f[k]; });
           // Update rev/ni from Yahoo TTM values (more accurate than hardcoded STOCKS data)
           if (f.ttmRev) realD.rev = f.ttmRev / 1e9;
           if (f.ttmNI)  realD.ni  = f.ttmNI  / 1e9;
           // Recompute P/E from current live price + cached EPS — P/E shifts daily with price
           if(realD.eps > 0 && realD.price > 0) realD.pe = +(realD.price / realD.eps).toFixed(2);
+          else if(realD.eps != null && realD.eps <= 0) realD.pe = null; // loss-maker — P/E undefined
           // Recompute net margin from cached TTM values — stays consistent with live rev/NI
           if(f.ttmRev > 0 && f.ttmNI != null) realD.npm = f.ttmNI / f.ttmRev;
           // Restore earningsTrend and DCF result from Drive if available
@@ -8942,6 +9048,7 @@ async function openModal(idx){
       const realD = allData.find(a=>a.ticker===d.ticker);
       if(realD && full){
         if(full.pe!=null) realD.pe=full.pe;
+        else if(full.peLoss) realD.pe=null; // loss-maker — don't keep an older positive P/E
         if(full.pb!=null) realD.pb=full.pb;
         if(full.roe!=null) realD.roe=full.roe;
         if(full.npm!=null) realD.npm=full.npm;
@@ -9198,9 +9305,12 @@ function computeRiskRating(d) {
     else                   add('Profitability', 0, `Net margin ${(d.npm*100).toFixed(1)}% — solid`);
   } else add('Profitability', 0, 'no margin data');
 
-  // Free cash flow
-  if (d.fcf === false)  add('Cash Flow', 1, 'Negative free cash flow', 'Negative FCF');
-  else                  add('Cash Flow', 0, 'Positive / unknown free cash flow');
+  // Free cash flow — unknown is reported as a data gap (neutral), not as "positive";
+  // banks/insurers are excluded (FCF reflects deposit/loan flows, not cash generation).
+  if (d.sector === 'Banking' || d.sector === 'Insurance') add('Cash Flow', 0, 'n/a for banks/insurers (deposit-driven cash flow)');
+  else if (d.fcf === false) add('Cash Flow', 1, 'Negative free cash flow', 'Negative FCF');
+  else if (d.fcf === true)  add('Cash Flow', 0, 'Positive free cash flow');
+  else                      add('Cash Flow', 0, 'no free-cash-flow data');
 
   // Earnings trend
   if (d.eg != null && d.eg < -0.10) add('Earnings Trend', 2, `Earnings ${(d.eg*100).toFixed(0)}% — declining`, 'Declining earnings');
@@ -9266,13 +9376,18 @@ function buildOverview(d){
       const payoutEPS=(d.eps>0)?dps/d.eps:null;
       let fcfCover=null;
       const cf0=d.rawTwelveData?.annual?.cf?.[0];
-      if(cf0&&cf0.free_cash_flow>0&&cf0.dividends_paid!=null&&Math.abs(cf0.dividends_paid)>0) fcfCover=cf0.free_cash_flow/Math.abs(cf0.dividends_paid);
+      const _fcf0=_num(cf0?.free_cash_flow), _div0=_num(cf0?.dividends_paid);
+      // FCF ≤ 0 while paying a dividend → cover 0 (uncovered → Risky). Unknown FCF stays null
+      // and can never earn "Safe" — it shows Watch (insufficient data) instead.
+      const fcfNeg=_fcf0!=null&&_fcf0<=0;
+      if(_fcf0!=null&&_div0!=null&&Math.abs(_div0)>0) fcfCover=fcfNeg?0:_fcf0/Math.abs(_div0);
       if(payoutEPS==null&&fcfCover==null) return '';
       const risky=(payoutEPS!=null&&payoutEPS>0.9)||(fcfCover!=null&&fcfCover<1);
-      const safe=!risky&&(payoutEPS!=null&&payoutEPS<0.7)&&(fcfCover==null||fcfCover>1.2)&&cons.years>=3;
+      const safe=!risky&&(payoutEPS!=null&&payoutEPS<0.7)&&(fcfCover!=null&&fcfCover>1.2)&&cons.years>=3;
+      const noData=!risky&&!safe&&fcfCover==null;
       const label=risky?'Risky':safe?'Safe':'Watch';
       const col=risky?'var(--red)':safe?'var(--green)':'var(--amb)';
-      const det=[payoutEPS!=null?`payout ${(payoutEPS*100).toFixed(0)}%`:null,fcfCover!=null?`FCF cover ${fcfCover.toFixed(1)}x`:null,cons.years?cons.years+'y record':null].filter(Boolean).join(' · ');
+      const det=[payoutEPS!=null?`payout ${(payoutEPS*100).toFixed(0)}%`:null,fcfCover!=null?(fcfNeg?'FCF negative':`FCF cover ${fcfCover.toFixed(1)}x`):'FCF cover n/a — insufficient data',cons.years?cons.years+'y record':null].filter(Boolean).join(' · ');
       // Build detailed breakdown rows shown on click
       function _brkRow(icon,val,thresh,note){return `<div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:5px"><span style="font-family:var(--mono);font-size:9px;color:var(--tx3);width:72px;flex-shrink:0;padding-top:1px">${thresh}</span><span style="font-size:10px">${icon} ${val}</span></div><div style="font-size:9px;color:var(--tx3);margin:-3px 0 5px 78px">${note}</div>`;}
       const payRow=payoutEPS!=null?_brkRow(
@@ -9285,12 +9400,13 @@ function buildOverview(d){
       ):'';
       const fcfRow=fcfCover!=null?_brkRow(
         fcfCover>=1.2?'✓':fcfCover>=1.0?'⚠':'✗',
-        `${fcfCover.toFixed(2)}× FCF cover`,
+        fcfNeg?'Negative FCF':`${fcfCover.toFixed(2)}× FCF cover`,
         'FCF cover',
-        fcfCover>=1.2?'Above 1.2× — dividend genuinely funded by free cash'
+        fcfNeg?'Free cash flow is negative — the whole dividend is funded from debt or reserves'
+        :fcfCover>=1.2?'Above 1.2× — dividend genuinely funded by free cash'
         :fcfCover>=1.0?'1.0–1.2× — marginal; little surplus after dividend'
         :`${fcfCover.toFixed(2)}× — dividends exceed FCF; funded from debt or reserves`
-      ):'';
+      ):_brkRow('?','FCF cover unknown','FCF cover','No cash-flow statement with FCF and dividends paid is loaded — cannot confirm the dividend is cash-funded. Open the Financials tab to fetch statements.');
       const hisRow=_brkRow(
         cons.years>=3?'✓':cons.years>=1?'⚠':'✗',
         cons.years?`${cons.years} consecutive year${cons.years>1?'s':''} of payments`:'No payment history found',
@@ -9302,6 +9418,7 @@ function buildOverview(d){
       const brkId=`dsb_${d.ticker.replace(/\W/g,'_')}`;
       const whyText=risky?'One or more risk thresholds breached. High probability of a dividend cut if earnings or cash flow soften.'
         :safe?'All three sustainability checks pass. Dividend is well-supported by earnings, cash flow, and a consistent track record.'
+        :noData?'Insufficient data — free-cash-flow coverage is unknown, so the dividend cannot be rated Safe. Load the financial statements to complete the check.'
         :'Borderline metrics. Monitor closely — a downturn in earnings or FCF could tip this into Risky territory.';
       return `<div class="mi" style="cursor:pointer;user-select:none;position:relative" onclick="(function(el){var b=document.getElementById('${brkId}');if(!b)return;var open=b.style.display!=='none';b.style.display=open?'none':'block';el.querySelector('.dsb-arrow').textContent=open?'▸ details':'▾ hide'})(this)">
         <div class="mil" ${T('div_safety')}>Div. Safety</div>
@@ -9698,9 +9815,9 @@ function generateFundManagerAnalysis(is, bs, cf, period, stockObj) {
       const te   = nv(bs[0].total_equity);
       const tl   = nv(bs[0].total_liabilities);
       const cash = nv(bs[0].cash_and_equivalents);
-      const ltd  = nv(bs[0].long_term_debt);
-      // Use net debt (LTD - cash) if available; fall back to total liabilities * 0.35 haircut
-      const netDebt = (ltd!=null&&cash!=null) ? Math.max(0, ltd-cash) : (tl!=null?tl*0.35:null);
+      const ltd  = nv(bs[0].long_term_debt), std = nv(bs[0].short_term_debt);
+      // Use net debt (LT + ST debt − cash) if available; fall back to total liabilities * 0.35 haircut
+      const netDebt = (ltd!=null&&cash!=null) ? Math.max(0, ltd+(std||0)-cash) : (tl!=null?tl*0.35:null);
       const ic = (te!=null&&netDebt!=null) ? te+netDebt : (te!=null?te:null);
       if (ebit!=null&&ic!=null&&ic>0) {
         const nopat = ebit * 0.95; // 5% effective Zakat rate for most Saudi companies
@@ -10084,6 +10201,8 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     }), type:'pct'});
     rows.push({label:'Cash & Equiv.',  tip:TIPS.cash_equiv, vals: bs.map(r => fmtSAR(r.cash_and_equivalents))});
     rows.push({label:'Long-term Debt', tip:TIPS.lt_debt,    vals: bs.map(r => fmtSAR(r.long_term_debt))});
+    if (bs.some(r => r.short_term_debt != null))
+      rows.push({label:'Short-term Debt', tip:'Loans and the current portion of long-term debt due within one year. Counted with long-term debt in D/E and DCF net debt.', vals: bs.map(r => fmtSAR(r.short_term_debt))});
     return rows;
   })() : [];
 
@@ -10132,9 +10251,10 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     if (latestBS) {
       const te = parseFloat(latestBS.total_equity), tl = parseFloat(latestBS.total_liabilities);
       const ltd = parseFloat(latestBS.long_term_debt), ta = parseFloat(latestBS.total_assets);
-      // Prefer long_term_debt/equity to match Yahoo's definition (financial debt only)
+      const std = parseFloat(latestBS.short_term_debt);
+      // Prefer financial debt (LT + ST) / equity — same definition as deriveMetricsFromStatements
       if (!isNaN(te) && te !== 0) {
-        if (!isNaN(ltd)) { stmtDE = (ltd / te) * 100; stmtDELabel = 'D/E (LT debt/eq)'; }
+        if (!isNaN(ltd) || !isNaN(std)) { stmtDE = (((isNaN(ltd)?0:ltd) + (isNaN(std)?0:std)) / te) * 100; stmtDELabel = isNaN(std) ? 'D/E (LT debt/eq)' : 'D/E (fin.debt/eq)'; }
         else if (!isNaN(tl)) { stmtDE = (tl / te) * 100; stmtDELabel = 'D/E (tot.liab/eq)'; }
       }
       if (!isNaN(stmtNI) && !isNaN(te) && te > 0) stmtROE = stmtNI / te;
@@ -10330,8 +10450,21 @@ async function buildDCF(d, _opts={}) {
     } else if (!isNaN(fcfRaw)) { baseFCF = fcfRaw; fcfSource = 'financial statements'; }
     if (annualData.is?.length) { const rv = parseFloat(annualData.is[0].revenue); if (!isNaN(rv)) stmtRevenue = rv; }
   }
-  // Negative FCF often means a CapEx-heavy expansion cycle, not a failing business.
-  // Fall back to operating CF (normalized) or NI-based estimate for a meaningful DCF.
+  // Negative FCF in ONE year often means a CapEx-heavy expansion cycle, not a failing
+  // business — fall back to operating CF (normalized) or an NI-based estimate.
+  // But when FCF was negative in most recent years the company is a persistent cash
+  // burner: the OCF fallback (≥40% of OCF regardless of capex) fabricated a positive base
+  // and a positive DCF. Then the FCF-DCF is marked not applicable instead.
+  let dcfNA = null; // reason the FCF-DCF is deliberately not run (null = run it)
+  if (baseFCF !== null && baseFCF < 0 && annualData?.cf?.length) {
+    const _recent = annualData.cf.slice(0, 3).map(r => parseFloat(r.free_cash_flow)).filter(v => !isNaN(v));
+    const _negN = _recent.filter(v => v < 0).length;
+    if (_recent.length >= 2 && _negN * 2 > _recent.length) {
+      dcfNA = `persistent negative FCF — ${_negN} of the last ${_recent.length} years`;
+      baseFCF = null;
+      fcfSource = `not applicable (${dcfNA})`;
+    }
+  }
   if (baseFCF !== null && baseFCF < 0 && annualData?.cf?.length) {
     const opCF = parseFloat(annualData.cf[0].operating_activities);
     const capex = parseFloat(annualData.cf[0].capital_expenditure);
@@ -10351,7 +10484,7 @@ async function buildDCF(d, _opts={}) {
       baseFCF = null; // truly unresolvable
     }
   }
-  if (baseFCF === null && d.ni != null && d.ni > 0) {
+  if (baseFCF === null && !dcfNA && d.ni != null && d.ni > 0) {
     // Sector-specific NI→FCF conversion — reflects how much of accounting profit
     // becomes distributable cash after capex, working capital, and D&A adjustments.
     const niFcfFactor = _NI_FCF[d.sector] ?? 0.55;
@@ -10401,31 +10534,50 @@ async function buildDCF(d, _opts={}) {
   // 0.65: keeps stock-specific information without letting a cross-market artifact
   // halve the cost of equity.
   const _yBetaOk = d.beta != null && d.beta > 0.1 && d.beta < 2.5;
-  const beta = _yBetaOk ? Math.max(0.65, (d.beta + sectorBeta) / 2) : sectorBeta;
-  const betaSource = _yBetaOk ? `Yahoo (${d.beta.toFixed(2)}) blended with sector` : `sector default (${d.sector||'unknown'})`;
-  const ke = rfRate + beta * erp;
-  // Sector-specific liabilities→financial-debt haircuts.
-  // d.de = (total_liabilities / total_equity) × 100 — overstates financial leverage.
-  // Each sector factor converts total-liabilities/equity to net-financial-debt/equity.
-  const LIAB_TO_FINDEBT = {
-    'Banking':0.05,'Insurance':0.10,       // deposits/reserves ≠ financial debt
-    'REITs':0.65,'Real Estate':0.50,        // mostly mortgage/sukuk debt
-    'Telecom':0.50,'Utilities':0.50,        // network capex bonds
-    'Energy':0.45,'Petrochemicals':0.40,'Chemicals':0.35,
-    'Transportation':0.40,'Industrial':0.35,'Building Materials':0.35,
-    'Materials':0.35,'Technology':0.30,'Healthcare':0.30,'Consumer':0.30,
+  const betaBlend = _yBetaOk ? Math.max(0.65, (d.beta + sectorBeta) / 2) : sectorBeta;
+  // ── Capital structure ──
+  // d.de is FINANCIAL debt ÷ equity × 100 (statements: LT + ST debt; Yahoo debtToEquity:
+  // total debt). The old 0.30–0.65 "liabilities → financial debt" haircut assumed d.de was
+  // total liabilities ÷ equity and so understated leverage 2–3×; it is gone. Banks/insurers
+  // are valued on an equity basis: deposits / policy reserves are operating liabilities,
+  // not capital, so their WACC = cost of equity (D/E 0) unless the user overrides it.
+  const _finCo = d.sector === 'Banking' || d.sector === 'Insurance';
+  // Sector-typical book financial D/E for Saudi peers — the leverage at which SECTOR_BETA
+  // (and therefore the Yahoo/sector blend) is treated as levered. Also the fallback D/E
+  // when the stock has no D/E data (then beta is left unchanged by the relevering).
+  const SECTOR_TYPICAL_DE = {
+    'Energy':0.25,'Petrochemicals':0.40,'Chemicals':0.40,'Materials':0.40,'Building Materials':0.25,
+    'Real Estate':0.60,'REITs':0.60,'Telecom':0.60,'Utilities':1.50,'Technology':0.20,
+    'Healthcare':0.40,'Consumer':0.50,'Transportation':0.80,'Industrial':0.50,
   };
-  let deRatio;
+  const _deSector = SECTOR_TYPICAL_DE[d.sector] ?? 0.50;
+  let deRatio, deSource;
   const _deOverride = d._deOverride != null ? d._deOverride / 100 : null;
   if (_deOverride != null) {
-    deRatio = _deOverride;
-  } else if (d.de != null) {
-    const sectorHaircut = LIAB_TO_FINDEBT[d.sector] ?? 0.35;
-    deRatio = (d.de / 100) * sectorHaircut;
+    deRatio = _deOverride; deSource = 'override';
+  } else if (_finCo) {
+    deRatio = 0; deSource = 'n/a — equity basis (deposits ≠ debt)';
+  } else if (d.de != null && Number.isFinite(d.de)) {
+    // Negative D/E only arises from negative equity → treat as maximum leverage.
+    deRatio = d.de >= 0 ? d.de / 100 : 3.0;
+    deSource = d.de >= 0 ? 'fin. debt ÷ equity' : 'negative equity — capped';
   } else {
-    deRatio = 0.3;
+    deRatio = _deSector; deSource = 'sector typical (no D/E data)';
   }
-  deRatio = Math.min(deRatio, 2.0); // cap at 200% D/E to avoid distortion for financials
+  deRatio = Math.min(Math.max(deRatio, 0), 3.0); // cap at 300% D/E
+  // ── Beta relevering (Hamada) ──
+  //   βU = βblend ÷ (1 + (1−t)·D/E_sector)      unlever at sector-typical leverage
+  //   βL = βU × (1 + (1−t)·D/E_firm)             relever at this firm's leverage
+  // Without it more debt only LOWERED WACC (cheap after-tax debt gets more weight) while
+  // equity risk stayed flat, so leveraged firms got inflated fair values. βL keeps the
+  // 0.65 floor (same rationale as the blend: no cross-market artifact halving ke) and is
+  // capped at 3.0. Banks/insurers keep the blended beta (no D/E relevering for them).
+  const betaUnlev = _finCo ? betaBlend : betaBlend / (1 + (1 - taxRate) * _deSector);
+  const beta = _finCo ? betaBlend
+    : Math.min(3.0, Math.max(0.65, betaUnlev * (1 + (1 - taxRate) * deRatio)));
+  const betaSource = (_yBetaOk ? `Yahoo ${d.beta.toFixed(2)} blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
+    + (_finCo ? '' : `; relevered: βu ${betaUnlev.toFixed(2)} @ sector D/E ${(_deSector*100).toFixed(0)}% → D/E ${(deRatio*100).toFixed(0)}%`);
+  const ke = rfRate + beta * erp;
   const eWeight = 1 / (1 + deRatio);
   const dWeight = deRatio / (1 + deRatio);
   const _baseWacc = ke * eWeight + kd * dWeight * (1 - taxRate);
@@ -10482,10 +10634,51 @@ async function buildDCF(d, _opts={}) {
   let fcfProj=[], pvFCFs=[], sumPvFCF=0, termVal=0, pvTerm=0;
   let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0';
   let equityValue=0, shareCount=null, intrinsicPS=null, upside=null;
+  let dcfEquityRaw=null; // EV − net debt before the ≤0 floor (for the exclusion warning)
   // 3-stage growth fade: run at full rate Y1-2, then fade toward terminal by Y5.
   // Applying peak CAGR flat for 5 years overstates DCF because no company sustains
   // its historical growth rate indefinitely. Fade multipliers: 100% / 100% / 65% / 45% / 28%.
   const _FADE = [1.00, 1.00, 0.65, 0.45, 0.28];
+  // Net debt and share count are needed by EV/EBITDA and P/B as well, so they are computed
+  // even when the FCF-DCF is not run (no FCF data / persistent cash burner) — previously a
+  // stock without a DCF also lost its net debt (EV/EBITDA then ignored all debt).
+  {
+    const bsRow = annualData?.bs?.[0];
+    const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
+    // Banks/insurers: keep the long-term-borrowings-only definition — any short-term
+    // funding line is deposit/interbank-like and must not be counted as financial debt.
+    const stDebt = (!_finCo && bsRow?.short_term_debt != null) ? parseFloat(bsRow.short_term_debt) : NaN;
+    const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
+    const eqBS   = bsRow?.total_equity != null ? parseFloat(bsRow.total_equity) : NaN;
+    if (!isNaN(ltDebt) || !isNaN(stDebt)) {
+      // Prefer explicit balance-sheet debt lines (most accurate)
+      const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
+      const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
+      netDebt = totalDebt - cash;
+      netDebtNote = `LT debt ${((isNaN(ltDebt)?0:ltDebt)/1e9).toFixed(1)}B + ST ${((isNaN(stDebt)?0:stDebt)/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
+    } else if (d.de != null && Number.isFinite(d.de) && d.de >= 0 && !_finCo) {
+      // Fallback: debt = D/E × book EQUITY (D/E is debt ÷ equity — the old code multiplied
+      // by total ASSETS, overstating debt by the assets/equity multiple, then haircut it).
+      const eqBook = eqBS > 0 ? eqBS : (d.mktCap > 0 && d.pb > 0 ? d.mktCap / d.pb : NaN);
+      if (eqBook > 0) {
+        const totalDebt = (d.de / 100) * eqBook;
+        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
+        netDebt = totalDebt - cash;
+        netDebtNote = `est. debt = D/E ${d.de.toFixed(0)}% × equity ${(eqBook/1e9).toFixed(1)}B = ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
+      }
+    }
+  }
+  shareCount = d.sharesOutstanding
+    || (d.mktCap && d.price && d.price > 0 ? d.mktCap / d.price : null);
+  // derive shares from IS rows: any row with both eps and net_income
+  if (!shareCount && annualData?.is) {
+    for (const r of annualData.is) {
+      const ep = parseFloat(r.eps), ni = parseFloat(r.net_income);
+      if (!isNaN(ep) && ep !== 0 && !isNaN(ni) && ni !== 0) { shareCount = ni / ep; break; }
+    }
+  }
+  // last resort: derive from hardcoded/Yahoo fundamentals (covers stocks with no statement cache)
+  if (!shareCount && d.ni && d.eps && d.eps > 0) shareCount = (d.ni * 1e9) / d.eps;
   if (baseFCF !== null) {
     let fcf = baseFCF;
     for (let i=0;i<5;i++) { fcf *= (1+growthRate*_FADE[i]); fcfProj.push(fcf); }
@@ -10495,41 +10688,14 @@ async function buildDCF(d, _opts={}) {
     termVal = fcfProj[4] * (1 + termGrowth) / tvSpread;
     pvTerm = termVal / Math.pow(1+wacc, 5);
     enterpriseValue = sumPvFCF + pvTerm;
-    {
-      const bsRow = annualData?.bs?.[0];
-      const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
-      const stDebt = bsRow?.short_term_debt  != null ? parseFloat(bsRow.short_term_debt)  : NaN;
-      const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
-      if (!isNaN(ltDebt) || !isNaN(stDebt)) {
-        // Prefer explicit balance-sheet debt lines (most accurate)
-        const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
-        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
-        netDebt = totalDebt - cash;
-        netDebtNote = `LT debt ${((isNaN(ltDebt)?0:ltDebt)/1e9).toFixed(1)}B + ST ${((isNaN(stDebt)?0:stDebt)/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
-      } else if (d.assets && d.de != null) {
-        // Fallback: estimate from D/E ratio × assets with sector haircut
-        const sectorHaircut = LIAB_TO_FINDEBT[d.sector] ?? 0.35;
-        const totalDebt = (d.de / 100) * sectorHaircut * (d.assets * 1e9);
-        const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
-        netDebt = totalDebt - cash;
-        netDebtNote = `est. debt (${(sectorHaircut*100).toFixed(0)}% liab. haircut) ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
-      }
-    }
-    equityValue = Math.max(enterpriseValue - netDebt, 0);
-    shareCount = d.sharesOutstanding
-      || (d.mktCap && d.price && d.price > 0 ? d.mktCap / d.price : null);
-    // derive shares from IS rows: any row with both eps and net_income
-    if (!shareCount && annualData?.is) {
-      for (const r of annualData.is) {
-        const ep = parseFloat(r.eps), ni = parseFloat(r.net_income);
-        if (!isNaN(ep) && ep !== 0 && !isNaN(ni) && ni !== 0) { shareCount = ni / ep; break; }
-      }
-    }
-    // last resort: derive from hardcoded/Yahoo fundamentals (covers stocks with no statement cache)
-    if (!shareCount && d.ni && d.eps && d.eps > 0) shareCount = (d.ni * 1e9) / d.eps;
+    dcfEquityRaw = enterpriseValue - netDebt;
+    equityValue = Math.max(dcfEquityRaw, 0);
     intrinsicPS = shareCount ? equityValue / shareCount : null;
     upside = (intrinsicPS && d.price) ? (intrinsicPS - d.price) / d.price : null;
   }
+  // FCF-DCF says the debt exceeds the value of the cash flows → equity ≤ 0. It stays out of
+  // the composite blend (fv > 0 filter) but is now reported instead of vanishing silently.
+  const dcfNonPos = baseFCF !== null && !!shareCount && dcfEquityRaw != null && dcfEquityRaw <= 0;
 
   // ── DDM FOR BANKS AND REITs ──
   // Banks: D/E 400–600% (deposits) → FCF-DCF useless. REITs: must distribute ≥90% of income.
@@ -10537,6 +10703,7 @@ async function buildDCF(d, _opts={}) {
   const isBanking = d.sector === 'Banking';
   const isReitDCF = d.isReit ?? (d.sector === 'REITs');
   let ddmPS=null, ddmUpside=null, ddmNotes='';
+  let ddmG=null, ddmD0=null, ddmD1=null, ddmPayout=null; // shared with the bank DDM card and justified P/B
   if ((isBanking || isReitDCF) && d.dy && d.price && d.price > 0) {
     const dps = d.dy * d.price;
     // REITs distribute ≥90% by regulation; banks modeled from ROE × retention
@@ -10550,10 +10717,14 @@ async function buildDCF(d, _opts={}) {
       ? Math.min(0.035, ke - 0.005)
       : Math.min((d.roe||0.12) * (1-payoutRatio), 0.04, ke - 0.005);
     if (ke > gSustain + 0.003 && dps > 0) {
+      // Gordon growth prices NEXT year's dividend: P = D1 ÷ (ke − g), D1 = D0 × (1 + g).
+      // (Using the trailing D0 understated the DDM value by the factor 1 + g.)
       // Spread floor 2% — same protection the FCF-DCF terminal value uses
-      ddmPS = dps / Math.max(ke - gSustain, 0.02);
+      const d1 = dps * (1 + gSustain);
+      ddmPS = d1 / Math.max(ke - gSustain, 0.02);
       ddmUpside = (ddmPS - d.price) / d.price;
-      ddmNotes = `DPS ≈ ${dps.toFixed(3)} SAR · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
+      ddmG = gSustain; ddmD0 = dps; ddmD1 = d1; ddmPayout = payoutRatio;
+      ddmNotes = `D0 ≈ ${dps.toFixed(3)} SAR → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
     }
   }
 
@@ -10607,8 +10778,10 @@ async function buildDCF(d, _opts={}) {
   const mktCapEst = d.mktCap || (d.price && shareCount ? d.price * shareCount : null);
   const evCurrent = mktCapEst ? mktCapEst + netDebt : null;
   const currentEVEBITDA = (evCurrent && ebitda && ebitda > 0) ? evCurrent / ebitda : null;
-  const _evFairValueRaw = (ebitda && sectorEVEBITDA && shareCount && ebitda > 0)
-    ? Math.max((ebitda * sectorEVEBITDA - netDebt) / shareCount, 0) : null;
+  const _evEquityRaw = (ebitda && sectorEVEBITDA && shareCount && ebitda > 0) ? ebitda * sectorEVEBITDA - netDebt : null;
+  const _evFairValueRaw = _evEquityRaw != null ? Math.max(_evEquityRaw / shareCount, 0) : null;
+  // Same ≤0-equity reporting as the DCF (only when the thin-margin guard below wouldn't drop it anyway)
+  const evNonPos = _evEquityRaw != null && _evEquityRaw <= 0 && !(d.npm != null && d.npm < 0.04);
   // Guard: skip when net margin is too thin (estimated EBITDA is unreliable)
   // or when result wildly exceeds current price (almost always a data/unit error).
   const evFairValue = _evFairValueRaw == null ? null
@@ -10628,11 +10801,16 @@ async function buildDCF(d, _opts={}) {
   const totalEquityStmt = annualData?.bs?.[0]?.total_equity ? parseFloat(annualData.bs[0].total_equity) : null;
   const bvpsFromStmt = (totalEquityStmt && shareCount) ? totalEquityStmt / shareCount : null;
   const bookValuePS = bvpsFromStmt || bvpsFromRatio;
-  // For banks use Gordon-Growth justified P/B = ROE / ke (Gordon 1962).
-  // This ties the target multiple directly to sustainable profitability rather than a static peer average.
-  let effectivePBTarget = sectorPBMid;
+  // For banks use the Gordon-Growth justified P/B = (ROE − g) ÷ (ke − g), with the SAME g as
+  // the DDM (ROE / ke alone is the zero-growth special case and is inconsistent with a DDM
+  // that assumes growth). Without a DDM g (no dividend data) the sector terminal growth is
+  // used. Denominator floored at the same 2% spread; ROE ≤ g → no meaningful target.
+  let effectivePBTarget = sectorPBMid, pbTargetNote = null;
   if (isBanking && d.roe != null && ke > 0) {
-    effectivePBTarget = Math.min(d.roe / ke, 3.5); // cap at 3.5× — avoids outlier distortion
+    const gPB = ddmG != null ? ddmG : Math.min(termGrowth, ke - 0.005);
+    const jpb = (d.roe - gPB) / Math.max(ke - gPB, 0.02);
+    effectivePBTarget = jpb > 0 ? Math.min(jpb, 3.5) : null; // cap at 3.5× — avoids outlier distortion
+    pbTargetNote = `justified (ROE ${(d.roe*100).toFixed(1)}% − g ${(gPB*100).toFixed(2)}%) ÷ (ke ${(ke*100).toFixed(1)}% − g)`;
   }
   const pbFairValue = (bookValuePS && effectivePBTarget && bookValuePS > 0) ? bookValuePS * effectivePBTarget : null;
   const pbUpside = (pbFairValue && d.price) ? (pbFairValue - d.price) / d.price : null;
@@ -10658,7 +10836,9 @@ async function buildDCF(d, _opts={}) {
   }
 
   // ── PRIMARY VALUATION ──
-  const primaryPS = compositeFV ?? ((isBanking || isReitDCF) ? (ddmPS ?? intrinsicPS) : intrinsicPS);
+  // A DCF that implies equity ≤ 0 (intrinsicPS 0) is never used as the headline fair value.
+  const _dcfPSpos = intrinsicPS > 0 ? intrinsicPS : null;
+  const primaryPS = compositeFV ?? ((isBanking || isReitDCF) ? (ddmPS ?? _dcfPSpos) : _dcfPSpos);
   const primaryUpside = compositeUpside ?? ((isBanking || isReitDCF) ? (ddmUpside ?? upside) : upside);
   const primaryMethod = compositeFV
     ? `Composite (${_methods.map(m=>m.name).join('+')})`
@@ -10815,7 +10995,7 @@ async function buildDCF(d, _opts={}) {
   if (pbFairValue && d.price && bookValuePS) {
     const pbUColor = pbUpside > 0.10 ? 'var(--green)' : pbUpside > -0.10 ? 'var(--amb)' : 'var(--red)';
     const pbLabel = pbUpside > 0.10 ? '▲ Trading below book target' : pbUpside > -0.10 ? '● In line with book target' : '▼ Trading above book target';
-    const curPBColor = d.pb && d.pb < sectorPBMid * 0.8 ? 'var(--green)' : d.pb && d.pb > sectorPBMid * 1.2 ? 'var(--red)' : 'var(--amb)';
+    const curPBColor = d.pb && d.pb < effectivePBTarget * 0.8 ? 'var(--green)' : d.pb && d.pb > effectivePBTarget * 1.2 ? 'var(--red)' : 'var(--amb)';
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div ${T('pb_method')} style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:8px;cursor:help">P/B Valuation — Book Value Anchor ⓘ</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -10824,8 +11004,8 @@ async function buildDCF(d, _opts={}) {
       <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:${curPBColor}">${d.pb?d.pb.toFixed(2)+'×':'—'}</div>
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
-      <div ${T('pb_sector_tgt')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">Sector Target P/B</div>
-      <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--tx2)">${sectorPBMid}×</div>
+      <div ${T('pb_sector_tgt')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">${pbTargetNote?'Justified P/B':'Sector Target P/B'}</div>
+      <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--tx2)">${(+effectivePBTarget.toFixed(2))}×</div>
     </div>
     <div style="flex:1;min-width:80px;text-align:center;background:var(--bg2);border-radius:6px;padding:8px 6px;border:1px solid var(--b1)">
       <div ${T('pb_fair_val')} style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:4px;cursor:help">P/B Fair Value</div>
@@ -10838,7 +11018,7 @@ async function buildDCF(d, _opts={}) {
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:2px 10px;font-family:var(--mono);font-size:9px">
     <span style="color:${pbUColor};font-weight:600">${pbLabel}</span>
-    <span style="color:var(--tx3)">Book value ${bookValuePS.toFixed(2)} SAR/share × ${sectorPBMid}× = ${pbFairValue.toFixed(2)} SAR · ${bvpsFromStmt?'from statements':'from P/B ratio'}</span>
+    <span style="color:var(--tx3)">Book value ${bookValuePS.toFixed(2)} SAR/share × ${(+effectivePBTarget.toFixed(2))}× = ${pbFairValue.toFixed(2)} SAR · ${bvpsFromStmt?'from statements':'from P/B ratio'}${pbTargetNote?` · target ${pbTargetNote}`:''}</span>
   </div>
 </div>`;
   }
@@ -10868,6 +11048,20 @@ async function buildDCF(d, _opts={}) {
 </div>`;
   }
 
+  // EXCLUDED-METHOD WARNING — a leveraged firm whose DCF / EV-EBITDA equity is ≤ 0 used to
+  // drop out of the blend silently, leaving only the friendlier methods in the headline.
+  {
+    const _excl = [];
+    if (dcfNonPos) _excl.push(`FCF-DCF implies equity ≤ 0 at these assumptions — excluded from composite (EV ${(enterpriseValue/1e9).toFixed(1)}B − net debt ${(netDebt/1e9).toFixed(1)}B = ${(dcfEquityRaw/1e9).toFixed(1)}B)`);
+    if (evNonPos)  _excl.push(`EV/EBITDA implies equity ≤ 0 at the ${sectorEVEBITDA}× sector multiple — excluded from composite (EBITDA ${(ebitda/1e9).toFixed(2)}B × ${sectorEVEBITDA} − net debt ${(netDebt/1e9).toFixed(1)}B = ${(_evEquityRaw/1e9).toFixed(1)}B)`);
+    // Persistent cash burner: the remaining multiples (P/E, EV/EBITDA, P/B) ignore the capex
+    // that keeps FCF negative, so the composite is an optimistic upper bound.
+    if (dcfNA)     _excl.push(`FCF-DCF not applicable (${dcfNA}) — the composite relies on earnings/EBITDA/book multiples, which ignore the capex consuming the cash; treat it as an upper bound`);
+    if (_excl.length) html += `<div style="background:#1a0505;border:1px solid var(--red);border-radius:7px;padding:9px 12px;margin-bottom:10px;font-family:var(--mono);font-size:9px;color:var(--red);line-height:1.6">
+  ${_excl.map(t => `⚠ ${t}`).join('<br>')}<br><span style="color:var(--tx2)">${(dcfNonPos||evNonPos) ? 'Debt is larger than the value these cash flows/earnings support. ' : ''}${compositeFV ? 'The fair value above rests only on the remaining methods — treat it with extra caution.' : 'No other method produced a fair value.'}</span>
+</div>`;
+  }
+
   // MODEL INPUTS TABLE
   html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div data-tip="Assumptions driving all DCF, DDM, and WACC calculations. Risk-Free Rate and ERP set the cost-of-equity baseline; Beta adjusts for this stock's sensitivity to the market. WACC is the all-in hurdle rate — the higher it is, the lower the fair value." style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px;cursor:help">Model Inputs ⓘ</div>
@@ -10878,7 +11072,8 @@ async function buildDCF(d, _opts={}) {
     <div class="mi"><div class="mil" ${T('ke')}>Cost of Equity (ke)</div><div class="miv" style="color:var(--acc)">${(ke*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('kd')}>Cost of Debt</div><div class="miv">${(kd*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('tax_zakat')}>Tax/Zakat Rate</div><div class="miv" style="color:var(--acc)">${(taxRate*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> (${taxRate===0?'Zakat':taxRate===0.07?'Zakat+shield':'CIT'})</span></div></div>
-    <div class="mi"><div class="mil" ${T('de_ratio')}>D/E Ratio (fin.)</div><div class="miv">${(deRatio*100).toFixed(0)}%${isBanking?'<span style="font-size:8px;color:var(--amb)"> (incl. deposits)</span>':''}<span style="font-size:8px;color:var(--tx3)"> ${d._deOverride!=null?'(override)':'(est.)'}</span></div></div>
+    <div class="mi"><div class="mil" ${T('de_ratio')}>D/E Ratio (fin.)</div><div class="miv">${(deRatio*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> (${deSource}${!_finCo&&_deOverride==null&&d.de>300?'; capped at 300%':''})</span></div></div>
+    <div class="mi"><div class="mil">Capital Weights</div><div class="miv" style="font-size:10px">E ${(eWeight*100).toFixed(0)}% · D ${(dWeight*100).toFixed(0)}%<span style="font-size:8px;color:var(--tx3)"> → WACC = ke×E + kd×(1−t)×D</span></div></div>
     <div class="mi"><div class="mil" ${T('wacc')}>WACC</div><div class="miv" style="color:var(--acc);font-weight:600">${(wacc*100).toFixed(1)}%${_scPremNote?`<span style="font-size:8px;color:var(--amb);font-weight:400;margin-left:3px">${_scPremNote}</span>`:''}</div></div>
     <div class="mi"><div class="mil" ${T('term_growth')}>Terminal Growth</div><div class="miv">${(termGrowth*100).toFixed(1)}%${(wacc-termGrowth)<0.02?'<span title="WACC − terminal growth is below 2%, so the terminal value uses a floored 2% spread instead of the displayed figures — the model is deliberately more conservative than these inputs imply." style="font-size:8px;color:var(--amb);cursor:help;margin-left:3px">⚠ 2% spread floor</span>':''}</div></div>
     <div class="mi"><div class="mil" ${T('fcf_growth')}>FCF Growth (5Y)</div><div class="miv ${growthRate>=0?'pos':'neg'}">${growthRate>=0?'+':''}${(growthRate*100).toFixed(1)}%<span style="font-size:8px;color:var(--tx3);font-weight:400;margin-left:4px">${growthSource}</span></div></div>
@@ -10892,7 +11087,9 @@ async function buildDCF(d, _opts={}) {
 
   if (baseFCF === null) {
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:10px 12px;font-family:var(--mono);font-size:10px;color:var(--amb)">
-  ⚠ No Free Cash Flow data available — Yahoo Finance and Argaam returned no data for this stock.</div>`;
+  ⚠ ${dcfNA
+      ? `FCF-DCF not applicable — ${dcfNA}. A DCF needs a positive cash-flow base; inventing one from operating cash flow would overstate value for a business that keeps consuming cash. Fair value above uses the other methods only.`
+      : 'No Free Cash Flow data available — Yahoo Finance and Argaam returned no data for this stock.'}</div>`;
     html += `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:10px;border-top:1px solid var(--b1);padding-top:8px">Not financial advice.</div>`;
     return html;
   }
@@ -10923,19 +11120,18 @@ async function buildDCF(d, _opts={}) {
     <div class="mi"><div class="mil" ${T('term_value')}>PV of Terminal Value</div><div class="miv">${Math.abs(pvTerm)>=1e9?(pvTerm/1e9).toFixed(1)+'B':(pvTerm/1e6).toFixed(0)+'M'} SAR</div></div>
     <div class="mi"><div class="mil" ${T('ev')}>Enterprise Value</div><div class="miv" style="color:var(--acc);font-weight:600">${(enterpriseValue/1e9).toFixed(1)}B SAR</div></div>
     <div class="mi"><div class="mil" ${T('net_debt')}>Net Debt</div><div class="miv" style="font-size:9px">${(netDebt/1e9).toFixed(1)}B SAR <span style="color:var(--tx3)">(${netDebtNote})</span></div></div>
-    <div class="mi"><div class="mil" ${T('equity_value')}>Equity Value</div><div class="miv">${(equityValue/1e9).toFixed(1)}B SAR</div></div>
+    <div class="mi"><div class="mil" ${T('equity_value')}>Equity Value</div><div class="miv">${dcfNonPos?`≤ 0 <span style="font-size:8px;color:var(--red)">(${(dcfEquityRaw/1e9).toFixed(1)}B — excluded from composite)</span>`:`${(equityValue/1e9).toFixed(1)}B SAR`}</div></div>
     ${shareCount?`<div class="mi"><div class="mil" ${T('shares_out')}>Shares Outstanding</div><div class="miv">${(shareCount/1e9).toFixed(2)}B</div></div>`:''}
-    ${intrinsicPS!=null?`<div class="mi ${isBanking?'':'hl'}"><div class="mil" ${T('intrinsic')}>FCF Intrinsic/Share</div><div class="miv" style="color:${isBanking?'var(--tx3)':'var(--acc)'};font-weight:600;font-size:${isBanking?12:16}px">${intrinsicPS.toFixed(2)} SAR${isBanking?' <span style="font-size:8px">(ignore)</span>':''}</div></div>`:''}
+    ${intrinsicPS>0?`<div class="mi ${isBanking?'':'hl'}"><div class="mil" ${T('intrinsic')}>FCF Intrinsic/Share</div><div class="miv" style="color:${isBanking?'var(--tx3)':'var(--acc)'};font-weight:600;font-size:${isBanking?12:16}px">${intrinsicPS.toFixed(2)} SAR${isBanking?' <span style="font-size:8px">(ignore)</span>':''}</div></div>`:''}
     ${d.price?`<div class="mi"><div class="mil">Current Price</div><div class="miv">${d.price.toFixed(2)} SAR</div></div>`:''}
     ${upside!=null&&!isBanking?`<div class="mi hl"><div class="mil" ${T('upside')}>Upside / Downside</div><div class="miv" style="font-size:16px;font-weight:600;color:${upside>0.10?'var(--green)':upside>-0.10?'var(--amb)':'var(--red)'}">${upside>=0?'+':''}${(upside*100).toFixed(1)}%</div></div>`:''}
   </div></div>`;
 
   // DDM BREAKDOWN FOR BANKS
   if (isBanking && ddmPS) {
-    const dps=d.dy*d.price, pe=d.pe||15;
-    const payoutRatio=Math.min(d.dy*pe,0.95);
+    // Same inputs the DDM actually used (the card used to recompute g without the 4% cap).
+    const dps=ddmD0, d1=ddmD1, payoutRatio=ddmPayout, gSustain=ddmG;
     const roe=d.roe||0.12;
-    const gSustain=Math.min(roe*(1-payoutRatio),ke-0.005);
     const uClr=ddmUpside>0.10?'var(--green)':ddmUpside>-0.10?'var(--amb)':'var(--red)';
     html += `<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:10px 12px;margin-bottom:10px">
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px">Dividend Discount Model — Bank Fair Value</div>
@@ -10949,7 +11145,7 @@ async function buildDCF(d, _opts={}) {
     <div class="mi hl"><div class="mil" ${T('ddm')}>DDM Fair Value</div><div class="miv" style="color:${uClr};font-weight:600;font-size:16px">${ddmPS.toFixed(2)} SAR</div></div>
     <div class="mi hl"><div class="mil" ${T('upside')}>DDM Upside</div><div class="miv" style="font-size:16px;font-weight:600;color:${uClr}">${ddmUpside>=0?'+':''}${(ddmUpside*100).toFixed(1)}%</div></div>
   </div>
-  <div style="font-size:8px;color:var(--tx3);margin-top:6px">Formula: ${dps.toFixed(3)} ÷ (${(ke*100).toFixed(2)}% − ${(gSustain*100).toFixed(2)}%) = ${ddmPS.toFixed(2)} SAR</div>
+  <div style="font-size:8px;color:var(--tx3);margin-top:6px">Formula: D1 = ${dps.toFixed(3)} × (1 + ${(gSustain*100).toFixed(2)}%) = ${d1.toFixed(3)} SAR; ${d1.toFixed(3)} ÷ ${(ke-gSustain)<0.02?'2.00% (spread floor)':`(${(ke*100).toFixed(2)}% − ${(gSustain*100).toFixed(2)}%)`} = ${ddmPS.toFixed(2)} SAR</div>
 </div>`;
   }
 
@@ -10972,7 +11168,7 @@ async function buildDCF(d, _opts={}) {
   html += `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px;border-top:1px solid var(--b1);padding-top:8px;line-height:1.7">
     <strong style="color:var(--tx2)">Saudi DCF Assumptions:</strong><br>
     Risk-free rate (5.5%): 10Y SAR sukuk yield (SAMA, June 2026). ERP (6.0%): Damodaran 2026 Saudi. Terminal growth (2.5%): Vision 2030 nominal GDP.<br>
-    Beta: sector defaults when Yahoo Finance unavailable (Banking 0.80, Energy 0.80, Real Estate 1.20, Telecom 0.85). Growth cap: cyclicals 15%, growth stocks 22%, others 20%.<br>
+    Beta: sector defaults when Yahoo Finance unavailable (Banking 0.80, Energy 0.80, Real Estate 1.20, Telecom 0.85), then relevered from sector-typical to the company's own D/E (Hamada; banks/insurers on an equity basis). Growth cap: cyclicals 15%, growth stocks 22%, others 20%.<br>
     Composite: sector-weighted blend — cyclicals favour EV/EBITDA (40%), banks favour DDM+P/B (75%), growth stocks favour DCF (50%). Each method is a range estimate, not a price target. NOT financial advice.<br>
     ⚠ A 1% ke change shifts fair value 15–30%. This is a range, not a price target. NOT financial advice.
   </div>`;
@@ -11016,11 +11212,13 @@ function buildBuffett(d){
       const detail=step?.detail||"See score breakdown tab for detailed analysis of this criterion.";
       const raw=step?.raw||"—";
       const pts=step?.delta;
-      const ptsStr=pts!=null?(pts>0?`<span style="color:var(--green);font-family:var(--mono);font-size:9px">+${pts}pts</span>`:`<span style="color:var(--red);font-family:var(--mono);font-size:9px">${pts}pts</span>`):"";
-      return`<div style="background:var(--bg3);border:1px solid ${passed2?"#166534":"#991b1b"};border-radius:6px;overflow:hidden">
+      const ptsStr=pts!=null?(pts>0?`<span style="color:var(--green);font-family:var(--mono);font-size:9px">+${pts}pts</span>`:pts<0?`<span style="color:var(--red);font-family:var(--mono);font-size:9px">${pts}pts</span>`:`<span style="color:var(--tx3);font-family:var(--mono);font-size:9px">0pts</span>`):"";
+      // null = not assessable (no data / not applicable) — amber, neither pass nor fail
+      const _na=passed2===null;
+      return`<div style="background:var(--bg3);border:1px solid ${_na?"#92400e":passed2?"#166534":"#991b1b"};border-radius:6px;overflow:hidden">
         <div onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='block'?'none':'block';this.querySelector('.arr').textContent=this.nextElementSibling.style.display==='block'?'▲':'▼'"
           style="display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer">
-          <div style="width:8px;height:8px;border-radius:50%;background:${passed2?"var(--green)":"var(--red)"};flex-shrink:0"></div>
+          <div style="width:8px;height:8px;border-radius:50%;background:${_na?"var(--amb)":passed2?"var(--green)":"var(--red)"};flex-shrink:0"></div>
           <div style="flex:1">
             <span style="font-size:10px;color:var(--tx)">${meta.label}</span>
             <span style="font-size:9px;color:var(--tx3);margin-left:6px">${meta.chapter}</span>
@@ -11760,7 +11958,9 @@ function init(){
     const combined=noHardcoded?null:calcCombined(_init);
     return{
       ticker:s.t,name:s.n,sector:s.s,isReit:s.r,
-      pe:s.pe,pb:s.pb,roe:s.roe,npm:s.npm,de:s.de,dy:s.dy,
+      // _seedPE remembers the hardcoded (2024-25 est.) P/E so the live-quote pass can tell a
+      // stale seed apart from a real P/E and never derives EPS from it.
+      pe:s.pe,_seedPE:s.pe,pb:s.pb,roe:s.roe,npm:s.npm,de:s.de,dy:s.dy,
       fcf:s.fcf,cr:s.cr,rg:s.rg,eg:s.eg,rev:s.rev,ni:s.ni,assets:s.assets,desc:s.desc,
       peg:pegRes.peg,pegScore:pegRes.score,
       fundamental:noHardcoded?null:fRes.score,fundSteps:fRes.steps,
@@ -12201,6 +12401,8 @@ async function refreshAll(forceRefresh=false){
         if (F.mktCap > 0) d.mktCap = F.mktCap;
         if (F.sharesOutstanding > 0) d.sharesOutstanding = F.sharesOutstanding;
         for (const k of ['roe','npm','de','dy','fcf','cr','rg','eg','assets','beta']) {
+          // Older caches hold Yahoo's deposit-inflated D/E for banks/insurers — don't apply it.
+          if (k === 'de' && (d.sector === 'Banking' || d.sector === 'Insurance')) continue;
           if (F[k] != null) d[k] = F[k];
         }
         if (F.ttmRev > 0) { d.ttmRev = F.ttmRev; d.rev = F.ttmRev/1e9; }
@@ -12320,24 +12522,16 @@ async function refreshAll(forceRefresh=false){
         const price  = q.regularMarketPrice;
         if (!_plausibleQuote(allData[idx], price)) continue;
         const change = q.regularMarketChangePercent ?? null;
-        // Try P/E from v7/quote (may be null for Saudi .SR — Phase 2.5 will fill the gaps)
-        let livePE = allData[idx].pe; // hardcoded fallback
-        let livepeLoaded = false;
-        if (q.trailingPE > 0) {
-          livePE = +q.trailingPE.toFixed(2);
-          livepeLoaded = true;
-        } else if (q.epsTrailingTwelveMonths > 0 && price > 0) {
-          livePE = +(price / q.epsTrailingTwelveMonths).toFixed(2);
-          livepeLoaded = true;
-        }
+        // P/E from v7/quote (may be null for Saudi .SR — Phase 2.5 will fill the gaps).
+        // Never falls back to the hardcoded seed P/E or derives EPS from it (see _quotePE).
+        const _qpe = _quotePE(allData[idx], q, price);
+        const livePE = _qpe.pe, livepeLoaded = _qpe.livepeLoaded;
         const livePB = q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : allData[idx].pb;
         // Preserve existing closes from Drive/memory; v7/quote has no closes
         const existingCloses     = allData[idx].closes || [];
         const existingTimestamps = allData[idx].timestamps || [];
         const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
-        // Derive EPS from Phase 2 source so modal price/eps recompute stays in sync with table P/E
-        const liveEPS = q.epsTrailingTwelveMonths > 0 ? +q.epsTrailingTwelveMonths.toFixed(4)
-          : (livePE > 0 && price > 0 ? +(price / livePE).toFixed(4) : allData[idx].eps);
+        const liveEPS = _qpe.eps;
         // Mutate in-place so window._fd references auto-update without a Map rebuild
         const combined = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
         const _obj = allData[idx];
@@ -12345,7 +12539,7 @@ async function refreshAll(forceRefresh=false){
         Object.assign(_obj, {
           price, change,
           pe: livePE, pb: livePB,
-          eps: liveEPS || _obj.eps,
+          eps: liveEPS ?? _obj.eps,
           livepeLoaded,
           priceLoaded: true,
           _livePrice: true,
@@ -12437,15 +12631,14 @@ async function refreshAll(forceRefresh=false){
           const price  = q.regularMarketPrice;
           if (!_plausibleQuote(allData[idx], price)) continue;
           const change = q.regularMarketChangePercent ?? null;
-          let livePE = allData[idx].pe, livepeLoaded = false;
-          if (q.trailingPE > 0) { livePE = +q.trailingPE.toFixed(2); livepeLoaded = true; }
-          else if (q.epsTrailingTwelveMonths > 0 && price > 0) { livePE = +(price / q.epsTrailingTwelveMonths).toFixed(2); livepeLoaded = true; }
+          const _qpe2 = _quotePE(allData[idx], q, price);
+          const livePE = _qpe2.pe, livepeLoaded = _qpe2.livepeLoaded;
           const existingCloses = allData[idx].closes || [];
           const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
           const _combined2 = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
           const _obj2 = allData[idx];
           Object.assign(_obj2, { price, change, pe: livePE, pb: q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : _obj2.pb,
-            eps: q.epsTrailingTwelveMonths > 0 ? +q.epsTrailingTwelveMonths.toFixed(4) : _obj2.eps,
+            eps: _qpe2.eps ?? _obj2.eps,
             livepeLoaded, priceLoaded: true, _livePrice: true, _priceTs: Date.now(), dataSource: 'yahoo-quote-retry',
             mktCap: q.marketCap ?? _obj2.mktCap,
             volume: q.regularMarketVolume ?? _obj2.volume,
@@ -12722,6 +12915,30 @@ async function refreshAll(forceRefresh=false){
 // Market Cap = P/E × Net Income  (fundamental identity: PE = MktCap / NI)
 // Shares     = Market Cap ÷ Price
 // Called at init (gives mktCap before price loads) and after each price update.
+// P/E + EPS for one live quote (Phase 2 batch pass and its retry). Priority:
+//   1. Yahoo trailingPE   2. price ÷ Yahoo trailing EPS   3. trailing EPS < 0 → loss-maker, P/E null
+//   4. quote has neither → keep a P/E that came from a real source (snapshot, Drive, statements,
+//      TradingView), re-priced at the new price with that source's EPS when one is known
+//   5. only the hardcoded seed P/E (2024-25 est.) → null. It used to be kept and EPS derived as
+//      price ÷ seed P/E, which pinned the P/E at the stale seed value on every later recompute.
+// livepeLoaded keeps its old meaning — true only when THIS quote supplied P/E or positive EPS —
+// so Phase 2.5 still fetches full fundamentals for stocks whose quote lacked them.
+function _quotePE(prev, q, price) {
+  const qEPS = q.epsTrailingTwelveMonths;
+  if (q.trailingPE > 0) {
+    const pe = +q.trailingPE.toFixed(2);
+    return { pe, eps: qEPS > 0 ? +qEPS.toFixed(4) : (price > 0 ? +(price / pe).toFixed(4) : (prev.eps ?? null)), livepeLoaded: true };
+  }
+  if (qEPS > 0 && price > 0) return { pe: +(price / qEPS).toFixed(2), eps: +qEPS.toFixed(4), livepeLoaded: true };
+  if (Number.isFinite(qEPS) && qEPS < 0) return { pe: null, eps: +qEPS.toFixed(4), livepeLoaded: false };
+  const realPE = prev.pe > 0 && (prev.livepeLoaded || prev.pe !== prev._seedPE);
+  if (realPE) {
+    if (prev.eps > 0 && price > 0) return { pe: +(price / prev.eps).toFixed(2), eps: prev.eps, livepeLoaded: false };
+    return { pe: prev.pe, eps: prev.eps ?? null, livepeLoaded: false };
+  }
+  return { pe: null, eps: prev.eps ?? null, livepeLoaded: false };
+}
+
 function _deriveSharesMktCap(d) {
   // Prefer live/statement data; fall back to hardcoded estimates
   if (!d.mktCap) {
