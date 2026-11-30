@@ -1633,6 +1633,50 @@ function _portV3Render() {
   if (el) { el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
 }
 
+// Strip HTML-tag-looking substrings from every string value (deep). Keys — asset ids
+// included — are left untouched so Drive/localStorage ids never change. Only things that
+// look like tags (<x…>, </x…>, <!…>) are removed, so a note like "sold < cost" survives.
+function _pv3StripTags(v) {
+  if (typeof v === 'string') return v.replace(/<\/?[a-zA-Z!][^>]*>?/g, '');
+  if (Array.isArray(v)) return v.map(_pv3StripTags);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v)) { if (k !== '__proto__') out[k] = _pv3StripTags(v[k]); }
+    return out;
+  }
+  return v;
+}
+// Structural check of a portfolio v3 file before it may replace the live portfolio.
+// Returns { ok:true, counts } or { ok:false, error }.
+function _portV3ValidateImport(data) {
+  const isObj = o => o != null && typeof o === 'object' && !Array.isArray(o);
+  if (!isObj(data)) return { ok: false, error: 'file is not a JSON object' };
+  if (data.schema !== 3) return { ok: false, error: 'schema is ' + JSON.stringify(data.schema ?? null) + ', expected 3' };
+  if (!isObj(data.assets)) return { ok: false, error: '"assets" is missing or not an object' };
+  const ids = Object.keys(data.assets);
+  if (!ids.length) return { ok: false, error: 'the file contains no assets' };
+  let txns = 0, navRows = 0, divs = 0;
+  for (const id of ids) {
+    if (id === '__proto__' || id === 'constructor' || id === 'prototype') return { ok: false, error: 'invalid asset id "' + id + '"' };
+    const a = data.assets[id];
+    if (!isObj(a)) return { ok: false, error: 'asset "' + id + '" is not an object' };
+    const hasHist = Array.isArray(a.history), hasHolding = isObj(a.holding);
+    if (!hasHist && !hasHolding) return { ok: false, error: 'asset "' + id + '" has neither a history array nor a holding' };
+    if (a.history != null && !hasHist) return { ok: false, error: 'asset "' + id + '": history is not an array' };
+    if (a.dividends != null && !Array.isArray(a.dividends)) return { ok: false, error: 'asset "' + id + '": dividends is not an array' };
+    for (const h of a.history || []) {
+      if (!isObj(h)) return { ok: false, error: 'asset "' + id + '" has a malformed history row' };
+      if (h.nav) navRows++; else txns++;
+    }
+    for (const d of a.dividends || []) {
+      if (!isObj(d)) return { ok: false, error: 'asset "' + id + '" has a malformed dividend row' };
+      divs++;
+    }
+  }
+  if (data.fx != null && !isObj(data.fx)) return { ok: false, error: '"fx" is not an object' };
+  return { ok: true, counts: { assets: ids.length, txns, navRows, divs } };
+}
+
 function _portV3ImportFile() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = '.json,application/json';
@@ -1641,12 +1685,32 @@ function _portV3ImportFile() {
     if (!file) return;
     try {
       const text = await file.text();
-      const data = JSON.parse(text);
-      if (data?.schema !== 3 || !data?.assets) { showToast('⚠ Not a valid portfolio v3 file'); return; }
-      portfolioV3 = data;
+      let data;
+      try { data = JSON.parse(text); } catch(pe) { showToast('⚠ Not valid JSON: ' + pe.message); return; }
+      const v = _portV3ValidateImport(data);
+      if (!v.ok) { showToast('⚠ Not a valid portfolio v3 file — ' + v.error, 6000); return; }
+      const c = v.counts;
+      const sa = data.savedAt != null ? new Date(data.savedAt) : null;
+      const saTxt = sa && !isNaN(sa) ? sa.toLocaleString() : 'unknown';
+      const curN = Object.keys(portfolioV3?.assets || {}).length;
+      const msg = 'Replace your portfolio with this file?\n\n'
+        + 'File: ' + (file.name || 'portfolio.json') + '\n'
+        + 'Saved: ' + saTxt + '\n'
+        + c.assets + ' assets · ' + c.txns + ' transactions' + (c.navRows ? ' (+' + c.navRows + ' NAV rows)' : '') + ' · ' + c.divs + ' dividends\n\n'
+        + (curN ? 'Your current portfolio (' + curN + ' assets) will be REPLACED. A backup copy is kept on this device.' : 'No portfolio is loaded on this device yet.')
+        + (GD_TOKEN ? '\nThe Google Drive copy will also be overwritten.' : '');
+      if (!confirm(msg)) { showToast('Import cancelled'); return; }
+      if (portfolioV3?.assets && curN) {
+        try {
+          localStorage.setItem('TASI_portfolio_v3_backup', JSON.stringify({ backedUpAt: Date.now(), reason: 'json-import', portfolio: portfolioV3 }));
+        } catch(be) {
+          if (!confirm('⚠ Could not save a backup of your current portfolio (browser storage full?).\n\nReplace it anyway? Consider exporting a JSON backup first.')) return;
+        }
+      }
+      portfolioV3 = _pv3StripTags(data);
       _portV3PersistLS();
       _portV3Render();
-      showToast('✓ Portfolio loaded — ' + Object.keys(data.assets).length + ' assets');
+      showToast('✓ Portfolio loaded — ' + c.assets + ' assets, ' + c.txns + ' transactions, ' + c.divs + ' dividends');
     } catch(ex) { showToast('⚠ Error reading file: ' + ex.message); }
   };
   inp.click();
