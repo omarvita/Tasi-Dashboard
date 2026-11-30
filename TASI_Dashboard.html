@@ -6361,7 +6361,10 @@ function scoreFundamental(d){
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → use latest TTM).
   const _cyc = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
 
-  if(pe!=null){
+  // Only a POSITIVE P/E is a valuation. A negative P/E (loss) used to fall into the
+  // absolute "pe < 12 → +22 very cheap" band; loss-makers are already penalised by the
+  // ROE / net-margin criteria, so P/E itself is scored neutral when it is ≤ 0 or missing.
+  if(pe!=null && Number.isFinite(pe) && pe>0){
     const secMed = (d.sector && sectorMedianPE[d.sector] && pe > 0 && pe < 200) ? sectorMedianPE[d.sector] : null;
     if(secMed){
       // Sector-relative P/E scoring
@@ -6381,7 +6384,8 @@ function scoreFundamental(d){
       else if(pe<=40)add("P/E Ratio",pe.toFixed(1),-5,"Premium valuation (P/E 28–40)","Expensive by most standards. The market has priced in strong growth already. You need consistent 15%+ earnings growth just to keep the stock flat. Any earnings miss triggers a sharp correction.");
       else add("P/E Ratio",pe.toFixed(1),-18,"Very expensive (P/E > 40)","Speculative valuation. You would need 25%+ annual earnings growth sustained for many years to justify this price. Most companies fail at this. On TASI this signals either a high-growth tech/healthcare company or a bubble. Treat with extreme caution.");
     }
-  } else add("P/E Ratio","N/A",-5,"No earnings data available","P/E cannot be calculated — company may be loss-making or data is unavailable. Check Tadawul.com.sa directly for the latest income statement. Cannot assess valuation without this — treat as a significant data gap and investigate before any investment decision.");
+  } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
+  else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
 
   if(pb!=null){
     if(pb<1)add("P/B Ratio",pb.toFixed(2),+16,"Trading below book value","You buy SAR 1 of net assets for less than SAR 1 — classic deep value. Strong asset protection on your downside. Check asset quality: cash and receivables are high quality, while property and equipment are less liquid. Rare on TASI and worth investigating carefully.");
@@ -6864,6 +6868,22 @@ function scorePEG(pe,eg,annIS,sector){
 // ════════════════════════════════════════════════════════════════════
 function _num(v){ if(v==null) return null; const n=typeof v==='number'?v:parseFloat(String(v).replace(/,/g,'')); return isNaN(n)?null:n; }
 
+// True only when the 4 most recent period-end dates (newest first; ISO strings or ms
+// timestamps) are consecutive ~quarterly periods: every gap 60–120 days and the
+// newest→4th span 230–320 days (three quarter-steps ≈ 273d). Semi-annual filers (REITs,
+// some insurers) keep H1/FY rows in the "quarterly" cache — summing four of those as
+// "4 quarters" doubled (standalone halves) or tripled (cumulative H1+FY) TTM figures.
+// A quarterly filer with a missing quarter also fails, so it falls back to annual data.
+function _isQuarterlySeq(dates){
+  if (!Array.isArray(dates) || dates.length < 4) return false;
+  const t = dates.slice(0,4).map(v => typeof v === 'number' ? v : Date.parse(v));
+  if (t.some(x => !Number.isFinite(x) || x <= 0)) return false;
+  const DAY = 864e5;
+  for (let i = 0; i < 3; i++) { const g = (t[i] - t[i+1]) / DAY; if (g < 60 || g > 120) return false; }
+  const span = (t[0] - t[3]) / DAY;
+  return span >= 230 && span <= 320;
+}
+
 function deriveMetricsFromStatements(annual, quarterly){
   const out = {};
   const aIS = annual?.is, aBS = annual?.bs, aCF = annual?.cf;
@@ -6875,12 +6895,22 @@ function deriveMetricsFromStatements(annual, quarterly){
   // ~6 months apart instead of the usual 4 rows × 3 months.
   // Without this path, all four TTM calculations (revenue, NI, FCF, EPS) fall
   // back to the single latest annual row, losing the most current half-year data.
+  // Decided by row SPACING, not row count: the cache accumulates history, so a
+  // semi-annual filer soon has ≥4 half-year rows — the old `length < 4` test then
+  // sent them to the 4-quarter sums (TTM ×2 standalone / ×3 cumulative).
+  const qIS4 = Array.isArray(qIS) && _isQuarterlySeq(qIS.map(r => r?.fiscal_date));
+  const qCF4 = Array.isArray(qCF) && _isQuarterlySeq(qCF.map(r => r?.fiscal_date));
   let semiAnnual = false, saSrcMonth = 0, isCumulStyle = false;
-  if (Array.isArray(qIS) && qIS.length >= 2 && qIS.length < 4) {
-    const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date;
+  if (Array.isArray(qIS) && qIS.length >= 2 && !qIS4) {
+    const _mo = (a, b) => Math.abs(new Date(a) - new Date(b)) / (1000*60*60*24*30.44);
+    const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date, d2 = qIS[2]?.fiscal_date;
     if (d0 && d1) {
-      const gapMonths = Math.abs(new Date(d0) - new Date(d1)) / (1000*60*60*24*30.44);
+      const gapMonths = _mo(d0, d1);
       semiAnnual = gapMonths >= 4.5 && gapMonths <= 7.5;
+      // A 3rd row must also sit ~6 months further back. Otherwise this is a quarterly
+      // filer with a missing quarter (e.g. Dec, Jun, Mar): treating Dec+Jun as "H2+H1"
+      // would halve TTM — fall back to the annual FY instead.
+      if (semiAnnual && d2) { const g12 = _mo(d1, d2); if (!(g12 >= 4.5 && g12 <= 7.5)) semiAnnual = false; }
     }
     if (semiAnnual) {
       saSrcMonth = parseInt((qIS[0]?.fiscal_date || '').slice(5, 7)); // month of most-recent period
@@ -6911,11 +6941,14 @@ function deriveMetricsFromStatements(annual, quarterly){
   //     cumulative style → prior Dec row is the FY (12 months); use it as proxy.
   //     period style     → Jun + Dec = H1 + H2 = 12 months; sum them.
   //   Jun row only → annualize (×2); labelled so the UI shows the approximation.
+  const _saP0 = (qIS?.[0]?.fiscal_date || '').slice(0, 7), _saP1 = (qIS?.[1]?.fiscal_date || '').slice(0, 7);
   function saVal(rows, field) {
     if (!semiAnnual || !Array.isArray(rows) || !rows.length) return null;
+    // Rows must be the same periods the style test ran on (qIS); else fall back to annual.
+    if ((rows[0]?.fiscal_date || '').slice(0, 7) !== _saP0) return null;
     const v0 = _num(rows[0]?.[field]);
     if (v0 == null) return null;
-    const v1 = (rows.length >= 2) ? _num(rows[1]?.[field]) : null;
+    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? _num(rows[1]?.[field]) : null;
     if (saSrcMonth === 12) {
       if (isCumulStyle) return v0;                           // Dec = FY (12 months)
       return v1 != null ? v0 + v1 : v0 * 2;                  // standalone: H2 + prior H1 (or annualise)
@@ -6926,7 +6959,7 @@ function deriveMetricsFromStatements(annual, quarterly){
 
   // ── TTM revenue & net income ──────────────────────────────────────────────
   let ttmRev=null, ttmNI=null, ttmSource=null;
-  if (Array.isArray(qIS) && qIS.length>=4){
+  if (qIS4){
     const last4=qIS.slice(0,4); let rev=0,ni=0,revN=0,niN=0;
     for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
@@ -6959,7 +6992,7 @@ function deriveMetricsFromStatements(annual, quarterly){
 
   // ── FCF TTM ───────────────────────────────────────────────────────────────
   let ttmFCF=null;
-  if (Array.isArray(qCF) && qCF.length>=4){ const f4=qCF.slice(0,4); let s=0,cnt=0; for(const q of f4){const v=_num(q.free_cash_flow); if(v!=null){s+=v;cnt++;}} if(cnt===4) ttmFCF=s; } // require all 4 quarters — summing 3 understates TTM FCF ~25%; else fall through to annual
+  if (qCF4){ const f4=qCF.slice(0,4); let s=0,cnt=0; for(const q of f4){const v=_num(q.free_cash_flow); if(v!=null){s+=v;cnt++;}} if(cnt===4) ttmFCF=s; } // require all 4 quarters — summing 3 understates TTM FCF ~25%; else fall through to annual
   if (ttmFCF==null && semiAnnual) {
     const f = saVal(qCF,'free_cash_flow');
     if (f!=null) ttmFCF=f;
@@ -6979,7 +7012,7 @@ function deriveMetricsFromStatements(annual, quarterly){
   // Sum last 4 quarters' basic EPS (most current), else latest annual EPS.
   // Falls back to NI/shares per quarter when basicEPS is missing.
   let ttmEPS=null;
-  if (Array.isArray(qIS) && qIS.length>=4){
+  if (qIS4){
     const e4=qIS.slice(0,4); let s=0,n=0;
     let stmtShares=null;
     for(const q of e4){ const ep=_num(q.eps), ni=_num(q.net_income); if(ep>0 && ni>0) { stmtShares=ni/ep; break; } }
@@ -7045,6 +7078,12 @@ function applyDerivedMetrics(d){
   if (eps>0){
     d.eps = +eps.toFixed(4);
     if (d.price>0){ d.pe = +(d.price/eps).toFixed(2); d.livepeLoaded=true; changed=true; }
+  } else if ((m.eps!=null && m.eps<=0 && !(m.ttmNI>0)) || (m.eps==null && m.ttmNI!=null && m.ttmNI<=0)) {
+    // Loss-maker (TTM EPS / net income ≤ 0): P/E is undefined. Clear any older positive P/E
+    // (seed, stale quote) so the screener doesn't score a loss-maker as "cheap".
+    if (m.eps!=null) d.eps = +m.eps.toFixed(4);
+    if (d.pe!=null) { d.pe = null; changed=true; }
+    d.livepeLoaded = true;
   }
 
   // Cross-derive mktCap ↔ sharesOutstanding — whichever is missing.
@@ -7137,16 +7176,23 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     if (sd?.marketCap?.raw > 0) tgt.mktCap = sd.marketCap.raw;
     // EPS → P/E from live price (matches Yahoo + modal)
     let eps = dk?.trailingEps?.raw;
+    let qSum = null; // 4-quarter EPS sum (null unless 4 consecutive quarters are available)
     if (!(eps > 0)) {
       const q4 = (qs.incomeStatementHistoryQuarterly?.incomeStatementHistory || []).slice(0,4);
-      if (q4.length === 4 && shares > 0) {
+      // Spacing check: semi-annual filers' "quarterly" rows are half-years — summing 4 doubles EPS.
+      if (q4.length === 4 && shares > 0 && _isQuarterlySeq(q4.map(q => (q.endDate?.raw || 0) * 1000))) {
         let s = 0, n = 0;
         for (const q of q4) { const e = q.basicEps?.raw ?? (q.netIncome?.raw != null ? q.netIncome.raw/shares : null); if (e != null) { s += e; n++; } }
-        if (n === 4 && s > 0) eps = +s.toFixed(4);
+        if (n === 4) { qSum = s; if (s > 0) eps = +s.toFixed(4); }
       }
     }
     if (eps > 0) { tgt.eps = eps; if (price > 0) { tgt.pe = +(price/eps).toFixed(2); tgt.livepeLoaded = true; } }
     else if (sd?.trailingPE?.raw > 0) { tgt.pe = +sd.trailingPE.raw.toFixed(2); tgt.livepeLoaded = true; }
+    else if ((eps != null && eps <= 0) || (qSum != null && qSum <= 0)) {
+      // Loss-maker: trailing EPS ≤ 0 → P/E undefined. Clear any older positive P/E (seed/stale).
+      tgt.eps = +(eps != null && eps <= 0 ? eps : qSum).toFixed(4);
+      tgt.pe = null; tgt.livepeLoaded = true;
+    }
     if (tgt.roe != null || tgt.npm != null || tgt.fcf != null || tgt.eps != null) tgt.noHardcodedData = false;
     // ── Statement-derived criteria: the SAME numbers the modal computes ──
     // The modal (buildFinancials → applyDerivedMetrics) re-derives ROE/D-E/CR/FCF/P-B/DY
@@ -8007,7 +8053,10 @@ async function fetchStockFull(stock) {
     if(qs){
       const sd=qs.summaryDetail, fd=qs.financialData, dk=qs.defaultKeyStatistics;
       // Live fundamentals
-      if(sd?.trailingPE?.raw!=null||sd?.forwardPE?.raw!=null) result.pe=sd.trailingPE?.raw??sd.forwardPE?.raw;
+      // Positive multiples only — a negative forward P/E (expected loss) is not a valuation
+      // and used to score as "very cheap". Forward P/E is a last resort when trailing is absent.
+      if(sd?.trailingPE?.raw>0) result.pe=sd.trailingPE.raw;
+      else if(sd?.forwardPE?.raw>0) result.pe=sd.forwardPE.raw;
       if(sd?.priceToBook?.raw)      result.pb=sd.priceToBook.raw;
       if(fd?.returnOnEquity?.raw)   result.roe=fd.returnOnEquity.raw;
       if(fd?.profitMargins?.raw)    result.npm=fd.profitMargins.raw;
@@ -8053,19 +8102,22 @@ async function fetchStockFull(stock) {
         const qStmts = qs.incomeStatementHistoryQuarterly?.incomeStatementHistory || [];
         const last4 = qStmts.slice(0, 4);
         const shares = result.sharesOutstanding || dk?.sharesOutstanding?.raw;
-        if(last4.length === 4 && shares > 0) {
+        // Spacing check: semi-annual filers' "quarterly" rows are half-years — summing 4 doubles EPS.
+        if(last4.length === 4 && shares > 0 && _isQuarterlySeq(last4.map(q => (q.endDate?.raw || 0) * 1000))) {
           // Require all 4 quarters to avoid partial-year EPS being treated as TTM
           let ttmEPS = 0, n = 0;
           for (const q of last4) {
             const e = q.basicEps?.raw ?? (q.netIncome?.raw != null ? q.netIncome.raw / shares : null);
             if (e != null) { ttmEPS += e; n++; }
           }
-          if(n === 4 && ttmEPS > 0) result.eps = +ttmEPS.toFixed(4);
+          if(n === 4 && (ttmEPS > 0 || result.eps == null)) result.eps = +ttmEPS.toFixed(4);
         }
       }
       // Compute P/E from live price / trailing EPS — matches Yahoo Finance app exactly.
       // Overrides API trailingPE which can be stale or absent for Saudi (.SR) stocks.
       if(result.eps > 0 && stock.price > 0) result.pe = +(stock.price / result.eps).toFixed(2);
+      // Loss-maker (trailing EPS ≤ 0): P/E is undefined — clear it (incl. a seed / forward P/E).
+      else if(result.eps != null && result.eps <= 0) { result.pe = null; result.peLoss = true; }
       // Total assets from most recent balance sheet
       const latestBS = qs.balanceSheetHistory?.balanceSheetStatements?.[0];
       if(latestBS?.totalAssets?.raw) result.assets = latestBS.totalAssets.raw / 1e9;
@@ -8671,6 +8723,7 @@ async function openModal(idx){
       const realD = allData.find(a=>a.ticker===d.ticker);
       if(realD && full){
         if(full.pe!=null) realD.pe=full.pe;
+        else if(full.peLoss) realD.pe=null; // loss-maker — don't keep an older positive P/E
         if(full.pb!=null) realD.pb=full.pb;
         if(full.roe!=null) realD.roe=full.roe;
         if(full.npm!=null) realD.npm=full.npm;
@@ -11492,7 +11545,9 @@ function init(){
     const combined=noHardcoded?null:calcCombined(_init);
     return{
       ticker:s.t,name:s.n,sector:s.s,isReit:s.r,
-      pe:s.pe,pb:s.pb,roe:s.roe,npm:s.npm,de:s.de,dy:s.dy,
+      // _seedPE remembers the hardcoded (2024-25 est.) P/E so the live-quote pass can tell a
+      // stale seed apart from a real P/E and never derives EPS from it.
+      pe:s.pe,_seedPE:s.pe,pb:s.pb,roe:s.roe,npm:s.npm,de:s.de,dy:s.dy,
       fcf:s.fcf,cr:s.cr,rg:s.rg,eg:s.eg,rev:s.rev,ni:s.ni,assets:s.assets,desc:s.desc,
       peg:pegRes.peg,pegScore:pegRes.score,
       fundamental:noHardcoded?null:fRes.score,fundSteps:fRes.steps,
@@ -12050,24 +12105,16 @@ async function refreshAll(forceRefresh=false){
         const price  = q.regularMarketPrice;
         if (!_plausibleQuote(allData[idx], price)) continue;
         const change = q.regularMarketChangePercent ?? null;
-        // Try P/E from v7/quote (may be null for Saudi .SR — Phase 2.5 will fill the gaps)
-        let livePE = allData[idx].pe; // hardcoded fallback
-        let livepeLoaded = false;
-        if (q.trailingPE > 0) {
-          livePE = +q.trailingPE.toFixed(2);
-          livepeLoaded = true;
-        } else if (q.epsTrailingTwelveMonths > 0 && price > 0) {
-          livePE = +(price / q.epsTrailingTwelveMonths).toFixed(2);
-          livepeLoaded = true;
-        }
+        // P/E from v7/quote (may be null for Saudi .SR — Phase 2.5 will fill the gaps).
+        // Never falls back to the hardcoded seed P/E or derives EPS from it (see _quotePE).
+        const _qpe = _quotePE(allData[idx], q, price);
+        const livePE = _qpe.pe, livepeLoaded = _qpe.livepeLoaded;
         const livePB = q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : allData[idx].pb;
         // Preserve existing closes from Drive/memory; v7/quote has no closes
         const existingCloses     = allData[idx].closes || [];
         const existingTimestamps = allData[idx].timestamps || [];
         const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
-        // Derive EPS from Phase 2 source so modal price/eps recompute stays in sync with table P/E
-        const liveEPS = q.epsTrailingTwelveMonths > 0 ? +q.epsTrailingTwelveMonths.toFixed(4)
-          : (livePE > 0 && price > 0 ? +(price / livePE).toFixed(4) : allData[idx].eps);
+        const liveEPS = _qpe.eps;
         // Mutate in-place so window._fd references auto-update without a Map rebuild
         const combined = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
         const _obj = allData[idx];
@@ -12075,7 +12122,7 @@ async function refreshAll(forceRefresh=false){
         Object.assign(_obj, {
           price, change,
           pe: livePE, pb: livePB,
-          eps: liveEPS || _obj.eps,
+          eps: liveEPS ?? _obj.eps,
           livepeLoaded,
           priceLoaded: true,
           _livePrice: true,
@@ -12167,15 +12214,14 @@ async function refreshAll(forceRefresh=false){
           const price  = q.regularMarketPrice;
           if (!_plausibleQuote(allData[idx], price)) continue;
           const change = q.regularMarketChangePercent ?? null;
-          let livePE = allData[idx].pe, livepeLoaded = false;
-          if (q.trailingPE > 0) { livePE = +q.trailingPE.toFixed(2); livepeLoaded = true; }
-          else if (q.epsTrailingTwelveMonths > 0 && price > 0) { livePE = +(price / q.epsTrailingTwelveMonths).toFixed(2); livepeLoaded = true; }
+          const _qpe2 = _quotePE(allData[idx], q, price);
+          const livePE = _qpe2.pe, livepeLoaded = _qpe2.livepeLoaded;
           const existingCloses = allData[idx].closes || [];
           const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
           const _combined2 = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
           const _obj2 = allData[idx];
           Object.assign(_obj2, { price, change, pe: livePE, pb: q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : _obj2.pb,
-            eps: q.epsTrailingTwelveMonths > 0 ? +q.epsTrailingTwelveMonths.toFixed(4) : _obj2.eps,
+            eps: _qpe2.eps ?? _obj2.eps,
             livepeLoaded, priceLoaded: true, _livePrice: true, _priceTs: Date.now(), dataSource: 'yahoo-quote-retry',
             mktCap: q.marketCap ?? _obj2.mktCap,
             volume: q.regularMarketVolume ?? _obj2.volume,
@@ -12452,6 +12498,30 @@ async function refreshAll(forceRefresh=false){
 // Market Cap = P/E × Net Income  (fundamental identity: PE = MktCap / NI)
 // Shares     = Market Cap ÷ Price
 // Called at init (gives mktCap before price loads) and after each price update.
+// P/E + EPS for one live quote (Phase 2 batch pass and its retry). Priority:
+//   1. Yahoo trailingPE   2. price ÷ Yahoo trailing EPS   3. trailing EPS < 0 → loss-maker, P/E null
+//   4. quote has neither → keep a P/E that came from a real source (snapshot, Drive, statements,
+//      TradingView), re-priced at the new price with that source's EPS when one is known
+//   5. only the hardcoded seed P/E (2024-25 est.) → null. It used to be kept and EPS derived as
+//      price ÷ seed P/E, which pinned the P/E at the stale seed value on every later recompute.
+// livepeLoaded keeps its old meaning — true only when THIS quote supplied P/E or positive EPS —
+// so Phase 2.5 still fetches full fundamentals for stocks whose quote lacked them.
+function _quotePE(prev, q, price) {
+  const qEPS = q.epsTrailingTwelveMonths;
+  if (q.trailingPE > 0) {
+    const pe = +q.trailingPE.toFixed(2);
+    return { pe, eps: qEPS > 0 ? +qEPS.toFixed(4) : (price > 0 ? +(price / pe).toFixed(4) : (prev.eps ?? null)), livepeLoaded: true };
+  }
+  if (qEPS > 0 && price > 0) return { pe: +(price / qEPS).toFixed(2), eps: +qEPS.toFixed(4), livepeLoaded: true };
+  if (Number.isFinite(qEPS) && qEPS < 0) return { pe: null, eps: +qEPS.toFixed(4), livepeLoaded: false };
+  const realPE = prev.pe > 0 && (prev.livepeLoaded || prev.pe !== prev._seedPE);
+  if (realPE) {
+    if (prev.eps > 0 && price > 0) return { pe: +(price / prev.eps).toFixed(2), eps: prev.eps, livepeLoaded: false };
+    return { pe: prev.pe, eps: prev.eps ?? null, livepeLoaded: false };
+  }
+  return { pe: null, eps: prev.eps ?? null, livepeLoaded: false };
+}
+
 function _deriveSharesMktCap(d) {
   // Prefer live/statement data; fall back to hardcoded estimates
   if (!d.mktCap) {
