@@ -1516,6 +1516,7 @@ async function _portV3SetBenchmark(mode) {
 }
 
 // ── CSV bulk import ──
+let _pv3CsvPending = null; // rows parsed by the last Preview, consumed by the Import button
 function _portV3ShowCSVImport() {
   document.getElementById('portv3-csv-modal')?.remove();
   const example='date,asset,type,units,price,fee,note\n2025-01-15,1120SR,buy,100,50.00,50,\n2025-06-01,1120SR,dividend,,2000,,Q2 2025\n2025-03-20,IBIT,buy,10,45.00,,';
@@ -1579,11 +1580,15 @@ function _portV3ParseCSVImport() {
       <td style="padding:2px 5px;text-align:right">${r.fee||'—'}</td>
       <td style="padding:2px 5px;color:var(--tx3)">${escapeHTML(r.note||'')}</td>
     </tr>`).join('')}</tbody></table></div>`;
-  html+=`<button onclick="_portV3CommitCSVImport(${JSON.stringify(rows).replace(/"/g,'&quot;')})" style="font-family:var(--mono);font-size:10px;padding:5px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Import ${rows.length} row${rows.length!==1?'s':''}</button>`;
+  // Parsed rows are stashed in memory; the button calls a no-arg commit. (Embedding the
+  // rows as JSON in the onclick attribute let a crafted note/quote break out of it.)
+  _pv3CsvPending = rows;
+  html+=`<button onclick="_portV3CommitCSVImport()" style="font-family:var(--mono);font-size:10px;padding:5px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Import ${rows.length} row${rows.length!==1?'s':''}</button>`;
   document.getElementById('pv3-csv-preview').innerHTML=html;
 }
 
 function _portV3CommitCSVImport(rows) {
+  if (!Array.isArray(rows)) { rows = _pv3CsvPending || []; _pv3CsvPending = null; }
   const assets=portfolioV3?.assets; if(!assets) return;
   let nTxn=0,nDiv=0;
   for (const r of rows) {
@@ -2241,8 +2246,8 @@ function _portV3AssetDetail(id) {
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.mv!=null?Math.round(h.mv).toLocaleString():'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:${hc}">${hp!=null?(hp>=0?'+':'')+hp.toFixed(1)+'%':'—'}</td>
       <td style="padding:2px 4px;text-align:right;white-space:nowrap">
-        <button onclick="_portV3EditHistRow('${id}',${arrIdx})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
-        <button onclick="_portV3DeleteHistRow('${id}',${arrIdx})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
+        <button onclick="_portV3EditHistRow(${_jsArg(id)},${arrIdx})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
+        <button onclick="_portV3DeleteHistRow(${_jsArg(id)},${arrIdx})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
       </td>
     </tr>`;
   }).join('');
@@ -2255,7 +2260,7 @@ function _portV3AssetDetail(id) {
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${d.perUnit?d.perUnit.toFixed(4):''}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx3)">${escapeHTML(d.note||'')}</td>
       <td style="padding:2px 4px;text-align:right">
-        <button onclick="_portV3DeleteDiv('${id}',${arrIdx})" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
+        <button onclick="_portV3DeleteDiv(${_jsArg(id)},${arrIdx})" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
       </td>
     </tr>`;
   }).join('');
@@ -2265,10 +2270,10 @@ function _portV3AssetDetail(id) {
       <div class="mhead"><div class="mhtop">
         <div>
           <div class="mtitle" style="font-size:14px" id="portv3-asset-title">${escapeHTML(a.name||id)}</div>
-          <div class="msub">${a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
+          <div class="msub">${escapeHTML(a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type)} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker('${a.ticker}')" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
+          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker(${_jsArg(a.ticker)})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
           <div class="mclose" onclick="this.closest('.mo').remove()">×</div>
         </div>
       </div></div>
@@ -2291,14 +2296,14 @@ function _portV3AssetDetail(id) {
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-family:var(--mono);font-size:9px;color:var(--tx3)">
           <span>🎯 Target allocation</span>
-          <input type="number" id="pv3-target-${id}" value="${a.target||''}" placeholder="—" step="any" style="width:62px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none">
+          <input type="number" id="pv3-target-${escapeHTML(id)}" value="${escapeHTML(a.target||'')}" placeholder="—" step="any" style="width:62px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none">
           <span>%&ensp;·&ensp;current ${_curWeight.toFixed(1)}%</span>
-          <button onclick="_portV3SetTarget('${id}',document.getElementById('pv3-target-${id}').value)" style="font-family:var(--mono);font-size:9px;padding:3px 10px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Set</button>
+          <button onclick="_portV3SetTarget(${_jsArg(id)},document.getElementById(${_jsArg('pv3-target-'+id)}).value)" style="font-family:var(--mono);font-size:9px;padding:3px 10px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Set</button>
         </div>
 
         <div style="height:200px;margin-bottom:10px;position:relative">
           <canvas id="pv3-detail-chart"></canvas>
-          <button onclick="_portV3ExpandChart('detail','${id}')" title="Full-size chart" style="position:absolute;top:4px;right:4px;background:var(--bg3);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);font-size:9px;padding:2px 6px;cursor:pointer;font-family:var(--mono)">⛶</button>
+          <button onclick="_portV3ExpandChart('detail',${_jsArg(id)})" title="Full-size chart" style="position:absolute;top:4px;right:4px;background:var(--bg3);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);font-size:9px;padding:2px 6px;cursor:pointer;font-family:var(--mono)">⛶</button>
         </div>
 
         <div style="background:var(--bg3);border:1px solid var(--b2);border-radius:5px;padding:9px;margin-bottom:12px">
@@ -2308,17 +2313,17 @@ function _portV3AssetDetail(id) {
             <input type="date" id="pv3-pr-from" value="${first?first.slice(0,10):new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
             <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">To</span>
             <input type="date" id="pv3-pr-to" value="${new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:9px;padding:4px 6px;outline:none">
-            <button onclick="_portV3CalcPeriodReturn('${id}')" style="font-family:var(--mono);font-size:9px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Calculate</button>
+            <button onclick="_portV3CalcPeriodReturn(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Calculate</button>
             <span id="pv3-pr-result" style="font-family:var(--mono);font-size:10px;color:var(--tx2)"></span>
           </div>
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-          <button onclick="_portV3TxnForm('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">＋ Buy / Sell / DRIP</button>
-          ${isManual?`<button onclick="_portV3ShowNavForm2('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">↻ Update ${a.unit==='gram'?'SAR/gram':'NAV'}</button>`:''}
-          <button onclick="_portV3AddDivForm('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">💰 Add Dividend</button>
-          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends('${id}')" title="Fetch dividend history from Yahoo and fill amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
-          <button onclick="_portV3RemoveAsset('${id}')" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer;margin-left:auto">🗑 Remove</button>
+          <button onclick="_portV3TxnForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">＋ Buy / Sell / DRIP</button>
+          ${isManual?`<button onclick="_portV3ShowNavForm2(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">↻ Update ${a.unit==='gram'?'SAR/gram':'NAV'}</button>`:''}
+          <button onclick="_portV3AddDivForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">💰 Add Dividend</button>
+          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends(${_jsArg(id)})" title="Fetch dividend history from Yahoo and fill amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
+          <button onclick="_portV3RemoveAsset(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer;margin-left:auto">🗑 Remove</button>
         </div>
         <div id="pv3-detail-forms"></div>
 
@@ -2453,9 +2458,9 @@ function _portV3ShowNavForm2(id) {
   const symRow = a.unit === 'gram' ? '' : `<div style="margin-bottom:8px;padding:9px;background:var(--bg2);border-radius:5px;border:1px solid var(--b2)">
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)" title="6-digit Tadawul fund code + .SR, e.g. XXXXXX.SR. Find it in the Stock Events URL when viewing the fund.">🔗 Yahoo symbol:</span>
-      <input type="text" id="pv3-fund-sym" placeholder="e.g. XXXXXX.SR" value="${a.ticker||''}" style="width:130px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-      <button onclick="_portV3LinkFundSym('${id}',document.getElementById('pv3-fund-sym').value)" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Link &amp; fetch NAV</button>
-      <button onclick="_portV3ProbeFundCodes('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
+      <input type="text" id="pv3-fund-sym" placeholder="e.g. 0120XX.SR" value="${escapeHTML(a.ticker||'')}" style="width:130px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
+      <button onclick="_portV3LinkFundSym(${_jsArg(id)},document.getElementById('pv3-fund-sym').value)" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Link &amp; fetch NAV</button>
+      <button onclick="_portV3ProbeFundCodes(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
       <span id="pv3-fund-sym-msg" style="font-family:var(--mono);font-size:9px;color:var(--tx3)"></span>
     </div>
     <div id="pv3-probe-results" style="margin-top:6px;font-family:var(--mono);font-size:9px;color:var(--tx3)"></div>
@@ -2464,7 +2469,7 @@ function _portV3ShowNavForm2(id) {
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx2)">New ${unit}:</span>
     <input type="number" id="pv3-nav2-price" placeholder="${unit}" step="0.01" value="${a.navPrice||''}" style="width:120px;background:var(--bg2);border:1px solid var(--acc);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
     <input type="date" id="pv3-nav2-date" value="${a.navDate||new Date().toISOString().slice(0,10)}" style="background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-    <button onclick="_portV3UpdateNav('${id}',document.getElementById('pv3-nav2-price').value,document.getElementById('pv3-nav2-date').value);_portV3AssetDetail('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save manual</button>
+    <button onclick="_portV3UpdateNav(${_jsArg(id)},document.getElementById('pv3-nav2-price').value,document.getElementById('pv3-nav2-date').value);_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save manual</button>
     <div style="flex-basis:100%;font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:4px">${a.navPrice?`Current: ${a.navPrice} ${unit==='SAR/gram'?'SAR/g':'SAR'} · ${a.navDate||'no date'}. `:''}Saving again overwrites this value. Each save is also recorded as a dated ≈ row in the history table below — edit (✎) or delete (🗑) it there to fix a mistake.</div>
   </div>`;
   document.getElementById(a.unit==='gram'?'pv3-nav2-price':'pv3-fund-sym')?.focus();
@@ -2557,7 +2562,7 @@ async function _portV3ProbeFundCodes(id) {
   if (knownNav > 0) hits.sort((a,b) => (a.delta||99) - (b.delta||99));
   el.innerHTML = hits.map(h => {
     const match = knownNav > 0 && h.delta < 1 ? ' ← closest match' : '';
-    return `<span style="cursor:pointer;color:${match?'var(--green)':'var(--acc)'}" onclick="document.getElementById('pv3-fund-sym').value='${h.sym}'">${h.sym}</span> <span style="color:var(--tx2)">${h.p.toFixed(2)} SAR</span> <span style="color:var(--tx3)">${escapeHTML(h.name||'')}${match}</span><br>`;
+    return `<span style="cursor:pointer;color:${match?'var(--green)':'var(--acc)'}" onclick="document.getElementById('pv3-fund-sym').value=${_jsArg(h.sym)}">${h.sym}</span> <span style="color:var(--tx2)">${h.p.toFixed(2)} SAR</span> <span style="color:var(--tx3)">${escapeHTML(h.name||'')}${match}</span><br>`;
   }).join('');
   if (msg) { msg.style.color = 'var(--tx3)'; msg.textContent = `${hits.length} codes found — click one to select`; }
 }
@@ -2576,7 +2581,7 @@ function _portV3TxnForm(id) {
       <input type="number" id="pv3-txn-price" placeholder="price/unit (${ccy})" step="any" style="width:120px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <input type="date" id="pv3-txn-date" value="${new Date().toISOString().slice(0,10)}" style="background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <input type="number" id="pv3-txn-fee" placeholder="fee (${ccy})" step="any" title="Brokerage commission (optional)" style="width:80px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
-      <button onclick="_portV3SaveTxn('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
+      <button onclick="_portV3SaveTxn(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
     </div>
     <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:6px">Enter prices in ${ccy}. For TASI/ETF the price is informational — live price drives current value. <strong style="color:var(--amb)">For manual funds/gold, the sell price is used to calculate realized P&L — enter the NAV/price at time of sale.</strong> Fees are tracked separately as a return drag.</div>
   </div>`;
@@ -2667,7 +2672,7 @@ function _portV3AddDivForm(id) {
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">× ${qty} =</span>
       <input type="number" id="pv3-div-total" placeholder="Total SAR" step="any" style="${_PV3_INP};width:100px;padding:5px 7px" oninput="const t=parseFloat(this.value)||0;const pu=document.getElementById('pv3-div-punit');if(pu&&t>0&&${qty}>0)pu.value=(t/${qty}).toFixed(4)">
       <input id="pv3-div-note" placeholder="Note (e.g. Q4 2024)" style="${_PV3_INP};width:130px;padding:5px 7px">
-      <button onclick="_portV3SaveDiv('${id}')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
+      <button onclick="_portV3SaveDiv(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
     </div>
   </div>`;
   document.getElementById('pv3-div-punit')?.focus();
@@ -2843,8 +2848,8 @@ function _portV3EditHistRow(id, idx) {
       <input type="number" id="pv3-he-price" placeholder="price" value="${h.price??''}" step="any" style="${_PV3_INP};width:78px;padding:4px 6px;font-size:9px">
       <input type="number" id="pv3-he-cost" placeholder="cost" value="${h.cost??''}" step="any" style="${_PV3_INP};width:80px;padding:4px 6px;font-size:9px">
       <input type="number" id="pv3-he-mv" placeholder="mkt val" value="${h.mv??''}" step="any" style="${_PV3_INP};width:80px;padding:4px 6px;font-size:9px">
-      <button onclick="_portV3SaveHistEdit('${id}',${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
-      <button onclick="_portV3AssetDetail('${id}')" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="_portV3SaveHistEdit(${_jsArg(id)},${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
+      <button onclick="_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
     </div>
   </td>`;
 }
@@ -3321,6 +3326,16 @@ function getDivConsistency(ticker) { return DIV_CONSISTENCY[ticker] || {years:0,
 // ── HTML ESCAPING ──
 function escapeHTML(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// A JS string LITERAL that is safe inside a double-quoted inline-handler attribute:
+//   onclick="fn(${_jsArg(id)})"
+// escapeHTML alone is the wrong context — the browser decodes &#39; back to ' BEFORE
+// running the handler, so '${escapeHTML(id)}' still lets a quote in an id break out.
+// JSON.stringify makes a valid JS string (quotes/backslashes/newlines escaped);
+// escapeHTML then protects the attribute; the browser's decode restores the literal.
+// U+2028/U+2029 are escaped too (legal in JSON, line terminators in older JS engines).
+function _jsArg(v) {
+  return escapeHTML(JSON.stringify(String(v ?? '')).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));
 }
 
 // ── TOAST NOTIFICATIONS ──
@@ -5207,8 +5222,8 @@ function renderPortfolioV3HTML() {
     ${totalRealized!=0?`<div class="mi"><div class="mil" data-tip="Profit/loss booked on units already sold.">Realized P&amp;L</div><div class="miv" style="color:${totalRealized>=0?'var(--green)':'var(--red)'};font-size:12px">${totalRealized>=0?'+':''}${fmtSAR(totalRealized)}</div></div>`:''}
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
     ${dayChangeable>0?`<div class="mi"><div class="mil">Today (Live)</div><div class="miv" style="color:${totalDayChange>=0?'var(--green)':'var(--red)'}">${totalDayChange>=0?'+':''}${totalDayChange.toFixed(0)} SAR<br><span style="font-size:9px">${totalDayPct>=0?'+':''}${totalDayPct.toFixed(2)}%</span></div></div>`:''}
-    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail('${best.id}')"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:var(--green)">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">+${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
-    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail('${worst.id}')"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(best.id)})"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:var(--green)">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">+${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Annualized standard deviation of monthly portfolio returns × √12. Measures how much the portfolio's value fluctuates month-to-month.">Volatility</div><div class="miv" style="color:var(--tx2)">${(risk.vol*100).toFixed(1)}%/yr</div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Largest peak-to-trough decline in portfolio value (from highest point to lowest point before recovering). Lower is better.">Max Drawdown</div><div class="miv" style="color:${risk.maxDD>0.2?'var(--red)':risk.maxDD>0.1?'var(--amb)':'var(--tx2)'}">${(risk.maxDD*100).toFixed(1)}%</div></div>`:''}
     ${risk?.sharpe!=null?`<div class="mi"><div class="mil" data-tip="Sharpe Ratio = (Portfolio CAGR − 4% risk-free) ÷ Volatility. Above 1 = good risk-adjusted return; below 0 = not compensated for risk.">Sharpe Ratio</div><div class="miv" style="color:${sharpeC}">${risk.sharpe.toFixed(2)}</div></div>`:''}
@@ -5242,7 +5257,7 @@ function renderPortfolioV3HTML() {
       </div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:8.5px">
         <thead><tr style="border-bottom:1px solid var(--b2)">${['Asset','Freq','Est. next','Per unit','Est. total'].map(h=>`<th style="text-align:left;padding:2px 6px;color:var(--tx3);font-weight:400">${h}</th>`).join('')}</tr></thead>
-        <tbody>${divCal.upcoming.slice(0,8).map(c=>`<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail('${c.id}')">
+        <tbody>${divCal.upcoming.slice(0,8).map(c=>`<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(c.id)})">
           <td style="padding:2px 6px">${escapeHTML(shortNm(c.a))}</td>
           <td style="padding:2px 6px;color:var(--tx3)">${freqLabel(c.freqM)}</td>
           <td style="padding:2px 6px;color:${c.overdue?'var(--amb)':c.nextStr<=new Date(Date.now()+60*86400000).toISOString().slice(0,10)?'var(--green)':'var(--tx2)'}">${fmtDate(c.nextStr)}${c.overdue?' ⚠':''}</td>
@@ -5279,7 +5294,7 @@ function renderPortfolioV3HTML() {
           const drift = curPct - tgt;
           const deltaSAR = totalMV*tgt/100 - r.mv;
           const dc = Math.abs(drift)<1?'var(--tx3)':drift>0?'var(--amb)':'var(--blue)';
-          return `<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail('${r.id}')">
+          return `<tr style="border-bottom:1px solid var(--b1);cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(r.id)})">
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:left">${escapeHTML(shortNm(r.a))}</td>
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:right">${curPct.toFixed(1)}%</td>
             <td style="font-family:var(--mono);font-size:9px;padding:3px 6px;text-align:right">${tgt.toFixed(1)}%</td>
@@ -5321,7 +5336,7 @@ function renderPortfolioV3HTML() {
     const cagrStr = cagr != null ? (cagr*100).toFixed(1)+'%' : '—';
     const tkBadge = a.type === 'tasi' ? `<span class="tk" style="font-size:10px">${(a.ticker||'').replace('.SR','')}</span> ` : '';
     const nameCell = `${tkBadge}<span style="font-size:${a.type==='tasi'?9:10}px;color:${a.type==='tasi'?'var(--tx3)':'var(--tx)'}">${escapeHTML(a.name||id)}</span>`;
-    html += `<tr style="cursor:pointer" onclick="_portV3AssetDetail('${id}')" title="Click for chart, history &amp; transactions">
+    html += `<tr style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(id)})" title="Click for chart, history &amp; transactions">
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
       <td>${typeBadge(a)}</td>
       <td style="font-family:var(--mono);font-size:10px">${unitStr}</td>
@@ -5364,7 +5379,7 @@ function renderPortfolioV3HTML() {
       const realC = c.realized >= 0 ? 'var(--green)' : 'var(--red)';
       const annC = c.annual == null ? 'var(--tx3)' : c.annual >= 0 ? 'var(--green)' : 'var(--red)';
       const held = `${(c.firstBuy||'').slice(0,7)}<br><span style="font-size:8px;color:var(--tx3)">→ ${(c.lastSell||'').slice(0,7)}</span>`;
-      html += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail('${c.id}')" title="Click for full history, transactions &amp; realized tax lots">
+      html += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail(${_jsArg(c.id)})" title="Click for full history, transactions &amp; realized tax lots">
         <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||c.id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
         <td>${typeBadge(a)}</td>
         <td style="font-family:var(--mono);font-size:9px;color:var(--tx2)">${held}</td>
@@ -5499,7 +5514,7 @@ function renderPortfolioHTML(stats) {
         eventHtml = `<span style="color:var(--acc)" title="Est. next earnings">📋 ${daysEarn}d</span>`;
       }
       return `<tr>
-        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModalByTicker('${p.ticker}')">${p.ticker.replace('.SR','')}</td>
+        <td class="tk" style="cursor:pointer" onclick="document.getElementById('portfolio-modal').remove();openModalByTicker(${_jsArg(p.ticker)})">${escapeHTML(p.ticker.replace('.SR',''))}</td>
         <td style="max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(p.name)}">${escapeHTML(p.name.split(' ').slice(0,2).join(' '))}</td>
         <td style="font-family:var(--mono);color:${p.weight>0.30?'var(--amb)':'var(--tx)'}">${(p.weight*100).toFixed(1)}%</td>
         <td style="font-family:var(--mono)">${p.shares}</td>
@@ -5513,8 +5528,8 @@ function renderPortfolioHTML(stats) {
         <td><span class="badge ${p.signal.cls}">${p.signal.label}</span></td>
         <td style="font-family:var(--mono);font-size:9px;white-space:nowrap">${eventHtml}</td>
         <td style="white-space:nowrap">
-          <button onclick="_portOpenSell('${p.ticker}')" style="font-size:9px;font-family:var(--mono);color:var(--red);background:transparent;border:1px solid var(--red);border-radius:3px;cursor:pointer;padding:2px 7px;margin-right:3px" title="Sell shares">Sell</button>
-          <button onclick="setPortfolioPosition('${p.ticker}',0,0);document.getElementById('portfolio-panel').innerHTML=renderPortfolioHTML(getPortfolioStats())" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
+          <button onclick="_portOpenSell(${_jsArg(p.ticker)})" style="font-size:9px;font-family:var(--mono);color:var(--red);background:transparent;border:1px solid var(--red);border-radius:3px;cursor:pointer;padding:2px 7px;margin-right:3px" title="Sell shares">Sell</button>
+          <button onclick="setPortfolioPosition(${_jsArg(p.ticker)},0,0);document.getElementById('portfolio-panel').innerHTML=renderPortfolioHTML(getPortfolioStats())" style="font-size:9px;color:var(--tx3);background:transparent;border:0;cursor:pointer;padding:2px 4px" title="Remove entire position">✕</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -5622,7 +5637,7 @@ function _portFilter(q) {
   res.innerHTML = matches.map(d => {
     const sig = getSig(d.combined, d.buffett);
     const priceStr = d.price ? d.price.toFixed(2)+' SAR' : '—';
-    return `<div onclick="_portSelectStock('${d.ticker}')" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--b1);display:flex;justify-content:space-between;align-items:center"
+    return `<div onclick="_portSelectStock(${_jsArg(d.ticker)})" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--b1);display:flex;justify-content:space-between;align-items:center"
       onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">
       <div>
         <span style="font-family:var(--mono);font-size:10px;color:var(--acc);font-weight:600">${d.ticker.replace('.SR','')}</span>
@@ -5762,9 +5777,9 @@ function buildAlertPanel(d) {
     </select>
     <input type="number" id="alert-price" value="${alert?.target||''}" placeholder="Price SAR" step="0.01"
       style="width:110px;background:var(--bg3);border:1px solid var(--b2);border-radius:5px;color:var(--tx);font-family:var(--mono);font-size:11px;padding:4px 8px;outline:none">
-    <button onclick="setAlert('${d.ticker}',document.getElementById('alert-price').value,document.getElementById('alert-dir').value);showToast('Alert set for '+window._alertStockName)"
+    <button onclick="setAlert(${_jsArg(d.ticker)},document.getElementById('alert-price').value,document.getElementById('alert-dir').value);showToast('Alert set for '+window._alertStockName)"
       style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Set Alert</button>
-    ${alert?`<button onclick="removeAlert('${d.ticker}');showToast('Alert removed')" style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
+    ${alert?`<button onclick="removeAlert(${_jsArg(d.ticker)});showToast('Alert removed')" style="font-family:var(--mono);font-size:10px;padding:4px 10px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
     <span style="font-family:var(--mono);font-size:10px;color:var(--amb)">Current: ${alert.dir} ${alert.target} SAR</span>`:''}
   </div>`;
 }
@@ -7620,8 +7635,8 @@ function renderCustomTickerList(){
     (manual.length ? manual.map(x =>
       `<span style="display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9px;background:var(--bg3);border:1px solid var(--b1);border-radius:4px;padding:3px 6px;margin:2px 4px 2px 0">
         ${escapeHTML(x.t)} ${escapeHTML(x.n)}
-        <span onclick="recheckCustomTicker('${x.t}')" style="cursor:pointer;color:var(--tx3)" title="Re-fetch name from Yahoo Finance">⟳</span>
-        <span onclick="removeCustomTicker('${x.t}')" style="cursor:pointer;color:var(--red)" title="Remove">✕</span>
+        <span onclick="recheckCustomTicker(${_jsArg(x.t)})" style="cursor:pointer;color:var(--tx3)" title="Re-fetch name from Yahoo Finance">⟳</span>
+        <span onclick="removeCustomTicker(${_jsArg(x.t)})" style="cursor:pointer;color:var(--red)" title="Remove">✕</span>
       </span>`).join('') : '') +
     `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px">${manual.length} manually added · ${autoN} auto-discovered (persisted)</div>`;
 }
