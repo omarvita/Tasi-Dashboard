@@ -41,7 +41,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
 ### Batch 1 — data you can trust
-- [~] **TASI index frozen since 2026-09-15.** (v20261130a: multi-attempt fetch with logged reasons + freshness check + stale flag/asOf + date-union with prev history; header falls back to snapshot with "⚠ as of". VERIFY next Action log shows `TASI …: OK`; if all attempts fail add a non-Yahoo source.) `fetchTasi()` returns null silently every run
+- [~] **TASI index frozen since 2026-09-15.** (v20261130a: multi-attempt fetch with logged reasons + freshness check + stale flag/asOf + date-union with prev history; header falls back to snapshot with "⚠ as of". ROOT CAUSE FOUND 2026-11-30 run 46391491928: every variant (query1/query2, 10y/5y/2y) returns a result with **only 1 close** — Yahoo no longer serves daily history for `^TASI.SR`. NEXT FIX: (a) when the payload has <10 closes but `meta.regularMarketPrice`/`regularMarketTime` is fresh, APPEND that one daily close to the previous snapshot's history each run (index stays alive going forward; Jul-16→now gap stays unless a 2nd source fills it); (b) try another history source (Stooq `^tasi` CSV, or Yahoo spark endpoint for ^TASI.SR); (c) that same run also had `Quotes: 246 (246 derived from closes)` = v7/crumb quote flow degraded → fundamentals carried forward; watch it.) `fetchTasi()` returns null silently every run
   (no error logged — the `return null` paths inside `try` don't log); carry-forward
   (`if (!tasi && prevSnap?.tasi)`) hides it. Snapshot tasi series jumps 2026-07-16 → 2026-09-15
   then stops; price frozen 10781.62. Fix: log reasons, add fallbacks (query2 host, `^TASI`,
