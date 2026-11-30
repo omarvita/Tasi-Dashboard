@@ -41,13 +41,13 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
 ### Batch 1 — data you can trust
-- [ ] **TASI index frozen since 2026-09-15.** `fetchTasi()` returns null silently every run
+- [~] **TASI index frozen since 2026-09-15.** (v20261130a: multi-attempt fetch with logged reasons + freshness check + stale flag/asOf + date-union with prev history; header falls back to snapshot with "⚠ as of". VERIFY next Action log shows `TASI …: OK`; if all attempts fail add a non-Yahoo source.) `fetchTasi()` returns null silently every run
   (no error logged — the `return null` paths inside `try` don't log); carry-forward
   (`if (!tasi && prevSnap?.tasi)`) hides it. Snapshot tasi series jumps 2026-07-16 → 2026-09-15
   then stops; price frozen 10781.62. Fix: log reasons, add fallbacks (query2 host, `^TASI`,
   shorter range, Stooq `^tasi`), add `asOf`/`stale` to snapshot, fail/issue if last TASI date
   is >3 sessions behind newest stock close; drop the bad Sep-15 point.
-- [ ] **Client merges price histories by LENGTH not DATE** ("longer wins" at the snapshot/Drive/
+- [~] **Client merges price histories by LENGTH not DATE** (v20261130a: TASI merges now use `_mergeSeriesByDate`; per-stock closes merges still length-based — do next) ("longer wins" at the snapshot/Drive/
   live merges ~11525, 11543, 11870, 12904, 7232). A cached 10y series never gets newer 5y data →
   per-stock closes and TASI freeze in the browser; technicals, breadth, benchmark go stale.
   Fix: merge by timestamp (union, newest wins), long-history refetch by age not length.
@@ -57,7 +57,7 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [ ] Snapshots never land during trading hours (commits 14:55–22:38 UTC vs crons 07:30–12:30).
 
 ### Batch 2 — portfolio ledger (keep Drive schema!)
-- [ ] TWR/Volatility/MaxDD/Sharpe ignored live value (used last stored history mv).
+- [x] TWR/Volatility/MaxDD/Sharpe ignored live value (used last stored history mv).
 - [ ] Monthly return is not modified Dietz (tooltip claims it): mid-month contributions inflate
   returns (+25% vs true +5%). Weight flows by days remaining.
 - [ ] **Running qty/cost not rebuilt** on backdated buy, CSV import (also applied in file order,
@@ -91,8 +91,8 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [ ] PEG cyclical guard bypass when EPS 2y ago ≤0. WACC beta not relevered (leverage lowers WACC).
 - [ ] Composite FV drops zero-floored DCF/EV results (leveraged firms never read negative).
 - [ ] Persistent cash burners get positive base FCF (40% of OCF). Banks get Yahoo D/E & FCF scoring.
-- [ ] Sector comparison "ROE vs sector avg" uses a mean → shows −81% (outliers); use median.
-- [ ] Dividend history panel says "No dividend history" for payers (e.g. 2320.SR) — investigate.
+- [x] Sector comparison "ROE vs sector avg" uses a mean → shows −81% (outliers); use median.
+- [x] Dividend history panel says "No dividend history" for payers (e.g. 2320.SR) — investigate.
 - [ ] Closes are unadjusted (`quote.close`) → ex-div drops look like losses; use adjclose.
 
 ### Batch 4 — market module
@@ -106,11 +106,11 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [ ] Risk-free rate defined 3 ways (0.055 ERP, user WACC rf, 0.04 Sharpe).
 
 ### Batch 5 — security/robustness
-- [ ] Unescaped proxy text `dataDate` into innerHTML (~9041).
+- [x] Unescaped proxy text `dataDate` into innerHTML (~9041).
 - [ ] onclick handlers interpolate asset ids with escapeHTML (wrong context); validate ids.
 - [ ] JSON import replaces whole portfolio with no confirmation/validation, then overwrites Drive.
 - [ ] CSP allows all of cdn.jsdelivr.net + unsafe-inline; no connect-src.
-- [ ] Portfolio "🔍 Screener" button passed an allData index to openModal (opens wrong stock).
+- [x] Portfolio "🔍 Screener" button passed an allData index to openModal (opens wrong stock).
 - [ ] Hidden market charts rebuilt ~7×/load (`_enrichPriceHistory` calls `_renderMPEChart` ungated).
 - [ ] v1 portfolio still runs and can replace the v3 panel; v1 ✕ deletes without confirm.
 - [ ] Public repo names holdings (IBIT/fund codes in fetch script comments/list).
@@ -125,3 +125,11 @@ Portfolio: month-end valuation engine (prerequisite), attribution, alpha/beta/TE
 div for total return), Sortino/rolling, income growth, "where should next SAR go", zakat estimate.
 Market: shared P/E incl. loss-makers + median, real CAPE, point-in-time statements, valuation
 z-scores separate from trend gauge, earnings-revision breadth.
+
+## Session log
+- 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
+  monthly-interval request + query2 retry; `fetchDividendSchedule` returns null on failure), XIRR
+  bisection fallback, live terminal value in `_portV3TimeSeries`, `openModalByTicker`, sanitized
+  `dataDate`, sector medians (`_median`), TASI pipeline hardening + client date-merge/header fallback.
+  Drive files/schema untouched. Next: verify Action log for TASI, then Batch 1 per-stock merges,
+  then Batch 2 ledger rebuild.
