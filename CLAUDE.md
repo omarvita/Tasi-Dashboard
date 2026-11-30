@@ -21,7 +21,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (72 assertions; no portfolio coverage yet).
+  Tests: `node tests/run_tests.mjs` (72 assertions) and `node tests/portfolio_ledger.test.cjs` (21 ledger
+  scenarios: migration exactness, backdating, CSV order, Drive merge, modified Dietz, DRIP, benchmark). Both run in CI.
 - Commit messages end with the attribution lines the system reminder specifies.
 - `gh auth status` reports an invalid token but `gh api …` and `git push` work.
 
@@ -51,33 +52,33 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
   `_mergeSeriesByDate()` (union by trading day) at snapshot apply, Drive priceData load (existing wins
   same-day), modal full-load, both `_enrichPriceHistory` passes, Drive `_tasi`, TASI Yahoo/Stooq long fetch.
   Browser smoke test (local http server + snapshot): 246 stocks closes through latest day, no page errors.
-- [ ] TASI staleness warning only checks snapshot `generated`, never tasi's own last date.
-- [ ] Gold `XAUUSD=X` 404s every run → always futures `GC=F`; add spot source (Stooq xauusd).
-- [ ] Statements job swallows errors, carries old data forever, no failure-issue step.
-- [ ] Snapshots never land during trading hours (commits 14:55–22:38 UTC vs crons 07:30–12:30).
+- [x] TASI staleness warning only checks snapshot `generated`, never tasi's own last date.
+- [~] Gold `XAUUSD=X` 404s every run → now also tries `XAU=X` before `GC=F` futures (check log); Stooq is 403 from runners.
+- [x] Statements job swallows errors, carries old data forever, no failure-issue step.
+- [x] Snapshots never land during trading hours (commits 14:55–22:38 UTC vs crons 07:30–12:30).
 
 ### Batch 2 — portfolio ledger (keep Drive schema!)
 - [x] TWR/Volatility/MaxDD/Sharpe ignored live value (used last stored history mv).
-- [ ] Monthly return is not modified Dietz (tooltip claims it): mid-month contributions inflate
+- [x] Monthly return is not modified Dietz (tooltip claims it): mid-month contributions inflate
   returns (+25% vs true +5%). Weight flows by days remaining.
-- [ ] **Running qty/cost not rebuilt** on backdated buy, CSV import (also applied in file order,
+- [x] **Running qty/cost not rebuilt** on backdated buy, CSV import (also applied in file order,
   newest-first broker exports skip sells), row edit/delete; NAV rows copy qty at save time.
   → fake realized gains/tax lots, holdings change after merge. Fix: replay transactions in date
   order after every change (derive qty/cost; NAV rows recomputed from replayed qty).
-- [ ] **Drive merge** `_portV3MergeData`: history keyed by date only (same-day buy+sell collapse),
+- [x] **Drive merge** `_portV3MergeData`: history keyed by date only (same-day buy+sell collapse),
   union resurrects deletions, edited dividend double-counted (key date+amount). Fix: per-record
   ids + deletion tombstones (ADD fields; keep schema 3 readable).
 - [x] `_xirr` returned null for big losses (−50%/1y) — bracketed bisection fallback, v20261130a.
-- [ ] Backdated NAV entry overwrites current `navPrice` (only update if date ≥ navDate).
-- [ ] New asset (already owned) books whole gain in one month; ETF branch stores SAR price as USD
+- [x] Backdated NAV entry overwrites current `navPrice` (only update if date ≥ navDate).
+- [x] New asset (already owned) books whole gain in one month; ETF branch stores SAR price as USD
   (3.75×) in `_portV3SaveNewAsset`; label says SAR.
-- [ ] `_pv3EffSellPrice` 0.5% heuristic invents gains on genuine new sells near cost → flag sells
+- [x] `_pv3EffSellPrice` 0.5% heuristic invents gains on genuine new sells near cost → flag sells
   from the new form, apply heuristic only to legacy rows. Time series ignores eff price (L~1960).
-- [ ] Total Return % denominator excludes closed-position cost; fees not subtracted.
-- [ ] Benchmark units shed by cost-basis drop, not proceeds → can go negative / unfair.
-- [ ] DRIP netting is per month — ex-date dividend in March + DRIP row in April double counts.
-- [ ] Auto-dividends: shares bought on ex-date counted (`<=`); exact-date dedupe misses manual entries.
-- [ ] "Today" via toISOString is UTC (Riyadh 00:00–03:00 = yesterday).
+- [x] Total Return % denominator excludes closed-position cost; fees not subtracted.
+- [x] Benchmark units shed by cost-basis drop, not proceeds → can go negative / unfair.
+- [x] DRIP netting is per month — ex-date dividend in March + DRIP row in April double counts.
+- [x] Auto-dividends: shares bought on ex-date counted (`<=`); exact-date dedupe misses manual entries.
+- [x] "Today" via toISOString is UTC (Riyadh 00:00–03:00 = yesterday).
 
 ### Batch 3 — stock scoring/valuation
 - [ ] **`short_term_debt` never fetched** (no `CurrentDebt` in Yahoo timeseries list ~3595; parsers
@@ -140,3 +141,16 @@ z-scores separate from trend gauge, earnings-revision breadth.
 - 2026-11-30 (v20261130c): Batch 1 TASI + per-stock date merges done (see above). Guide §17 notes the
   TASI chart gap. Next: remaining Batch 1 (TASI staleness check vs own date, gold spot, statements job
   alerts, snapshot timing), then Batch 2 ledger rebuild + Drive merge ids (big — fresh session).
+- 2026-11-30 (v20261130d): TASI gap rebuilt from constituents in fetch_market_data (`fillTasiGaps`,
+  r = bA·Aramco + bX·exAramco fitted on real days, pinned both ends; backtest mean abs err 0.30%);
+  `tasi.reconDays` flags rebuilt days; note under TASI chart. Spark/Stooq both fail for the index.
+- 2026-11-30: Batch 1 pipeline: statements error tally + carriedSince + failure issue; early crons
+  (GitHub starts scheduled runs ~8-9h late); 404 no-retry; gold XAU=X attempt.
+- 2026-11-30 (v20261130e): Batch 2 LEDGER. Rows now carry explicit `t`/`u`/`price`/`id`/`ts`(/`seq`,
+  `legacy`) — ADDITIVE fields; qty/cost/mv/holding DERIVED by `_pv3Rebuild` (replay in date order) inside
+  `_portV3PersistLS` via `_pv3NormalizeAll` (migrates legacy rows once from deltas; deterministic legacy ids;
+  backup in localStorage `TASI_portfolio_v3_backup_ledger`). Drive merge by id with tombstones
+  (`delRows`/`delDivs` per asset, top-level `deletedAssets`, asset `createdAt`). Modified Dietz
+  (`flowsW`), benchmark from `ts.flows`, Total Return = (pnl+divs+realized−fees)/`_pv3TotalBought`,
+  Sharpe uses SAUDI_RF, NAV form defaults to today, Add Asset has "Bought on" + USD cost for ETFs.
+  NEVER bypass `_pv3Rebuild` when changing history — push explicit rows then persist.
