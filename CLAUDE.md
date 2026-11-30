@@ -53,7 +53,8 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
   same-day), modal full-load, both `_enrichPriceHistory` passes, Drive `_tasi`, TASI Yahoo/Stooq long fetch.
   Browser smoke test (local http server + snapshot): 246 stocks closes through latest day, no page errors.
 - [x] TASI staleness warning only checks snapshot `generated`, never tasi's own last date.
-- [~] Gold `XAUUSD=X` 404s every run → now also tries `XAU=X` before `GC=F` futures (check log); Stooq is 403 from runners.
+- [~] Gold: Yahoo spot symbols `XAUUSD=X` AND `XAU=X` both 404 (confirmed 2026-11-30) → GC=F COMEX futures
+  (~0.5% from spot). Stooq 403 from runners. Needs a non-Yahoo spot source reachable from GitHub runners.
 - [x] Statements job swallows errors, carries old data forever, no failure-issue step.
 - [x] Snapshots never land during trading hours (commits 14:55–22:38 UTC vs crons 07:30–12:30).
 
