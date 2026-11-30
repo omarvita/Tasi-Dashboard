@@ -93,6 +93,7 @@ function metricList(prefix) {
     `${prefix}OperatingIncome`, `${prefix}NetIncome`, `${prefix}BasicEPS`,
     `${prefix}TotalAssets`, `${prefix}TotalLiabilitiesNetMinorityInterest`,
     `${prefix}StockholdersEquity`, `${prefix}CashAndCashEquivalents`, `${prefix}LongTermDebt`,
+    `${prefix}CurrentDebt`, `${prefix}CurrentDebtAndCapitalLeaseObligation`,
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
@@ -143,6 +144,7 @@ function parseTimeseries(data, period) {
     total_equity: r.stockholdersEquity ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
+    short_term_debt: r.currentDebt ?? r.currentDebtAndCapitalLeaseObligation ?? null,
   })) : null;
   const cf = rows.some(r => r.operatingCashFlow != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, operating_activities: r.operatingCashFlow ?? null,

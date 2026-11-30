@@ -45,7 +45,7 @@ for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE 
 vm.runInContext('let sectorMedianPE = {};', ctx);
 // _computeOverallScore depends on the _clamp01 helper (a const arrow) — eval it first.
 { const m = html.match(/const _clamp01 = [^;]+;/); if (m) vm.runInContext(m[0], ctx); }
-for (const fn of ['_num', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_computeOverallScore', '_pctileVerdict']) {
+for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_computeOverallScore', '_pctileVerdict']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
