@@ -133,3 +133,7 @@ z-scores separate from trend gauge, earnings-revision breadth.
   `dataDate`, sector medians (`_median`), TASI pipeline hardening + client date-merge/header fallback.
   Drive files/schema untouched. Next: verify Action log for TASI, then Batch 1 per-stock merges,
   then Batch 2 ledger rebuild.
+- 2026-11-30 (v20261130b): docs/guide.html → v1.2: new §16 Market Valuation Tools, §17 Data Freshness
+  & Troubleshooting (glossary now §18); portfolio: NAV ≈ rows/editing, Closed Positions, 📸 Snapshot,
+  lump-sum dividends, Div Yield, TWR method, KNOWN LIMITATIONS callout (remove items there as they get
+  fixed!); Settings maintenance-buttons table; CAPE glossary; mobile table overflow CSS.
