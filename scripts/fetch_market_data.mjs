@@ -127,11 +127,20 @@ async function fetchCloses(tickers) {
 
 // ── 5. TASI index — 10y daily so the snapshot seeds enough history to clear the
 // dashboard's < 2000-close threshold (no redundant fetchTASIIndexLong on every load). ──
-// From ~2026-09 this returned null on EVERY run with nothing in the log (the `return null`
-// paths inside try never logged) and the carry-forward silently froze the index for months.
-// Now: several request variants, a logged reason for each failure, and a FRESHNESS check —
-// a payload whose last close is >10 days old is treated as a failure, not as data.
+// History: from ~2026-09 Yahoo stopped serving daily history for ^TASI.SR — every range
+// returns a result with ONE close (today's). The old code treated that as failure and the
+// carry-forward silently froze the index for months. Now, in order:
+//   1. Yahoo full history (if it ever comes back);
+//   2. Stooq daily CSV (second, independent history source);
+//   3. Yahoo's single fresh quote → returned as {quoteOnly}, and main() APPENDS it to the
+//      previous snapshot's history, so the index keeps advancing one day per run.
+// Every failure logs its reason; payloads older than 10 days count as failures.
+const DAY = 86400;
+const isFresh = (sec, days) => sec > 0 && Date.now() / 1000 - sec <= days * DAY;
+const isoDay = sec => new Date(sec * 1000).toISOString().slice(0, 10);
+
 async function fetchTasi() {
+  let quote = null;   // freshest single Yahoo quote seen, used if no full history works
   const attempts = [
     ['query1', '%5ETASI.SR', '10y'], ['query2', '%5ETASI.SR', '10y'],
     ['query1', '%5ETASI.SR', '5y'],  ['query2', '%5ETASI.SR', '2y'],
@@ -147,41 +156,67 @@ async function fetchTasi() {
       const vi = cl.map((v, k) => v != null ? k : null).filter(k => k !== null);
       const closes = vi.map(k => r2(cl[k]));
       const timestamps = vi.map(k => ts[k]);
-      if (closes.length < 10) { console.warn(`${tag}: only ${closes.length} closes`); continue; }
-      const lastMs = timestamps[timestamps.length - 1] * 1000;
-      if (Date.now() - lastMs > 10 * 864e5) {
-        console.warn(`${tag}: stale payload — last close ${new Date(lastMs).toISOString().slice(0, 10)}`); continue;
+      const m = res.meta || {};
+      const qPrice = m.regularMarketPrice ?? closes[closes.length - 1];
+      const qTime  = m.regularMarketTime ?? timestamps[timestamps.length - 1];
+      if (qPrice > 0 && isFresh(qTime, 5) && (!quote || qTime > quote.time)) {
+        quote = { price: r2(qPrice), prevClose: m.regularMarketPreviousClose ?? null, time: qTime };
       }
-      const price = res.meta?.regularMarketPrice ?? closes[closes.length - 1];
-      // meta.chartPreviousClose is the close before the RANGE START —
-      // regularMarketPreviousClose is yesterday's close, which is what "change" means.
-      const prev = res.meta?.regularMarketPreviousClose ?? closes[closes.length - 2];
-      const change = prev ? r2((price - prev) / prev * 100) : null;
-      // YTD as a FRACTION (0.073 = +7.3%) — matches the dashboard's tasiIndex convention
-      const yr = new Date().getFullYear();
-      const y0 = timestamps.findIndex(t => new Date(t * 1000).getFullYear() === yr);
-      const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
-      console.log(`${tag}: OK ${closes.length} closes, last ${new Date(lastMs).toISOString().slice(0, 10)}`);
-      return { price: r2(price), change, closes, timestamps, ytdReturn,
-               asOf: new Date(lastMs).toISOString().slice(0, 10) };
+      if (closes.length < 10) { console.warn(`${tag}: only ${closes.length} closes`); continue; }
+      const lastSec = timestamps[timestamps.length - 1];
+      if (!isFresh(lastSec, 10)) { console.warn(`${tag}: stale payload — last close ${isoDay(lastSec)}`); continue; }
+      const prev = m.regularMarketPreviousClose ?? closes[closes.length - 2];
+      console.log(`${tag}: OK ${closes.length} closes, last ${isoDay(lastSec)}`);
+      return finishTasi(closes, timestamps, r2(qPrice), prev);
     } catch (e) { console.warn(`${tag}: ${e.message}`); }
+  }
+  // Second history source: Stooq daily CSV (Date,Open,High,Low,Close,Volume).
+  try {
+    const r = await fetch('https://stooq.com/q/d/l/?s=%5Etasi&i=d', { headers: UA, signal: AbortSignal.timeout(20000) });
+    const txt = r.ok ? await r.text() : '';
+    const rows = txt.trim().split(/\r?\n/).slice(1).map(l => l.split(','))
+      .filter(p => p.length >= 5 && parseFloat(p[4]) > 0)
+      .map(p => [Math.floor(Date.parse(p[0].trim() + 'T12:00:00Z') / 1000), r2(parseFloat(p[4]))])
+      .filter(([t]) => t > 0).sort((x, y) => x[0] - y[0]);
+    if (rows.length < 10) console.warn(`TASI stooq: only ${rows.length} rows (HTTP ${r.status}, ${txt.slice(0, 80).replace(/\s+/g, ' ')})`);
+    else if (!isFresh(rows[rows.length - 1][0], 10)) console.warn(`TASI stooq: stale — last ${isoDay(rows[rows.length - 1][0])}`);
+    else {
+      const timestamps = rows.map(r => r[0]), closes = rows.map(r => r[1]);
+      console.log(`TASI stooq: OK ${closes.length} closes, last ${isoDay(timestamps[timestamps.length - 1])}`);
+      let price = closes[closes.length - 1], prev = closes[closes.length - 2];
+      if (quote && quote.time > timestamps[timestamps.length - 1] + DAY / 2) {   // Yahoo has a newer day
+        timestamps.push(quote.time); closes.push(quote.price); prev = price; price = quote.price;
+      }
+      return finishTasi(closes, timestamps, price, prev);
+    }
+  } catch (e) { console.warn(`TASI stooq: ${e.message}`); }
+  if (quote) {
+    console.log(`TASI: no history source — using Yahoo's single fresh quote ${quote.price} (${isoDay(quote.time)}) to extend saved history`);
+    return { quoteOnly: true, ...quote };
   }
   return null;
 }
 
-// Keep the full 10y history even when only a shorter fallback range succeeded: union the
-// previous snapshot's OLDER closes with the fresh ones by date (fresh wins on overlap).
-// The dashboard keeps whichever series is longer, so a fresh-but-shorter series would
-// otherwise be ignored by browsers that already cached the longer stale one.
-function mergeTasiHistory(fresh, prev) {
-  if (!fresh || !prev?.timestamps?.length) return fresh;
-  const firstFresh = fresh.timestamps[0];
-  const older = [];
-  for (let i = 0; i < prev.timestamps.length; i++) if (prev.timestamps[i] < firstFresh) older.push(i);
-  if (!older.length) return fresh;
-  return { ...fresh,
-    timestamps: [...older.map(i => prev.timestamps[i]), ...fresh.timestamps],
-    closes:     [...older.map(i => prev.closes[i]),     ...fresh.closes] };
+// Build the snapshot's tasi object from an oldest→newest series.
+function finishTasi(closes, timestamps, price, prevClose) {
+  const change = prevClose ? r2((price - prevClose) / prevClose * 100) : null;
+  // YTD as a FRACTION (0.073 = +7.3%) — matches the dashboard's tasiIndex convention
+  const yr = new Date().getUTCFullYear();
+  const y0 = timestamps.findIndex(t => new Date(t * 1000).getUTCFullYear() === yr);
+  const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
+  return { price: r2(price), change, closes, timestamps, ytdReturn,
+           asOf: isoDay(timestamps[timestamps.length - 1]) };
+}
+
+// Union two series by trading DAY (fresh wins on the same day), oldest→newest. Keeps the
+// full 10y history when only a shorter source or a single quote succeeded.
+function unionByDay(prev, fresh) {
+  const map = new Map();
+  const add = s => { for (let i = 0; i < (s?.timestamps || []).length; i++) {
+    const t = s.timestamps[i], c = s.closes?.[i]; if (t > 0 && c > 0) map.set(Math.floor(t / DAY), [t, c]); } };
+  add(prev); add(fresh);
+  const rows = [...map.values()].sort((a, b) => a[0] - b[0]);
+  return { timestamps: rows.map(r => r[0]), closes: rows.map(r => r[1]) };
 }
 
 // ── 6. Saudi nominal GDP from the World Bank (NY.GDP.MKTP.CN = GDP in current ──
@@ -327,8 +362,18 @@ if (Object.keys(closes).length < tickers.length * 0.3 && prevSnap?.closes) {
   for (const [t, c] of Object.entries(prevSnap.closes)) if (!closes[t]) { closes[t] = c; cf++; }
   if (cf) console.warn(`Closes sparse this run — carried ${cf} close-series forward from previous snapshot`);
 }
-if (tasi) {
-  tasi = mergeTasiHistory(tasi, prevSnap?.tasi);
+if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
+  // Only today's price is available: append it to the saved history (same day → replace).
+  const u = unionByDay(prevSnap.tasi, { timestamps: [tasi.time], closes: [tasi.price] });
+  const n = u.closes.length;
+  const prevClose = tasi.prevClose ?? (n >= 2 ? u.closes[n - 2] : null);
+  tasi = finishTasi(u.closes, u.timestamps, tasi.price, prevClose);
+  console.log(`TASI: appended ${tasi.price} for ${tasi.asOf} to saved history (${n} closes)`);
+} else if (tasi?.quoteOnly) {
+  tasi = finishTasi([tasi.price], [tasi.time], tasi.price, tasi.prevClose);
+} else if (tasi) {
+  const u = unionByDay(prevSnap?.tasi, tasi);
+  tasi = { ...tasi, timestamps: u.timestamps, closes: u.closes };
 } else if (prevSnap?.tasi) {
   // Carry forward, but SAY so in the data: the dashboard can show the index as stale
   // instead of presenting a weeks-old level as today's.
