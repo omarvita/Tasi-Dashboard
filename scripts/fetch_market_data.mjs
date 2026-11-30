@@ -44,10 +44,11 @@ async function fetchJSON(url, headers = UA, tries = 3) {
     try {
       const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
       if (r.status === 429) { await sleep(3000 * (i + 1)); continue; }
+      if (r.status === 404) { const e = new Error('HTTP 404'); e.permanent = true; throw e; }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.json();
     } catch (e) {
-      if (i === tries - 1) throw e;
+      if (i === tries - 1 || e.permanent) throw e;   // 404 won't fix itself — don't waste retries
       await sleep(1500 * (i + 1));
     }
   }
@@ -395,7 +396,7 @@ console.log(`External: ${Object.keys(external).length}/${EXTERNAL.length + SAR_F
 // flow is down. Carry the previous value forward on a total failure.
 const G_PER_OZT = 31.1034768, USDSAR = 3.75;
 async function fetchGold() {
-  for (const sym of ['XAUUSD=X', 'GC=F']) {
+  for (const sym of ['XAUUSD=X', 'XAU=X', 'GC=F']) {   // spot first; GC=F = COMEX futures fallback
     try {
       const j = await fetchJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=1d`);
       const res = j?.chart?.result?.[0];
