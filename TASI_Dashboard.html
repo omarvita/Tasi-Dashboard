@@ -1284,6 +1284,11 @@ function _portV3MergeData(local, remote) {
     if (tx !== ty) return tx > ty ? x : y;
     return localNewer ? x : y;
   };
+  // Zakat settings (additive top-level field): the side edited more recently (`ts`) wins;
+  // a copy saved by an older client has none, so the other side's settings are kept.
+  const isZ = z => z && typeof z === 'object' && !Array.isArray(z);
+  const zl = isZ(local.zakat) ? local.zakat : null, zr = isZ(remote.zakat) ? remote.zakat : null;
+  if (zl || zr) merged.zakat = !zl ? zr : !zr ? zl : pick(zl, zr);
   const mergeList = (lList, rList, dead) => {
     const m = new Map();
     for (const rec of (lList || [])) if (!dead.has(rec.id)) m.set(rec.id, rec);
@@ -1824,6 +1829,8 @@ function _portV3ValidateImport(data) {
     }
   }
   if (data.fx != null && !isObj(data.fx)) return { ok: false, error: '"fx" is not an object' };
+  // Optional zakat settings (added later; files without it are fine — fields are re-validated on read)
+  if (data.zakat != null && !isObj(data.zakat)) return { ok: false, error: '"zakat" settings are not an object' };
   return { ok: true, counts: { assets: ids.length, txns, navRows, divs } };
 }
 
@@ -2060,7 +2067,7 @@ ${cal.upcoming.length ? `
 <p class="warn">
   ● Live price &nbsp; NAV Manual price (recent) &nbsp; ⚠ Stale price (&gt;14 days) or overdue dividend<br>
   Price CAGR = share-price appreciation only, excludes dividends. Portfolio CAGR (XIRR) includes dividends, realized gains, and fees.<br>
-  Sharpe = (Portfolio CAGR − 4% risk-free) ÷ Volatility. Dividends calendar = projected — not guaranteed. All amounts in SAR.<br>
+  Sharpe = (Portfolio CAGR − ${((typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055) * 100).toFixed(1)}% Saudi risk-free) ÷ Volatility. Dividends calendar = projected — not guaranteed. All amounts in SAR.<br>
   TASI Dashboard — educational &amp; research tool only. Not financial advice.
 </p>
 
@@ -2142,7 +2149,38 @@ function _portV3ClosedPositions() {
   return { closed: out, totRealized, totDivs, totInvested, totalReturn: out.reduce((s, c) => s + c.totalReturn, 0) };
 }
 
-// Aggregate monthly cost & market value across all assets (cumulative, carry-forward)
+// Month-end closes { 'YYYY-MM': last close of the month } for a TASI holding, from the
+// screener's daily history (UNADJUSTED closes — dividends are counted separately from the
+// dividends ledger, so adjusted closes would double-count them). Returns null — i.e. keep
+// the carry-forward valuation — unless every recorded buy/sell price is within ±8% of that
+// day's close: a mismatch means split/bonus-adjusted history or a wrong ticker, and
+// marking the position with it would invent gains or losses.
+function _pv3MonthEndCloses(a, closes, timestamps) {
+  if (!a || !Array.isArray(closes) || !closes.length || (timestamps || []).length !== closes.length) return null;
+  const byD = {}, byM = {}, atM = {};
+  for (let i = 0; i < closes.length; i++) {
+    let t = timestamps[i]; if (!(closes[i] > 0) || !t) continue; if (t < 1e12) t *= 1000;
+    const iso = new Date(t + 3 * 36e5).toISOString().slice(0, 10);           // Riyadh trading day
+    byD[iso] = closes[i];
+    const m = iso.slice(0, 7); if (!(atM[m] > t)) { atM[m] = t; byM[m] = closes[i]; }
+  }
+  const first = Object.keys(byD).sort()[0];
+  if (!first) return null;
+  for (const h of (a.history || [])) {
+    if (!(h.t === 'buy' || h.t === 'sell') || !(h.price > 0) || !h.d || h.d < first) continue;
+    let c = null;
+    for (let k = 0; k <= 7 && c == null; k++) c = byD[new Date(Date.parse(h.d + 'T00:00:00Z') - k * 864e5).toISOString().slice(0, 10)] ?? null;
+    if (c != null && Math.abs(h.price / c - 1) > 0.08) return null;
+  }
+  return byM;
+}
+
+// Aggregate monthly cost & market value across all assets (cumulative, carry-forward).
+// TASI stocks (screener history) and snapshot ETFs are marked at each month-end close
+// (_pv3MonthEndCloses); funds and gold keep the value of their last transaction / NAV row.
+// cover[i] = share of month i's value that had a price IN that month (month-end close, a
+// transaction or NAV row that month, or today's live prices) — months valued mostly from
+// stale carried-forward prices are excluded from the benchmark statistics.
 function _portV3TimeSeries() {
   const assets = Object.values(portfolioV3?.assets || {});
   const monthsSet = new Set();
@@ -2174,7 +2212,15 @@ function _portV3TimeSeries() {
   const perAsset = assets.map(a => { const fx = _pv3Fx(a); let cumReinv = 0, prevCost = 0, prevQty = 0, prevRow = null;
     const divs = (a.dividends||[]).filter(dv => dv.d).slice().sort((x,y)=>x.d.localeCompare(y.d));
     for (const dv of divs) { const m = dv.d.slice(0,7); divByM[m] = (divByM[m]||0) + (dv.amount||0); }
-    return (a.history||[]).slice()
+    let cm = null;
+    if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
+      const sd = allData.find(s => s.ticker === a.ticker);
+      if (sd) cm = _pv3MonthEndCloses(a, sd.closes, sd.timestamps);
+    } else if (a.type === 'yahoo' && a.ticker && typeof _snapshotData !== 'undefined') {
+      const ex = _snapshotData?.external?.[a.ticker];   // ETF daily history in its own currency
+      if (ex && (ex.ccy || 'USD') === (a.ccy || 'USD')) cm = _pv3MonthEndCloses(a, ex.closes, ex.timestamps);
+    }
+    const rows = (a.history||[]).slice()
     .sort((x,y) => (x.d||'').localeCompare(y.d||''))
     .map(h => {
       const c = (h.cost||0), q = (h.qty||0), m = (h.d||'').slice(0,7);
@@ -2200,17 +2246,24 @@ function _portV3TimeSeries() {
       }
       if (h.fee > 0) addFlow(h.d, m, h.fee * fx);                          // fees are external cash too
       prevCost = c; prevQty = q; prevRow = h;
-      return { m, cost: c*fx, cashCost: Math.max(0, c - cumReinv)*fx, mv: (h.mv||0)*fx };
-    }); });
-  const cost = [], cashCost = [], mv = [], flows = [], flowsW = [], divs = [];
+      return { m, q, cost: c*fx, cashCost: Math.max(0, c - cumReinv)*fx, mv: (h.mv||0)*fx };
+    });
+    return { rows, cm, fx, rowMonths: new Set(rows.map(r => r.m)) }; });
+  const cost = [], cashCost = [], mv = [], flows = [], flowsW = [], divs = [], cover = [];
   for (const m of months) {
-    let c = 0, cc = 0, v = 0;
-    for (const hs of perAsset) {
+    let c = 0, cc = 0, v = 0, priced = 0;
+    for (const pa of perAsset) {
       let last = null;
-      for (const h of hs) { if (h.m <= m) last = h; else break; }
-      if (last) { c += last.cost; cc += last.cashCost; v += last.mv; }
+      for (const h of pa.rows) { if (h.m <= m) last = h; else break; }
+      if (!last) continue;
+      c += last.cost; cc += last.cashCost;
+      const px = pa.cm ? pa.cm[m] : null;
+      const val = px > 0 ? last.q * px * pa.fx : last.mv;
+      v += val;
+      if (px > 0 || pa.rowMonths.has(m) || !(last.q > 1e-9)) priced += val;
     }
     cost.push(Math.round(c)); cashCost.push(Math.round(cc)); mv.push(Math.round(v));
+    cover.push(v > 0 ? Math.min(1, priced / v) : 1);
     flows.push(Math.round(flowByM[m]||0)); flowsW.push(Math.round(flowWByM[m]||0));
     // Net REINVESTED dividends out of the month's dividend income: a DRIP'd dividend's
     // value already shows up as market-value growth (new units, zero flow), so counting
@@ -2223,33 +2276,187 @@ function _portV3TimeSeries() {
   // showed the real gain. End the series at the LIVE portfolio value (same total the
   // summary cards use) so every metric built on it sees today's price.
   if (months.length && months[months.length - 1] === new Date().toISOString().slice(0,7)) {
-    try { const live = _portV3ComputeRows().totalMV; if (live > 0) mv[mv.length - 1] = Math.round(live); } catch(e) {}
+    try { const live = _portV3ComputeRows().totalMV; if (live > 0) { mv[mv.length - 1] = Math.round(live); cover[cover.length - 1] = 1; } } catch(e) {}
   }
-  return { months, cost, cashCost, mv, flows, flowsW, divs, anyDrip };
+  return { months, cost, cashCost, mv, flows, flowsW, divs, anyDrip, cover };
 }
 
-// Fair benchmark: if every net contribution had instead been invested in the TASI
-// index at that month's level. The line accumulates "TASI units" as you contribute
-// (and sheds them when you sell), then values them at each month's close — so it
-// grows with BOTH your contributions and the index return, making it directly
-// comparable to the portfolio's actual Value line (which also grows with contributions).
-function _portV3TasiBenchmark(months, costSeries) {
+// ── TASI total-return proxy ────────────────────────────────────────────────────
+// TASI is a PRICE index: its dividends (~3–5%/yr) are not in it, so comparing a portfolio
+// that collects dividends with plain TASI flatters the portfolio. The proxy adds the
+// market's dividend yield back, accrued monthly and reinvested.
+// Yield = cap-weighted trailing dividend yield of ALL listed stocks (Aramco included;
+// non-payers count as 0%), clamped to 2–6%; 3.5% (TASI long-run average) when fewer than
+// 30 stocks have data. stocks: [{ mc: market cap SAR, dy: trailing yield as a fraction }].
+function _pv3TasiDivYield(stocks) {
+  let cap = 0, wsum = 0, n = 0;
+  for (const s of (stocks || [])) {
+    const mc = +(s && s.mc), dy = s ? s.dy : null;
+    if (!(mc > 0) || dy == null || !isFinite(+dy) || +dy < 0 || +dy > 0.25) continue;   // unknown / junk yield: skip
+    cap += mc; wsum += mc * dy; n++;
+  }
+  if (n < 30 || !(cap > 0)) return { y: 0.035, raw: null, n, fallback: true, clamped: false };
+  const raw = wsum / cap, y = Math.min(0.06, Math.max(0.02, raw));
+  return { y, raw, n, fallback: false, clamped: Math.abs(y - raw) > 1e-12 };
+}
+// Live yield from the screener (allData), else from the snapshot quotes.
+function _pv3TasiYieldNow() {
+  let r = { y: 0.035, raw: null, n: 0, fallback: true, clamped: false };
   try {
-    if (typeof tasiIndex === 'undefined' || !tasiIndex.closes?.length || !tasiIndex.timestamps?.length || !months.length || !costSeries?.length) return null;
-    const map = {};
-    for (let i = 0; i < tasiIndex.timestamps.length; i++) {
-      let t = tasiIndex.timestamps[i]; if (t < 1e12) t *= 1000;
-      map[new Date(t).toISOString().slice(0,7)] = tasiIndex.closes[i];
-    }
-    return _portV3BenchmarkSeries(months, costSeries, map);
+    if (typeof allData !== 'undefined' && allData.length) r = _pv3TasiDivYield(allData.map(d => ({ mc: d.mktCap, dy: d.dy })));
+    if (r.fallback && typeof _snapshotData !== 'undefined' && _snapshotData?.quotes)
+      r = _pv3TasiDivYield(Object.values(_snapshotData.quotes).map(q => ({ mc: q?.mc, dy: q?.dy })));
+  } catch(e) {}
+  return r;
+}
+// Monthly TASI closes { 'YYYY-MM': last close of that month } — only months with real data.
+function _pv3TasiMonthlyMap() {
+  if (typeof tasiIndex === 'undefined' || !tasiIndex.closes?.length || !tasiIndex.timestamps?.length) return null;
+  const map = {}, at = {};
+  for (let i = 0; i < tasiIndex.timestamps.length; i++) {
+    let t = tasiIndex.timestamps[i]; if (!(tasiIndex.closes[i] > 0) || !t) continue; if (t < 1e12) t *= 1000;
+    const m = new Date(t).toISOString().slice(0,7);
+    if (!(at[m] > t)) { at[m] = t; map[m] = tasiIndex.closes[i]; }
+  }
+  return Object.keys(map).length ? map : null;
+}
+// Total-return level per month from a monthly PRICE map: between two months with data the
+// level moves with the price and earns y/12 of dividends for every calendar month in
+// between (reinvested); the month containing asOfISO earns only the elapsed fraction.
+// Months without a close stay absent (no fake flat month inside a data gap).
+function _pv3TotalReturnMap(priceMap, y, asOfISO) {
+  const keys = Object.keys(priceMap || {}).filter(k => priceMap[k] > 0).sort();
+  const out = {}; if (!keys.length) return out;
+  const asOf = asOfISO || _pv3LocalISO();
+  const mIdx = k => +k.slice(0,4) * 12 + (+k.slice(5,7)) - 1;
+  const asM = mIdx(asOf), dim = new Date(Date.UTC(+asOf.slice(0,4), +asOf.slice(5,7), 0)).getUTCDate();
+  const frac = mi => mi < asM ? 1 : mi === asM ? Math.min(1, (+asOf.slice(8,10) || dim) / dim) : 0;
+  let lvl = priceMap[keys[0]]; out[keys[0]] = lvl;
+  for (let i = 1; i < keys.length; i++) {
+    let acc = 1;
+    for (let mi = mIdx(keys[i-1]) + 1; mi <= mIdx(keys[i]); mi++) acc *= 1 + ((y || 0) / 12) * frac(mi);
+    lvl *= (priceMap[keys[i]] / priceMap[keys[i-1]]) * acc;
+    out[keys[i]] = lvl;
+  }
+  return out;
+}
+
+// Fair benchmark: if every riyal you put in / took out had gone into TASI instead. The line
+// accumulates index units with your actual cash flows and values them at each month's
+// level — TOTAL-RETURN level by default (dividends reinvested), price-only on request.
+function _portV3TasiBenchmark(months, flowSeries, priceOnly) {
+  try {
+    if (!months?.length || !flowSeries?.length) return null;
+    const map = _pv3TasiMonthlyMap(); if (!map) return null;
+    return _portV3BenchmarkSeries(months, flowSeries, priceOnly ? map : _pv3TotalReturnMap(map, _pv3TasiYieldNow().y));
   } catch(e) { return null; }
 }
 
-// Returns the currently-selected benchmark series (TASI, SPY, or null for "off")
-function _portV3ActiveBenchmark(months, costSeries) {
-  if (_pv3BenchmarkMode === 'spy' && _pv3SpyMonthly) return _portV3BenchmarkSeries(months, costSeries, _pv3SpyMonthly);
-  if (_pv3BenchmarkMode === 'tasi') return _portV3TasiBenchmark(months, costSeries);
+// Returns the currently-selected benchmark series (TASI total return, SPY, or null for "off")
+function _portV3ActiveBenchmark(months, flowSeries) {
+  if (_pv3BenchmarkMode === 'spy' && _pv3SpyMonthly) return _portV3BenchmarkSeries(months, flowSeries, _pv3SpyMonthly);
+  if (_pv3BenchmarkMode === 'tasi') return _portV3TasiBenchmark(months, flowSeries);
   return null;
+}
+
+// Relative-performance statistics from ALIGNED monthly returns (null = month skipped).
+// Needs ≥ 12 overlapping months — fewer gives noise, so { insufficient:true } instead.
+//   beta   = cov(p, b) ÷ var(b)
+//   alpha  = Jensen's: [mean(p − rf) − beta × mean(b − rf)] × 12   (rf monthly = (1+rf)^(1/12) − 1)
+//   te     = stdev(p − b) × √12        ir = mean(p − b) × 12 ÷ te
+//   upCap / downCap = annualized geometric return in the benchmark's up (down) months,
+//   portfolio ÷ benchmark (needs ≥ 3 such months)        pAnn / bAnn = geometric annualized
+function _pv3BenchStats(pRets, bRets, rfAnnual) {
+  const P = [], B = [];
+  const len = Math.min((pRets || []).length, (bRets || []).length);
+  for (let i = 0; i < len; i++) {
+    const p = pRets[i], b = bRets[i];
+    if (p == null || b == null || !isFinite(p) || !isFinite(b)) continue;
+    P.push(p); B.push(b);
+  }
+  const n = P.length;
+  if (n < 12) return { n, insufficient: true };
+  const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+  const mp = mean(P), mb = mean(B);
+  let cov = 0, vp = 0, vb = 0;
+  for (let i = 0; i < n; i++) { cov += (P[i] - mp) * (B[i] - mb); vp += (P[i] - mp) ** 2; vb += (B[i] - mb) ** 2; }
+  cov /= n - 1; vp /= n - 1; vb /= n - 1;
+  if (!(vb > 1e-14)) return { n, insufficient: true };
+  const beta = cov / vb;
+  const corr = vp > 1e-14 ? cov / Math.sqrt(vp * vb) : null;
+  const rf = (rfAnnual != null && isFinite(rfAnnual)) ? rfAnnual : 0.055;
+  const rfm = Math.pow(1 + rf, 1 / 12) - 1;
+  const alpha = ((mp - rfm) - beta * (mb - rfm)) * 12;
+  const act = P.map((p, i) => p - B[i]), ma = mean(act);
+  const te = Math.sqrt(act.reduce((s, x) => s + (x - ma) ** 2, 0) / (n - 1) * 12);
+  const ir = te > 1e-9 ? ma * 12 / te : null;
+  const ann = a => Math.pow(a.reduce((s, x) => s * (1 + x), 1), 12 / a.length) - 1;
+  const cap = up => {
+    const idx = []; for (let i = 0; i < n; i++) if (up ? B[i] > 0 : B[i] < 0) idx.push(i);
+    if (idx.length < 3) return null;
+    const bb = ann(idx.map(i => B[i])), pp = ann(idx.map(i => P[i]));
+    return Math.abs(bb) > 1e-9 ? pp / bb : null;
+  };
+  return { n, beta, alpha, te, ir, corr, upCap: cap(true), downCap: cap(false), pAnn: ann(P), bAnn: ann(B), rf };
+}
+
+// Portfolio vs TASI total return (and price-only, for reference) over the months both exist.
+function _portV3VsTasi(ts) {
+  const yi = _pv3TasiYieldNow();
+  const rf = (typeof SAUDI_RF === 'number') ? SAUDI_RF : 0.055;
+  try {
+    ts = ts || _portV3TimeSeries();
+    const map = _pv3TasiMonthlyMap();
+    if (!map || !(ts?.months?.length > 1)) return { n: 0, insufficient: true, yieldInfo: yi, rf, noIndex: !map };
+    const tr = _pv3TotalReturnMap(map, yi.y);
+    const pR = _portV3MonthlyReturns(ts), bR = [], bPO = [];
+    // Only months where ≥ 80% of the portfolio's value was actually priced at both ends
+    // (see ts.cover) — a month valued from stale carried-forward prices shows a fake 0%.
+    let stale = 0;
+    for (let i = 1; i < ts.months.length; i++) {
+      const a = ts.months[i-1], b = ts.months[i];
+      if (pR[i-1] != null && ts.cover && ((ts.cover[i] ?? 1) < 0.8 || (ts.cover[i-1] ?? 1) < 0.8)) { pR[i-1] = null; stale++; }
+      bR.push(tr[a] > 0 && tr[b] > 0 ? tr[b] / tr[a] - 1 : null);
+      bPO.push(map[a] > 0 && map[b] > 0 ? map[b] / map[a] - 1 : null);
+    }
+    const st = _pv3BenchStats(pR, bR, rf), po = _pv3BenchStats(pR, bPO, rf);
+    return { ...st, stale, yieldInfo: yi, rf, priceOnly: po.insufficient ? null : { alpha: po.alpha, beta: po.beta, bAnn: po.bAnn } };
+  } catch(e) { return { n: 0, insufficient: true, yieldInfo: yi, rf }; }
+}
+
+// Performance chart (inline + expanded share it). With the TASI benchmark the comparison
+// is total return on both sides: the benchmark reinvests TASI's dividends, so the
+// portfolio gets a "Value + cash dividends received" line (cash dividends leave the
+// Value line when paid). The price-only TASI figure is shown in the tooltip.
+function _pv3PerfChartConfig(ts, th, big) {
+  const fs = big ? 10 : 9, fsT = big ? 11 : 8;
+  let bench = null, benchPO = null, benchLabel = '';
+  if (_pv3BenchmarkMode === 'spy' && _pv3SpyMonthly) {
+    bench = _portV3BenchmarkSeries(ts.months, ts.flows, _pv3SpyMonthly);
+    benchLabel = 'If same cash in S&P 500 (price only)';
+  } else if (_pv3BenchmarkMode === 'tasi') {
+    const yi = _pv3TasiYieldNow();
+    bench = _portV3TasiBenchmark(ts.months, ts.flows);
+    benchPO = _portV3TasiBenchmark(ts.months, ts.flows, true);
+    benchLabel = 'If same cash in TASI +' + (yi.y * 100).toFixed(1) + '%/yr div';
+  }
+  let cum = 0; const wealth = ts.mv.map((v, i) => { cum += ts.divs?.[i] || 0; return Math.round(v + cum); });
+  const showWealth = !!(bench && _pv3BenchmarkMode === 'tasi' && cum > 0);
+  const k = v => Math.round(v || 0).toLocaleString();
+  return { type: 'line',
+    data: { labels: ts.months, datasets: [
+      { label: 'Value', data: ts.mv, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.25, pointRadius: 0, borderWidth: 2 },
+      { label: ts.anyDrip ? 'Cash invested (ex-dividends)' : 'Cost', data: ts.cashCost, borderColor: th.amber, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.5, borderDash: [4,3] },
+      ...(ts.anyDrip ? [{ label: 'Cost incl. reinvested div', data: ts.cost, borderColor: th.amber, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1, borderDash: [1,3] }] : []),
+      ...(showWealth ? [{ label: 'Value + cash dividends', data: wealth, borderColor: th.green, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.5 }] : []),
+      ...(bench ? [{ label: benchLabel, data: bench, borderColor: '#9e9e9e', fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.2, borderDash: [2,2], spanGaps: true, _po: benchPO }] : [])
+    ]},
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: true, labels: { color: th.tick, font: { size: fs }, boxWidth: 10 } },
+        tooltip: { callbacks: { label: c => c.dataset.label + ': ' + k(c.parsed.y) + ' SAR'
+          + (c.dataset._po && c.dataset._po[c.dataIndex] != null ? ' (price-only TASI: ' + k(c.dataset._po[c.dataIndex]) + ')' : '') } } },
+      scales: { x: { ticks: { color: th.tick, font: { size: fsT }, maxTicksLimit: big ? 12 : 8 }, grid: { display: false } },
+        y: { ticks: { color: th.tick, font: { size: fsT }, callback: v => v>=1e6?(v/1e6).toFixed(1)+'M':(v/1e3).toFixed(0)+'k' }, grid: { color: th.grid } } } } };
 }
 
 // 15 perceptually distinct colors spread across the full hue wheel
@@ -2276,17 +2483,292 @@ function _portV3Sector(a) {
   return 'Other';
 }
 
-// Total dividends grouped by calendar year, across all assets
-function _portV3DividendsByYear() {
-  const byYear = {};
-  for (const a of Object.values(portfolioV3?.assets || {})) {
-    for (const d of (a.dividends || [])) {
-      const y = (d.d||'').slice(0,4); if (!y) continue;
-      byYear[y] = (byYear[y]||0) + (d.amount||0);
+// ── Dividend income & growth (pure; assets = portfolioV3.assets) ──────────────────
+// Income = the dividends ledger (amount and perUnit are stored in SAR — USD dividends are
+// converted when recorded) PLUS any ♻ reinvest (DRIP) row that has no recorded dividend in
+// the 60 days before it (same matching rule as _portV3TimeSeries), so a reinvested
+// dividend counts exactly once whether or not the cash dividend was also recorded.
+// Only dividends dated up to `todayISO` count as received.
+//   years/amounts : continuous calendar years (zero years included), last = current year YTD
+//   ytd vs samePeriodLY : this year so far vs last year up to the same month-day
+//   ttm           : last 12 months (after the same date a year ago) — ttmHeld = from holdings still owned
+//   fwd12         : Σ current units × each holding's last-12-month per-unit dividends
+//   yoc / curYield: ttmHeld ÷ cost of current holdings / ÷ their market value (mvOf(id, a) → SAR)
+//   cagr          : (last full year ÷ first full year)^(1/(n−1)) − 1 over ≥ 3 full calendar
+//                   years (a year is "full" if it ended and the portfolio existed all of it)
+function _pv3DivIncome(assets, todayISO, mvOf) {
+  const today = todayISO || _pv3LocalISO();
+  const yr = +today.slice(0, 4), md = today.slice(5, 10);
+  const lyDate = (yr - 1) + '-' + md;                       // same date a year ago (exclusive bound)
+  const DAY = 864e5;
+  const byYear = {}; let ytd = 0, samePeriodLY = 0, ttm = 0, ttmHeld = 0, fwd12 = 0, costHeld = 0, mvHeld = 0;
+  let dripCount = 0, dripAmt = 0, firstTxn = '', firstDiv = '';
+  for (const [id, a] of Object.entries(assets || {})) {
+    if (!a) continue;
+    const fx = _pv3Fx(a);
+    const qty = a.holding?.qty || 0, held = qty > 1e-9;
+    for (const h of (a.history || [])) if (h.d && (!firstTxn || h.d < firstTxn)) firstTxn = h.d;
+    const divs = (a.dividends || []).filter(dv => dv && dv.d).slice().sort((x, y) => x.d.localeCompare(y.d));
+    const ev = divs.map(dv => {
+      const amt = +dv.amount || 0;
+      let pu = +dv.perUnit || 0;
+      if (!(pu > 0) && amt > 0) { const sh = _portV3SharesAt(a, dv.d.slice(0, 10)); if (sh > 0) pu = amt / sh; }
+      return { d: dv.d.slice(0, 10), amt, pu };
+    });
+    for (const h of (a.history || [])) {
+      if (!(h.t === 'reinvest' || h.reinvest) || !h.d) continue;
+      const src = divs.filter(dv => dv.d <= h.d && (Date.parse(h.d) - Date.parse(dv.d)) <= 60 * DAY).pop();
+      if (src) continue;                                       // its dividend is already in the ledger
+      const amt = ((+h.reinvestAmt > 0 ? +h.reinvestAmt : (+h.u || 0) * (+h.price || 0))) * fx;
+      if (!(amt > 0)) continue;
+      const before = (+h.qty || 0) - (+h.u || 0);
+      ev.push({ d: h.d.slice(0, 10), amt, pu: before > 1e-9 ? amt / before : 0 });
+      dripCount++; dripAmt += amt;
+    }
+    let ttmPU = 0, ttmA = 0;
+    for (const e of ev) {
+      if (e.d > today) continue;                               // announced, not yet received
+      if (!firstDiv || e.d < firstDiv) firstDiv = e.d;
+      const y = e.d.slice(0, 4);
+      byYear[y] = (byYear[y] || 0) + e.amt;
+      if (+y === yr) ytd += e.amt;
+      if (+y === yr - 1 && e.d.slice(5, 10) <= md) samePeriodLY += e.amt;
+      if (e.d > lyDate) { ttmA += e.amt; ttmPU += e.pu; }
+    }
+    ttm += ttmA;
+    if (held) {
+      ttmHeld += ttmA; fwd12 += qty * ttmPU;
+      costHeld += (a.holding?.cost || 0) * fx;
+      if (typeof mvOf === 'function') { const v = +mvOf(id, a); if (v > 0) mvHeld += v; }
     }
   }
-  const years = Object.keys(byYear).sort();
-  return { years, amounts: years.map(y => Math.round(byYear[y])) };
+  const years = [], amounts = [];
+  if (firstDiv) {
+    const y0 = Math.max(+firstDiv.slice(0, 4), yr - 19);      // at most 20 bars
+    for (let y = y0; y <= yr; y++) { years.push(String(y)); amounts.push(Math.round(byYear[y] || 0)); }
+  }
+  const yoy = {};
+  for (let i = 1; i < years.length; i++) { const p = amounts[i - 1]; if (years[i] !== String(yr) && p > 0) yoy[years[i]] = amounts[i] / p - 1; }
+  // Full calendar years: ended (< this year) and after the year the portfolio started
+  // (that year counts too when it started in January).
+  const start = [firstTxn, firstDiv].filter(Boolean).sort()[0] || '';
+  const startY = start ? +start.slice(0, 4) + (start.slice(5, 7) === '01' ? 0 : 1) : yr;
+  const full = []; for (let y = startY; y < yr; y++) full.push(y);
+  let cagr = null, cagrFrom = null, cagrTo = null;
+  if (full.length >= 3) {
+    const f = byYear[full[0]] || 0, l = byYear[full[full.length - 1]] || 0;
+    if (f > 0 && l > 0) { cagr = Math.pow(l / f, 1 / (full.length - 1)) - 1; cagrFrom = full[0]; cagrTo = full[full.length - 1]; }
+  }
+  return { years, amounts, yr, ytd, samePeriodLY, ytdGrowth: samePeriodLY > 0 ? ytd / samePeriodLY - 1 : null, yoy,
+           ttm, ttmHeld, fwd12, costHeld, mvHeld, yoc: costHeld > 0 ? ttmHeld / costHeld : null, curYield: mvHeld > 0 ? ttmHeld / mvHeld : null,
+           cagr, cagrFrom, cagrTo, fullYears: full.length, dripCount, dripAmt, partialFirst: !!(start && years[0] === start.slice(0, 4) && start.slice(5, 7) !== '01') };
+}
+function _portV3DivIncomeNow() {
+  const mv = {};
+  try { for (const r of _portV3ComputeRows().rows) mv[r.id] = r.qty > 0 ? r.mv : 0; } catch(e) {}
+  return _pv3DivIncome(portfolioV3?.assets || {}, _pv3LocalISO(), id => mv[id] || 0);
+}
+// Dividends per calendar year (chart) — the last bar is the current year to date.
+function _portV3DividendsByYear() {
+  const inc = _portV3DivIncomeNow();
+  return { years: inc.years, amounts: inc.amounts, inc };
+}
+// Compact income-growth figures shown above the dividend chart (each with a plain tooltip).
+function _pv3IncomeStripHTML(inc) {
+  if (!inc || !(inc.ttm > 0 || inc.ytd > 0 || inc.fwd12 > 0 || inc.years.length)) return '';
+  const k = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : Math.round(v).toLocaleString();
+  const pc = (v, d = 1) => (v * 100).toFixed(d) + '%';
+  const sg = v => (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
+  const chip = (lbl, val, tip, c) => `<div data-tip="${tip}" style="font-family:var(--mono);font-size:8.5px;color:var(--tx3);white-space:nowrap">${lbl} <span style="color:${c || 'var(--tx)'};font-weight:600">${val}</span></div>`;
+  const parts = [
+    chip('TTM', k(inc.ttm), 'Dividends received in the last 12 months (SAR), all holdings' + (inc.dripCount ? ' — includes ' + inc.dripCount + ' reinvested (DRIP) dividend' + (inc.dripCount > 1 ? 's' : '') + ' that had no separate dividend entry' : '') + '. Each dividend is counted once.'),
+    chip('Fwd 12m ≈', k(inc.fwd12), 'Estimate of the next 12 months: units you hold today × what each holding paid per unit over the last 12 months. Dividends can be cut or raised. (The calendar above projects from the most recent payments instead, so the two can differ.)', 'var(--green)'),
+  ];
+  if (inc.yoc != null) parts.push(chip('YoC', pc(inc.yoc, 2), 'Yield on cost = last-12-month dividends from holdings you still own ÷ what you paid for them.'));
+  if (inc.curYield != null) parts.push(chip('Yield', pc(inc.curYield, 2), 'Current yield = last-12-month dividends from holdings you still own ÷ their market value today.'));
+  if (inc.ytd > 0 || inc.samePeriodLY > 0) parts.push(chip(inc.yr + ' YTD', k(inc.ytd) + (inc.ytdGrowth != null ? ' (' + sg(inc.ytdGrowth) + ')' : ''), 'Dividends received so far this year' + (inc.samePeriodLY > 0 ? ', compared with the same period of ' + (inc.yr - 1) + ' (' + k(inc.samePeriodLY) + ' SAR by the same date).' : '.'), inc.ytdGrowth == null ? null : inc.ytdGrowth >= 0 ? 'var(--green)' : 'var(--red)'));
+  parts.push(inc.cagr != null
+    ? chip('CAGR', sg(inc.cagr).replace('%', '%/yr'), 'Dividend growth rate per year from ' + inc.cagrFrom + ' to ' + inc.cagrTo + ' (full calendar years only). Growth comes from both new purchases and dividend raises.', inc.cagr >= 0 ? 'var(--green)' : 'var(--red)')
+    : chip('CAGR', '—', 'Dividend growth rate per year — shown once there are 3 full calendar years of history (have ' + inc.fullYears + ').', 'var(--tx3)'));
+  return `<div style="display:flex;flex-wrap:wrap;gap:3px 12px;margin-bottom:6px">${parts.join('')}</div>`;
+}
+// Bar chart config for the dividend-by-year chart (inline + expanded). Full years solid,
+// the current year-to-date bar lighter and labelled "YTD"; tooltip shows the growth.
+function _pv3DivYearChartConfig(dy, th, big) {
+  const inc = dy.inc || {}, cur = String(inc.yr || '');
+  const labels = dy.years.map(y => y === cur ? y + ' YTD' : y);
+  const isCur = dy.years.map(y => y === cur);
+  const pct = v => (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
+  return { type: 'bar',
+    data: { labels, datasets: [{ label: 'Dividends', data: dy.amounts,
+      backgroundColor: isCur.map(c => c ? 'rgba(16,185,129,0.35)' : '#10b981'), borderColor: '#10b981', borderWidth: isCur.map(c => c ? 1.5 : 0),
+      borderRadius: 4, borderSkipped: 'bottom' }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: c => Math.round(c.parsed.y).toLocaleString() + ' SAR',
+        afterLabel: c => { const y = dy.years[c.dataIndex];
+          if (y === cur) return inc.samePeriodLY > 0 ? 'vs same period ' + (inc.yr - 1) + ': ' + Math.round(inc.samePeriodLY).toLocaleString() + ' (' + pct(inc.ytdGrowth) + ')' : 'year to date';
+          const g = inc.yoy?.[y]; const first = c.dataIndex === 0 && inc.partialFirst ? ' (first year — partial)' : '';
+          return (g != null ? pct(g) + ' vs ' + (+y - 1) : '') + first; } } } },
+      scales: { x: { ticks: { color: th.tick, font: { size: big ? 11 : 9 } }, grid: { display: false } },
+        y: { beginAtZero: true, ticks: { color: th.tick, font: { size: big ? 11 : 8 }, callback: v => v>=1e3?(v/1e3).toFixed(v>=1e4?0:1)+'k':v }, grid: { color: th.grid },
+             title: { display: true, text: 'SAR / year', color: th.tick, font: { size: big ? 11 : 8 } } } } } };
+}
+
+// ── Zakat estimate ────────────────────────────────────────────────────────────────
+// Settings live in portfolioV3.zakat (ADDITIVE top-level field — old clients ignore it; the
+// Drive merge keeps the copy with the newer `ts`):
+//   { due:'YYYY-MM-DD' (hawl), basis:'lunar'|'gregorian', stocks:'mv'|'company'|'custom',
+//     stockPct, etf:'mv'|'custom', etfPct, goldSarGram, goldDate, ts }
+// Read through _pv3ZakatSettings, which validates every field and fills defaults.
+function _pv3ZakatSettings(pf) {
+  const z = (pf && pf.zakat && typeof pf.zakat === 'object' && !Array.isArray(pf.zakat)) ? pf.zakat : {};
+  const iso = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : '';
+  const pct = (v, d) => { const x = parseFloat(v); return (isFinite(x) && x >= 0 && x <= 100) ? x : d; };
+  const g = parseFloat(z.goldSarGram);
+  return { due: iso(z.due), basis: z.basis === 'gregorian' ? 'gregorian' : 'lunar',
+           stocks: ['mv', 'company', 'custom'].includes(z.stocks) ? z.stocks : 'mv', stockPct: pct(z.stockPct, 2.5),
+           etf: z.etf === 'custom' ? 'custom' : 'mv', etfPct: pct(z.etfPct, 2.5),
+           goldSarGram: (isFinite(g) && g > 0) ? g : null, goldDate: iso(z.goldDate), ts: +z.ts || 0 };
+}
+// Zakat category of a portfolio asset: 'stock' (Saudi-listed company), 'reit' (Tadawul-
+// listed fund/REIT — not a zakat payer itself), 'etf' (foreign ETF), 'gold', 'fund'
+// (manual NAV: money-market, sukuk, bond and other funds).
+function _pv3ZakatKind(a, isReit) {
+  if (!a) return 'fund';
+  if (a.unit === 'gram') return 'gold';
+  if (a.type === 'tasi') return isReit ? 'reit' : 'stock';
+  if (a.type === 'yahoo') return 'etf';
+  return 'fund';
+}
+function _pv3IsReit(a) {
+  if (!a || a.type !== 'tasi') return false;
+  const sd = (typeof allData !== 'undefined' ? allData : []).find(s => s.ticker === a.ticker);
+  return !!(sd && (sd.isReit || sd.sector === 'REITs')) || /\breit\b|ريت/i.test(a.name || '');
+}
+// items: [{ id, name, kind, mv (SAR) }]; s = _pv3ZakatSettings(); gold = { sarGram, date, src } | null.
+// Rate: 2.5% per lunar year, 2.577% per Gregorian year (2.5% × 365.25 / 354.37).
+// Nisab = 85 g of gold. Zakatable wealth = market value of the assets that owe something;
+// when it is below nisab nothing is due. The due date rolls forward by whole years
+// (lunar ≈ 354.37 days) when it has passed.
+function _pv3ZakatCalc(items, s, gold, todayISO) {
+  const today = todayISO || _pv3LocalISO();
+  const rate = s.basis === 'gregorian' ? 0.02577 : 0.025;
+  const ratePct = (rate * 100).toFixed(rate === 0.025 ? 1 : 3) + '%';
+  const rows = [];
+  let zakatable = 0, total = 0;
+  for (const it of (items || [])) {
+    const mv = +it.mv || 0; if (!(mv > 0)) continue;
+    let pct = rate, how = ratePct + ' of market value';
+    if (it.kind === 'stock' || it.kind === 'reit') {
+      if (s.stocks === 'custom') { pct = s.stockPct / 100; how = 'Custom ' + s.stockPct + '% of value'; }
+      else if (s.stocks === 'company' && it.kind === 'stock') { pct = 0; how = 'Long-term: company pays zakat to ZATCA'; }
+      else if (s.stocks === 'company') how = ratePct + ' — listed fund/REIT, not a zakat payer itself';
+      else how = ratePct + ' of market value (trading)';
+    } else if (it.kind === 'etf') {
+      if (s.etf === 'custom') { pct = s.etfPct / 100; how = 'Custom ' + s.etfPct + '% of value'; }
+      else how = ratePct + ' of value (foreign ETF)';
+    } else if (it.kind === 'gold') how = ratePct + ' of gold value';
+    else how = ratePct + ' of value (fund)';
+    const zk = mv * pct;
+    if (pct > 0) zakatable += mv;
+    total += zk;
+    rows.push({ id: it.id, name: it.name, kind: it.kind, mv, pct, how, zakat: zk });
+  }
+  const nisab = gold && gold.sarGram > 0 ? 85 * gold.sarGram : null;
+  const nisabMet = nisab != null ? zakatable >= nisab : null;
+  let dueDate = s.due || '', daysLeft = null, rolled = false;
+  if (dueDate) {
+    const t0 = Date.parse(today + 'T00:00:00Z'), base = Date.parse(dueDate + 'T00:00:00Z');
+    let t = base, k = 0;
+    while (t < t0 && k < 200) {
+      k++;
+      if (s.basis === 'gregorian') { const d = new Date(base); t = Date.UTC(d.getUTCFullYear() + k, d.getUTCMonth(), d.getUTCDate()); }
+      else t = base + Math.round(k * 354.367) * 864e5;
+    }
+    rolled = k > 0; dueDate = new Date(t).toISOString().slice(0, 10); daysLeft = Math.round((t - t0) / 864e5);
+  }
+  return { rows, rate, zakatable, total, nisab, nisabMet, due: nisabMet === false ? 0 : total,
+           dueDate, daysLeft, rolled, gold: gold || null };
+}
+// Gold price for the nisab: the snapshot's SAR/gram unless the user typed a price dated on
+// or after it; else the manual price; else a manually priced gold holding.
+function _pv3NisabGold(s) {
+  const g = (typeof _snapshotData !== 'undefined') ? _snapshotData?.gold : null;
+  const snap = g?.sarGram > 0 ? { sarGram: g.sarGram, date: g.ts ? _pv3LocalISO(new Date(g.ts)) : '', src: 'market snapshot' + (g.sym ? ' (' + g.sym + (g.sym === 'GC=F' ? ' COMEX futures ≈ spot' : '') + ')' : '') } : null;
+  const man = s.goldSarGram > 0 ? { sarGram: s.goldSarGram, date: s.goldDate || '', src: 'your price' } : null;
+  if (man && (!snap || (man.date && man.date >= snap.date))) return man;
+  if (snap) return snap;
+  for (const a of Object.values(portfolioV3?.assets || {})) if (a.unit === 'gram' && a.navPrice > 0) return { sarGram: a.navPrice, date: a.navDate || '', src: 'your gold holding' };
+  return null;
+}
+function _portV3ZakatNow() {
+  const s = _pv3ZakatSettings(portfolioV3);
+  let items = [];
+  try { items = _portV3ComputeRows().rows.filter(r => r.qty > 1e-9 && r.mv > 0).map(r => ({ id: r.id, name: (r.a.type === 'tasi' ? (r.a.ticker||'').replace('.SR','') + ' ' : '') + (r.a.name || r.id), kind: _pv3ZakatKind(r.a, _pv3IsReit(r.a)), mv: r.mv })); } catch(e) {}
+  return { s, z: _pv3ZakatCalc(items, s, _pv3NisabGold(s)) };
+}
+let _pv3ZakatOpen = false;
+function _portV3SetZakat(field, value) {
+  if (!portfolioV3) return;
+  if (!['due', 'basis', 'stocks', 'stockPct', 'etf', 'etfPct', 'goldSarGram'].includes(field)) return;
+  const s = _pv3ZakatSettings(portfolioV3);
+  if (field === 'due') { if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return; s.due = value || ''; }
+  else if (field === 'basis') s.basis = value === 'gregorian' ? 'gregorian' : 'lunar';
+  else if (field === 'stocks') s.stocks = ['mv', 'company', 'custom'].includes(value) ? value : 'mv';
+  else if (field === 'etf') s.etf = value === 'custom' ? 'custom' : 'mv';
+  else if (field === 'stockPct' || field === 'etfPct') { const x = parseFloat(value); if (!(isFinite(x) && x >= 0 && x <= 100)) { showToast('Enter a percentage between 0 and 100'); return; } s[field] = +x.toFixed(4); }
+  else if (field === 'goldSarGram') { const x = parseFloat(value); if (value === '' || value == null) { s.goldSarGram = null; s.goldDate = ''; } else if (isFinite(x) && x > 0) { s.goldSarGram = +x.toFixed(2); s.goldDate = _pv3LocalISO(); } else { showToast('Enter the gold price in SAR per gram'); return; } }
+  s.ts = Date.now();
+  const out = { ...s }; if (out.goldSarGram == null) { delete out.goldSarGram; delete out.goldDate; }
+  portfolioV3.zakat = out;
+  _portV3PersistLS();
+  const el = document.getElementById('pv3-zakat');
+  if (el) el.outerHTML = _portV3ZakatHTML();
+}
+function _portV3ZakatHTML() {
+  if (!portfolioV3?.assets) return '';
+  const { s, z } = _portV3ZakatNow();
+  const f0 = v => Math.round(v || 0).toLocaleString();
+  const sel = (field, opts, cur) => `<select onchange="_portV3SetZakat('${field}',this.value)" style="${_PV3_INP};width:auto;max-width:100%;padding:4px 6px;font-size:9.5px">${opts.map(([v, l]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${escapeHTML(l)}</option>`).join('')}</select>`;
+  const num = (field, val, ph) => `<input type="number" step="any" min="0" value="${val != null ? escapeHTML(String(val)) : ''}" placeholder="${escapeHTML(ph || '')}" onchange="_portV3SetZakat('${field}',this.value)" style="${_PV3_INP};width:74px;padding:4px 6px;font-size:9.5px">`;
+  const lbl = t => `<span style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;letter-spacing:.05em">${t}</span>`;
+  const cell = 'font-family:var(--mono);font-size:9px;padding:3px 5px';
+  const rp = s.basis === 'gregorian' ? '2.577%' : '2.5%';
+  const dueTxt = z.dueDate
+    ? (z.daysLeft === 0 ? 'due today' : 'due in ' + z.daysLeft + ' day' + (z.daysLeft === 1 ? '' : 's')) + ' (' + (z.rolled && s.basis === 'lunar' ? '≈ ' : '') + z.dueDate + ')'
+    : 'set your due date';
+  const sumC = z.nisabMet === false ? 'var(--tx3)' : 'var(--amb)';
+  const nisabLine = z.nisab != null
+    ? `Nisab = 85 g gold × ${z.gold.sarGram.toFixed(2)} SAR/g = <b>${f0(z.nisab)} SAR</b> <span style="color:var(--tx3)">(gold price ${escapeHTML(z.gold.date || 'date unknown')}, ${escapeHTML(z.gold.src)})</span><br>Zakatable wealth in this portfolio: <b>${f0(z.zakatable)} SAR</b> → ${z.nisabMet ? '<span style="color:var(--amb)">at or above nisab — zakat is due</span>' : '<span style="color:var(--green)">below nisab — nothing due on these assets alone</span>'}`
+    : `<span style="color:var(--amb)">⚠ No gold price available — enter today's gold price (SAR per gram) to check the nisab.</span>`;
+  const rowsHtml = z.rows.map(r => `<tr style="border-bottom:1px solid var(--b1)">
+      <td style="${cell};white-space:normal"><div style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(r.name)}">${escapeHTML(r.name)}</div><div style="font-size:8px;color:var(--tx3)">${escapeHTML(r.how)}</div></td>
+      <td style="${cell};text-align:right;vertical-align:top">${f0(r.mv)}</td>
+      <td style="${cell};text-align:right;vertical-align:top;color:${r.zakat > 0 ? 'var(--tx)' : 'var(--tx3)'}">${r.zakat > 0 ? f0(r.zakat) : '—'}</td></tr>`).join('');
+  return `<div id="pv3-zakat" style="margin-bottom:12px"><details ${_pv3ZakatOpen ? 'open' : ''} ontoggle="_pv3ZakatOpen=this.open" style="border:1px solid var(--b1);border-radius:6px;background:var(--bg2)">
+    <summary style="cursor:pointer;padding:8px 12px;font-family:var(--mono);font-size:10px;color:var(--tx2);user-select:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+      <span>🕌 Zakat Estimate <span style="color:var(--tx3)">· ${escapeHTML(dueTxt)}</span></span>
+      <span style="color:${sumC};font-weight:600">${z.nisabMet === false ? 'Below nisab — 0 SAR' : '≈ ' + f0(z.due) + ' SAR' + (z.nisabMet == null ? ' <span style="font-weight:400;color:var(--tx3)">(nisab not checked)</span>' : '')}</span>
+    </summary>
+    <div style="padding:0 12px 10px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;margin-bottom:8px">
+        <div style="display:flex;flex-direction:column;gap:2px">${lbl('Zakat due date (hawl)')}<input type="date" value="${escapeHTML(s.due)}" onchange="_portV3SetZakat('due',this.value)" style="${_PV3_INP};width:140px;padding:4px 6px;font-size:9.5px"></div>
+        <div style="display:flex;flex-direction:column;gap:2px">${lbl('Year basis')}${sel('basis', [['lunar', 'Lunar (Hijri) — 2.5%'], ['gregorian', 'Gregorian — 2.577%']], s.basis)}</div>
+        <div style="display:flex;flex-direction:column;gap:2px;max-width:100%">${lbl('Saudi-listed stocks')}<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">${sel('stocks', [['mv', rp + ' of market value (trading / conservative)'], ['company', 'Long-term — company pays zakat to ZATCA'], ['custom', 'Custom % of market value']], s.stocks)}${s.stocks === 'custom' ? num('stockPct', s.stockPct, '%') + '<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">%</span>' : ''}</div></div>
+        <div style="display:flex;flex-direction:column;gap:2px">${lbl('Foreign ETFs')}<div style="display:flex;gap:4px;align-items:center">${sel('etf', [['mv', rp + ' of market value'], ['custom', 'Custom % of market value']], s.etf)}${s.etf === 'custom' ? num('etfPct', s.etfPct, '%') + '<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">%</span>' : ''}</div></div>
+        <div style="display:flex;flex-direction:column;gap:2px">${lbl('Gold SAR/g (optional)')}${num('goldSarGram', s.goldSarGram, 'auto')}</div>
+      </div>
+      <div style="font-family:var(--mono);font-size:9px;color:var(--tx2);line-height:1.6;margin-bottom:8px">${nisabLine}</div>
+      ${z.rows.length ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="border-bottom:1px solid var(--b2)">${['Asset · treatment', 'Value (SAR)', 'Zakat (SAR)'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:3px 5px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot><tr style="border-top:1px solid var(--b2)"><td style="${cell};font-weight:600">Total${z.nisabMet === false ? ' <span style="font-weight:400;color:var(--tx3)">— below nisab, 0 due</span>' : ''}</td><td style="${cell};text-align:right">${f0(z.rows.reduce((a, r) => a + r.mv, 0))}</td><td style="${cell};text-align:right;font-weight:600;color:var(--amb)">${f0(z.due)}</td></tr></tfoot>
+      </table></div>` : '<div style="font-family:var(--mono);font-size:9px;color:var(--tx3)">No holdings with a market value.</div>'}
+      <div style="margin-top:8px;padding:7px 9px;border:1px solid var(--adim);border-radius:5px;font-family:var(--mono);font-size:8.5px;color:var(--tx2);line-height:1.6">
+        ⚠ <b>Estimate only — not a fatwa.</b> Zakat rules for shares, funds and ETFs differ between scholars and between personal and company zakat; please consult a qualified scholar and ZATCA guidance. Values are as of today — on your due date, use that day's market values and gold price. Only the assets in this portfolio are counted: your cash, savings and other zakatable wealth also count toward the nisab, and debts due may reduce it.${z.rolled ? ' Your saved due date has passed, so the next one is shown — update it if needed.' : ''}
+      </div>
+    </div></details></div>`;
 }
 
 // Market value grouped by sector bucket
@@ -2319,24 +2801,7 @@ function _portV3DrawCharts() {
   const ts = _portV3TimeSeries();
   if (ts.months.length) { ts.mv[ts.mv.length-1] = Math.round(totalMV); ts.cost[ts.cost.length-1] = Math.round(totalCost); }
   const perf = document.getElementById('pv3-perf');
-  const benchSeries = _portV3ActiveBenchmark(ts.months, ts.flows);
-  const benchLabel = _pv3BenchmarkMode==='spy'?'If same buys in S&P 500':ts.anyDrip?'If same cash in TASI':'If same buys in TASI';
-  if (perf && ts.months.length) {
-    _portV3Charts.perf = new Chart(perf, {
-      type: 'line',
-      data: { labels: ts.months, datasets: [
-        { label: 'Value', data: ts.mv, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.25, pointRadius: 0, borderWidth: 2 },
-        { label: ts.anyDrip ? 'Cash invested (ex-dividends)' : 'Cost', data: ts.cashCost, borderColor: th.amber, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.5, borderDash: [4,3] },
-        ...(ts.anyDrip ? [{ label: 'Cost incl. reinvested div', data: ts.cost, borderColor: th.amber, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1, borderDash: [1,3], hidden: false }] : []),
-        ...(benchSeries ? [{ label: benchLabel, data: benchSeries, borderColor: '#9e9e9e', fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.2, borderDash: [2,2], spanGaps: true }] : [])
-      ]},
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: true, labels: { color: th.tick, font: { size: 9 }, boxWidth: 10 } },
-          tooltip: { callbacks: { label: c => c.dataset.label + ': ' + Math.round(c.parsed.y).toLocaleString() + ' SAR' } } },
-        scales: { x: { ticks: { color: th.tick, font: { size: 8 }, maxTicksLimit: 8 }, grid: { display: false } },
-          y: { ticks: { color: th.tick, font: { size: 8 }, callback: v => v>=1e6?(v/1e6).toFixed(1)+'M':(v/1e3).toFixed(0)+'k' }, grid: { color: th.grid } } } }
-    });
-  }
+  if (perf && ts.months.length) _portV3Charts.perf = new Chart(perf, _pv3PerfChartConfig(ts, th, false));
 
   // 2 ── Allocation donut by market value ──
   const alloc = document.getElementById('pv3-alloc');
@@ -2384,16 +2849,7 @@ function _portV3DrawCharts() {
   // 5 ── Dividend income by calendar year ──
   const dyEl = document.getElementById('pv3-divyear');
   const dy = _portV3DividendsByYear();
-  if (dyEl && dy.years.length) {
-    _portV3Charts.divyear = new Chart(dyEl, {
-      type: 'bar',
-      data: { labels: dy.years, datasets: [{ label: 'Dividends', data: dy.amounts, backgroundColor: '#10b981', borderRadius: 3 }] },
-      options: { responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => Math.round(c.parsed.y).toLocaleString() + ' SAR' } } },
-        scales: { x: { ticks: { color: th.tick, font: { size: 9 } }, grid: { display: false } },
-          y: { ticks: { color: th.tick, font: { size: 8 }, callback: v => v>=1e3?(v/1e3).toFixed(0)+'k':v }, grid: { color: th.grid }, title: { display: true, text: 'SAR / year', color: th.tick, font: { size: 8 } } } } }
-    });
-  }
+  if (dyEl && dy.years.length) _portV3Charts.divyear = new Chart(dyEl, _pv3DivYearChartConfig(dy, th, false));
 
   // 6 ── Cumulative return on cost over time ──
   const crEl = document.getElementById('pv3-cumret');
@@ -3181,16 +3637,7 @@ function _portV3ExpandChart(type, id) {
   } else if (type === 'perf') {
     const ts = _portV3TimeSeries(); const { totalMV, totalCost } = _portV3ComputeRows();
     if (ts.months.length) { ts.mv[ts.mv.length-1]=Math.round(totalMV); ts.cost[ts.cost.length-1]=Math.round(totalCost); }
-    const benchSeries2 = _portV3ActiveBenchmark(ts.months, ts.flows);
-    const benchLabel2 = _pv3BenchmarkMode==='spy'?'If same buys in S&P 500':ts.anyDrip?'If same cash in TASI':'If same buys in TASI';
-    new Chart(el, { type:'line', data:{ labels:ts.months,
-      datasets:[{ label:'Value', data:ts.mv, borderColor:th.blue, backgroundColor:'rgba(91,155,213,0.14)', fill:true, tension:0.25, pointRadius:0, borderWidth:2 },
-                 { label: ts.anyDrip ? 'Cash invested (ex-dividends)' : 'Cost', data:ts.cashCost, borderColor:th.amber, fill:false, tension:0.25, pointRadius:0, borderWidth:1.5, borderDash:[4,3] },
-                 ...(ts.anyDrip ? [{ label:'Cost incl. reinvested div', data:ts.cost, borderColor:th.amber, fill:false, tension:0.25, pointRadius:0, borderWidth:1, borderDash:[1,3] }] : []),
-                 ...(benchSeries2 ? [{ label:benchLabel2, data:benchSeries2, borderColor:'#9e9e9e', fill:false, tension:0.25, pointRadius:0, borderWidth:1.2, borderDash:[2,2], spanGaps:true }] : [])]},
-      options:{ responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false},
-        plugins:{ legend:{labels:{color:th.tick,font:{size:10}}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+Math.round(c.parsed.y).toLocaleString()+' SAR'}} },
-        scales:{ x:{ticks:{color:th.tick,maxTicksLimit:12},grid:{display:false}}, y:{ticks:{color:th.tick,callback:v=>v>=1e6?(v/1e6).toFixed(1)+'M':(v/1e3).toFixed(0)+'k'},grid:{color:th.grid}} } } });
+    new Chart(el, _pv3PerfChartConfig(ts, th, true));
   } else if (type === 'alloc') {
     const { rows: _rows2, totalMV: totalMV2 } = _portV3ComputeRows();
     const ar = _rows2.filter(r=>r.mv>0);
@@ -3217,10 +3664,7 @@ function _portV3ExpandChart(type, id) {
           tooltip:{callbacks:{label:c=>c.label+': '+Math.round(c.parsed).toLocaleString()+' SAR ('+(secTotal>0?(c.parsed/secTotal*100).toFixed(1):0)+'%)'}} } } });
   } else if (type === 'divyear') {
     const dy = _portV3DividendsByYear();
-    new Chart(el, { type:'bar', data:{ labels:dy.years, datasets:[{ label:'Dividends', data:dy.amounts, backgroundColor:'#10b981', borderRadius:4 }]},
-      options:{ responsive:true, maintainAspectRatio:false,
-        plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c=>Math.round(c.parsed.y).toLocaleString()+' SAR'}} },
-        scales:{ x:{ticks:{color:th.tick},grid:{display:false}}, y:{ticks:{color:th.tick,callback:v=>v>=1e3?(v/1e3).toFixed(0)+'k':v},grid:{color:th.grid},title:{display:true,text:'SAR / year',color:th.tick}} } } });
+    if (dy.years.length) new Chart(el, _pv3DivYearChartConfig(dy, th, true));
   } else if (type === 'cumret') {
     const ts = _portV3TimeSeries(); const { totalMV, totalCost } = _portV3ComputeRows();
     if (ts.months.length) { ts.mv[ts.mv.length-1]=Math.round(totalMV); ts.cost[ts.cost.length-1]=Math.round(totalCost); }
@@ -5450,10 +5894,16 @@ function renderPortfolioV3HTML() {
   const totalReturnAll = totalPnL + totalDivs + totalRealized - totalFees;
   const _boughtAll = Object.values(portfolioV3?.assets || {}).reduce((s, a) => s + _pv3TotalBought(a), 0);
   const totalReturnPctAll = _boughtAll > 0 ? totalReturnAll / _boughtAll * 100 : (totalCost > 0 ? totalReturnAll / totalCost * 100 : 0);
-  const yieldOnCost = totalCost > 0 ? totalTtmDivs / totalCost * 100 : 0;
+  const inc = _portV3DivIncomeNow();
+  // Yield on cost = last-12-month dividends from holdings you still own ÷ their cost (same
+  // figure as the income panel; dividends from positions since sold no longer inflate it).
+  const yieldOnCost = inc.yoc != null ? inc.yoc * 100 : (totalCost > 0 ? totalTtmDivs / totalCost * 100 : 0);
   const portCAGR = _portV3TotalCAGR();
   const portTWR = _portV3TWR();
   const risk = _portV3RiskMetrics();
+  const vs = _portV3VsTasi();
+  const rfPct = ((typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055) * 100).toFixed(1);
+  const tasiDy = (vs.yieldInfo.y * 100).toFixed(1);
   const conc = _portV3Concentration(rows, totalMV);
   const pnlC = totalPnL >= 0 ? 'var(--green)' : 'var(--red)';
   const trAllC = totalReturnAll >= 0 ? 'var(--green)' : 'var(--red)';
@@ -5473,7 +5923,7 @@ function renderPortfolioV3HTML() {
     <div class="mi"><div class="mil" data-tip="Money-weighted annualized return (XIRR) across all assets since first purchase. INCLUDES dividends, realized gains and fees. (The per-asset table column shows price-only CAGR, which excludes dividends.)">Portfolio CAGR ⓘ</div><div class="miv" style="color:${cagrC}">${portCAGR!=null?(portCAGR*100).toFixed(1)+'%/yr':'—'}</div></div>
     ${portTWR!=null?`<div class="mi"><div class="mil" data-tip="Time-Weighted Return (modified Dietz) — removes the effect of when you added money. This is the 'skill' return: how well you picked, independent of contribution timing. Compare it to Portfolio CAGR: if TWR > CAGR you timed contributions poorly; if TWR < CAGR you added money at good times.">TWR (annualized)</div><div class="miv" style="color:${twrC}">${(portTWR*100).toFixed(1)}%/yr</div></div>`:''}
     <div class="mi"><div class="mil" data-tip="Capital gain + dividends received + realized gains − fees, as a share of everything you have bought (including positions since sold).">Total Return</div><div class="miv" style="color:${trAllC}">${totalReturnAll>=0?'+':''}${fmtSAR(totalReturnAll)} SAR<br><span style="font-size:9px">${totalReturnPctAll>=0?'+':''}${totalReturnPctAll.toFixed(1)}%</span></div></div>
-    ${totalDivs>0?`<div class="mi"><div class="mil" data-tip="Total dividends received. Yield = trailing-12-month dividends ÷ total cost.">Dividends</div><div class="miv" style="color:var(--green);font-size:12px">+${fmtSAR(totalDivs)}<br><span style="font-size:9px">${yieldOnCost.toFixed(2)}% yield</span></div></div>`:''}
+    ${totalDivs>0?`<div class="mi"><div class="mil" data-tip="Total dividends received. Yield = last-12-month dividends from the holdings you still own ÷ what you paid for them (yield on cost).">Dividends</div><div class="miv" style="color:var(--green);font-size:12px">+${fmtSAR(totalDivs)}<br><span style="font-size:9px">${yieldOnCost.toFixed(2)}% yield</span></div></div>`:''}
     ${totalRealized!=0?`<div class="mi"><div class="mil" data-tip="Profit/loss booked on units already sold.">Realized P&amp;L</div><div class="miv" style="color:${totalRealized>=0?'var(--green)':'var(--red)'};font-size:12px">${totalRealized>=0?'+':''}${fmtSAR(totalRealized)}</div></div>`:''}
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
     ${dayChangeable>0?`<div class="mi"><div class="mil">Today (Live)</div><div class="miv" style="color:${totalDayChange>=0?'var(--green)':'var(--red)'}">${totalDayChange>=0?'+':''}${totalDayChange.toFixed(0)} SAR<br><span style="font-size:9px">${totalDayPct>=0?'+':''}${totalDayPct.toFixed(2)}%</span></div></div>`:''}
@@ -5481,9 +5931,14 @@ function renderPortfolioV3HTML() {
     ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Annualized standard deviation of monthly portfolio returns × √12. Measures how much the portfolio's value fluctuates month-to-month.">Volatility</div><div class="miv" style="color:var(--tx2)">${(risk.vol*100).toFixed(1)}%/yr</div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Largest peak-to-trough decline in portfolio value (from highest point to lowest point before recovering). Lower is better.">Max Drawdown</div><div class="miv" style="color:${risk.maxDD>0.2?'var(--red)':risk.maxDD>0.1?'var(--amb)':'var(--tx2)'}">${(risk.maxDD*100).toFixed(1)}%</div></div>`:''}
-    ${risk?.sharpe!=null?`<div class="mi"><div class="mil" data-tip="Sharpe Ratio = (Portfolio CAGR − 4% risk-free) ÷ Volatility. Above 1 = good risk-adjusted return; below 0 = not compensated for risk.">Sharpe Ratio</div><div class="miv" style="color:${sharpeC}">${risk.sharpe.toFixed(2)}</div></div>`:''}
+    ${risk?.sharpe!=null?`<div class="mi"><div class="mil" data-tip="Sharpe Ratio = (Portfolio CAGR − ${rfPct}% Saudi risk-free rate) ÷ Volatility. Above 1 = good risk-adjusted return; below 0 = not compensated for risk.">Sharpe Ratio</div><div class="miv" style="color:${sharpeC}">${risk.sharpe.toFixed(2)}</div></div>`:''}
+    ${vs.insufficient ? (vs.noIndex ? '' : `<div class="mi"><div class="mil" data-tip="Alpha, beta, tracking error and information ratio compare your monthly returns with TASI including its dividends (TASI + ${tasiDy}%/yr). With fewer than 12 months to compare, these numbers would be mostly noise, so they are not shown yet. A month only counts when at least 80% of your portfolio had a real price that month (TASI stocks are priced at each month-end automatically; update fund NAVs monthly).${vs.stale ? ' ' + vs.stale + ' month(s) were skipped for stale prices.' : ''}">vs TASI (incl. div)</div><div class="miv" style="font-size:10px;color:var(--tx3)">needs 12 months of history<br><span style="font-size:9px">have ${vs.n}${vs.stale ? ' · ' + vs.stale + ' stale' : ''}</span></div></div>`) : `
+    <div class="mi"><div class="mil" data-tip="Alpha (Jensen's) = the extra return per year you earned beyond what TASI including dividends (TASI + ${tasiDy}%/yr) would have given for the same market risk (your beta), after the ${rfPct}% risk-free rate. Positive = your picks added value; negative = an index fund would have done better for that risk. Below: your annualized return vs TASI total return over the same ${vs.n} months.">Alpha vs TASI ⓘ</div><div class="miv" style="color:${vs.alpha>=0?'var(--green)':'var(--red)'}">${vs.alpha>=0?'+':''}${(vs.alpha*100).toFixed(1)}%/yr<br><span style="font-size:9px;color:var(--tx3)">you ${(vs.pAnn*100).toFixed(1)}% · TASI ${(vs.bAnn*100).toFixed(1)}%</span></div></div>
+    <div class="mi"><div class="mil" data-tip="Beta = how much your portfolio tends to move when TASI moves. 1.0 = moves with the market; 0.7 = about 70% of the market's swings; above 1 = amplifies them. Correlation (0 to 1) shows how closely the two move together — low correlation makes beta less meaningful.">Beta (vs TASI)</div><div class="miv" style="color:var(--tx2)">${vs.beta.toFixed(2)}<br><span style="font-size:9px;color:var(--tx3)">corr ${vs.corr!=null?vs.corr.toFixed(2):'—'}</span></div></div>
+    <div class="mi"><div class="mil" data-tip="Tracking error = how far your monthly returns stray from TASI incl. dividends, as an annual % (standard deviation of the monthly difference × √12). Low (under ~4%) = index-like; high = very different from the index. Information ratio (IR) = your average yearly lead over TASI ÷ tracking error: how consistently you beat it. Above 0.5 is good, above 1 is rare.">Tracking Error</div><div class="miv" style="color:var(--tx2)">${(vs.te*100).toFixed(1)}%/yr<br><span style="font-size:9px;color:${vs.ir==null?'var(--tx3)':vs.ir>=0?'var(--green)':'var(--red)'}">IR ${vs.ir!=null?vs.ir.toFixed(2):'—'}</span></div></div>
+    ${vs.upCap!=null||vs.downCap!=null?`<div class="mi"><div class="mil" data-tip="Up capture = how much of TASI's gains you caught in the months TASI rose (100% = all of them). Down capture = how much of its losses you took in the months it fell — lower is better. Ideal: up above 100%, down below 100%.">Up / Down Capture</div><div class="miv" style="color:var(--tx2);font-size:11px">${vs.upCap!=null?(vs.upCap*100).toFixed(0)+'%':'—'} / ${vs.downCap!=null?(vs.downCap*100).toFixed(0)+'%':'—'}</div></div>`:''}`}
   </div>
-  <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:-8px 0 10px;line-height:1.5">ⓘ <b>Portfolio CAGR</b> is money-weighted (XIRR) and <b>includes dividends</b>. <b>TWR</b> removes contribution-timing effects. <b>Price CAGR</b> column below is price-only. Chart dashed line = cash invested excluding reinvested dividends.</div>`;
+  <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:-8px 0 10px;line-height:1.5">ⓘ <b>Portfolio CAGR</b> is money-weighted (XIRR) and <b>includes dividends</b>. <b>TWR</b> removes contribution-timing effects. <b>Price CAGR</b> column below is price-only. Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
 
   // ── Concentration & risk panel ──
   if (conc) {
@@ -5529,7 +5984,7 @@ function renderPortfolioV3HTML() {
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📈 Portfolio Performance</span><div style="display:flex;gap:3px;align-items:center">${bmBtn('tasi','TASI')}${bmBtn('spy','S&P500')}${bmBtn('none','Off')}<button onclick="_portV3ExpandChart('perf')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer;margin-left:4px">⛶</button></div></div><div style="height:200px"><canvas id="pv3-perf"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">🥧 Allocation</span><button onclick="_portV3ExpandChart('alloc')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-alloc"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">🏷️ Sector / Class</span><button onclick="_portV3ExpandChart('sector')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-sector"></canvas></div></div>
-    <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-divyear"></canvas></div></div>
+    <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Return on Cost (over time)</span><button onclick="_portV3ExpandChart('cumret')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-cumret"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Drawdown</span><button onclick="_portV3ExpandChart('drawdown')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-drawdown"></canvas></div></div>
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:170px"><canvas id="pv3-apr"></canvas></div></div>
@@ -5650,6 +6105,9 @@ function renderPortfolioV3HTML() {
       <div style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);padding:0 12px 8px">Realized gains are already included in the headline Portfolio CAGR, Total Return, and Realized P&amp;L above. Click a row for the full transaction history and FIFO realized lots. To hide a position permanently, open it and use Remove.</div>
     </details>`;
   }
+
+  // ── Zakat estimate (collapsible) ──
+  html += _portV3ZakatHTML();
 
   // ── Footer actions ──
   const gdConnected = typeof GD_TOKEN !== 'undefined' && GD_TOKEN;
