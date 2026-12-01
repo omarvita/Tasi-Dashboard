@@ -94,6 +94,10 @@ function metricList(prefix) {
     `${prefix}TotalAssets`, `${prefix}TotalLiabilitiesNetMinorityInterest`,
     `${prefix}StockholdersEquity`, `${prefix}CashAndCashEquivalents`, `${prefix}LongTermDebt`,
     `${prefix}CurrentDebt`, `${prefix}CurrentDebtAndCapitalLeaseObligation`,
+    // Working capital + share count (Piotroski current-ratio / dilution tests, current
+    // ratio, market-cap history). Additive fields — old snapshots simply lack them.
+    `${prefix}CurrentAssets`, `${prefix}CurrentLiabilities`,
+    `${prefix}OrdinarySharesNumber`, `${prefix}ShareIssued`,
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
@@ -145,6 +149,11 @@ function parseTimeseries(data, period) {
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
     short_term_debt: r.currentDebt ?? r.currentDebtAndCapitalLeaseObligation ?? null,
+    current_assets: r.currentAssets ?? null,
+    current_liabilities: r.currentLiabilities ?? null,
+    // Share COUNT (not SAR). OrdinarySharesNumber excludes treasury shares; ShareIssued
+    // (includes them) is only a fallback when Yahoo omits the plain line.
+    ordinary_shares_number: r.ordinarySharesNumber ?? r.shareIssued ?? null,
   })) : null;
   const cf = rows.some(r => r.operatingCashFlow != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, operating_activities: r.operatingCashFlow ?? null,
