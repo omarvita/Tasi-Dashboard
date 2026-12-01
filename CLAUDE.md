@@ -36,7 +36,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day).
 - `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (weekly).
 - `docs/guide.html` user guide (update when behaviour changes).
-- `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys) — consider deleting.
+- `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys). Owner decided (2026-12-01)
+  to KEEP it — don't propose deleting it again.
 
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
@@ -168,6 +169,5 @@ z-scores separate from trend gauge, earnings-revision breadth.
   inline handler args, JSON import validate+confirm+backup (`TASI_portfolio_v3_backup`), CSP pinned to Chart.js
   path (no connect-src on purpose), hidden-chart rebuilds gated, v1 panel can't clobber v3, holdings removed
   from comments/guide examples, --tx3 contrast AA, 8px labels. Chart render fns guard `typeof Chart`.
-  OPEN: TASI_Dashboard_test.html still in repo (stale copy sharing storage keys + Drive caches) — owner to decide;
-  adjclose (deferred); historical mktcap vs rights issues/splits; `_epsTimeline` quarterly sums lack spacing check.
+  OPEN: adjclose (deferred); historical mktcap vs rights issues/splits; `_epsTimeline` quarterly sums lack spacing check.
   Next: "Better methods" list.
