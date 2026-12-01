@@ -6992,6 +6992,11 @@ let _corpEvVer = 0;        // bumps whenever either source changes (TR-series ca
 let _corpEvSig = '';       // signature of the snapshot events block last applied
 let _corpEvAsOf = 0;       // ms — when the snapshot's events were last fetched in full (0 = unknown)
 const _trCache = new Map(); // ticker → { key, res } memoised total-return series
+// True only while the backtest scores a POINT-IN-TIME clone (one synchronous chunk at a time).
+// Guards every write the live scoring path would otherwise make (Drive statement/DCF cache,
+// _gdCache fundamentals, localStorage statement cache) and every read of TODAY's cached data
+// (Drive DCF fast path, tdCacheGet) that would leak the future into a past date. See _btStockAt.
+let _btRunning = false;
 
 // ── COMBINED SCORE WEIGHTS ──
 let SCORE_WEIGHTS = JSON.parse(localStorage.getItem('tasi_score_weights') || 'null') || {fundamental:30,technical:20,buffett:35,peg:15,dcf:0};
@@ -7152,6 +7157,12 @@ function dcfUpsideToScore(upside) {
 function calcCombined(d) {
   const nW = normalizeScoreWeights();
   if (!nW) return 50;
+  return _combinedWith(d, nW);
+}
+// The Combined-score blend for explicit normalized weights {fundamental,technical,buffett,peg,dcf}
+// (sum 1). calcCombined uses the user's SCORE_WEIGHTS; the backtest weight search (_btGridSearch)
+// calls this directly so every candidate weight set is scored by exactly the same rule.
+function _combinedWith(d, nW) {
   // Only include components that have actual data — if a weighted component has no data,
   // exclude it from the denominator rather than pulling the score toward a neutral 50.
   const components = [
@@ -8518,7 +8529,8 @@ function applyDerivedMetrics(d){
     // with the now-populated criteria (fixes the "null/100" Buffett score).
     if (d.roe!=null || d.npm!=null || d.fcf!=null || d.eps!=null) d.noHardcodedData = false;
     recomputeAllScores(d); // recomputes PEG from statement-derived P/E + growth
-    _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker]||{}, {
+    // Backtest clones (point-in-time) must never reach the Drive fundamentals cache.
+    if (!_btRunning) _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker]||{}, {
       fundamentals: Object.assign((_gdCache[d.ticker]?.fundamentals||{}), {
         pe:d.pe, eps:d.eps, pb:d.pb, dy:d.dy,
         roe:d.roe, npm:d.npm, de:d.de, cr:d.cr, fcf:d.fcf, rg:d.rg, eg:d.eg, assets:d.assets,
@@ -11604,8 +11616,11 @@ function resetWaccAssumptions() {
 // ── DCF ANALYSIS ──
 async function buildDCF(d, _opts={}) {
   const {noFetch=false, noHtml=false} = (_opts && typeof _opts === 'object') ? _opts : {};
+  // Backtest (point-in-time clone): no Drive/localStorage reads (today's cached DCF and
+  // statements would leak the future into a past date) and no writes (see _btRunning).
+  const _bt = _btRunning;
   // ── FAST PATH: return cached DCF result from Drive if fresh ──
-  if (GD_TOKEN) {
+  if (GD_TOKEN && !_bt) {
     const driveStock = gdGetStatement(d.ticker);
     if (driveStock?.dcfResult?.dcfPS > 0 && driveStock.dcfUpdated && (Date.now() - driveStock.dcfUpdated < GD_DCF_TTL)) {
       const r = driveStock.dcfResult;
@@ -11628,8 +11643,8 @@ async function buildDCF(d, _opts={}) {
 
   // ── DATA FETCHING — auto-fetch annual statements if still not loaded ──
   let baseFCF = null, fcfSource = 'N/A', stmtRevenue = null;
-  let annualData = d.rawTwelveData?.annual || tdCacheGet(d.ticker)?.annual || null;
-  if (!annualData && !noFetch) {
+  let annualData = d.rawTwelveData?.annual || (_bt ? null : tdCacheGet(d.ticker)?.annual) || null;
+  if (!annualData && !noFetch && !_bt) {
     // Auto-fetch from Yahoo + Argaam in parallel
     try {
       const code = d.ticker.replace(/\.SR$/i, '');
@@ -12075,7 +12090,7 @@ async function buildDCF(d, _opts={}) {
     : ((isBanking || isReitDCF) && ddmPS ? 'DDM' : 'FCF-DCF');
   if (primaryPS != null) {
     d.dcfPS = primaryPS; d.dcfUpside = primaryUpside; d.dcfMethod = primaryMethod;
-    gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod }, dcfUpdated: Date.now() });
+    if (!_bt) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod }, dcfUpdated: Date.now() });
     // Keep the main table in sync — the cell renders d.dcfPS which just changed.
     // Skip when called in bulk (noHtml) — caller does a single renderTable at the end.
     if (!noHtml) requestAnimationFrame(() => { try { renderTable(); } catch(e){} });
@@ -14298,8 +14313,16 @@ function _deriveSharesMktCap(d) {
 
 // ── Change 7: Sector-relative P/E median computation ──
 function computeSectorMedianPE() {
+  const r = _sectorMedians(allData);
+  sectorMedianPE = r.pe;
+  sectorMedianNormPE = r.norm;
+}
+// Sector P/E medians of a stock list → { pe: {sector: median TTM P/E}, norm: {cyclical sector:
+// median normalized P/E} }. Pure — the live table passes allData; the backtest passes its
+// point-in-time clones so a stock is compared with its peers AS THEY WERE at that date.
+function _sectorMedians(list) {
   const bySector = {};
-  allData.forEach(d => {
+  (list || []).forEach(d => {
     if(d.pe != null && d.pe > 0 && d.pe < 100 && d.sector && !d._delisted) {
       if(!bySector[d.sector]) bySector[d.sector] = [];
       bySector[d.sector].push(d.pe);
@@ -14312,18 +14335,17 @@ function computeSectorMedianPE() {
     const mid = Math.floor(vals.length/2);
     medians[s] = vals.length % 2 === 0 ? (vals[mid-1]+vals[mid])/2 : vals[mid];
   });
-  sectorMedianPE = medians;
   // Cyclical sectors: median of peers' NORMALIZED P/E (price ÷ 3–5-yr average earnings), so a
   // cyclical's normalized P/E is compared like-for-like (a TTM median moves with the cycle).
   const byN = {};
-  allData.forEach(d => {
+  (list || []).forEach(d => {
     if (!_CYCLICAL_SCORE.has(d.sector) || d._delisted) return;
     const n = _normalizedEarnings(d);
     if (n && n.pe > 0 && n.pe < 100) (byN[d.sector] = byN[d.sector] || []).push(n.pe);
   });
   const nMed = {};
   Object.entries(byN).forEach(([s, vals]) => { if (vals.length >= 3) nMed[s] = _median(vals); });
-  sectorMedianNormPE = nMed;
+  return { pe: medians, norm: nMed };
 }
 
 // ── TASI Index Chart Modal ────────────────────────────────────────────────
@@ -16683,6 +16705,903 @@ function _renderIndicatorHistChart(ctx) {
       }
     }
   });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// BACKTEST / TIME MACHINE — "what would the dashboard have said back then, and what happened next?"
+// Fully automatic (no AI), public data only: the market snapshot (closes, dividend/split events,
+// TASI) and the statements snapshot. Never touches portfolio data.
+//   _btStockAt(d, t, ctx)   point-in-time clone of one stock, scored by the SAME live scoring code
+//   _btScoreDate(bases, t)  every stock as of t, sector medians recomputed from the clones at t
+//   _btRun(opts, onProg)    month-end rebalances → strategies, benchmarks, quintiles, score bands,
+//                           factor rank-ICs, weight search, time machine → window._btResults
+//   _oppFactors(h)          factor vector shared with the portfolio Opportunity Radar
+//   _stockOpportunity(d,bt) live 0–100 "buy point" score + zone + upside + backtest evidence
+// Headless: scripts/run_backtest.mjs (Action backtest.yml, weekly) → data/backtest.json, loaded on
+// page start; the 🧪 Backtest panel can also re-run it in the browser (same _btRun).
+//
+// RESULT SCHEMA (window._btResults / data/backtest.json), version 1 — fields may be ADDED later:
+//   version, generated (ms), generatedISO, env ('headless'|'browser'), runtimeMs
+//   source     { market, statements, events } — generation time (ms) of the snapshots used
+//   period     { start, end, lastRebalance (YYYY-MM-DD), rebalances, years, coverageAtStart,
+//                partialLast (true when the final curve period is a part-month) }
+//   params     { topN, rebalanceQuarterly, costPerSide, buyThreshold, weights {fundamental,technical,
+//                buffett,peg,dcf} (normalized, the Combined weights used), horizons [1,3,6,12],
+//                lagDays {q,a}, tasiDivProxy, priceGapDays, minIcStocks, dcf }
+//   universe   { dates [YYYY-MM-DD per rebalance], priced [n tradable], scored [n with statements] }
+//   strategies { top10, top10q, buy, ew, tasi } each { label, cagr, cum, maxDD, vol, hitEW, hitTASI,
+//                turnover (avg one-way per rebalance, after the first), periods, avgHoldings,
+//                cashPeriods? (buy: months with no BUY signal → cash) }      — fractions, not %
+//   curves     { dates [start, every rebalance…, final data day], top10, top10q, buy, ew, tasi
+//                (growth of 1, net of costs for strategies), tasiRecon [per period: TASI level
+//                rebuilt from constituents on a day inside it] }
+//   quintiles  [{ q 1(lowest Combined)…5(highest), m1,m3,m12 (avg of per-date equal-weight forward
+//                total returns), med12 (median stock), hit12 (share of dates the quintile beat the
+//                equal-weight universe), stockHit12, cagr (monthly-rebalanced, no costs), dates12 }],
+//   spread12   Q5 − Q1 average 12-month forward return
+//   buckets    [{ label, lo, hi, n12, fwd12Mean, fwd12Median, excess12, hitRate, n3, fwd3Mean }]
+//              pooled stock-month observations per Combined-score band (overlapping windows)
+//   factorIC   { keys [...], dates [...], <key>: { label, verdict 'works'|'weak'|'none'|'inverse',
+//                basis 'h3'|'h1', h1|h3|h12: { mean, sd, t, tAdj, n, pctPos, series [per date|null] } } }
+//   weights    { keys, objective, nIS, nOOS, isRange, oosRange, step, combos, best {w,is,oos},
+//                current {w,is,oos}, equal {w,is,oos}, top [5 best in-sample] }
+//   timeMachine { cols [...], dates [{ d, n, bench {b3,b12,bNow}, tasi {t3,t12,tNow}, rows [[…cols]] }] }
+//              (price = that day's close on TODAY's share basis — Yahoo split-adjusts history)
+//   dataFixes  [{ tk, fixes [{type 'bad-tick'|'split'|'action', …}] }] — price repairs (_btCleanCloses)
+//   caveats    [plain-language strings]
+// Returns are total returns (dividends reinvested on ex-dates, Yahoo adjclose method).
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+const _BT_DAY = 864e5;
+const _BT_MAX_GAP_MS = 7 * 864e5;
+const _BT_VERSION = 1;
+const _BT_TASI_DIV = 0.035;
+const _BT_STALE_MS = 14 * 864e5;
+const _BT_BANDS = [[-Infinity, 45, '<45'], [45, 55, '45–55'], [55, 65, '55–65'], [65, 75, '65–75'], [75, Infinity, '≥75']];
+const _OPP_KEYS = ['combined', 'fundamental', 'technical', 'buffett', 'peg', 'fvUpside', 'valPctile', 'piotroski', 'drawdown52', 'mom12_1', 'lowVol'];
+const _OPP_DEFAULT_W = { combined: 0.35, fvUpside: 0.25, valPctile: 0.15, technical: 0.10, piotroski: 0.10, drawdown52: 0.05 };
+const _OPP_LABELS = { combined: 'Combined score', fundamental: 'Fundamental score', technical: 'Technical score', buffett: 'Buffett score', peg: 'PEG score', fvUpside: 'Fair-value upside', valPctile: 'Cheap vs own history', piotroski: 'Piotroski F-score', drawdown52: 'Pullback from 52-w high', mom12_1: '12-1 month momentum', lowVol: 'Low volatility' };
+
+function _btMs(t) { return t < 1e12 ? t * 1000 : t; }
+// Index of the last ascending timestamp (sec or ms) ≤ tMs, or −1.
+function _btIdxAt(ts, tMs) {
+  let lo = 0, hi = (ts ? ts.length : 0) - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (_btMs(ts[m]) <= tMs) { r = m; lo = m + 1; } else hi = m - 1; }
+  return r;
+}
+// Tradable at tMs = a positive close no more than 7 days before (holidays, suspensions).
+function _btTradable(d, tMs) {
+  const i = _btIdxAt(d && d.timestamps, tMs);
+  return i >= 0 && d.closes[i] > 0 && tMs - _btMs(d.timestamps[i]) <= _BT_MAX_GAP_MS ? i : -1;
+}
+
+// Price-history cleaning (Yahoo quirks found in the snapshot). Tadawul's daily price limit is ±10 %
+// (NOMU ±30 %), so a bigger step between consecutive closes (allowing one limit per ~session in a
+// data gap) is a data error or a corporate action:
+//  (1) BAD TICKS — a jump that fully reverses within 10 sessions (back within 5 % of the pre-jump
+//      close, by an equally abrupt step), e.g. a split-day close left unadjusted: those closes are
+//      replaced by the pre-jump close.
+//  (2) SPLIT NOT APPLIED — Yahoo lists a split/consolidation (num/den = r) but the closes still jump
+//      by ≈ 1/r within 150 days before / 15 after it (e.g. 2001.SR's 2026 1-for-4.5 consolidation):
+//      every close before the jump is divided by r (today's share basis, like Yahoo's other splits).
+//  (3) OTHER CORPORATE ACTIONS — remaining over-limit steps (rights issues at a deep discount,
+//      capital changes Yahoo does not record). The PRICE series keeps them (market cap uses the
+//      reported share counts), but they are returned in `steps` and treated as a ZERO return in the
+//      total-return series (_btTRSeries): a shareholder is compensated by rights/new shares, so an
+//      ex-rights drop is not a loss.
+// Returns { c (cleaned closes; the input array itself when nothing changed), steps [{i, f}], fixes [] }.
+function _btCleanCloses(closes, timestamps, splits, isNomu) {
+  const n = closes ? closes.length : 0;
+  const out = { c: closes, steps: [], fixes: [] };
+  if (n < 3 || !Array.isArray(timestamps) || timestamps.length !== n) return out;
+  const c = closes.slice();
+  const day = i => new Date(_btMs(timestamps[i])).toISOString().slice(0, 10);
+  const lim = isNomu ? Math.log(1.31) : Math.log(1.115);
+  const sess = i => Math.max(1, Math.round((_btMs(timestamps[i]) - _btMs(timestamps[i - 1])) / _BT_DAY * 5 / 7));
+  const lx = i => (c[i] > 0 && c[i - 1] > 0) ? Math.log(c[i] / c[i - 1]) : 0;
+  const big = i => Math.abs(lx(i)) > lim * sess(i);
+  let changed = false;
+  // (1) bad ticks
+  for (let i = 1; i < n; i++) {
+    if (!big(i)) continue;
+    let j = -1;
+    for (let k = i + 1; k < Math.min(n, i + 11); k++) if (c[k] > 0 && Math.abs(Math.log(c[k] / c[i - 1])) < 0.05 && big(k)) { j = k; break; }
+    if (j < 0) continue;
+    for (let k = i; k < j; k++) c[k] = c[i - 1];
+    out.fixes.push({ type: 'bad-tick', from: day(i), to: day(j - 1) }); changed = true;
+    i = j;
+  }
+  // (2) splits Yahoo lists but did not apply to the closes
+  for (const s of splits || []) {
+    const r = Number(s[1]) / Number(s[2]);
+    if (!(r > 0) || !Number.isFinite(r) || Math.abs(Math.log(r)) < 0.15) continue;
+    const u = Math.log(1 / r), sMs = _btMs(Number(s[0]));
+    let best = -1, bd = Infinity;
+    for (let i = 1; i < n; i++) {
+      const t = _btMs(timestamps[i]);
+      if (t < sMs - 150 * _BT_DAY || t > sMs + 15 * _BT_DAY || !big(i)) continue;
+      const dd = Math.abs(lx(i) - u);
+      if (dd < 0.35 * Math.abs(u) && dd < bd) { bd = dd; best = i; }
+    }
+    if (best > 0) { for (let k = 0; k < best; k++) c[k] = c[k] / r; out.fixes.push({ type: 'split', d: day(best), r }); changed = true; }
+  }
+  // (3) remaining over-limit steps → zero return in the total-return series
+  for (let i = 1; i < n; i++) if (big(i)) { out.steps.push({ i, f: c[i] / c[i - 1] }); out.fixes.push({ type: 'action', d: day(i), f: Math.round(c[i] / c[i - 1] * 1000) / 1000 }); }
+  if (changed) out.c = c;
+  return out;
+}
+// Total-return closes (dividends reinvested, _totalReturnCloses) with each corporate-action step of
+// _btCleanCloses neutralized (every earlier value × the step ratio → a zero return across it).
+// Only steps at index < closes.length apply (a truncated point-in-time series).
+function _btTRSeries(closes, timestamps, divs, steps) {
+  let tr = _totalReturnCloses(closes, timestamps, divs || []).c;
+  const st = (steps || []).filter(s => s.i > 0 && s.i < closes.length && s.f > 0);
+  if (!st.length) return tr;
+  tr = tr.slice();
+  for (const s of st) for (let j = 0; j < s.i; j++) tr[j] *= s.f;
+  return tr;
+}
+// Cleaned closes + total-return series for a LIVE stock, memoized per closes array (the Radar and
+// the own-history valuation use these, so a Yahoo glitch cannot fake a crash or a bargain).
+const _btCleanMemo = new WeakMap();
+function _btCleanFor(d) {
+  const c = d && d.closes;
+  if (!Array.isArray(c) || !Array.isArray(d.timestamps) || d.timestamps.length !== c.length) return null;
+  const ver = typeof _corpEvVer !== 'undefined' ? _corpEvVer : 0;
+  const hit = _btCleanMemo.get(c);
+  if (hit && hit.ver === ver && hit.ts === d.timestamps) return hit;
+  const splits = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
+  const cl = _btCleanCloses(c, d.timestamps, splits, d.isNomu);
+  const divs = typeof _divsFor === 'function' ? _divsFor(d.ticker) : [];
+  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes, tr: _btTRSeries(cl.c, d.timestamps, divs, cl.steps) };
+  _btCleanMemo.set(c, res);
+  return res;
+}
+
+// Financial statements AS PUBLISHED by tMs. A row counts from its period end + filing lag:
+// quarterly rows _MKT_Q_LAG_MS (45 d), annual rows _MKT_A_LAG_MS (90 d) — the CMA-deadline lags the
+// market history uses (_stmtTimeline). A "quarterly" row ending in a fiscal-YEAR-END month (the
+// months annual rows end in; December when there are none) is the Q4/H2 figure carved out of the
+// annual report, so it waits for the ANNUAL lag. Rows come back newest first (what every live
+// consumer assumes); undated rows are dropped (publication date unknown). Rows are shared, not
+// copied — no scoring code mutates statement rows.
+function _btFilterStmts(raw, tMs) {
+  const out = {};
+  if (!raw) return out;
+  const yeMonths = new Set();
+  for (const k of ['is', 'bs', 'cf']) for (const r of (raw.annual && raw.annual[k]) || []) {
+    const s = String((r && (r.fiscal_date ?? r.date)) ?? '');
+    if (/^\d{4}-\d{2}/.test(s)) yeMonths.add(s.slice(5, 7));
+  }
+  if (!yeMonths.size) yeMonths.add('12');
+  const lagOf = (key, r) => key === 'annual' || yeMonths.has(String(r.fiscal_date ?? r.date).slice(5, 7)) ? _MKT_A_LAG_MS : _MKT_Q_LAG_MS;
+  for (const key of ['annual', 'quarterly']) {
+    const src = raw[key]; if (!src) continue;
+    const o = {}; let any = false;
+    for (const k of ['is', 'bs', 'cf']) {
+      const rows = (src[k] || []).filter(r => { const p = _rowTime(r); return p != null && p + lagOf(key, r) <= tMs; })
+                                .sort((a, b) => _rowTime(b) - _rowTime(a));
+      if (rows.length) { o[k] = rows; any = true; }
+    }
+    if (any) out[key] = o;
+  }
+  return out;
+}
+// Point-in-time earnings exist (TTM / latest-FY net income, loss or profit) in filtered statements.
+function _btHasEarnings(stm) {
+  if (!stm || (!stm.annual && !stm.quarterly)) return false;
+  return deriveMetricsFromStatements(stm.annual, stm.quarterly).ttmNI != null;
+}
+
+// ── Point-in-time clone ──────────────────────────────────────────────────────────────────────
+// A NEW stock object holding only what was knowable at tMs, scored by the live code:
+// applyDerivedMetrics (→ scoreFundamental / scoreBuffett / scorePEGFor), technical score on
+// total-return closes, buildDCF composite fair value, calcCombined with the user's weights.
+//   Built from a WHITELIST, so no live field can leak: identity (ticker, name, sector, REIT, NOMU),
+//   closes ≤ t, price = close(t), market cap(t) = today's cap × close(t)/price now × share factor(t)
+//   (_shareFactorTimeline: rights issues/bonus shares), statements published by t (_btFilterStmts),
+//   dividends with ex-date ≤ t. Everything else is ABSENT (null) and scores neutral as it does live:
+//   Yahoo quote fields (beta, forward EPS/P-E, analyst targets/recommendations, quote P/E, P/B,
+//   yield, ROE), the hard-coded seed fundamentals of the stock table, cached DCF / earnings trend /
+//   dividend schedule, user D/E overrides.
+//   P/E(t) = market cap(t) ÷ TTM net income(t) — the split-proof form of price ÷ EPS: the closes are
+//   split-adjusted but the EPS reported for older periods is not restated for later bonus issues.
+//   Dividend yield(t) = dividends with ex-date in (t − 365 d, t] ÷ close(t) (snapshot events, Yahoo
+//   split-adjusted like the closes); a stock with no event entries keeps the statement-based yield
+//   (dividends paid in the latest published fiscal year ÷ cap(t)).
+//   ctx (optional; filled from the live stores when absent): divs [[exSec,amt]], splits
+//   [[sec,num,den]], sfTl (share-factor timeline), steps (corporate-action steps from
+//   _btCleanCloses — d.closes should then be the cleaned closes), dcf:false skips the fair-value model,
+//   noScore:true skips the final re-score (the caller re-scores once sector medians are known),
+//   valPctile (precomputed own-history percentile, see _oppFactors).
+// Returns null when the stock had no close within 7 days before tMs (not tradable then).
+// Side-effect free: _btRunning blocks every Drive / _gdCache / localStorage write and every read
+// of TODAY's cached data inside applyDerivedMetrics and buildDCF.
+function _btStockAt(d, tMs, ctx) {
+  ctx = ctx || {};
+  if (!d || !Array.isArray(d.closes) || !Array.isArray(d.timestamps) || d.closes.length !== d.timestamps.length) return null;
+  const i = _btTradable(d, tMs);
+  if (i < 0) return null;
+  const closes = d.closes.slice(0, i + 1), timestamps = d.timestamps.slice(0, i + 1);
+  const price = closes[i], lastMs = _btMs(timestamps[i]);
+  const pNow = d.price > 0 ? d.price : d.closes[d.closes.length - 1];
+  const raw = d.rawTwelveData || {};
+  const splits = ctx.splits !== undefined ? ctx.splits : ((_corpEv[d.ticker] && _corpEv[d.ticker].s) || null);
+  const sfTl = ctx.sfTl !== undefined ? ctx.sfTl : _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits);
+  const stm = _btFilterStmts(raw, tMs);
+  let mktCap = null, shares = null;
+  if (d.mktCap > 0 && pNow > 0) { mktCap = d.mktCap * price / pNow * _shareFactorAt(sfTl, tMs); shares = mktCap / price; }
+  else {
+    // No live cap: reported ordinary shares as published by t (rare — every snapshot quote has a cap).
+    const bs = [stm.quarterly && stm.quarterly.bs && stm.quarterly.bs[0], stm.annual && stm.annual.bs && stm.annual.bs[0]]
+      .filter(r => _num(r && r.ordinary_shares_number) > 0).sort((a, b) => _rowTime(b) - _rowTime(a))[0];
+    if (bs) { shares = _num(bs.ordinary_shares_number); mktCap = shares * price; }
+  }
+  const h = {
+    ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
+    price, change: null, closes, timestamps, priceLoaded: true, noHardcodedData: false, livepeLoaded: false,
+    mktCap, sharesOutstanding: shares, rawTwelveData: stm,
+    pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null,
+    rev: null, ni: null, assets: null, eps: null, ttmRev: null, ttmNI: null, beta: null,
+    dcfPS: null, dcfUpside: null, dcfMethod: null,
+    fundamental: null, technical: 50, buffett: null, pegScore: null, peg: null, combined: null,
+    w52high: null, w52low: null, w52change: null,
+    _hasStmt: !!(stm.annual || stm.quarterly),
+    _bt: { tMs, asOf: new Date(lastMs).toISOString().slice(0, 10) },
+  };
+  // 52-week range / change on raw prices (like the live table)
+  {
+    const from = lastMs - 365 * _BT_DAY; let hi = -Infinity, lo = Infinity;
+    for (let j = i; j >= 0 && _btMs(timestamps[j]) > from; j--) { const v = closes[j]; if (v > 0) { if (v > hi) hi = v; if (v < lo) lo = v; } }
+    if (hi > 0) { h.w52high = hi; h.w52low = lo; }
+    const k = _btIdxAt(timestamps, from);
+    if (k >= 0 && closes[k] > 0 && from - _btMs(timestamps[k]) <= 10 * _BT_DAY) h.w52change = price / closes[k] - 1;
+  }
+  const divs = ctx.divs !== undefined ? (ctx.divs || []) : _divsFor(d.ticker);
+  const hasEv = ctx.divs !== undefined ? divs.length > 0
+    : !!((_corpEv[d.ticker] && _corpEv[d.ticker].d && _corpEv[d.ticker].d.length) || _corpEvLive[d.ticker]);
+  const prev = _btRunning; _btRunning = true;
+  try {
+    applyDerivedMetrics(h);
+    if (h.ttmNI > 0 && h.mktCap > 0) { h.pe = +(h.mktCap / h.ttmNI).toFixed(2); h.eps = +(price / h.pe).toFixed(4); }
+    if (hasEv) {
+      let s = 0;
+      for (const e of divs) { const ms = _btMs(Number(e[0])), a = Number(e[1]); if (a > 0 && ms > tMs - 365 * _BT_DAY && ms <= tMs) s += a; }
+      const dy = price > 0 ? s / price : null;
+      h.dy = dy != null && dy < 0.25 ? dy : null;   // ≥ 25% = special payout / data error (same cap as live)
+    }
+    const trc = _btTRSeries(closes, timestamps, divs, ctx.steps);
+    const tRes = scoreTechnicalWithSteps(trc);
+    h.technical = tRes.score; h.techSteps = tRes.steps; h.rsi = tRes.rsi; h.sma20 = tRes.sma20; h.sma50 = tRes.sma50; h.momentum = tRes.momentum;
+    h.trCloses = trc;
+    if (!ctx.noScore) {
+      recomputeAllScores(h);
+      if (ctx.dcf !== false) _btFairValue(h);
+    }
+    if (ctx.valPctile !== undefined) h.valPctile = ctx.valPctile;
+  } finally { _btRunning = prev; }
+  return h;
+}
+// Composite fair value on a clone via the live buildDCF (statements only: no fetch, no HTML, no
+// Drive). buildDCF is async but contains no await on this path (noFetch, _btRunning), so it has run
+// to completion when the call returns. Then Combined is refreshed (DCF counts only if its weight > 0).
+function _btFairValue(h) {
+  const prev = _btRunning; _btRunning = true;
+  try { const p = buildDCF(h, { noFetch: true, noHtml: true }); if (p && typeof p.catch === 'function') p.catch(() => {}); }
+  catch (e) {}
+  finally { _btRunning = prev; }
+  h.combined = calcCombined(h);
+}
+
+// Score every tradable stock AS OF tMs. Sector P/E medians (sectorMedianPE / sectorMedianNormPE)
+// are recomputed from the clones themselves — a stock is compared with its peers as they were then
+// — installed for this synchronous call only and restored afterwards (try/finally), so the live
+// table never sees them. Clones are derived first, then re-scored once the medians are known.
+// bases: [{ k, d, divs, splits, sfTl }]. Returns clones (each with _k = base index).
+function _btScoreDate(bases, tMs, opts) {
+  const saved = { pe: sectorMedianPE, norm: sectorMedianNormPE }, prevRun = _btRunning;
+  const out = [];
+  try {
+    _btRunning = true;
+    for (const b of bases) {
+      const h = _btStockAt(b.d, tMs, { divs: b.divs, splits: b.splits, sfTl: b.sfTl, steps: b.steps, noScore: true });
+      if (h) { h._k = b.k; out.push(h); }
+    }
+    const med = _sectorMedians(out.filter(h => h._hasStmt));
+    sectorMedianPE = med.pe; sectorMedianNormPE = med.norm;
+    for (const h of out) {
+      recomputeAllScores(h);
+      if (!(opts && opts.dcf === false)) _btFairValue(h);
+    }
+  } finally { sectorMedianPE = saved.pe; sectorMedianNormPE = saved.norm; _btRunning = prevRun; }
+  return out;
+}
+
+// ── Own-history valuation (factor valPctile) ────────────────────────────────────────────────
+// Valuation reading at tMs: P/E = cap(t) ÷ TTM net income(t); banks/insurers P/B = cap(t) ÷ latest
+// published annual equity — the same point-in-time definitions as the clone's P/E and P/B. null
+// when not tradable, loss-making or no data. ctx: { sfTl, cache: Map } (cache per stock, keyed by
+// the published-row counts, so the statements are re-derived only when a new report lands).
+function _btValueAt(d, tMs, ctx) {
+  ctx = ctx || {};
+  const i = _btTradable(d, tMs);
+  if (i < 0) return null;
+  const pNow = d.price > 0 ? d.price : d.closes[d.closes.length - 1];
+  if (!(d.mktCap > 0) || !(pNow > 0)) return null;
+  const cap = d.mktCap * d.closes[i] / pNow * _shareFactorAt(ctx.sfTl || null, tMs);
+  const stm = _btFilterStmts(d.rawTwelveData, tMs);
+  const key = ['annual', 'quarterly'].map(k => ['is', 'bs', 'cf'].map(s => ((stm[k] && stm[k][s]) || []).length).join('.')).join('|');
+  let e = ctx.cache ? ctx.cache.get(key) : undefined;
+  if (e === undefined) {
+    if (d.sector === 'Banking' || d.sector === 'Insurance') { const eq = _num(stm.annual && stm.annual.bs && stm.annual.bs[0] && stm.annual.bs[0].total_equity); e = eq > 0 ? eq : null; }
+    else { const m = deriveMetricsFromStatements(stm.annual, stm.quarterly); e = m.ttmNI > 0 ? m.ttmNI : null; }
+    if (ctx.cache) ctx.cache.set(key, e);
+  }
+  return e > 0 ? cap / e : null;
+}
+// Cheapness of the current reading vs the stock's own past monthly readings: share of past points
+// MORE expensive than now (ties ½). 1 = cheapest ever seen, 0 = richest. null with < 12 past points
+// or no current positive reading (a loss has no P/E to compare).
+function _btCheapPctile(cur, past) {
+  if (!(cur > 0) || !Array.isArray(past)) return null;
+  const p = past.filter(v => v > 0);
+  if (p.length < 12) return null;
+  let s = 0;
+  for (const v of p) s += v > cur ? 1 : v === cur ? 0.5 : 0;
+  return s / p.length;
+}
+// valPctile for a stock object (live or clone): month-end readings over its own price history
+// (excluding the current, unfinished month) vs the reading at its last close.
+function _oppValPctile(d) {
+  if (d && !d._bt) { const cl = _btCleanFor(d); if (cl && cl.c !== d.closes) d = Object.assign({}, d, { closes: cl.c }); }
+  const ts = d && d.timestamps, c = d && d.closes;
+  if (!Array.isArray(ts) || !Array.isArray(c) || ts.length < 30 || ts.length !== c.length) return null;
+  const raw = d.rawTwelveData || {};
+  const splits = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
+  const ctx = { sfTl: _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits), cache: new Map() };
+  const n = ts.length, lastMs = _btMs(ts[n - 1]);
+  const ym = ms => { const x = new Date(ms); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
+  const curYm = ym(lastMs), past = [];
+  for (let i = 0; i < n - 1; i++) {
+    const a = ym(_btMs(ts[i]));
+    if (a < curYm && a !== ym(_btMs(ts[i + 1]))) { const v = _btValueAt(d, _btMs(ts[i]), ctx); if (v != null) past.push(v); }
+  }
+  return _btCheapPctile(_btValueAt(d, lastMs, ctx), past);
+}
+
+// ── Factor vector (shared with the Opportunity Radar) ──────────────────────────────────────
+// _oppFactors(h) → { combined, fundamental, technical, buffett, peg, fvUpside, valPctile, piotroski,
+// drawdown52, mom12_1, lowVol }, each a number or null (missing data). Higher = more attractive
+// under the factor's own hypothesis; the backtest's rank-ICs say whether it actually was.
+//   combined/fundamental/technical/buffett/peg — the dashboard's 0–100 scores (peg = PEG score)
+//   fvUpside   composite fair value ÷ price − 1 (buildDCF primary method; the weak 'P/E Est.' → null)
+//   valPctile  P/E (P/B for banks/insurers) vs the stock's OWN point-in-time monthly history:
+//              1 = cheapest ever seen, 0 = richest; null with < 12 monthly points (_btCheapPctile).
+//              A backtest clone carries a precomputed h.valPctile.
+//   piotroski  _piotroski(h).norm ÷ 9 (null for banks/insurers or < 5 of 9 tests available)
+//   drawdown52 1 − price ÷ 52-week high (raw closes): size of the pullback (contrarian)
+//   mom12_1    total return from 12 months ago to 1 month ago (skips the reversal-prone last month)
+//   lowVol     −(annualized stdev of daily total returns over the last year, √252); needs ≥ 120 days
+// Price series are cleaned of Yahoo glitches (_btCleanCloses): clones carry cleaned closes and
+// h.trCloses; a live stock uses _btCleanFor (memoized). Price = h.price (live quote) or last close.
+function _oppFactors(h) {
+  const num = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+  const f = {};
+  for (const k of _OPP_KEYS) f[k] = null;
+  if (!h) return f;
+  f.combined = num(h.combined); f.fundamental = num(h.fundamental); f.technical = num(h.technical);
+  f.buffett = num(h.buffett); f.peg = num(h.pegScore);
+  f.fvUpside = h.dcfMethod === 'P/E Est.' ? null : num(h.dcfUpside);
+  try { f.valPctile = ('valPctile' in h) ? num(h.valPctile) : num(_oppValPctile(h)); } catch (e) {}
+  try { const p = _piotroski(h); if (p && p.applicable && p.avail >= 5 && p.norm != null) f.piotroski = p.norm / 9; } catch (e) {}
+  // Clones carry cleaned closes + trCloses; a live stock uses its memoized cleaned series.
+  const live = !h._bt ? _btCleanFor(h) : null;
+  const c = live ? live.c : h.closes, ts = h.timestamps, n = Array.isArray(c) ? c.length : 0;
+  if (n >= 2 && Array.isArray(ts) && ts.length === n) {
+    const lastMs = _btMs(ts[n - 1]), yrAgo = lastMs - 365 * _BT_DAY;
+    const px = h.price > 0 ? h.price : c[n - 1];
+    let hi = px > 0 ? px : -Infinity;
+    for (let j = n - 1; j >= 0 && _btMs(ts[j]) > yrAgo; j--) if (c[j] > hi) hi = c[j];
+    if (px > 0 && hi > 0) f.drawdown52 = Math.max(0, 1 - px / hi);
+    let tr = live ? live.tr : (Array.isArray(h.trCloses) && h.trCloses.length === n ? h.trCloses : null);
+    if (!tr) tr = _totalReturnCloses(c, ts, []).c;
+    const i12 = _btIdxAt(ts, yrAgo), i1 = _btIdxAt(ts, lastMs - 30 * _BT_DAY);
+    if (i12 >= 0 && yrAgo - _btMs(ts[i12]) <= 10 * _BT_DAY && i1 > i12 && tr[i12] > 0 && tr[i1] > 0) f.mom12_1 = tr[i1] / tr[i12] - 1;
+    if (i12 >= 0) {
+      const rets = [];
+      for (let j = i12 + 1; j < n; j++) if (tr[j] > 0 && tr[j - 1] > 0) rets.push(tr[j] / tr[j - 1] - 1);
+      if (rets.length >= 120) {
+        const m = rets.reduce((a, b) => a + b, 0) / rets.length;
+        const v = rets.reduce((a, b) => a + (b - m) * (b - m), 0) / (rets.length - 1);
+        f.lowVol = -Math.sqrt(v * 252);
+      }
+    }
+  }
+  return f;
+}
+
+// ── Statistics helpers (pure) ───────────────────────────────────────────────────────────────
+// Spearman rank correlation (average ranks for ties). null with < 3 pairs or no rank variance.
+function _spearman(x, y) {
+  const n = x ? x.length : 0;
+  if (n < 3 || !y || y.length !== n) return null;
+  const rank = a => {
+    const idx = a.map((v, i) => i).sort((p, q) => a[p] - a[q]);
+    const r = new Array(n);
+    for (let i = 0; i < n;) {
+      let j = i; while (j + 1 < n && a[idx[j + 1]] === a[idx[i]]) j++;
+      const avg = (i + j) / 2 + 1;
+      for (let k = i; k <= j; k++) r[idx[k]] = avg;
+      i = j + 1;
+    }
+    return r;
+  };
+  const rx = rank(x), ry = rank(y), m = (n + 1) / 2;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const a = rx[i] - m, b = ry[i] - m; sxy += a * b; sxx += a * a; syy += b * b; }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
+}
+// Quintile of the item at descending rank r (0 = best) among n: 5 = top 20 % … 1 = bottom 20 %.
+function _btQuintile(r, n) { return n > 0 ? 5 - Math.floor(r * 5 / n) : null; }
+// Summary of a per-date IC series for horizon h months. t = mean ÷ sd × √n; tAdj = t ÷ √h — a rough
+// correction for overlapping windows (consecutive h-month returns share h − 1 months of data).
+function _btICSummary(series, h) {
+  const v = (series || []).filter(x => typeof x === 'number' && Number.isFinite(x));
+  const n = v.length;
+  if (!n) return { mean: null, sd: null, t: null, tAdj: null, n: 0, pctPos: null };
+  const mean = v.reduce((a, b) => a + b, 0) / n;
+  const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : null;
+  const t = sd > 0 ? mean / sd * Math.sqrt(n) : null;
+  return { mean, sd, t, tAdj: t == null ? null : (h > 1 ? t / Math.sqrt(h) : t), n, pctPos: v.filter(x => x > 0).length / n };
+}
+// Plain verdict from an IC summary: works (mean ≥ 0.03, tAdj ≥ 2) · weak (mean > 0, tAdj ≥ 1) ·
+// inverse (mean ≤ −0.03, tAdj ≤ −2: the factor worked BACKWARDS) · none (no evidence either way).
+function _btVerdict(s) {
+  if (!s || s.n < 6 || s.mean == null || s.tAdj == null) return 'none';
+  if (s.mean >= 0.03 && s.tAdj >= 2) return 'works';
+  if (s.mean <= -0.03 && s.tAdj <= -2) return 'inverse';
+  if (s.mean > 0 && s.tAdj >= 1) return 'weak';
+  return 'none';
+}
+// Growth-of-1 statistics for period returns (monthly; the last may be a part-month). vol and the
+// drawdown use the per-period path; vol is annualized from the first nVol periods (complete months).
+function _btSeriesStats(rets, years, nVol) {
+  let v = 1, peak = 1, mdd = 0;
+  for (const r of rets) { v *= 1 + (Number.isFinite(r) ? r : 0); if (v > peak) peak = v; mdd = Math.max(mdd, 1 - v / peak); }
+  const vr = rets.slice(0, nVol == null ? rets.length : nVol).filter(Number.isFinite);
+  let vol = null;
+  if (vr.length > 2) { const m = vr.reduce((a, b) => a + b, 0) / vr.length; vol = Math.sqrt(vr.reduce((a, b) => a + (b - m) * (b - m), 0) / (vr.length - 1) * 12); }
+  return { cum: v - 1, cagr: years > 0 && v > 0 ? Math.pow(v, 1 / years) - 1 : null, maxDD: mdd, vol };
+}
+// Combined score for component vector c = [fundamental, technical, buffett, peg, dcfScore|null] and
+// weights w (same order, sum 1) — exactly _combinedWith's rule (components with no data leave the
+// denominator; none available → 50; rounded), in a tight loop for the weight search.
+function _btCombinedFast(c, w) {
+  let s = 0, tw = 0;
+  for (let i = 0; i < 5; i++) { const v = c[i]; if (w[i] > 0 && v != null) { s += v * w[i]; tw += w[i]; } }
+  return tw > 0 ? Math.round(s / tw) : 50;
+}
+// Mean excess of the top quintile (by Combined under weights w; ties → ticker) over the date's
+// benchmark, averaged over dates[from, to). samples: [{ bench, rows: [{ c, r, tk }] }].
+function _btTopQExcess(samples, w, from, to) {
+  let s = 0, n = 0;
+  for (let i = from; i < to; i++) {
+    const S = samples[i], rows = S.rows;
+    if (!rows.length || S.bench == null) continue;
+    const sc = rows.map(x => ({ v: _btCombinedFast(x.c, w), r: x.r, tk: x.tk }));
+    sc.sort((a, b) => (b.v - a.v) || (a.tk < b.tk ? -1 : a.tk > b.tk ? 1 : 0));
+    const top = Math.max(1, Math.round(sc.length / 5));
+    let m = 0; for (let j = 0; j < top; j++) m += sc[j].r;
+    s += m / top - S.bench; n++;
+  }
+  return n ? s / n : null;
+}
+// Weight search (deterministic, no AI): every SCORE_WEIGHTS combination in steps of 0.1 summing to
+// 1 (1001 sets over fundamental, technical, buffett, peg, dcf), objective = top-quintile forward
+// excess return over the FIRST half of the dates (in-sample); the second half is reported untouched
+// (out-of-sample). Enumeration order is fixed and ties keep the first set, so reruns agree exactly.
+function _btGridSearch(samples, currentW) {
+  const n = samples.length, nIS = Math.floor(n / 2);
+  const combos = [];
+  for (let a = 0; a <= 10; a++) for (let b = 0; b <= 10 - a; b++) for (let c = 0; c <= 10 - a - b; c++)
+    for (let d = 0; d <= 10 - a - b - c; d++) combos.push([a / 10, b / 10, c / 10, d / 10, (10 - a - b - c - d) / 10]);
+  const res = combos.map((w, i) => ({ w, i, is: _btTopQExcess(samples, w, 0, nIS) }));
+  let best = null;
+  for (const r of res) if (r.is != null && (!best || r.is > best.is + 1e-12)) best = r;
+  const ranked = res.filter(r => r.is != null).sort((x, y) => (y.is - x.is) || (x.i - y.i));
+  const top = ranked.slice(0, 5).map(r => ({ w: r.w, is: r.is, oos: _btTopQExcess(samples, r.w, nIS, n) }));
+  const ev = w => ({ w, is: _btTopQExcess(samples, w, 0, nIS), oos: _btTopQExcess(samples, w, nIS, n) });
+  return { nIS, nOOS: n - nIS, combos: combos.length, best: best ? ev(best.w) : null, current: currentW ? ev(currentW) : null,
+           equal: ev([0.2, 0.2, 0.2, 0.2, 0.2]), top };
+}
+
+// ── Runner ──────────────────────────────────────────────────────────────────────────────────
+// _btRun(opts, onProgress) → results (schema above), also stored in window._btResults.
+// opts: topN 10 · costPerSide 0.00155 (0.155 % per side on traded value) · buyThreshold 65 ·
+// minCoverage 0.6 (start = first month-end where ≥ 60 % of tradable stocks have point-in-time
+// earnings) · dcf true · env label. Chunked: one rebalance date per macrotask, so the page stays
+// responsive; onProgress(fraction 0–1, message).
+async function _btRun(opts, onProgress) {
+  if (_btRun._busy) throw new Error('A backtest is already running');
+  _btRun._busy = true;
+  try { const r = await _btRunInner(opts || {}, onProgress); window._btResults = r; return r; }
+  finally { _btRun._busy = false; }
+}
+async function _btRunInner(opts, onProgress) {
+  const o = Object.assign({ topN: 10, quarterlyEvery: 3, costPerSide: 0.00155, buyThreshold: 65, minCoverage: 0.6, minIcStocks: 20, dcf: true, env: 'browser', tmTop: 20 }, opts);
+  const T0 = Date.now();
+  const prog = (p, msg) => { try { if (onProgress) onProgress(Math.max(0, Math.min(1, p)), msg); } catch (e) {} };
+  const breathe = () => new Promise(r => setTimeout(r, 0));
+  const r4 = x => (typeof x === 'number' && Number.isFinite(x)) ? Math.round(x * 1e4) / 1e4 : null;
+  const iso = day => new Date(day * _BT_DAY).toISOString().slice(0, 10);
+  const tOf = day => (day + 1) * _BT_DAY - 1;   // end of that UTC day (closes are stamped ~07:00 UTC)
+  const ymOf = day => { const x = new Date(day * _BT_DAY); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
+  const mean = a => { const v = a.filter(Number.isFinite); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const median = a => { const v = a.filter(Number.isFinite); return v.length ? _median(v) : null; };
+  const nWobj = normalizeScoreWeights() || { fundamental: 0.3, technical: 0.2, buffett: 0.35, peg: 0.15, dcf: 0 };
+  const curW = WEIGHT_KEYS.map(k => nWobj[k] || 0);
+  prog(0.01, 'Preparing universe…');
+
+  // 1) Universe — references captured now (later live refreshes replace arrays, never mutate them);
+  //    price histories cleaned of Yahoo glitches first (_btCleanCloses; every fix is reported)
+  const bases = [], dataFixes = [];
+  for (const d of allData) {
+    const c = d.closes, t = d.timestamps;
+    if (!Array.isArray(c) || !Array.isArray(t) || c.length < 60 || t.length !== c.length) continue;
+    const raw = d.rawTwelveData || {};
+    const splits = (_corpEv[d.ticker] && _corpEv[d.ticker].s) || null;
+    const divs = _divsFor(d.ticker);
+    const cl = _btCleanCloses(c, t, splits, d.isNomu);
+    if (cl.fixes.length) dataFixes.push({ tk: d.ticker, fixes: cl.fixes });
+    const dd = { ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
+                 closes: cl.c, timestamps: t, price: d.price, mktCap: d.mktCap,
+                 rawTwelveData: { annual: raw.annual, quarterly: raw.quarterly } };
+    bases.push({ k: bases.length, d: dd, divs, splits, steps: cl.steps,
+                 sfTl: _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits),
+                 tr: _btTRSeries(cl.c, t, divs, cl.steps) });
+  }
+  if (bases.length < 30) throw new Error(`Only ${bases.length} stocks have price history — load the data first`);
+  const tk = bases.map(b => b.d.ticker);
+  const byTk = (a, b) => tk[a] < tk[b] ? -1 : tk[a] > tk[b] ? 1 : 0;
+
+  // 2) Trading calendar (days on which ≥ 20 stocks traded) → last trading day of each COMPLETE month
+  const dayCnt = new Map();
+  for (const b of bases) for (const s of b.d.timestamps) { const k = Math.floor(_btMs(s) / _BT_DAY); dayCnt.set(k, (dayCnt.get(k) || 0) + 1); }
+  const minDay = Math.min(20, Math.ceil(bases.length * 0.1));
+  const days = [...dayCnt.entries()].filter(e => e[1] >= minDay).map(e => e[0]).sort((a, b) => a - b);
+  const ME = [];
+  for (let i = 0; i + 1 < days.length; i++) if (ymOf(days[i + 1]) !== ymOf(days[i])) ME.push(days[i]);
+  const endDay = days[days.length - 1];
+  if (ME.length < 8) throw new Error('Price history too short for a backtest');
+
+  // 3) Start = first month-end where ≥ minCoverage of the tradable stocks have point-in-time earnings
+  let j0 = -1, cov0 = null;
+  for (let j = 0; j < ME.length; j++) {
+    const t = tOf(ME[j]); let n = 0, e = 0;
+    for (const b of bases) { if (_btTradable(b.d, t) < 0) continue; n++; if (_btHasEarnings(_btFilterStmts(b.d.rawTwelveData, t))) e++; }
+    if (n >= 30 && e / n >= o.minCoverage) { j0 = j; cov0 = e / n; break; }
+  }
+  if (j0 < 0) throw new Error('No month-end has enough point-in-time fundamentals (statements snapshot missing?)');
+  const NM = ME.length, R = ME.slice(j0), P = R.length;
+  const partialLast = endDay - R[P - 1] < 25;
+  prog(0.03, `Backtest ${iso(R[0])} → ${iso(endDay)} · ${bases.length} stocks`);
+
+  // 4) Total-return levels at every month-end (frozen at the last close if a stock stopped trading),
+  //    own-history valuation readings at every month-end
+  const trME = bases.map(b => ME.map(day => { const i = _btIdxAt(b.d.timestamps, tOf(day)); return i >= 0 && b.tr[i] > 0 ? b.tr[i] : null; }));
+  const trEnd = bases.map(b => { const i = _btIdxAt(b.d.timestamps, tOf(endDay)); return i >= 0 && b.tr[i] > 0 ? b.tr[i] : null; });
+  const fwd = (k, j, h) => { const jj = j + h; if (jj >= NM) return null; const a = trME[k][j], z = trME[k][jj]; return a > 0 && z > 0 ? z / a - 1 : null; };
+  const toEnd = (k, j) => { const a = trME[k][j], z = trEnd[k]; return a > 0 && z > 0 ? z / a - 1 : null; };
+  const lastJ = NM - 1;
+  const valME = bases.map(b => { const ctx = { sfTl: b.sfTl, cache: new Map() }; const a = new Array(NM).fill(null); for (let j = 0; j <= lastJ; j++) a[j] = _btValueAt(b.d, tOf(ME[j]), ctx); return a; });
+  await breathe();
+
+  // 5) Score every rebalance date (point-in-time clones, same scoring code as live)
+  const recs = [];
+  for (let i = 0; i < P; i++) {
+    const j = j0 + i, t = tOf(ME[j]);
+    const clones = _btScoreDate(bases, t, { dcf: o.dcf });
+    const rows = [];
+    for (const h of clones) {
+      const k = h._k;
+      h.valPctile = _btCheapPctile(valME[k][j], valME[k].slice(0, j).filter(v => v != null));
+      const f = _oppFactors(h);
+      const dScore = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null;
+      rows.push({ k, s: h._hasStmt && h.combined != null, c: h.combined, f, pe: h.pe, px: h.price,
+                  comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore] });
+    }
+    const ranked = rows.filter(r => r.s).sort((a, b) => (b.c - a.c) || byTk(a.k, b.k));
+    recs.push({ j, day: ME[j], rows, ranked });
+    prog(0.04 + 0.82 * (i + 1) / P, `Scored ${iso(ME[j])} · ${ranked.length} stocks`);
+    await breathe();
+  }
+
+  // 6) Strategies & benchmarks over the curve periods (rebalance i → next month-end; the last one
+  //    runs to the final data day)
+  const pret = (k, i) => { const j = recs[i].j, a = trME[k][j], z = i + 1 < P ? trME[k][j + 1] : trEnd[k]; return a > 0 && z > 0 ? z / a - 1 : null; };
+  const curveDays = R.concat(endDay > R[P - 1] ? [endDay] : []);
+  const years = (curveDays[curveDays.length - 1] - R[0]) / 365.25;
+  const nComplete = partialLast ? P - 1 : P;
+  const simulate = (pick, every) => {
+    let w = new Map(); const rets = [], turns = [], holds = []; let cashP = 0;
+    for (let i = 0; i < P; i++) {
+      let cost = 0;
+      if (i % every === 0) {
+        const picks = pick(recs[i]);
+        const tgt = new Map(); for (const k of picks) tgt.set(k, 1 / picks.length);
+        let traded = 0;
+        for (const k of new Set([...w.keys(), ...tgt.keys()])) traded += Math.abs((tgt.get(k) || 0) - (w.get(k) || 0));
+        cost = o.costPerSide * traded;
+        if (i > 0) turns.push(traded / 2);
+        w = tgt;
+      }
+      if (!w.size) cashP++;
+      let grow = 0, inv = 0; const nw = new Map();
+      for (const [k, wk] of w) { const x = pret(k, i); const g = wk * (1 + (x == null ? 0 : x)); nw.set(k, g); grow += g; inv += wk; }
+      const tot = (1 - inv) + grow;   // cash (if any) earns 0
+      w = new Map([...nw].map(([k, v]) => [k, v / tot]));
+      rets.push((1 - cost) * tot - 1); holds.push(nw.size);
+    }
+    return { rets, turns, holds, cashP };
+  };
+  const sTop = simulate(rec => rec.ranked.slice(0, o.topN).map(r => r.k), 1);
+  const sTopQ = simulate(rec => rec.ranked.slice(0, o.topN).map(r => r.k), o.quarterlyEvery);
+  const sBuy = simulate(rec => rec.ranked.filter(r => r.c >= o.buyThreshold).map(r => r.k), 1);
+  const ewRets = recs.map((rec, i) => mean(rec.rows.map(r => pret(r.k, i))) ?? 0);
+  const tasiC = (tasiIndex && tasiIndex.closes) || [], tasiT = (tasiIndex && tasiIndex.timestamps) || [];
+  const recon = new Set((typeof window !== 'undefined' && window._tasiReconDays) || []);
+  const tasiLvl = day => { const i = _btIdxAt(tasiT, tOf(day)); return i >= 0 && tasiC[i] > 0 && tOf(day) - _btMs(tasiT[i]) <= _BT_MAX_GAP_MS ? tasiC[i] : null; };
+  const tasiRet = (d0, d1) => { const a = tasiLvl(d0), z = tasiLvl(d1); return a > 0 && z > 0 ? z / a * Math.pow(1 + _BT_TASI_DIV, (d1 - d0) / 365.25) - 1 : null; };
+  const tasiRets = [], tasiRecon = [];
+  for (let i = 0; i < P; i++) {
+    const d0 = curveDays[i], d1 = curveDays[i + 1];
+    tasiRets.push(tasiRet(d0, d1));
+    let rc = false; for (let x = d0; x <= d1 && !rc; x++) if (recon.has(x)) rc = true;
+    tasiRecon.push(rc);
+  }
+  const curve = rets => { const c = [1]; for (const r of rets) c.push(c[c.length - 1] * (1 + (Number.isFinite(r) ? r : 0))); return c.map(r4); };
+  const hit = (a, b) => { let w = 0, n = 0; for (let i = 0; i < nComplete; i++) { if (Number.isFinite(a[i]) && Number.isFinite(b[i])) { n++; if (a[i] > b[i]) w++; } } return n ? w / n : null; };
+  const strat = (label, rets, extra) => {
+    const st = _btSeriesStats(rets, years, nComplete);
+    return Object.assign({ label, cagr: r4(st.cagr), cum: r4(st.cum), maxDD: r4(st.maxDD), vol: r4(st.vol),
+      hitEW: r4(hit(rets, ewRets)), hitTASI: r4(hit(rets, tasiRets)), periods: P }, extra || {});
+  };
+  const avg = a => a.length ? r4(a.reduce((x, y) => x + y, 0) / a.length) : null;
+  const strategies = {
+    top10:  strat(`Top-${o.topN} by Combined, monthly`, sTop.rets, { turnover: avg(sTop.turns), avgHoldings: avg(sTop.holds) }),
+    top10q: strat(`Top-${o.topN} by Combined, quarterly`, sTopQ.rets, { turnover: avg(sTopQ.turns), avgHoldings: avg(sTopQ.holds) }),
+    buy:    strat(`All BUY signals (Combined ≥ ${o.buyThreshold}), monthly`, sBuy.rets, { turnover: avg(sBuy.turns), avgHoldings: avg(sBuy.holds), cashPeriods: sBuy.cashP }),
+    ew:     strat('Equal-weight universe (all priced stocks)', ewRets, { turnover: null, avgHoldings: avg(recs.map(r => r.rows.length)) }),
+    tasi:   strat(`TASI index + ${(_BT_TASI_DIV * 100).toFixed(1)}%/yr dividend proxy`, tasiRets, { turnover: null, avgHoldings: null, reconPeriods: tasiRecon.filter(Boolean).length }),
+  };
+  const curves = { dates: curveDays.map(iso), top10: curve(sTop.rets), top10q: curve(sTopQ.rets), buy: curve(sBuy.rets), ew: curve(ewRets), tasi: curve(tasiRets), tasiRecon };
+  prog(0.88, 'Quintiles, score bands, factor ICs…');
+  await breathe();
+
+  // 7) Benchmarks per date & horizon, quintiles, score bands
+  const H = [1, 3, 6, 12];
+  const bench = recs.map(rec => { const o2 = {}; for (const h of H) o2[h] = mean(rec.rows.map(r => fwd(r.k, rec.j, h))); o2.now = mean(rec.rows.map(r => toEnd(r.k, rec.j))); return o2; });
+  const quint = [1, 2, 3, 4, 5].map(q => ({ q, per: { 1: [], 3: [], 12: [] }, pooled12: [], hits: 0, hitN: 0, sHit: 0, sN: 0 }));
+  recs.forEach((rec, i) => {
+    const n = rec.ranked.length; if (n < 10) return;
+    const groups = [[], [], [], [], []];
+    rec.ranked.forEach((r, rk) => groups[_btQuintile(rk, n) - 1].push(r.k));
+    groups.forEach((ks, g) => {
+      const Q = quint[g];
+      for (const h of [1, 3, 12]) { const m = mean(ks.map(k => fwd(k, rec.j, h))); if (m != null && ks.length >= 3) Q.per[h].push({ i, m }); }
+      const b12 = bench[i][12];
+      const v12 = ks.map(k => fwd(k, rec.j, 12)).filter(Number.isFinite);
+      if (v12.length && b12 != null) {
+        Q.pooled12.push(...v12); Q.hitN++; if (mean(v12) > b12) Q.hits++;
+        for (const v of v12) { Q.sN++; if (v > b12) Q.sHit++; }
+      }
+    });
+  });
+  const quintiles = quint.map(Q => {
+    const m1 = Q.per[1]; let idx = 1; for (const x of m1) idx *= 1 + x.m;
+    const yrs1 = m1.length / 12;
+    return { q: Q.q, m1: r4(mean(m1.map(x => x.m))), m3: r4(mean(Q.per[3].map(x => x.m))), m12: r4(mean(Q.per[12].map(x => x.m))),
+             med12: r4(median(Q.pooled12)), hit12: Q.hitN ? r4(Q.hits / Q.hitN) : null, stockHit12: Q.sN ? r4(Q.sHit / Q.sN) : null,
+             cagr: yrs1 > 0 ? r4(Math.pow(idx, 1 / yrs1) - 1) : null, dates12: Q.hitN };
+  });
+  const spread12 = quintiles[4].m12 != null && quintiles[0].m12 != null ? r4(quintiles[4].m12 - quintiles[0].m12) : null;
+  const buckets = _BT_BANDS.map(([lo, hi, label]) => {
+    const v12 = [], ex12 = [], v3 = []; let hitN = 0;
+    recs.forEach((rec, i) => {
+      for (const r of rec.ranked) {
+        if (!(r.c >= lo && r.c < hi)) continue;
+        const a = fwd(r.k, rec.j, 12), b = fwd(r.k, rec.j, 3);
+        if (a != null && bench[i][12] != null) { v12.push(a); ex12.push(a - bench[i][12]); if (a > bench[i][12]) hitN++; }
+        if (b != null) v3.push(b);
+      }
+    });
+    return { label, lo: Number.isFinite(lo) ? lo : null, hi: Number.isFinite(hi) ? hi : null, n12: v12.length,
+             fwd12Mean: r4(mean(v12)), fwd12Median: r4(median(v12)), excess12: r4(mean(ex12)),
+             hitRate: v12.length ? r4(hitN / v12.length) : null, n3: v3.length, fwd3Mean: r4(mean(v3)) };
+  });
+
+  // 8) Factor rank-ICs (Spearman, cross-section of scored stocks per date)
+  const factorIC = { keys: _OPP_KEYS.slice(), dates: recs.map(r => iso(r.day)) };
+  for (const key of _OPP_KEYS) {
+    const e = { label: _OPP_LABELS[key] };
+    for (const h of [1, 3, 12]) {
+      const series = recs.map(rec => {
+        const x = [], y = [];
+        for (const r of rec.ranked) { const fv = r.f[key], fr = fwd(r.k, rec.j, h); if (fv != null && fr != null) { x.push(fv); y.push(fr); } }
+        return x.length >= o.minIcStocks ? _spearman(x, y) : null;
+      });
+      const s = _btICSummary(series, h);
+      e['h' + h] = { mean: r4(s.mean), sd: r4(s.sd), t: r4(s.t), tAdj: r4(s.tAdj), n: s.n, pctPos: r4(s.pctPos), series: series.map(v => v == null ? null : Math.round(v * 1000) / 1000) };
+    }
+    e.basis = e.h3.n >= 12 ? 'h3' : 'h1';
+    e.verdict = _btVerdict(e[e.basis]);
+    factorIC[key] = e;
+  }
+  prog(0.92, 'Weight search (1001 combinations)…');
+  await breathe();
+
+  // 9) Weight search on 3-month forward excess returns (first half in-sample, second half out)
+  const samples = [], sDates = [];
+  recs.forEach((rec, i) => {
+    const b3 = bench[i][3]; if (b3 == null) return;
+    const rows = [];
+    for (const r of rec.ranked) { const f3 = fwd(r.k, rec.j, 3); if (f3 != null) rows.push({ c: r.comps, r: f3, tk: tk[r.k] }); }
+    if (rows.length >= o.minIcStocks) { samples.push({ bench: b3, rows }); sDates.push(iso(rec.day)); }
+  });
+  const gs = samples.length >= 6 ? _btGridSearch(samples, curW) : null;
+  const wObj = a => a ? Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(a[i])])) : null;
+  const wRes = x => x ? { w: wObj(x.w), is: r4(x.is), oos: r4(x.oos) } : null;
+  const weights = gs ? {
+    keys: WEIGHT_KEYS.slice(), objective: 'Top-quintile (by Combined) 3-month forward total return minus the equal-weight universe, averaged over rebalance dates',
+    step: 0.1, combos: gs.combos, nIS: gs.nIS, nOOS: gs.nOOS,
+    isRange: [sDates[0], sDates[gs.nIS - 1]], oosRange: [sDates[gs.nIS], sDates[sDates.length - 1]],
+    best: wRes(gs.best), current: wRes(gs.current), equal: wRes(gs.equal), top: gs.top.map(wRes),
+  } : null;
+  prog(0.97, 'Time machine…');
+
+  // 10) Time machine — the dashboard's top list at every rebalance date, with what happened next
+  const tmCols = ['tk', 'name', 'combined', 'signal', 'fvUpside', 'pe', 'price', 'r3', 'r12', 'rNow'];
+  const nameOf = k => bases[k].d.name || tk[k];
+  const tm = recs.map((rec, i) => ({
+    d: iso(rec.day), n: rec.ranked.length,
+    bench: { b3: r4(bench[i][3]), b12: r4(bench[i][12]), bNow: r4(bench[i].now) },
+    tasi: { t3: r4(rec.j + 3 < NM ? tasiRet(rec.day, ME[rec.j + 3]) : null),
+            t12: r4(rec.j + 12 < NM ? tasiRet(rec.day, ME[rec.j + 12]) : null), tNow: r4(tasiRet(rec.day, endDay)) },
+    rows: rec.ranked.slice(0, o.tmTop).map(r => [tk[r.k], nameOf(r.k), r.c, getSig(r.c).label, r4(r.f.fvUpside),
+      r.pe != null ? Math.round(r.pe * 10) / 10 : null, r.px != null ? Math.round(r.px * 100) / 100 : null,
+      r4(fwd(r.k, rec.j, 3)), r4(fwd(r.k, rec.j, 12)), r4(toEnd(r.k, rec.j))]),
+  }));
+
+  const caveats = [
+    `Survivorship bias: only stocks listed in the dashboard today are tested (${bases.length} with price history). Companies that were delisted or merged before today are missing, which flatters every strategy and the equal-weight benchmark alike.`,
+    `Short history: company statements in the data start with fiscal 2022 (a few with 2021), so the fundamental backtest starts ${iso(R[0])} — about ${years.toFixed(1)} years and ${P} monthly rebalances. Quarterly statements only start in Q3 2024, so until mid-2025 "trailing" earnings are the latest full fiscal year. Treat all results as a small sample.`,
+    'No look-ahead: a quarterly result counts from 45 days after the quarter ends, an annual (and Q4) result from 90 days after the year ends — the CMA filing deadlines — and prices, dividends and share counts only up to each date.',
+    'Quote-only data cannot be rebuilt for past dates and is left out (scored neutral): Yahoo beta, analyst targets and forward estimates, quote P/E / P/B / yield, the built-in 2024–25 estimates table. Fair value uses statements only (sector-default beta).',
+    'Restatements cannot be reconstructed: the statements are today\'s versions of past periods; a figure later restated by the company is used as restated.',
+    `Costs: ${(o.costPerSide * 100).toFixed(3)}% per side on traded value for the strategies (no slippage or market impact modelled; thinly traded small caps would cost more). Benchmarks carry no costs.`,
+    `TASI benchmark = index level + a ${(_BT_TASI_DIV * 100).toFixed(1)}%/yr dividend proxy; ${tasiRecon.filter(Boolean).length} of ${P} periods touch days where the index level was rebuilt from its constituents (Yahoo stopped serving TASI history, mid-July → late Nov 2026).`,
+    '12-month results overlap (consecutive start months share 11 months), so they are far less independent than their count suggests; t-stats are adjusted roughly by ÷√horizon.',
+    `Price-data repairs (listed in dataFixes): ${dataFixes.length} stocks had Yahoo glitches — single-day bad ticks replaced, ${dataFixes.filter(x => x.fixes.some(f => f.type === 'split')).length} share consolidation/split(s) Yahoo had not applied to the prices, and over-limit jumps from rights issues or capital changes counted as a zero return (not a loss or a gain).`,
+    'Past performance does not guarantee future results. This is research, not investment advice.',
+  ];
+  const res = {
+    version: _BT_VERSION, generated: Date.now(), generatedISO: new Date().toISOString(), env: o.env, runtimeMs: Date.now() - T0,
+    source: { market: (typeof window !== 'undefined' && window._snapGenerated) || null, statements: (typeof _stmtSnapGenerated !== 'undefined' && _stmtSnapGenerated) || null, events: _corpEvAsOf || null },
+    period: { start: iso(R[0]), end: iso(endDay), lastRebalance: iso(R[P - 1]), rebalances: P, years: r4(years), coverageAtStart: r4(cov0), partialLast },
+    params: { topN: o.topN, rebalanceQuarterly: o.quarterlyEvery, costPerSide: o.costPerSide, buyThreshold: o.buyThreshold, weights: wObj(curW),
+              horizons: H, lagDays: { q: Math.round(_MKT_Q_LAG_MS / _BT_DAY), a: Math.round(_MKT_A_LAG_MS / _BT_DAY) }, tasiDivProxy: _BT_TASI_DIV,
+              priceGapDays: Math.round(_BT_MAX_GAP_MS / _BT_DAY), minIcStocks: o.minIcStocks, dcf: !!o.dcf, minCoverage: o.minCoverage },
+    universe: { dates: recs.map(r => iso(r.day)), priced: recs.map(r => r.rows.length), scored: recs.map(r => r.ranked.length) },
+    strategies, curves, quintiles, spread12, buckets, factorIC, weights,
+    timeMachine: { cols: tmCols, dates: tm }, dataFixes, caveats,
+  };
+  prog(1, `Done in ${((Date.now() - T0) / 1000).toFixed(1)} s`);
+  return res;
+}
+
+// ── Opportunity score for a LIVE stock (used by the portfolio Opportunity Radar) ────────────
+// Factor weights: max(0, mean 12-month IC) per factor from the backtest when its 12-month IC has
+// ≥ 12 monthly observations (normalized to sum 1); otherwise the documented defaults
+// _OPP_DEFAULT_W (combined .35, fair-value upside .25, cheap-vs-own-history .15, technical .10,
+// Piotroski .10, pullback .05). Note: Combined already contains Fundamental/Technical/Buffett/PEG,
+// so IC weights on both Combined and its parts partly double-count the same signal.
+function _oppWeights(bt) {
+  const ic = bt && bt.factorIC;
+  if (ic) {
+    const w = {}; let s = 0, ok = 0;
+    for (const k of _OPP_KEYS) {
+      const x = ic[k] && ic[k].h12;
+      if (x && x.n >= 12 && Number.isFinite(x.mean)) { ok++; const v = Math.max(0, x.mean); if (v > 0) { w[k] = v; s += v; } }
+    }
+    if (ok && s > 0) { for (const k in w) w[k] /= s; return { w, basis: 'backtest' }; }
+  }
+  const s = Object.values(_OPP_DEFAULT_W).reduce((a, b) => a + b, 0);
+  return { w: Object.fromEntries(Object.entries(_OPP_DEFAULT_W).map(([k, v]) => [k, v / s])), basis: 'default' };
+}
+// Mid-rank percentile of x within an ascending array (0…1).
+function _oppPct(x, sorted) {
+  const n = sorted.length; if (!n) return null;
+  let lo = 0, hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < x) lo = m + 1; else hi = m; }
+  let up = lo; while (up < n && sorted[up] === x) up++;
+  return (lo + (up - lo) / 2) / n;
+}
+// Today's universe of factor vectors (sorted value lists per factor) — memoized on a cheap signature
+// of the data (stock count, events version, snapshot times, sum of scores/upsides).
+let _oppUniCache = null;
+function _oppUniverse() {
+  let sc = 0, su = 0;
+  for (const d of allData) { if (d.combined != null) sc += d.combined; if (Number.isFinite(d.dcfUpside)) su += d.dcfUpside; }
+  const sig = `${allData.length}|${_corpEvVer}|${window._snapGenerated || 0}|${_stmtSnapGenerated || 0}|${sc}|${su.toFixed(3)}`;
+  if (_oppUniCache && _oppUniCache.sig === sig) return _oppUniCache;
+  const vals = {}; for (const k of _OPP_KEYS) vals[k] = [];
+  let n = 0;
+  for (const d of allData) {
+    if (!d.priceLoaded || d._delisted || d.combined == null || !((d.closes || []).length > 20)) continue;
+    const f = _oppFactors(d); n++;
+    for (const k of _OPP_KEYS) if (f[k] != null) vals[k].push(f[k]);
+  }
+  for (const k of _OPP_KEYS) vals[k].sort((a, b) => a - b);
+  _oppUniCache = { sig, vals, n, builtAt: Date.now() };
+  return _oppUniCache;
+}
+// _stockOpportunity(d, bt, universe?) → { score 0–100|null, zone, upside, upsideBasis, reasons[],
+// evidence|null, factors, weightsBasis ('backtest'|'default'), trap }
+//   score  weighted blend of each factor's cross-sectional percentile vs today's universe (factors
+//          with no data leave the blend; null when < 30 % of the weight has data)
+//   zone   ≥ 75 strong · 60–75 accumulate · 40–60 hold · 25–40 expensive · < 25 avoid ('hold' when
+//          score is null). Value-trap rule: Piotroski ≤ 3 of 9 with ≥ 7 tests caps the zone at 'hold'.
+//   upside composite fair-value upside (buildDCF primary: composite, else DDM/DCF) with its method
+//   evidence backtest stats of the stock's current Combined-score band (bt.buckets): 12-month mean /
+//          median forward total return, hit rate vs the equal-weight universe, observation count.
+// Pure given (d, bt, universe); without a universe it uses the memoized live one (_oppUniverse).
+function _stockOpportunity(d, bt, universe) {
+  const f = _oppFactors(d);
+  const U = universe || _oppUniverse();
+  const { w, basis } = _oppWeights(bt);
+  let s = 0, tw = 0; const parts = [];
+  for (const [k, wk] of Object.entries(w)) {
+    const x = f[k], arr = U && U.vals && U.vals[k];
+    if (x == null || !arr || arr.length < 5) continue;
+    const p = _oppPct(x, arr);
+    s += wk * p; tw += wk; parts.push({ k, p, w: wk, x });
+  }
+  const score = tw >= 0.3 ? Math.round(100 * s / tw) : null;
+  let zone = score == null ? 'hold' : score >= 75 ? 'strong' : score >= 60 ? 'accumulate' : score >= 40 ? 'hold' : score >= 25 ? 'expensive' : 'avoid';
+  let pio = null; try { pio = _piotroski(d); } catch (e) {}
+  const trap = !!(pio && pio.applicable && pio.avail >= 7 && pio.norm <= 3);
+  const capped = trap && (zone === 'strong' || zone === 'accumulate');
+  if (capped) zone = 'hold';
+  const up = Number.isFinite(d && d.dcfUpside) ? d.dcfUpside : null;
+  const upsideBasis = up == null ? 'no fair value' : (d.dcfMethod === 'P/E Est.' ? 'P/E estimate (weakest method)' : (d.dcfMethod || 'fair value model'));
+  const pc = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(0) + '%';
+  const fin = d && (d.sector === 'Banking' || d.sector === 'Insurance');
+  const say = (k, x, p) => {
+    switch (k) {
+      case 'combined': return `Combined score ${Math.round(x)} — above ${Math.round(p * 100)}% of stocks today`;
+      case 'fundamental': return `Fundamental score ${Math.round(x)}`;
+      case 'technical': return `Technical score ${Math.round(x)} (trend & momentum)`;
+      case 'buffett': return `Buffett score ${Math.round(x)}`;
+      case 'peg': return `PEG score ${Math.round(x)}`;
+      case 'fvUpside': return `Fair value ${pc(x)} vs price (${upsideBasis})`;
+      case 'valPctile': return `${fin ? 'P/B' : 'P/E'} cheaper than ${Math.round(x * 100)}% of its own monthly readings since its history began`;
+      case 'piotroski': return `Piotroski F-score ${(x * 9).toFixed(1)}/9 — ${x * 9 >= 7 ? 'fundamentals improving' : x * 9 <= 3 ? 'fundamentals deteriorating' : 'mixed'}`;
+      case 'drawdown52': return x > 0.005 ? `${(x * 100).toFixed(0)}% below its 52-week high` : 'At its 52-week high';
+      case 'mom12_1': return `12-month momentum (excluding the last month) ${pc(x)}`;
+      case 'lowVol': return `Volatility ${(-x * 100).toFixed(0)}%/yr — ${p >= 0.5 ? 'calmer' : 'more volatile'} than most`;
+      default: return null;
+    }
+  };
+  const reasons = parts.slice().sort((a, b) => b.w * Math.abs(b.p - 0.5) - a.w * Math.abs(a.p - 0.5)).slice(0, 5).map(x => say(x.k, x.x, x.p)).filter(Boolean);
+  if (trap) reasons.push(`⚠ Weak Piotroski F-score (${pio.norm.toFixed(1)}/9) — possible value trap${capped ? '; zone capped at Hold' : ''}`);
+  if (score == null) reasons.push('Not enough data to rank this stock');
+  let evidence = null;
+  const c = d && d.combined;
+  if (bt && Array.isArray(bt.buckets) && Number.isFinite(c)) {
+    const b = bt.buckets.find(x => (x.lo == null || c >= x.lo) && (x.hi == null || c < x.hi));
+    if (b) evidence = { label: b.label, fwd12Mean: b.fwd12Mean, fwd12Median: b.fwd12Median, hitRate: b.hitRate, n: b.n12 };
+  }
+  if (evidence && evidence.n > 0 && evidence.fwd12Mean != null)
+    reasons.push(`Backtest: stocks with a Combined score of ${evidence.label} returned ${pc(evidence.fwd12Mean)} on average over the next 12 months (beat the average stock ${Math.round((evidence.hitRate || 0) * 100)}% of the time, ${evidence.n} observations)`);
+  return { score, zone, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: basis, trap };
 }
 
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
