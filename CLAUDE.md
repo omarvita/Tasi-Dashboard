@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (249 assertions) and `node tests/portfolio_ledger.test.cjs` (75 assertions:
+  Tests: `node tests/run_tests.mjs` (249 assertions) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -214,3 +214,10 @@ earnings-revision breadth.
   half-year filers). Funds: `_pv3IsFund` (manual, not gold), `_pv3PriceObs` (nav rows + non-legacy fund
   trades, same-day → latest ts), `_pv3FundNavFromTrades` (forward-only, run in `_pv3NormalizeAll`),
   `_portV3SaveTxn` sets navPrice when trade date ≥ navDate, edit/delete re-sync. Guide v1.5.
+- 2026-12-01 (v20261201c): DRIP = dividend, never new cash. `_portV3CashflowsAndStats` matches each reinvest row to
+  its source dividend (latest within 60 days before; same rule as `_portV3TimeSeries`/`_pv3DivIncome`): no
+  outflow for reinvest rows, dividend inflow = cash part only; UNMATCHED reinvests add to totalDivs/ttmDivs
+  (`dripIncome`) — fixes XIRR/CAGR + Total Return when the owner records only the DRIP. `_pv3TotalBought` =
+  BUY rows only (Total Return % base = own cash). Guide v1.6: sections collapsible (script wraps each section
+  body in `.sec-body` with hidden="until-found" + beforematch; hash/TOC links open the target; Expand/Collapse
+  all after the disclaimer); "Buy or DRIP?" explanation.
