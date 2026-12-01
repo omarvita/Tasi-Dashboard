@@ -74,13 +74,15 @@ const jobCtx = vm.createContext({ console });
     }
     throw new Error(`unbalanced braces extracting ${name}`);
   };
-  for (const re of [/^const DAY = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m]) {
+  for (const re of [/^const DAY = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m, /^const GOLD_HIST_YEARS = [^;\n]+;/m]) {
     const m = jobSrc.match(re); if (!m) throw new Error(`${re} not found in fetch_market_data.mjs`);
     vm.runInContext(m[0], jobCtx);
   }
-  for (const fn of ['parseChartEvents', 'mergeEventsCarry']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
+  for (const fn of ['parseChartEvents', 'mergeEventsCarry', 'unionByDay', 'parseGoldHistory', 'mergeGoldHistory']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
+  // fetchGoldHistory is async with an injectable fetcher — extract it with its `async` keyword.
+  vm.runInContext('async ' + extractFrom(jobSrc, 'fetchGoldHistory'), jobCtx);
 }
-const { parseChartEvents, mergeEventsCarry } = jobCtx;
+const { parseChartEvents, mergeEventsCarry, parseGoldHistory, mergeGoldHistory, fetchGoldHistory } = jobCtx;
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 // `const` declarations aren't exposed on the context object — re-export the table by
 // reference so tests can read its (mutating) values.
@@ -541,6 +543,32 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   eq(out.data, { A: { d: [[5, 5]] }, C: { s: [[3, 2, 1]] } }, 'job: fresh data replaces, fetched-empty removes, failed carries previous');
   eq(out.fetched, 1, 'job: < 80% fetched → keep previous fetched time (retry next run)');
   eq(mergeEventsCarry(['A'], { A: { d: [], s: [] } }, null, { ok: 1 }, 999).fetched, 999, 'job: ≥ 80% fetched → fetched = now');
+}
+
+// ════════ data job: gold price history (GC=F, ~10y daily) ════════
+{
+  const D = 86400, now = Date.UTC(2026, 11, 1, 12) / 1000;
+  const mk = (days, closes) => ({ chart: { result: [{ meta: { regularMarketPrice: closes[closes.length - 1] },
+    timestamp: days.map(d => now - d * D), indicators: { quote: [{ close: closes }] } }] } });
+  const h = parseGoldHistory(mk([3, 2, 1, 0], [2000.123, null, 2010.5, 2020]));
+  eq(h, { timestamps: [now - 3 * D, now - D, now], closes: [2000.12, 2010.5, 2020] }, 'gold: parse drops null closes, rounds to cents');
+  eq(parseGoldHistory({ chart: { result: null, error: { code: 'Not Found' } } }), null, 'gold: no result → null');
+  // merge: previous history kept, fresh wins on the same UTC day, >10.5y trimmed
+  const prev = { sarGram: 1, timestamps: [now - 4000 * D, now - 10 * D, now - D], closes: [1000, 1900, 1999] };
+  const fresh = { timestamps: [now - D + 3600, now], closes: [2001, 2020] };
+  const m = mergeGoldHistory(prev, fresh, now);
+  eq(m.closes, [1900, 2001, 2020], 'gold: union by day — same day fresh wins, older-than-10.5y dropped, prior history carried');
+  eq(mergeGoldHistory(prev, null, now).closes, [1900, 1999], 'gold: failed fetch → previous history carried forward');
+  eq(mergeGoldHistory(null, fresh, now).closes, [2001, 2020], 'gold: first run with no previous history');
+  eq(mergeGoldHistory({ sarGram: 1 }, null, now).closes, [], 'gold: old snapshot without history + failed fetch → empty (no crash)');
+  // fetchGoldHistory against a mock fetcher: first host 404s, second answers with 300 closes
+  const calls = [];
+  const days = Array.from({ length: 300 }, (_, i) => 299 - i);
+  const mock = async url => { calls.push(url); if (calls.length === 1) { const e = new Error('HTTP 404'); e.permanent = true; throw e; } return mk(days, days.map(d => 1500 + d)); };
+  const fh = await fetchGoldHistory(mock);
+  eq(fh && fh.closes.length, 300, 'gold: fetchGoldHistory falls back to the next host and returns the history');
+  eq(calls[0].includes('GC%3DF') && calls[0].includes('range=10y') && calls[0].includes('interval=1d'), true, 'gold: requests GC=F 10y daily');
+  eq(await fetchGoldHistory(async () => mk([1, 0], [1, 2])), null, 'gold: a payload with < 200 closes everywhere → null (carry previous)');
 }
 
 // ════════ Spacing: YoY / TTM never assume "N rows back = 1 year" ════════
