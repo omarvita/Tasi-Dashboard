@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (249 assertions) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (292 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -134,7 +134,7 @@ Stocks: sector-relative percentile scoring; accruals/FCF conversion/FCF yield; R
 Portfolio: attribution, Sortino/rolling, "where should next SAR go". Market: valuation z-scores,
 earnings-revision breadth.
 
-## BACKTEST + OPPORTUNITY RADAR project (owner request 2026-12-01) — status: PHASE 1 IN PROGRESS
+## BACKTEST + OPPORTUNITY RADAR project (owner request 2026-12-01) — status: PHASE 1 DONE (v20261201d)
 Goal: (1) time machine — scores/valuation AS KNOWN at a past date + what following the dashboard returned;
 (2) MOST IMPORTANT: which portfolio holding (stock / fund / gold / ETF) is at a great buy point with big upside;
 fully automated, no AI. Owner will share backtest results so we can tune criteria/weights.
@@ -157,6 +157,20 @@ Design (decided):
   `gold.closes/timestamps`), ETFs (`external[tk].closes`), funds (own NAV rows; cash-like if vol < 2%):
   mean-reversion/trend signals with conditional forward-return stats from the asset's own history.
 Phase 2 (after owner shares results): apply tuned weights (Settings SCORE_WEIGHTS), strategy refinements.
+Phase-1 results (data 2023-04-27→2026-12-01, 44 rebalances): Top-10 monthly +3.7%/yr after costs vs EW −5.3%,
+TASI+div +0.5%; quintiles Q1..Q5 12m −5.7/−4.1/−4.7/−5.0/−1.7% (only top fifth stands out); 3m rank-IC works:
+mom12_1 0.131 (t3.1), peg 0.059, fvUpside 0.056, piotroski 0.062; no evidence: technical, valPctile; drawdown52
+NEGATIVE (−0.122, buying pullbacks lost). Weight grid search (100% PEG in-sample) did NOT beat current weights OOS.
+Phase-2 TODO: (a) apply `_btCleanCloses` (bad ticks, Yahoo splits not applied e.g. 2001.SR 2026 1-for-4.5,
+rights-issue steps) to LIVE closes/TR/technical/returns + market-cap history (today only backtest/radar use it —
+careful: portfolio `_pv3MonthEndCloses` 8% check, `_buildMktValHistory` split consistency); (b) `_stockOpportunity`
+weights double-count combined + its components (use components OR combined); lowVol dominates reasons;
+(c) momentum factor into live scoring?; (d) owner's study feedback → weights; (e) one-off gains (Savola 2025 P/E 0.7).
+Files: engine/backtest/panel in TASI_Dashboard.html (`_btStockAt`, `_btRun`, `_btLoad`, `showBacktestPanel`,
+`_oppFactors`, `_stockOpportunity`, `_btCleanCloses`), `scripts/run_backtest.mjs` (Playwright, BT_PORT),
+`.github/workflows/backtest.yml` (Sat 14:00 UTC + dispatch), `data/backtest.json` (schema v1 comment above `_btRun`).
+Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_pv3StockOppFallback`,
+`_pv3RadarRank`, `_pv3RadarRefresh` (event `tasi:backtest`); gold history `gold.closes/timestamps/histSym` (data job).
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
@@ -245,3 +259,6 @@ Phase 2 (after owner shares results): apply tuned weights (Settings SCORE_WEIGHT
   BUY rows only (Total Return % base = own cash). Guide v1.6: sections collapsible (script wraps each section
   body in `.sec-body` with hidden="until-found" + beforematch; hash/TOC links open the target; Expand/Collapse
   all after the disclaimer); "Buy or DRIP?" explanation.
+- 2026-12-01 (v20261201d): Backtest & Time Machine + Opportunity Radar (2 worktree agents, merged). See project
+  section above for results/TODO. 2020.SR relabelled SABIC Agri-Nutrients (Petrochemicals). Guide v1.7 (§19 Backtest,
+  §12 Opportunity Radar). Backtest Action first real run triggered after deploy.
