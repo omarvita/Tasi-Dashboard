@@ -5,15 +5,16 @@ const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), 'utf8');
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
+const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
 const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
-  '_pv3MonthEndCloses','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
+  '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
 global.portfolioV3 = null;
 global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
 global._portV3ComputeRows = () => ({ totalMV: global.__live || 0 });
 global.escapeHTML = s => String(s);
-eval(ro + '\n' + names.map(grab).join('\n') + '\nObject.assign(global,{' + names.join(',') + ',_pv3RowOrder});');
+eval(ro + '\n' + aw + '\n' + names.map(grab).join('\n') + '\nObject.assign(global,{' + names.join(',') + ',_pv3RowOrder,_PV3_ARAMCO_TASI_W});');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -121,6 +122,10 @@ ok(_pv3TasiDivYield(stocks.slice(0, 20)).y === 0.035 && _pv3TasiDivYield([]).fal
 ty = _pv3TasiDivYield(Array.from({ length: 40 }, () => ({ mc: 1, dy: 0.10 })));
 ok(ty.y === 0.06 && ty.clamped, 'TASI yield clamped to 6% (raw 10%)');
 ok(near(_pv3TasiDivYield(Array.from({ length: 40 }, (_, i) => ({ mc: 1, dy: i < 20 ? 0.06 : 0 }))).y, 0.03), 'non-payers count as 0% (half at 6% → 3%)');
+// Aramco at its ~12% TASI (free-float) weight, not its ~70% full-cap weight
+const exA = Array.from({ length: 40 }, () => ({ mc: 1, dy: 0.033 }));
+ok(near(_pv3TasiYieldBlend(exA, 0.05).y, 0.88 * 0.033 + 0.12 * 0.05), 'TASI yield: Aramco blended at 12% index weight (3.3% + 5% → ' + (_pv3TasiYieldBlend(exA, 0.05).y * 100).toFixed(2) + '%)');
+ok(near(_pv3TasiYieldBlend(exA, null).y, 0.033) && _pv3TasiYieldBlend(exA.slice(0, 5), 0.05).fallback, 'TASI yield: no Aramco yield → ex-Aramco yield; too few stocks → fallback');
 
 // 13) total-return map: flat price + 6%/yr accrues y/12 a month; gaps accrue every month; current month pro-rata
 const flat = {}; for (let m = 1; m <= 12; m++) flat['2024-' + String(m).padStart(2, '0')] = 100; flat['2025-01'] = 100;
