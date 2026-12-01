@@ -962,6 +962,9 @@ const pioStock = (over = {}) => ({
   eq([rk2.anyBuy, rk2.next, rk2.cash[0].id], [false, null, 'C'], 'radar: nothing in a buy zone → no pick, cash-like fund offered as parking');
 }
 
+// ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
+await import('./backtest.test.mjs');
+
 // ── result ──
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
