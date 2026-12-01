@@ -464,6 +464,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <button class="rbtn hdr-sec" id="lang-btn" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleArabic()">عر</button>
     <button class="rbtn hdr-sec" id="cmpbtn" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="showComparePanel()">Compare</button>
     <button class="rbtn hdr-sec" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="showPortfolioPanel()">💼 Portfolio</button>
+    <button class="rbtn hdr-sec" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="showBacktestPanel()" title="Backtest &amp; time machine — what the dashboard said at past dates and what happened next">🧪 Backtest</button>
     <div class="gear-wrap">
       <button class="rbtn" id="gear-btn" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="showSettings()">⚙</button>
       <span class="gear-dot" id="gear-dot"></span>
@@ -479,6 +480,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
         <button class="mob-menu-item" onclick="toggleArabic();closeMobMenu()">عر Arabic Names</button>
         <button class="mob-menu-item" onclick="showComparePanel();closeMobMenu()">⊕ Compare Stocks</button>
         <button class="mob-menu-item" onclick="showPortfolioPanel();closeMobMenu()">💼 Portfolio</button>
+        <button class="mob-menu-item" onclick="showBacktestPanel();closeMobMenu()">🧪 Backtest</button>
       </div>
     </div>
   </div>
@@ -17603,6 +17605,406 @@ function _stockOpportunity(d, bt, universe) {
     reasons.push(`Backtest: stocks with a Combined score of ${evidence.label} returned ${pc(evidence.fwd12Mean)} on average over the next 12 months (beat the average stock ${Math.round((evidence.hitRate || 0) * 100)}% of the time, ${evidence.n} observations)`);
   return { score, zone, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: basis, trap };
 }
+
+// ── 🧪 BACKTEST PANEL (UI) ───────────────────────────────────────────────────────────────────
+// Results come from data/backtest.json (weekly server job) or a run in this browser (cached in
+// localStorage, keyed by the snapshot dates); the newer of the two is shown.
+Object.assign(TIPS, {
+  bt_period:   'The backtest re-scores every stock at the last trading day of each month, using only the prices, dividends and financial statements that were public on that day (quarterly results count 45 days after the quarter, annual results 90 days after the year). It starts in the first month when at least 60% of stocks had published earnings in the data.',
+  bt_cagr:     'Compound annual growth rate — the steady yearly return that turns the starting value into the ending value. Total return: dividends reinvested on their ex-dates. Strategy returns are after a 0.155% cost on each buy and each sell.',
+  bt_cum:      'Total return over the whole backtest period (dividends reinvested, after costs for the strategies).',
+  bt_maxdd:    'Maximum drawdown — the largest fall from a peak to a later low, measured on the month-end values. How much you would have been down at the worst point.',
+  bt_vol:      'Annualised volatility — standard deviation of the monthly returns × √12. Higher = a bumpier ride.',
+  bt_hit:      'Hit rate — the share of months in which the strategy did better than the benchmark (the equal-weight average of all priced stocks, or TASI + dividends). 50% = no better than a coin toss.',
+  bt_turnover: 'Average one-way turnover per rebalance: the share of the portfolio sold (and replaced) each time. 100% = everything replaced. Higher turnover = higher costs.',
+  bt_holdings: 'Average number of stocks held.',
+  bt_ew:       'Equal-weight universe — every stock with a price that month, equal amounts, rebalanced monthly, dividends reinvested, no costs. ‘the average stock’: the fair yardstick for a stock-picking strategy (TASI is dominated by Aramco and the big banks).',
+  bt_tasi:     'TASI index level plus a 3.5%/year dividend proxy (the index itself excludes dividends). Periods drawn dashed include days where the index level was rebuilt from its constituents because Yahoo stopped serving TASI history.',
+  bt_spread:   'Average 12-month return of the top fifth of stocks by Combined score minus the bottom fifth. Positive = higher scores were followed by higher returns.',
+  bt_quintile: 'Each month the scored stocks are split into five equal groups by Combined score: Q1 = lowest 20%, Q5 = highest 20%. Bars show each group\'s average forward total return over the next 12 (and 3) months. If the score works, bars should rise from Q1 to Q5.',
+  bt_band:     'All stock-months in a Combined-score band, pooled: the average and median total return over the following 12 months, the average excess over the equal-weight universe in the same window, and how often the stock beat it. Windows overlap, so the observations are far from independent.',
+  bt_ic:       'Information coefficient — each month, the rank correlation (Spearman) between the factor and the stocks\' subsequent total returns. +1 = perfect ranking, 0 = no relation, negative = worked backwards. Monthly ICs of +0.03 to +0.08 are useful in practice; the table shows the average over all months.',
+  bt_tstat:    't-statistic of the average 3-month IC = average ÷ standard deviation × √(months), divided by √3 because consecutive 3-month windows overlap. Above ~2 suggests the effect is unlikely to be luck; below 1 = no evidence.',
+  bt_pctpos:   'Share of months in which the factor\'s IC (3-month horizon) was positive.',
+  bt_verdict:  'Works: average 3-month IC ≥ 0.03 with adjusted t ≥ 2. Weak: positive with t ≥ 1. Works in reverse: IC ≤ −0.03 with t ≤ −2. No evidence: anything else. With ~3.5 years of data, treat every verdict as provisional.',
+  bt_weights:  'A search over all 1,001 ways to split the Combined-score weights in steps of 10% (Fundamental, Technical, Buffett, PEG, DCF). Each set is judged by how much the top fifth of stocks (by the resulting score) beat the average stock over the next 3 months — fitted on the FIRST half of the months only, then checked untouched on the second half.',
+  bt_is:       'In-sample: average 3-month excess return of the top fifth over the average stock, on the first half of the months — the data the weights were chosen on (flattering by construction).',
+  bt_oos:      'Out-of-sample: the same measure on the second half of the months, which the search never saw. The honest test: only trust a weight set that also wins here.',
+  bt_tm:       'Time machine: the top 20 stocks by Combined score exactly as the dashboard would have ranked them on that date (point-in-time data only), with what each returned afterwards (total return, dividends reinvested). ‘Then’ price is that day\'s close on today\'s share basis (adjusted for later splits/bonus shares).',
+  bt_fv:       'Fair-value upside as the dashboard\'s composite model would have computed it on that date from the statements published by then (sector-default beta, no analyst data).',
+  bt_since:    'Total return from that date to the latest close in the data.',
+  bt_cost:     'Costs: 0.155% of the traded value on every buy and every sell (brokerage + exchange + VAT, approximate). No slippage modelled.',
+});
+const _btCharts = {};
+let _btLoadState = { loaded: false, loading: false, repo: false, local: false, err: null };
+const _BT_LS_KEY = 'TASI_backtest_local';
+
+function _btLocalKey() {
+  const day = ms => ms ? new Date(ms).toISOString().slice(0, 10) : '?';
+  return `${day(window._snapGenerated)}|${day(typeof _stmtSnapGenerated !== 'undefined' ? _stmtSnapGenerated : 0)}`;
+}
+function _btLocalGet() {
+  try { const o = JSON.parse(localStorage.getItem(_BT_LS_KEY) || 'null'); return o && o.res && o.res.version === _BT_VERSION ? o : null; } catch (e) { return null; }
+}
+function _btLocalPut(res) {
+  try { localStorage.setItem(_BT_LS_KEY, JSON.stringify({ key: _btLocalKey(), res })); return true; } catch (e) { return false; }
+}
+// Load data/backtest.json (no-store) and/or the local browser run; keep the newer one.
+async function _btLoad() {
+  if (_btLoadState.loading) return window._btResults || null;
+  _btLoadState.loading = true;
+  let repo = null, err = null;
+  try {
+    const resp = await fetch(`data/backtest.json?_cb=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    if (resp.ok) { const j = await _bodyJson(resp, 20000); if (j && j.version === _BT_VERSION && j.curves) repo = j; else err = 'unrecognised file'; }
+    else err = resp.status === 404 ? 'not generated yet' : 'HTTP ' + resp.status;
+  } catch (e) { err = String((e && e.message) || e); }
+  const local = _btLocalGet();
+  let pick = repo;
+  if (local && (!repo || local.res.generated > repo.generated)) pick = local.res;
+  if (pick && (!window._btResults || pick.generated >= (window._btResults.generated || 0))) window._btResults = pick;
+  _btLoadState = { loaded: true, loading: false, repo: !!repo, local: !!local, err };
+  _btRefreshPanel();
+  return window._btResults || null;
+}
+function _btIsStale(res) { return !res || !(res.generated > 0) || Date.now() - res.generated > _BT_STALE_MS; }
+
+function _btP(x, dp, plus) {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return '—';
+  return (plus !== false && x > 0 ? '+' : '') + (x * 100).toFixed(dp == null ? 1 : dp) + '%';
+}
+function _btCol(x) { return typeof x !== 'number' || !Number.isFinite(x) ? 'var(--tx3)' : x > 0 ? 'var(--green)' : x < 0 ? 'var(--red)' : 'var(--tx2)'; }
+function _btEnsureCSS() {
+  if (document.getElementById('bt-css')) return;
+  const st = document.createElement('style'); st.id = 'bt-css';
+  st.textContent = `
+#bt-modal .bt-sec{margin:16px 0 6px;font-family:var(--mono);font-size:10px;color:var(--tx2);text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;gap:6px}
+#bt-modal .bt-sec::after{content:'';flex:1;height:1px;background:var(--b1)}
+#bt-modal .bt-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px}
+#bt-modal .bt-card{background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:8px 10px;min-width:0}
+#bt-modal .bt-cl{font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;letter-spacing:.05em}
+#bt-modal .bt-cv{font-family:var(--mono);font-size:17px;font-weight:600;margin-top:2px}
+#bt-modal .bt-cs{font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:2px;line-height:1.4}
+#bt-modal .bt-note{font-size:10.5px;color:var(--tx2);line-height:1.55;margin:6px 0}
+#bt-modal .bt-small{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.5}
+#bt-modal .bt-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+#bt-modal table.bt-t{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:9.5px;table-layout:auto}
+#bt-modal .bt-t th{font-size:8px;color:var(--tx3);font-weight:500;text-align:right;padding:4px 5px;border-bottom:1px solid var(--b1);white-space:nowrap;text-transform:none;letter-spacing:0;cursor:default}
+#bt-modal .bt-t td{padding:4px 5px;border-bottom:1px solid var(--b1);text-align:right;white-space:nowrap;color:var(--tx2)}
+#bt-modal .bt-t th:first-child,#bt-modal .bt-t td:first-child{text-align:left;white-space:normal;min-width:96px}
+#bt-modal .bt-t tr.bt-bench td{background:var(--bg3);color:var(--tx)}
+#bt-modal .bt-chip{display:inline-block;font-size:8px;padding:1px 6px;border-radius:3px;border:1px solid;white-space:nowrap}
+#bt-modal .bt-btn{font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer}
+#bt-modal .bt-btn2{font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg3);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer}
+#bt-modal .bt-box{background:var(--bg3);border:1px solid var(--b1);border-radius:7px;padding:9px 11px;margin:8px 0}
+#bt-modal .bt-warnbox{background:var(--bg3);border:1px solid var(--amb);border-radius:7px;padding:9px 11px;margin:8px 0}
+#bt-modal .bt-prog{height:4px;background:var(--b2);border-radius:2px;overflow:hidden;margin-top:6px}
+#bt-modal .bt-prog>div{height:4px;background:var(--acc);width:0%;transition:width .2s}
+#bt-modal select{max-width:100%}
+#bt-modal details>summary{cursor:pointer;font-family:var(--mono);font-size:10px;color:var(--tx2)}
+@media (max-width:640px){
+  #bt-modal .bt-cv{font-size:15px}
+  #bt-modal .bt-t td,#bt-modal .bt-t th{padding:4px 4px !important;font-size:8.5px !important}
+  #bt-modal .bt-hide-m{display:none !important}
+}`;
+  document.head.appendChild(st);
+}
+
+function showBacktestPanel() {
+  _btEnsureCSS();
+  const ex = document.getElementById('bt-modal'); if (ex) ex.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+  <div class="mo" id="bt-modal" onclick="if(event.target===this)_btClose()">
+  <div class="modal" style="width:960px;max-height:92vh">
+    <div class="mhead"><div class="mhtop">
+      <div><div class="mtitle">🧪 Backtest &amp; Time Machine</div>
+      <div class="msub">What the dashboard would have said back then — and what happened next</div></div>
+      <div class="mclose" onclick="_btClose()">×</div>
+    </div></div>
+    <div class="mbody" id="bt-body"></div>
+  </div></div>`);
+  _btRefreshPanel();
+  if (!_btLoadState.loaded) _btLoad();
+}
+function _btClose() {
+  for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
+  const m = document.getElementById('bt-modal'); if (m) m.remove();
+}
+function _btRefreshPanel() {
+  const el = document.getElementById('bt-body'); if (!el) return;
+  for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
+  el.innerHTML = _btPanelHTML(window._btResults);
+  _btDrawCharts(window._btResults);
+}
+
+function _btRunControlsHTML(res) {
+  const busy = !!_btRun._busy;
+  const label = res ? '↻ Re-run in this browser' : '▶ Run the backtest in this browser';
+  return `<div class="bt-box" id="bt-runbox">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="${res ? 'bt-btn2' : 'bt-btn'}" id="bt-runbtn" onclick="_btRunInBrowser()" ${busy ? 'disabled' : ''}>${label}</button>
+      <span class="bt-small" id="bt-runmsg">${busy ? 'Running…' : 'Uses the data loaded on this page · about 5–60 s · nothing is sent anywhere'}</span>
+    </div>
+    <div class="bt-prog" id="bt-progwrap" style="${busy ? '' : 'display:none'}"><div id="bt-progbar"></div></div>
+  </div>`;
+}
+
+function _btPanelHTML(res) {
+  if (!res) {
+    const msg = !_btLoadState.loaded ? '<span class="spin"></span> Loading backtest results…'
+      : `No backtest results yet${_btLoadState.err ? ` (server file: ${escapeHTML(_btLoadState.err)})` : ''}. The weekly server job writes them automatically; you can also run the backtest here.`;
+    return `<div class="bt-note" style="margin-bottom:10px">${msg}</div>${_btLoadState.loaded ? _btRunControlsHTML(null) : ''}${_btHowHTML()}`;
+  }
+  const S = res.strategies || {}, P = res.period || {};
+  const src = res.env === 'headless' ? 'weekly server job' : 'run in this browser';
+  const stale = _btIsStale(res);
+  const gen = new Date(res.generated).toISOString().slice(0, 10);
+  const top = S.top10 || {}, ew = S.ew || {}, ta = S.tasi || {}, bu = S.buy || {};
+  const hitN = Math.round((top.hitEW || 0) * (P.partialLast ? P.rebalances - 1 : P.rebalances));
+  const months = P.partialLast ? P.rebalances - 1 : P.rebalances;
+  let h = `<div class="bt-small" style="margin-bottom:6px">Results from ${gen} (${src}) · data ${escapeHTML(P.start)} → ${escapeHTML(P.end)}${stale ? ` · <span style="color:var(--amb)">⚠ older than ${Math.round(_BT_STALE_MS / 864e5)} days — re-run below</span>` : ''}</div>`;
+  // (1) honest summary
+  const verdict = (top.cagr != null && ew.cagr != null)
+    ? `Buying the dashboard's Top-${res.params?.topN || 10} by Combined score each month would have returned <b style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}/yr</b> after costs, vs <b style="color:${_btCol(ew.cagr)}">${_btP(ew.cagr)}/yr</b> for the average stock and <b style="color:${_btCol(ta.cagr)}">${_btP(ta.cagr)}/yr</b> for TASI incl. ~3.5% dividends. It beat the average stock in ${hitN} of ${months} months. ${top.cagr > ew.cagr ? 'A real but modest edge on a short, survivor-only sample — see the caveats.' : 'No edge over simply holding every stock.'}`
+    : 'Not enough data for a summary.';
+  h += `<div class="bt-note">${verdict}</div>
+  <div class="bt-cards">
+    <div class="bt-card" ${T('bt_period')}><div class="bt-cl">Period</div><div class="bt-cv" style="font-size:13px">${escapeHTML(P.start || '—')}<br>→ ${escapeHTML(P.end || '—')}</div><div class="bt-cs">${P.rebalances || 0} monthly rebalances · ${(P.years || 0).toFixed(1)} yrs</div></div>
+    <div class="bt-card" ${T('bt_cagr')}><div class="bt-cl">Top-${res.params?.topN || 10} strategy</div><div class="bt-cv" style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(top.cum)} · max DD −${_btP(top.maxDD, 1, false)}</div></div>
+    <div class="bt-card" ${T('bt_ew')}><div class="bt-cl">Average stock (equal-wt)</div><div class="bt-cv" style="color:${_btCol(ew.cagr)}">${_btP(ew.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(ew.cum)} · max DD −${_btP(ew.maxDD, 1, false)}</div></div>
+    <div class="bt-card" ${T('bt_tasi')}><div class="bt-cl">TASI + dividends</div><div class="bt-cv" style="color:${_btCol(ta.cagr)}">${_btP(ta.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(ta.cum)} · max DD −${_btP(ta.maxDD, 1, false)}</div></div>
+    <div class="bt-card" ${T('bt_hit')}><div class="bt-cl">Hit rate vs average</div><div class="bt-cv">${_btP(top.hitEW, 0, false)}</div><div class="bt-cs">${hitN} of ${months} months · vs TASI ${_btP(top.hitTASI, 0, false)}</div></div>
+    <div class="bt-card" ${T('bt_spread')}><div class="bt-cl">Score spread Q5−Q1</div><div class="bt-cv" style="color:${_btCol(res.spread12)}">${_btP(res.spread12)}</div><div class="bt-cs">avg 12-month return, top vs bottom fifth</div></div>
+  </div>`;
+  // strategy table
+  const row = (k, s) => s ? `<tr><td>${escapeHTML(s.label)}</td><td style="color:${_btCol(s.cagr)}">${_btP(s.cagr)}</td><td>${_btP(s.cum)}</td><td>${s.maxDD != null ? '−' + _btP(s.maxDD, 1, false) : '—'}</td><td class="bt-hide-m">${_btP(s.vol, 1, false)}</td><td>${k === 'ew' ? '—' : _btP(s.hitEW, 0, false)}</td><td class="bt-hide-m">${s.turnover != null ? _btP(s.turnover, 0, false) : '—'}</td><td class="bt-hide-m">${s.avgHoldings != null ? s.avgHoldings.toFixed(1) : '—'}</td></tr>` : '';
+  h += `<div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th>Strategy</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_cum')}>Total</th><th ${T('bt_maxdd')}>Max DD</th><th class="bt-hide-m" ${T('bt_vol')}>Vol.</th><th ${T('bt_hit')}>Hit vs avg</th><th class="bt-hide-m" ${T('bt_turnover')}>Turnover</th><th class="bt-hide-m" ${T('bt_holdings')}>Holdings</th></tr></thead><tbody>
+    ${['top10', 'top10q', 'buy', 'ew', 'tasi'].map(k => row(k, S[k])).join('')}</tbody></table></div>
+    <div class="bt-small" style="margin-top:4px" ${T('bt_cost')}>Strategies after ${((res.params?.costPerSide || 0) * 100).toFixed(3)}% per buy/sell · total returns with dividends reinvested · BUY-signal strategy sits in cash when no stock scores ≥ ${res.params?.buyThreshold || 65} (${bu.cashPeriods || 0} months).</div>`;
+  // (2) equity curves
+  h += `<div class="bt-sec" ${T('bt_cagr')}>Growth of 100 SAR</div>
+    <div style="position:relative;height:230px"><canvas id="bt-curve"></canvas></div>
+    <div class="bt-small">${ta.reconPeriods ? `Dashed TASI segments: ${ta.reconPeriods} month(s) where the index level was rebuilt from its constituents.` : ''}</div>`;
+  // (3) quintiles + bands
+  const Q = res.quintiles || [];
+  const q1 = Q[0] || {}, q5 = Q[4] || {};
+  let ups = 0; for (let i = 1; i < Q.length; i++) if ((Q[i].m12 ?? -Infinity) > (Q[i - 1].m12 ?? Infinity)) ups++;
+  const sp = res.spread12;
+  const qVerdict = sp == null ? 'Not enough 12-month history yet.'
+    : sp > 0.05 ? `Yes — the top fifth beat the bottom fifth by ${_btP(sp)} over 12 months on average${ups >= 3 ? ', and returns mostly rise step by step from Q1 to Q5' : ', but the middle groups are not in order'}.`
+    : sp > 0 ? `Only slightly — the top fifth beat the bottom fifth by ${_btP(sp)} over 12 months; ${ups} of 4 steps rise.`
+    : `No — the top fifth did not beat the bottom fifth (${_btP(sp)} over 12 months).`;
+  h += `<div class="bt-sec" ${T('bt_quintile')}>Does a higher score lead to higher returns?</div>
+    <div class="bt-note">${qVerdict}</div>
+    <div style="position:relative;height:190px"><canvas id="bt-quint"></canvas></div>
+    <div class="bt-scroll" style="margin-top:6px"><table class="bt-t"><thead><tr><th>Group</th><th>1 m</th><th>3 m</th><th>12 m</th><th class="bt-hide-m">Median 12 m</th><th ${T('bt_hit')}>Beat avg (12 m)</th><th class="bt-hide-m" ${T('bt_cagr')}>CAGR (1-m reb.)</th></tr></thead><tbody>
+    ${Q.map(q => `<tr><td>Q${q.q}${q.q === 1 ? ' lowest' : q.q === 5 ? ' highest' : ''}</td><td style="color:${_btCol(q.m1)}">${_btP(q.m1)}</td><td style="color:${_btCol(q.m3)}">${_btP(q.m3)}</td><td style="color:${_btCol(q.m12)}">${_btP(q.m12)}</td><td class="bt-hide-m">${_btP(q.med12)}</td><td>${_btP(q.hit12, 0, false)}</td><td class="bt-hide-m" style="color:${_btCol(q.cagr)}">${_btP(q.cagr)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th ${T('bt_band')}>Combined score band</th><th>Avg 12 m</th><th class="bt-hide-m">Median</th><th>vs average stock</th><th>Beat avg</th><th class="bt-hide-m">Avg 3 m</th><th>Obs.</th></tr></thead><tbody>
+    ${(res.buckets || []).map(b => `<tr><td>${escapeHTML(b.label)}${b.lo >= 65 ? ' <span class="bt-small">(BUY)</span>' : ''}</td><td style="color:${_btCol(b.fwd12Mean)}">${_btP(b.fwd12Mean)}</td><td class="bt-hide-m">${_btP(b.fwd12Median)}</td><td style="color:${_btCol(b.excess12)}">${_btP(b.excess12)}</td><td>${_btP(b.hitRate, 0, false)}</td><td class="bt-hide-m">${_btP(b.fwd3Mean)}</td><td>${b.n12}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  // (4) factor table
+  const F = res.factorIC || {};
+  const vChip = v => { const m = { works: ['Works', 'var(--green)'], weak: ['Weak', 'var(--amb)'], inverse: ['Works in reverse', 'var(--blue)'], none: ['No evidence', 'var(--tx3)'] }[v] || ['—', 'var(--tx3)']; return `<span class="bt-chip" style="color:${m[1]};border-color:${m[1]}">${m[0]}</span>`; };
+  const icCell = s => s && s.mean != null ? `<span style="color:${_btCol(s.mean)}">${s.mean >= 0 ? '+' : ''}${s.mean.toFixed(3)}</span>` : '—';
+  const keys = (F.keys || []).slice().sort((a, b) => ((F[b]?.[F[b]?.basis]?.mean) ?? -9) - ((F[a]?.[F[a]?.basis]?.mean) ?? -9));
+  h += `<div class="bt-sec" ${T('bt_ic')}>Which signals actually predicted returns?</div>
+    <div class="bt-note">IC = how well each signal ranked the stocks' later returns, month by month (+0.05 is useful in practice; negative = it worked backwards). A factor marked "works in reverse" (e.g. buying the biggest pullbacks) means the opposite tilt paid.</div>
+    <div class="bt-scroll"><table class="bt-t"><thead><tr><th>Signal</th><th class="bt-hide-m" ${T('bt_ic')}>IC 1 m</th><th ${T('bt_ic')}>IC 3 m</th><th ${T('bt_ic')}>IC 12 m</th><th ${T('bt_tstat')}>t (3 m)</th><th class="bt-hide-m" ${T('bt_pctpos')}>Months +</th><th ${T('bt_verdict')}>Verdict</th></tr></thead><tbody>
+    ${keys.map(k => { const e = F[k] || {}; const b = e[e.basis] || {}; return `<tr><td>${escapeHTML(e.label || k)}</td><td class="bt-hide-m">${icCell(e.h1)}</td><td>${icCell(e.h3)}</td><td>${icCell(e.h12)}</td><td>${b.tAdj != null ? b.tAdj.toFixed(1) : '—'}${e.basis === 'h1' ? '<span class="bt-small"> (1m)</span>' : ''}</td><td class="bt-hide-m">${_btP(b.pctPos, 0, false)}</td><td>${vChip(e.verdict)}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="bt-small" style="margin-top:4px">Months with ≥ ${res.params?.minIcStocks || 20} stocks having both the signal and the return. Own-history valuation and Piotroski need more statement history, so they have fewer months.</div>`;
+  // (5) weights
+  const W = res.weights;
+  if (W && W.best && W.current) {
+    const wk = W.keys || WEIGHT_KEYS;
+    const wRow = (name, x, hl) => `<tr${hl ? ' style="background:var(--adm)"' : ''}><td>${name}</td>${wk.map(k => `<td>${Math.round((x.w?.[k] || 0) * 100)}%</td>`).join('')}<td style="color:${_btCol(x.is)}">${_btP(x.is)}</td><td style="color:${_btCol(x.oos)}"><b>${_btP(x.oos)}</b></td></tr>`;
+    const better = W.best.oos != null && W.current.oos != null && W.best.oos > W.current.oos;
+    h += `<div class="bt-sec" ${T('bt_weights')}>Suggested score weights (automatic search)</div>
+    <div class="bt-scroll"><table class="bt-t"><thead><tr><th>Weights</th>${wk.map(k => `<th>${escapeHTML(WEIGHT_LABELS[k] || k)}</th>`).join('')}<th ${T('bt_is')}>In-sample</th><th ${T('bt_oos')}>Out-of-sample</th></tr></thead><tbody>
+      ${wRow('Your current', W.current, false)}${wRow('Best in-sample', W.best, true)}${W.equal ? wRow('Equal', W.equal, false) : ''}
+    </tbody></table></div>
+    <div class="bt-small" style="margin-top:4px">3-month excess return of the top fifth over the average stock · in-sample ${escapeHTML((W.isRange || []).join(' → '))} (${W.nIS} months) · out-of-sample ${escapeHTML((W.oosRange || []).join(' → '))} (${W.nOOS} months).</div>
+    <div class="bt-warnbox"><div class="bt-note" style="margin:0"><b>⚠ Overfitting warning.</b> Trying ${W.combos} weight sets on ${W.nIS} months will always find one that looks great in-sample by luck. ${better
+      ? `The best in-sample set also beat your current weights on the later, unseen months (${_btP(W.best.oos)} vs ${_btP(W.current.oos)}) — worth considering, but it is still a short sample.`
+      : `It did <b>not</b> beat your current weights on the later, unseen months (${_btP(W.best.oos)} vs ${_btP(W.current.oos)}) — most likely luck in the first half. Keep your current weights.`} Nothing is applied automatically — change weights in ⚙ Settings if you decide to.</div></div>
+    <details><summary>Next 4 best in-sample weight sets</summary><div class="bt-scroll"><table class="bt-t"><tbody>${(W.top || []).slice(1).map((x, i) => wRow('#' + (i + 2), x, false)).join('')}</tbody></table></div></details>`;
+  }
+  // (6) time machine
+  const TM = (res.timeMachine && res.timeMachine.dates) || [];
+  if (TM.length) {
+    let def = TM.length - 1;
+    for (let i = TM.length - 1; i >= 0; i--) if (TM[i].bench && TM[i].bench.b12 != null) { def = i; break; }
+    if (_btSelectTM._idx != null && _btSelectTM._idx < TM.length) def = _btSelectTM._idx;
+    h += `<div class="bt-sec" ${T('bt_tm')}>Time machine</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <label class="bt-small" for="bt-tm-sel">Show the dashboard's top 20 on</label>
+      <select id="bt-tm-sel" onchange="_btSelectTM(+this.value)">${TM.map((x, i) => `<option value="${i}"${i === def ? ' selected' : ''}>${escapeHTML(x.d)}</option>`).join('')}</select>
+    </div>
+    <div id="bt-tm">${_btTimeMachineHTML(res, def)}</div>`;
+  }
+  // (7) export
+  h += `<div class="bt-sec">Export &amp; share</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="bt-btn" onclick="_btExportCSV()">⤓ CSV (time machine + factors)</button>
+      <button class="bt-btn2" onclick="_btExportJSON()">⤓ Full results (JSON)</button>
+    </div>
+    <div class="bt-small" style="margin-top:4px">Public market data only — no portfolio information is included. Send these files back to tune the scoring.</div>`;
+  // (8) caveats + run controls + method
+  const fx = res.dataFixes || [];
+  h += `<div class="bt-sec">Caveats — read before trusting any number</div>
+    <div class="bt-box"><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${(res.caveats || []).map(c => `<li>${escapeHTML(c)}</li>`).join('')}</ul>
+    ${fx.length ? `<details style="margin-top:6px"><summary>Price-data repairs (${fx.length} stocks)</summary><div class="bt-small" style="margin-top:4px">${fx.map(x => `${escapeHTML(x.tk)}: ${x.fixes.map(f => escapeHTML(f.type === 'split' ? `consolidation/split ×${(+f.r).toFixed(3)} applied before ${f.d}` : f.type === 'bad-tick' ? `bad tick ${f.from}${f.to !== f.from ? '→' + f.to : ''} replaced` : `jump ×${f.f} on ${f.d} counted as 0% return`)).join('; ')}`).join('<br>')}</div></details>` : ''}
+    </div>
+    ${_btRunControlsHTML(res)}
+    ${_btHowHTML()}`;
+  return h;
+}
+function _btHowHTML() {
+  return `<details style="margin-top:8px"><summary>How the backtest works</summary><div class="bt-note">
+    At the last trading day of every month it rebuilds each stock exactly as it was known then — prices and dividends up to that day, financial statements only once they had been published (quarterly results 45 days after the quarter, annual results 90 days after the year end), market value with the share count of the time — and runs the dashboard's own scoring code on it (Fundamental, Technical on dividend-adjusted prices, Buffett, PEG, fair value, Combined with your weights, sector medians of that date). Data the dashboard only has for today (analyst targets, forward estimates, Yahoo beta and quote ratios, the built-in 2024–25 estimates) is left out. It then measures what each stock returned over the next 1, 3, 6 and 12 months (dividends reinvested) and compares simple strategies with the average stock and TASI. Everything is computed automatically with fixed rules — no AI.</div></details>`;
+}
+function _btSelectTM(i) {
+  _btSelectTM._idx = i;
+  const el = document.getElementById('bt-tm'); if (el && window._btResults) el.innerHTML = _btTimeMachineHTML(window._btResults, i);
+}
+function _btTimeMachineHTML(res, i) {
+  const x = res.timeMachine && res.timeMachine.dates && res.timeMachine.dates[i];
+  if (!x) return '';
+  const C = res.timeMachine.cols, ix = Object.fromEntries(C.map((c, k) => [c, k]));
+  const sig = s => { const c = s === 'Buy' ? 'var(--green)' : s === 'Hold' ? 'var(--amb)' : 'var(--red)'; return `<span class="bt-chip" style="color:${c};border-color:${c}">${escapeHTML(s)}</span>`; };
+  const avg = k => { const v = x.rows.slice(0, res.params?.topN || 10).map(r => r[ix[k]]).filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const t10 = { r3: avg('r3'), r12: avg('r12'), rNow: avg('rNow') };
+  const cell = v => `<td style="color:${_btCol(v)}">${_btP(v)}</td>`;
+  return `<div class="bt-note">On ${escapeHTML(x.d)} the dashboard (point-in-time) ranked ${x.n} stocks. Its top ${res.params?.topN || 10} went on to return <b style="color:${_btCol(t10.rNow)}">${_btP(t10.rNow)}</b> to date, vs <b style="color:${_btCol(x.bench.bNow)}">${_btP(x.bench.bNow)}</b> for the average stock and ${_btP(x.tasi && x.tasi.tNow)} for TASI incl. dividends.</div>
+  <div class="bt-scroll"><table class="bt-t"><thead><tr><th>Stock</th><th>Score</th><th class="bt-hide-m">Signal</th><th ${T('bt_fv')}>FV up</th><th>P/E</th><th class="bt-hide-m">Then</th><th>3 m</th><th>12 m</th><th ${T('bt_since')}>Since</th></tr></thead><tbody>
+  ${x.rows.map((r, k) => `<tr><td><b style="color:var(--tx)">${k + 1}. ${escapeHTML(String(r[ix.tk]).replace(/\.SR$/, ''))}</b><div class="bt-small" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(r[ix.name])}</div></td>
+    <td><b>${r[ix.combined]}</b></td><td class="bt-hide-m">${sig(r[ix.signal])}</td><td style="color:${_btCol(r[ix.fvUpside])}">${_btP(r[ix.fvUpside], 0)}</td>
+    <td>${r[ix.pe] != null ? r[ix.pe].toFixed(1) : '—'}</td><td class="bt-hide-m">${r[ix.price] != null ? r[ix.price].toFixed(2) : '—'}</td>${cell(r[ix.r3])}${cell(r[ix.r12])}${cell(r[ix.rNow])}</tr>`).join('')}
+  <tr class="bt-bench"><td>Top ${res.params?.topN || 10} average</td><td></td><td class="bt-hide-m"></td><td></td><td></td><td class="bt-hide-m"></td>${cell(t10.r3)}${cell(t10.r12)}${cell(t10.rNow)}</tr>
+  <tr class="bt-bench"><td>Average stock</td><td></td><td class="bt-hide-m"></td><td></td><td></td><td class="bt-hide-m"></td>${cell(x.bench.b3)}${cell(x.bench.b12)}${cell(x.bench.bNow)}</tr>
+  <tr class="bt-bench"><td>TASI + 3.5% div.</td><td></td><td class="bt-hide-m"></td><td></td><td></td><td class="bt-hide-m"></td>${cell(x.tasi && x.tasi.t3)}${cell(x.tasi && x.tasi.t12)}${cell(x.tasi && x.tasi.tNow)}</tr>
+  </tbody></table></div>
+  <div class="bt-small" style="margin-top:4px">— = the window reaches beyond today's data. Returns include dividends.</div>`;
+}
+
+function _btDrawCharts(res) {
+  if (!res || !document.getElementById('bt-curve')) return;
+  if (typeof Chart === 'undefined') { if ((_btDrawCharts._n = (_btDrawCharts._n || 0) + 1) <= 50) setTimeout(() => _btDrawCharts(window._btResults), 200); return; }
+  _btDrawCharts._n = 0;
+  for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
+  const light = document.body.classList.contains('light');
+  const tick = light ? '#555' : '#9aa', grid = light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
+  const C = res.curves || {};
+  const recon = C.tasiRecon || [];
+  const ds = (label, data, color, extra) => Object.assign({ label, data: (data || []).map(v => v == null ? null : +(v * 100).toFixed(2)), borderColor: color, backgroundColor: color, borderWidth: 1.8, pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true }, extra || {});
+  const cv = document.getElementById('bt-curve');
+  if (cv && (C.dates || []).length) {
+    _btCharts.curve = new Chart(cv, {
+      type: 'line',
+      data: { labels: C.dates, datasets: [
+        ds(`Top-${res.params?.topN || 10} monthly`, C.top10, '#00d4aa', { borderWidth: 2.4 }),
+        ds(`Top-${res.params?.topN || 10} quarterly`, C.top10q, '#60a5fa'),
+        ds('BUY signals', C.buy, '#a855f7'),
+        ds('Average stock', C.ew, '#f59e0b'),
+        ds('TASI + div.', C.tasi, light ? '#64748b' : '#8a9ab5', { segment: { borderDash: c => recon[c.p0DataIndex] ? [4, 3] : undefined } }),
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { color: tick, font: { size: 9 }, boxWidth: 10, padding: 6 } },
+          tooltip: { callbacks: { title: it => it.length ? String(it[0].label) : '', label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : c.parsed.y.toFixed(1)} (${c.parsed.y >= 100 ? '+' : ''}${(c.parsed.y - 100).toFixed(1)}%)` } } },
+        scales: { x: { ticks: { color: tick, font: { size: 8 }, maxTicksLimit: 7, callback: function (v) { const l = this.getLabelForValue(v); return l ? l.slice(0, 7) : l; } }, grid: { display: false } },
+                  y: { ticks: { color: tick, font: { size: 8 } }, grid: { color: grid }, title: { display: true, text: 'value of 100 SAR', color: tick, font: { size: 8 } } } } },
+    });
+  }
+  const qv = document.getElementById('bt-quint');
+  const Q = res.quintiles || [];
+  if (qv && Q.length) {
+    const b12 = (res.timeMachine?.dates || []).map(x => x.bench && x.bench.b12).filter(Number.isFinite);
+    const ew12 = b12.length ? b12.reduce((a, b) => a + b, 0) / b12.length : null;
+    const pc = v => v == null ? null : +(v * 100).toFixed(2);
+    const datasets = [
+      { type: 'bar', label: 'Avg 12-month return', data: Q.map(q => pc(q.m12)), backgroundColor: Q.map(q => (q.m12 || 0) >= 0 ? 'rgba(34,197,94,0.75)' : 'rgba(239,68,68,0.7)'), borderRadius: 3 },
+      { type: 'bar', label: 'Avg 3-month return', data: Q.map(q => pc(q.m3)), backgroundColor: light ? 'rgba(100,116,139,0.5)' : 'rgba(138,154,181,0.45)', borderRadius: 3 },
+    ];
+    if (ew12 != null) datasets.push({ type: 'line', label: 'Average stock, 12 m', data: Q.map(() => pc(ew12)), borderColor: '#f59e0b', borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0, fill: false });
+    _btCharts.quint = new Chart(qv, {
+      data: { labels: Q.map(q => q.q === 1 ? 'Q1 low' : q.q === 5 ? 'Q5 high' : 'Q' + q.q), datasets },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { color: tick, font: { size: 9 }, boxWidth: 10, padding: 6 } },
+          tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : (c.parsed.y >= 0 ? '+' : '') + c.parsed.y.toFixed(1) + '%'}` } } },
+        scales: { x: { ticks: { color: tick, font: { size: 9 } }, grid: { display: false } },
+                  y: { ticks: { color: tick, font: { size: 8 }, callback: v => v + '%' }, grid: { color: grid } } } },
+    });
+  }
+}
+
+async function _btRunInBrowser() {
+  if (_btRun._busy) return;
+  const ready = allData.filter(d => (d.closes || []).length > 200 && d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly)).length;
+  const msg = () => document.getElementById('bt-runmsg'), bar = () => document.getElementById('bt-progbar');
+  if (ready < 100) { if (msg()) msg().textContent = `⚠ Only ${ready} stocks have price history and statements loaded — wait for the data to finish loading, then try again.`; return; }
+  const btn = document.getElementById('bt-runbtn'); if (btn) btn.disabled = true;
+  const pw = document.getElementById('bt-progwrap'); if (pw) pw.style.display = '';
+  try {
+    const res = await _btRun({ env: 'browser' }, (p, m) => {
+      if (bar()) bar().style.width = Math.round(p * 100) + '%';
+      if (msg()) msg().textContent = `${Math.round(p * 100)}% · ${m}`;
+    });
+    const saved = _btLocalPut(res);
+    window._btResults = res;
+    _btRefreshPanel();
+    showToast(saved ? '✓ Backtest finished — saved in this browser' : '✓ Backtest finished (too large to save in this browser — export it to keep it)');
+  } catch (e) {
+    if (msg()) msg().textContent = '⚠ ' + String((e && e.message) || e);
+    if (btn) btn.disabled = false;
+  }
+}
+
+function _btCsvCell(v) {
+  if (v == null) return '';
+  const s = typeof v === 'number' ? String(Math.round(v * 1e6) / 1e6) : String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function _btCSV(res) {
+  const L = [], row = a => L.push(a.map(_btCsvCell).join(','));
+  row([`TASI Dashboard backtest — generated ${res.generatedISO} (${res.env}) — ${res.period.start} to ${res.period.end}, ${res.period.rebalances} monthly rebalances — returns as fractions (0.05 = 5%)`]);
+  L.push(''); row(['[Strategies]']); row(['strategy', 'cagr', 'total', 'maxDD', 'volatility', 'hitVsAvgStock', 'hitVsTASI', 'turnover', 'avgHoldings', 'periods']);
+  for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) { const s = res.strategies[k]; if (s) row([s.label, s.cagr, s.cum, s.maxDD, s.vol, s.hitEW, s.hitTASI, s.turnover, s.avgHoldings, s.periods]); }
+  L.push(''); row(['[Quintiles by Combined score]']); row(['quintile', 'avg1m', 'avg3m', 'avg12m', 'median12m', 'beatAvg12m', 'stockBeatAvg12m', 'cagr']);
+  for (const q of res.quintiles || []) row(['Q' + q.q, q.m1, q.m3, q.m12, q.med12, q.hit12, q.stockHit12, q.cagr]);
+  L.push(''); row(['[Combined score bands — pooled stock-months]']); row(['band', 'obs12m', 'avg12m', 'median12m', 'excess12m', 'beatAvg', 'obs3m', 'avg3m']);
+  for (const b of res.buckets || []) row([b.label, b.n12, b.fwd12Mean, b.fwd12Median, b.excess12, b.hitRate, b.n3, b.fwd3Mean]);
+  L.push(''); row(['[Factor rank-IC (Spearman)]']); row(['factor', 'horizonMonths', 'meanIC', 'sd', 't', 'tAdjusted', 'months', 'shareMonthsPositive', 'verdict']);
+  const F = res.factorIC || {};
+  for (const k of F.keys || []) for (const h of [1, 3, 12]) { const s = F[k]['h' + h]; row([k, h, s.mean, s.sd, s.t, s.tAdj, s.n, s.pctPos, F[k].verdict]); }
+  if (res.weights) {
+    const W = res.weights;
+    L.push(''); row([`[Weight search — ${W.objective}; in-sample ${(W.isRange || []).join('..')}, out-of-sample ${(W.oosRange || []).join('..')}]`]);
+    row(['set', ...W.keys, 'inSample', 'outOfSample']);
+    const wr = (n, x) => x && row([n, ...W.keys.map(k => x.w[k]), x.is, x.oos]);
+    wr('current', W.current); wr('bestInSample', W.best); wr('equal', W.equal); (W.top || []).forEach((x, i) => wr('top' + (i + 1), x));
+  }
+  L.push(''); row(['[Time machine — top 20 by Combined score at each rebalance date]']);
+  row(['date', 'rank', 'ticker', 'name', 'combined', 'signal', 'fvUpside', 'pe', 'priceThen', 'ret3m', 'ret12m', 'retToDate', 'avgStock3m', 'avgStock12m', 'avgStockToDate', 'tasi3m', 'tasi12m', 'tasiToDate']);
+  for (const x of (res.timeMachine && res.timeMachine.dates) || []) x.rows.forEach((r, i) => row([x.d, i + 1, ...r, x.bench.b3, x.bench.b12, x.bench.bNow, x.tasi.t3, x.tasi.t12, x.tasi.tNow]));
+  L.push(''); row(['[Caveats]']); for (const c of res.caveats || []) row([c]);
+  return L.join('\n');
+}
+function _btExportCSV() {
+  const res = window._btResults; if (!res) return;
+  downloadBlob(_btCSV(res), 'text/csv;charset=utf-8', `TASI_backtest_${res.period.end}.csv`);
+}
+function _btExportJSON() {
+  const res = window._btResults; if (!res) return;
+  // No BOM (downloadBlob adds one for Excel) — a BOM breaks strict JSON parsers.
+  const url = URL.createObjectURL(new Blob([JSON.stringify(res, null, 1)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = `TASI_backtest_${res.period.end}.json`;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('bt-modal')) _btClose(); });
+// Load the server results shortly after start (background, never blocks the table).
+setTimeout(() => { _btLoad().catch(() => {}); }, 2500);
 
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
 
