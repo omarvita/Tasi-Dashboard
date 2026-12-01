@@ -251,6 +251,24 @@ ok(near(vsT.beta, 1 / (1 + 0.035 / 12), 1e-4) && near(vsT.corr, 1, 1e-4), 'beta 
 ok(near(vsT.priceOnly.alpha, 0, 1e-4) && Math.abs(vsT.alpha + 0.035) < 0.003, 'alpha: price-only 0, vs total return ' + (vsT.alpha * 100).toFixed(2) + '%/yr (≈ −3.5% missed dividends)');
 delete global.allData; delete global.tasiIndex;
 
+// DRIP without a recorded dividend (owner Q 2026-12-01): reinvested units are NOT new cash.
+{ const base = () => ({ type: 'manual', unit: 'unit', ccy: 'SAR', history: [
+    { id: 'b1', ts: 1, d: '2024-01-01', t: 'buy', u: 1000, price: 10 },
+    { id: 'r1', ts: 2, d: '2025-01-05', t: 'reinvest', u: 50, price: 10 } ], dividends: [] });
+  const A1 = base(); _pv3Rebuild(A1); const s1 = _portV3CashflowsAndStats(A1);
+  ok(s1.cfs.length === 1 && s1.cfs[0].v === -10000, 'DRIP, no dividend entered: only the 10,000 buy is a cash flow (reinvest not booked as new cash)');
+  ok(s1.totalDivs === 500 && s1.dripIncome === 500, 'DRIP, no dividend entered: the 500 reinvested counts as dividend income');
+  const A2 = base(); A2.dividends = [{ id: 'dv1', d: '2024-12-20', amount: 500 }]; _pv3Rebuild(A2); const s2 = _portV3CashflowsAndStats(A2);
+  ok(s2.cfs.length === 1 && s2.totalDivs === 500 && s2.dripIncome === 0, 'DRIP + its dividend entered: no cash flow either side, income counted once (500)');
+  const A3 = base(); A3.dividends = [{ id: 'dv2', d: '2024-12-20', amount: 600 }]; _pv3Rebuild(A3); const s3 = _portV3CashflowsAndStats(A3);
+  ok(s3.cfs.some(f => f.v === 100) && s3.totalDivs === 600, 'partly reinvested dividend: only the 100 paid out is a cash inflow; income 600');
+  ok(_pv3TotalBought(A1) === 10000, 'Total Return base = own cash (10,000), DRIP excluded');
+  const tr = (0 + s1.totalDivs) / _pv3TotalBought(A1);   // price flat: P&L 0
+  ok(near(tr, 0.05), 'Total Return % = 500 / 10,000 = 5% (was 0% without a dividend entry, 4.8% with)');
+  const xi = _xirr([...s1.cfs, { t: new Date('2026-01-01').getTime(), v: 10500 }]);
+  ok(xi != null && xi > 0.02 && xi < 0.03, 'XIRR sees the reinvested dividend as return: 10,000 → 10,500 over 2 years ≈ 2.5%/yr (got ' + (xi * 100).toFixed(2) + '%)');
+}
+
 // Fund trades act as NAV updates (owner request 2026-12-01): a fund buy/sell price dated after
 // the current NAV becomes the NAV; an older trade never replaces a newer NAV; gold is excluded.
 { const F = { type: 'manual', unit: 'unit', ccy: 'SAR', navPrice: 10, navDate: '2026-05-01', history: [
