@@ -49,12 +49,15 @@ vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', c
 { const m = html.match(/const _clamp01 = [^;]+;/); if (m) vm.runInContext(m[0], ctx); }
 // Market statement timelines depend on the availability-lag / staleness consts.
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
+{ const m = html.match(/const _STMT_FLOW_FIELDS = \{[\s\S]*?\};/); if (m) vm.runInContext(m[0].replace('const ', 'globalThis.'), ctx); }
+{ for (const m of html.matchAll(/^const STMT_(?:QTR|ANNUAL)_MAX\s*=\s*\d+;/gm)) vm.runInContext(m[0], ctx); }
 for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
                   '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps',
                   // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
                   '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings',
                   '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
-                  '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth']) {
+                  '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth',
+                  '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
 // Data-job helpers (scripts/fetch_market_data.mjs) — same brace-matched extraction from the script.
@@ -88,7 +91,7 @@ const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot
         _shareFactorAt, scoreTechnicalWithSteps,
         _yearsBetween, _sameQtrLastYearIdx, _ttmSum, _cagrRows, _histGrowth, _normalizedEarnings, _piotroski, _debtMetrics,
         _ndEbitdaTier, _coverTier, _leverageCapacity, _dcfProject, _reverseDCF, _impliedGrowthVerdict, _impliedROE,
-        scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed } = ctx;
+        scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed, _prevPeriodIdx, _isSemiAnnualRows, _stmtFillGaps, mergeStatements, _mergeStmtByAge } = ctx;
 
 // ── tiny assertion harness ──
 let passed = 0, failed = 0;
@@ -745,6 +748,54 @@ const pioStock = (over = {}) => ({
   eq((ir - 0.03) / (0.11 - 0.03), 1.8, 'justified P/B at the implied ROE equals the market P/B');
   eq(_impliedROE(null, 0.11, 0.03), null, 'no P/B → null');
   eq(_histGrowth({ is:[{ fiscal_date:'2025-12-31', revenue:121, net_income:5 }, { fiscal_date:'2023-12-31', revenue:100, net_income:-1 }] }).rev.cagr.toFixed(4), '0.1000', '_histGrowth revenue CAGR over 2 yrs');
+}
+
+// ════════ Statement tables: calculated gaps, QoQ, snapshot merge (owner screenshot 4323.SR) ════════
+{
+  const Q = { is: [
+    { fiscal_date: '2026-06-30', revenue: 148.7, net_income: 31.5 },
+    { fiscal_date: '2026-03-31', revenue: 185.5, net_income: 35.6 },
+    { fiscal_date: '2025-09-30', revenue: 148.6, net_income: 49.2 },      // 2025 Q4 row missing entirely
+    { fiscal_date: '2025-06-30', revenue: 104.2, net_income: 37.1 },
+    { fiscal_date: '2025-03-31', revenue: 101.5, net_income: 22.4 } ],
+    bs: [ { fiscal_date: '2026-06-30', total_assets: 1840, total_equity: 801 }, { fiscal_date: '2025-09-30', total_assets: 1440, total_liabilities: 697, total_equity: 741 } ],
+    cf: [ { fiscal_date: '2026-06-30', operating_activities: 30.2, capital_expenditure: -0.04 } ] };
+  const A = { is: [ { fiscal_date: '2025-12-31', revenue: 522.7, net_income: 135.3 } ],
+              bs: [ { fiscal_date: '2025-12-31', total_assets: 1700, total_liabilities: 937, total_equity: 768 } ] };
+  const f = _stmtFillGaps(Q, A, true);
+  const q4 = f.is.find(r => r.fiscal_date === '2025-12-31');
+  eq(!!q4, true, 'missing 2025 Q4 row inserted from annual − Q1..Q3');
+  eq(+q4.revenue.toFixed(1), 168.4, 'Q4 revenue = 522.7 − (101.5+104.2+148.6) = 168.4');
+  eq(+q4.net_income.toFixed(1), 26.6, 'Q4 net income = 135.3 − (22.4+37.1+49.2)');
+  eq(typeof q4._calc.revenue, 'string', 'calculated field is marked with a reason');
+  eq(f.is.map(r => r.fiscal_date).join(','), '2026-06-30,2026-03-31,2025-12-31,2025-09-30,2025-06-30,2025-03-31', 'rows stay newest-first after insert');
+  eq(Q.is.length, 5, 'input statements are not mutated (display-only copies)');
+  const semi0 = [ { fiscal_date: '2025-06-30' }, { fiscal_date: '2024-12-31' } ];
+  const yoy = yoyGrowth(f.is, 'revenue');
+  eq(+(yoy[1] * 100).toFixed(1), 82.8, 'YoY 2026 Q1 vs 2025 Q1 = +82.8% (found by date)');
+  eq(_prevPeriodIdx(f.is, 2, false), 3, 'QoQ: 2025 Q4 → previous quarter 2025 Q3');
+  eq(_prevPeriodIdx(Q.is, 1, false), -1, 'QoQ: no previous period across a gap (2026 Q1 → 2025 Q3 in raw data)');
+  eq(_prevPeriodIdx(semi0, 0, true), 1, 'HoH: half-year filer compares with the previous half');
+  const bsQ4 = f.bs.find(r => r.fiscal_date === '2025-12-31');
+  eq(bsQ4 && bsQ4.total_assets, 1700, 'missing year-end balance sheet taken from the annual report');
+  eq(f.bs[0].total_liabilities, 1039, 'liabilities = assets − equity when not reported');
+  eq(+f.cf[0].free_cash_flow.toFixed(2), 30.16, 'FCF = operating CF − |capex| when not reported');
+  // cumulative / inconsistent quarters (sum > year) → no Q4 derived
+  const bad = _stmtFillGaps({ is: [ { fiscal_date: '2025-09-30', revenue: 400 }, { fiscal_date: '2025-06-30', revenue: 250 }, { fiscal_date: '2025-03-31', revenue: 100 } ] }, { is: [ { fiscal_date: '2025-12-31', revenue: 520 } ] }, true);
+  eq(bad.is.length, 3, 'quarters summing above the full year (cumulative data) → no Q4 invented');
+  // half-year filer: H2 = year − H1
+  const semi = _stmtFillGaps({ is: [ { fiscal_date: '2025-06-30', revenue: 60, net_income: 10 }, { fiscal_date: '2024-12-31', revenue: 55 }, { fiscal_date: '2024-06-30', revenue: 50, net_income: 8 } ] },
+                             { is: [ { fiscal_date: '2024-12-31', revenue: 110, net_income: 20 } ] }, true);
+  eq(_isSemiAnnualRows(semi.is), true, 'half-year rows detected');
+  eq(semi.is.find(r => r.fiscal_date === '2024-12-31').net_income, 12, 'H2 net income = year − H1 (20 − 8), reported H2 revenue kept');
+  eq(semi.is.find(r => r.fiscal_date === '2024-12-31').revenue, 55, 'reported value never overwritten');
+  // snapshot merge: newer source wins a conflict, the other fills gaps
+  const drive = { is: [ { fiscal_date: '2026-03-31', revenue: 185.5, eps: 0.71 }, { fiscal_date: '2025-03-31', eps: 0.447 } ] };
+  const snap  = { is: [ { fiscal_date: '2026-03-31', revenue: 999 }, { fiscal_date: '2025-03-31', revenue: 101.5, net_income: 22.4 } ] };
+  const m1 = _mergeStmtByAge(drive, 2000, snap, 1000, 60);
+  eq(m1.is.find(r => r.fiscal_date === '2025-03-31').revenue, 101.5, 'merge: snapshot fills the year-ago revenue the cached copy lacked');
+  eq(m1.is.find(r => r.fiscal_date === '2026-03-31').revenue, 185.5, 'merge: newer source wins a field both report');
+  eq(_mergeStmtByAge(drive, 1000, snap, 2000, 60).is.find(r => r.fiscal_date === '2026-03-31').revenue, 999, 'merge: when the snapshot is newer it wins conflicts');
 }
 
 // ── result ──
