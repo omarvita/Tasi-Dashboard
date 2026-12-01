@@ -16737,7 +16737,7 @@ function _renderIndicatorHistChart(ctx) {
 //   curves     { dates [start, every rebalance…, final data day], top10, top10q, buy, ew, tasi
 //                (growth of 1, net of costs for strategies), tasiRecon [per period: TASI level
 //                rebuilt from constituents on a day inside it] }
-//   quintiles  [{ q 1(lowest Combined)…5(highest), m1,m3,m12 (avg of per-date equal-weight forward
+//   quintiles  [{ q 1(lowest Combined)…5(highest), m1,m3,m6,m12 (avg of per-date equal-weight forward
 //                total returns), med12 (median stock), hit12 (share of dates the quintile beat the
 //                equal-weight universe), stockHit12, cagr (monthly-rebalanced, no costs), dates12 }],
 //   spread12   Q5 − Q1 average 12-month forward return
@@ -17382,14 +17382,14 @@ async function _btRunInner(opts, onProgress) {
   // 7) Benchmarks per date & horizon, quintiles, score bands
   const H = [1, 3, 6, 12];
   const bench = recs.map(rec => { const o2 = {}; for (const h of H) o2[h] = mean(rec.rows.map(r => fwd(r.k, rec.j, h))); o2.now = mean(rec.rows.map(r => toEnd(r.k, rec.j))); return o2; });
-  const quint = [1, 2, 3, 4, 5].map(q => ({ q, per: { 1: [], 3: [], 12: [] }, pooled12: [], hits: 0, hitN: 0, sHit: 0, sN: 0 }));
+  const quint = [1, 2, 3, 4, 5].map(q => ({ q, per: { 1: [], 3: [], 6: [], 12: [] }, pooled12: [], hits: 0, hitN: 0, sHit: 0, sN: 0 }));
   recs.forEach((rec, i) => {
     const n = rec.ranked.length; if (n < 10) return;
     const groups = [[], [], [], [], []];
     rec.ranked.forEach((r, rk) => groups[_btQuintile(rk, n) - 1].push(r.k));
     groups.forEach((ks, g) => {
       const Q = quint[g];
-      for (const h of [1, 3, 12]) { const m = mean(ks.map(k => fwd(k, rec.j, h))); if (m != null && ks.length >= 3) Q.per[h].push({ i, m }); }
+      for (const h of [1, 3, 6, 12]) { const m = mean(ks.map(k => fwd(k, rec.j, h))); if (m != null && ks.length >= 3) Q.per[h].push({ i, m }); }
       const b12 = bench[i][12];
       const v12 = ks.map(k => fwd(k, rec.j, 12)).filter(Number.isFinite);
       if (v12.length && b12 != null) {
@@ -17401,7 +17401,7 @@ async function _btRunInner(opts, onProgress) {
   const quintiles = quint.map(Q => {
     const m1 = Q.per[1]; let idx = 1; for (const x of m1) idx *= 1 + x.m;
     const yrs1 = m1.length / 12;
-    return { q: Q.q, m1: r4(mean(m1.map(x => x.m))), m3: r4(mean(Q.per[3].map(x => x.m))), m12: r4(mean(Q.per[12].map(x => x.m))),
+    return { q: Q.q, m1: r4(mean(m1.map(x => x.m))), m3: r4(mean(Q.per[3].map(x => x.m))), m6: r4(mean(Q.per[6].map(x => x.m))), m12: r4(mean(Q.per[12].map(x => x.m))),
              med12: r4(median(Q.pooled12)), hit12: Q.hitN ? r4(Q.hits / Q.hitN) : null, stockHit12: Q.sN ? r4(Q.sHit / Q.sN) : null,
              cagr: yrs1 > 0 ? r4(Math.pow(idx, 1 / yrs1) - 1) : null, dates12: Q.hitN };
   });
@@ -17797,8 +17797,8 @@ function _btPanelHTML(res) {
   h += `<div class="bt-sec" ${T('bt_quintile')}>Does a higher score lead to higher returns?</div>
     <div class="bt-note">${qVerdict}</div>
     <div style="position:relative;height:190px"><canvas id="bt-quint"></canvas></div>
-    <div class="bt-scroll" style="margin-top:6px"><table class="bt-t"><thead><tr><th>Group</th><th>1 m</th><th>3 m</th><th>12 m</th><th class="bt-hide-m">Median 12 m</th><th ${T('bt_hit')}>Beat avg (12 m)</th><th class="bt-hide-m" ${T('bt_cagr')}>CAGR (1-m reb.)</th></tr></thead><tbody>
-    ${Q.map(q => `<tr><td>Q${q.q}${q.q === 1 ? ' lowest' : q.q === 5 ? ' highest' : ''}</td><td style="color:${_btCol(q.m1)}">${_btP(q.m1)}</td><td style="color:${_btCol(q.m3)}">${_btP(q.m3)}</td><td style="color:${_btCol(q.m12)}">${_btP(q.m12)}</td><td class="bt-hide-m">${_btP(q.med12)}</td><td>${_btP(q.hit12, 0, false)}</td><td class="bt-hide-m" style="color:${_btCol(q.cagr)}">${_btP(q.cagr)}</td></tr>`).join('')}
+    <div class="bt-scroll" style="margin-top:6px"><table class="bt-t"><thead><tr><th>Group</th><th>1 m</th><th>3 m</th><th class="bt-hide-m">6 m</th><th>12 m</th><th class="bt-hide-m">Median 12 m</th><th ${T('bt_hit')}>Beat avg (12 m)</th><th class="bt-hide-m" ${T('bt_cagr')}>CAGR (1-m reb.)</th></tr></thead><tbody>
+    ${Q.map(q => `<tr><td>Q${q.q}${q.q === 1 ? ' lowest' : q.q === 5 ? ' highest' : ''}</td><td style="color:${_btCol(q.m1)}">${_btP(q.m1)}</td><td style="color:${_btCol(q.m3)}">${_btP(q.m3)}</td><td class="bt-hide-m" style="color:${_btCol(q.m6)}">${_btP(q.m6)}</td><td style="color:${_btCol(q.m12)}">${_btP(q.m12)}</td><td class="bt-hide-m">${_btP(q.med12)}</td><td>${_btP(q.hit12, 0, false)}</td><td class="bt-hide-m" style="color:${_btCol(q.cagr)}">${_btP(q.cagr)}</td></tr>`).join('')}
     </tbody></table></div>
     <div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th ${T('bt_band')}>Combined score band</th><th>Avg 12 m</th><th class="bt-hide-m">Median</th><th>vs average stock</th><th>Beat avg</th><th class="bt-hide-m">Avg 3 m</th><th>Obs.</th></tr></thead><tbody>
     ${(res.buckets || []).map(b => `<tr><td>${escapeHTML(b.label)}${b.lo >= 65 ? ' <span class="bt-small">(BUY)</span>' : ''}</td><td style="color:${_btCol(b.fwd12Mean)}">${_btP(b.fwd12Mean)}</td><td class="bt-hide-m">${_btP(b.fwd12Median)}</td><td style="color:${_btCol(b.excess12)}">${_btP(b.excess12)}</td><td>${_btP(b.hitRate, 0, false)}</td><td class="bt-hide-m">${_btP(b.fwd3Mean)}</td><td>${b.n12}</td></tr>`).join('')}
@@ -17970,8 +17970,8 @@ function _btCSV(res) {
   row([`TASI Dashboard backtest — generated ${res.generatedISO} (${res.env}) — ${res.period.start} to ${res.period.end}, ${res.period.rebalances} monthly rebalances — returns as fractions (0.05 = 5%)`]);
   L.push(''); row(['[Strategies]']); row(['strategy', 'cagr', 'total', 'maxDD', 'volatility', 'hitVsAvgStock', 'hitVsTASI', 'turnover', 'avgHoldings', 'periods']);
   for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) { const s = res.strategies[k]; if (s) row([s.label, s.cagr, s.cum, s.maxDD, s.vol, s.hitEW, s.hitTASI, s.turnover, s.avgHoldings, s.periods]); }
-  L.push(''); row(['[Quintiles by Combined score]']); row(['quintile', 'avg1m', 'avg3m', 'avg12m', 'median12m', 'beatAvg12m', 'stockBeatAvg12m', 'cagr']);
-  for (const q of res.quintiles || []) row(['Q' + q.q, q.m1, q.m3, q.m12, q.med12, q.hit12, q.stockHit12, q.cagr]);
+  L.push(''); row(['[Quintiles by Combined score]']); row(['quintile', 'avg1m', 'avg3m', 'avg6m', 'avg12m', 'median12m', 'beatAvg12m', 'stockBeatAvg12m', 'cagr']);
+  for (const q of res.quintiles || []) row(['Q' + q.q, q.m1, q.m3, q.m6, q.m12, q.med12, q.hit12, q.stockHit12, q.cagr]);
   L.push(''); row(['[Combined score bands — pooled stock-months]']); row(['band', 'obs12m', 'avg12m', 'median12m', 'excess12m', 'beatAvg', 'obs3m', 'avg3m']);
   for (const b of res.buckets || []) row([b.label, b.n12, b.fwd12Mean, b.fwd12Median, b.excess12, b.hitRate, b.n3, b.fwd3Mean]);
   L.push(''); row(['[Factor rank-IC (Spearman)]']); row(['factor', 'horizonMonths', 'meanIC', 'sd', 't', 'tAdjusted', 'months', 'shareMonthsPositive', 'verdict']);
