@@ -42,12 +42,18 @@ const ctx = vm.createContext({ console });
 for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE = new Set\([\s\S]*?\);/]) {
   const m = html.match(re); if (m) vm.runInContext(m[0], ctx);
 }
-vm.runInContext('let sectorMedianPE = {};', ctx);
+vm.runInContext('let sectorMedianPE = {}; let sectorMedianNormPE = {};', ctx);
+// Test hook: set the cyclical normalized-P/E sector medians (a `let` in the dashboard).
+vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', ctx);
 // _computeOverallScore depends on the _clamp01 helper (a const arrow) — eval it first.
 { const m = html.match(/const _clamp01 = [^;]+;/); if (m) vm.runInContext(m[0], ctx); }
 // Market statement timelines depend on the availability-lag / staleness consts.
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
-for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline']) {
+for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
+                  // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
+                  '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings',
+                  '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
+                  '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
@@ -56,7 +62,10 @@ vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 vm.runInContext('globalThis.__GDP = SAUDI_GDP_BY_YEAR;', ctx);
 const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot, __GDP,
         _cycleMetrics, scoreFundamental, scoreBuffett, _computeOverallScore, _computeTrendScore, _pctileVerdict,
-        _asof, _stmtTimeline } = ctx;
+        _asof, _stmtTimeline,
+        _yearsBetween, _sameQtrLastYearIdx, _ttmSum, _cagrRows, _histGrowth, _normalizedEarnings, _piotroski, _debtMetrics,
+        _ndEbitdaTier, _coverTier, _leverageCapacity, _dcfProject, _reverseDCF, _impliedGrowthVerdict, _impliedROE,
+        scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed } = ctx;
 
 // ── tiny assertion harness ──
 let passed = 0, failed = 0;
@@ -378,6 +387,213 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   // Colours track the verdict (green cheap, red rich).
   eq(_pctileVerdict(0.05, 'richHigh').col, '#2ed573', 'cheap → green');
   eq(_pctileVerdict(0.95, 'richHigh').col, '#e74c3c', 'rich → red');
+}
+
+// ════════ Spacing: YoY / TTM never assume "N rows back = 1 year" ════════
+{
+  const Q = ['2026-06-30','2026-03-31','2025-12-31','2025-09-30','2025-06-30','2025-03-31'].map(d => ({ fiscal_date:d }));
+  eq(_sameQtrLastYearIdx(Q, 0), 4, 'quarterly rows: same quarter last year is 4 rows back');
+  const H = ['2026-06-30','2025-12-31','2025-06-30','2024-12-31'].map(d => ({ fiscal_date:d }));
+  eq(_sameQtrLastYearIdx(H, 0), 2, 'semi-annual rows: H1-26 vs H1-25 is 2 rows back (not 4)');
+  const G = ['2026-06-30','2026-03-31','2025-12-31','2025-06-30','2025-03-31'].map(d => ({ fiscal_date:d }));
+  eq(_sameQtrLastYearIdx(G, 0), 3, 'missing Q3-25: Q2-26 still matched with Q2-25 by date');
+  eq(_sameQtrLastYearIdx(G, 2), -1, 'Q4-25 has no Q4-24 row → no YoY (-1)');
+  // yoyGrowth on semi-annual rows: H1 vs H1, H2 vs H2 — not half-on-half.
+  const HR = [ { fiscal_date:'2026-06-30', revenue:110 }, { fiscal_date:'2025-12-31', revenue:300 },
+               { fiscal_date:'2025-06-30', revenue:100 }, { fiscal_date:'2024-12-31', revenue:250 } ];
+  const g = yoyGrowth(HR, 'revenue');
+  eq(g[0], 0.10, 'semi-annual YoY: H1-26 110 vs H1-25 100 = +10%');
+  eq(g[1], 0.20, 'semi-annual YoY: Dec-25 300 vs Dec-24 250 = +20%');
+  eq(g[2], null, 'no row a year before H1-25 → null');
+  // _ttmSum: 4 consecutive quarters only; half-year rows never summed as "4 quarters".
+  eq(_ttmSum(Q.map((r,i) => ({ ...r, ebitda:10+i })), 'ebitda'), 10+11+12+13, 'TTM sum of 4 consecutive quarters');
+  eq(_ttmSum(H.map(r => ({ ...r, ebitda:50 })), 'ebitda'), null, 'semi-annual rows → no TTM sum (null)');
+  eq(_ttmSum(G.map(r => ({ ...r, ebitda:5 })), 'ebitda'), null, 'gap in quarters → no TTM sum');
+  eq(_ttmSum(Q.map((r,i) => ({ ...r, ebitda: i===2 ? null : 5 })), 'ebitda'), null, 'a missing quarter value → null, not a 3-quarter sum');
+  eq(_ttmSum(Q.map(r => ({ ...r, interest_expense:-2 })), 'interest_expense', true), 8, 'absEach sums |interest| (negative-signed rows)');
+  // Annual spacing
+  eq(_yearsBetween({ fiscal_date:'2025-12-31' }, { fiscal_date:'2023-12-31' }), 2, '_yearsBetween rounds aligned year-ends to whole years');
+  const c = _cagrRows([ { fiscal_date:'2025-12-31', revenue:133.1 }, { fiscal_date:'2022-12-31', revenue:100 } ], 'revenue');
+  eq(+c.cagr.toFixed(6), 0.1, 'CAGR across a missing year uses the real 3-year span (10%/yr, not 15.4%)');
+  eq(_cagrRows([ { fiscal_date:'2025-12-31', net_income:10 }, { fiscal_date:'2023-12-31', net_income:-5 } ], 'net_income').cagr, null, 'CAGR from a loss is undefined → null');
+}
+{
+  // deriveMetricsFromStatements: YoY growth only between consecutive fiscal years.
+  const aIS = [ { fiscal_date:'2025-12-31', revenue:500, net_income:50 }, { fiscal_date:'2023-12-31', revenue:400, net_income:40 } ];
+  const m = deriveMetricsFromStatements({ is:aIS }, null);
+  eq(m.rg, undefined, 'annual rows 2 years apart → no "YoY" revenue growth');
+  eq(m.eg, undefined, 'annual rows 2 years apart → no "YoY" earnings growth');
+  // Current ratio from the newest balance sheet with current assets & liabilities.
+  const m2 = deriveMetricsFromStatements({ bs:[{ fiscal_date:'2025-12-31', total_equity:100, current_assets:300, current_liabilities:200 }] },
+                                         { bs:[{ fiscal_date:'2026-06-30', total_equity:100, current_assets:240, current_liabilities:200 }] });
+  eq(m2.cr, 1.2, 'statement current ratio uses the most recent balance sheet (quarterly 240/200)');
+  eq(deriveMetricsFromStatements({ bs:[{ fiscal_date:'2025-12-31', total_equity:100 }] }, null).cr, undefined, 'old statements without current assets → no current ratio');
+}
+{
+  // PEG 2-yr CAGR with a missing fiscal year: annIS[2] is 3 years back → exponent 1/3.
+  const annIS = [ { fiscal_date:'2025-12-31', eps:'1.331' }, { fiscal_date:'2024-12-31', eps:'1.21' }, { fiscal_date:'2022-12-31', eps:'1.00' } ];
+  eq(scorePEG(20, 0.05, annIS).peg, 2.0, 'PEG growth = 10%/yr over the real 3-year span (20 / 10 = 2.0)');
+}
+
+// ════════ Normalized earnings (cyclicals) ════════
+{
+  const ann = { is: [
+    { fiscal_date:'2025-12-31', net_income:300 }, { fiscal_date:'2024-12-31', net_income:100 },
+    { fiscal_date:'2023-12-31', net_income:50 },  { fiscal_date:'2022-12-31', net_income:150 } ] };
+  const n = _normalizedEarnings({ rawTwelveData:{ annual:ann }, sharesOutstanding:100, price:30 });
+  eq(n.ni, 150, 'normalized NI = average of the annual net incomes (4 yrs)');
+  eq(n.eps, 1.5, 'normalized EPS = average NI ÷ current shares');
+  eq(n.pe, 20, 'normalized P/E = price ÷ normalized EPS');
+  eq([n.years, n.from, n.to], [4, 2022, 2025], 'span reported (years, from, to)');
+  eq(_normalizedEarnings({ rawTwelveData:{ annual:{ is:ann.is.slice(0,2) } }, sharesOutstanding:100, price:30 }), null, '<3 annual years → null');
+  const loss = _normalizedEarnings({ rawTwelveData:{ annual:{ is:[{fiscal_date:'2025-12-31',net_income:10},{fiscal_date:'2024-12-31',net_income:-40},{fiscal_date:'2023-12-31',net_income:-10}] } }, sharesOutstanding:10, price:5 });
+  eq([loss.lossMaking, loss.pe], [true, null], 'average earnings ≤ 0 → loss-making, no P/E');
+  // Fundamental P/E step: peak-cycle TTM P/E 10 (EPS 3) would be "Very cheap +22";
+  // the normalized P/E 20 scores "Fair value +8" (absolute bands, no peer median).
+  const base = { pb:null, roe:null, npm:null, de:null, dy:null, fcf:null, rg:null, eg:null, price:30, sharesOutstanding:100, pe:10, rawTwelveData:{ annual:ann } };
+  const st = scoreFundamental({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label === 'P/E Ratio');
+  eq(st.delta, 8, 'cyclical: P/E scored on the normalized 20x (+8), not the peak TTM 10x (+22)');
+  eq(/norm/.test(st.raw), true, 'normalized P/E is tagged in the breakdown');
+  eq(scoreFundamental({ ...base, sector:'Consumer' }).steps.find(s => s.label === 'P/E Ratio').delta, 22, 'non-cyclical keeps the TTM P/E (10x → +22)');
+  __setNormMed({ Petrochemicals: 25 });   // peers' normalized median → sector-relative: 20/25 = 0.8 → +10
+  eq(scoreFundamental({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label === 'P/E Ratio').delta, 10, 'cyclical vs peers\' normalized median (80% → Attractive +10)');
+  __setNormMed({});
+  eq(scoreBuffett({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label.startsWith('P/E')).delta, 5, 'Buffett price discipline on normalized P/E 20 (+5), not TTM 10 (+10… +14)');
+  // PEG: cyclical uses the normalized P/E. 2-yr EPS CAGR 1.44/1.00 → 20% → PEG 20/20 = 1.0 (vs 10/20 = 0.5 on TTM).
+  const pegD = { ...base, sector:'Petrochemicals', eg:0.2, rawTwelveData:{ annual:{ is:[
+    { fiscal_date:'2025-12-31', net_income:300, eps:1.44 }, { fiscal_date:'2024-12-31', net_income:100, eps:1.2 }, { fiscal_date:'2023-12-31', net_income:50, eps:1.0 } ] } } };
+  eq(scorePEGFor(pegD).peg, +(30 / (450/3/100) / 20).toFixed(2), 'PEG for cyclicals uses the normalized P/E');
+  eq(scorePEGFor({ ...pegD, sector:'Consumer' }).peg, 0.5, 'non-cyclical PEG unchanged (TTM P/E 10 / 20)');
+}
+
+// ════════ Piotroski F-score ════════
+const pioStock = (over = {}) => ({
+  sector:'Industrial',
+  rawTwelveData:{ annual:{
+    is:[ { fiscal_date:'2025-12-31', revenue:1200, gross_profit:400, net_income:120, eps:1.2 },
+         { fiscal_date:'2024-12-31', revenue:1000, gross_profit:300, net_income:80,  eps:0.8 } ],
+    bs:[ { fiscal_date:'2025-12-31', total_assets:1000, long_term_debt:100, current_assets:500, current_liabilities:250, ordinary_shares_number:100, total_equity:600 },
+         { fiscal_date:'2024-12-31', total_assets:1000, long_term_debt:200, current_assets:400, current_liabilities:250, ordinary_shares_number:100, total_equity:500 },
+         { fiscal_date:'2023-12-31', total_assets:1000 } ],
+    cf:[ { fiscal_date:'2025-12-31', operating_activities:200, dividends_paid:-20 } ],
+    ...over } } });
+{
+  const P = _piotroski(pioStock());
+  eq([P.passed, P.avail], [9, 9], 'all 9 tests pass on an improving company');
+  eq(P.grade, 'strong', 'F 9/9 → strong');
+  eq(P.assetBasis, 'start-of-year', '3 balance sheets → ROA on start-of-year assets');
+  // Old snapshot: no current assets/liabilities, no share count → those tests n.a., not failed.
+  const old = pioStock({ bs:[ { fiscal_date:'2025-12-31', total_assets:1000, long_term_debt:100 }, { fiscal_date:'2024-12-31', total_assets:1000, long_term_debt:200 } ] });
+  const Po = _piotroski(old);
+  eq([Po.passed, Po.avail], [7, 7], 'missing current-ratio & share data → 7 of 7 tests (n.a. ≠ fail)');
+  eq(Po.tests.find(t => t.key === 'dcr').pass, null, 'current-ratio test n.a. without current assets');
+  eq(Po.assetBasis, 'year-end', 'only 2 balance sheets → year-end assets for both years');
+  // Deteriorating company: everything worse.
+  const bad = { sector:'Industrial', rawTwelveData:{ annual:{
+    is:[ { fiscal_date:'2025-12-31', revenue:800, gross_profit:160, net_income:-20 }, { fiscal_date:'2024-12-31', revenue:1000, gross_profit:300, net_income:50 } ],
+    bs:[ { fiscal_date:'2025-12-31', total_assets:1000, long_term_debt:300, current_assets:300, current_liabilities:300, ordinary_shares_number:130, total_equity:600 },
+         { fiscal_date:'2024-12-31', total_assets:1000, long_term_debt:200, current_assets:400, current_liabilities:250, ordinary_shares_number:100, total_equity:400 } ],
+    cf:[ { fiscal_date:'2025-12-31', operating_activities:-30 } ] } } };
+  const Pb = _piotroski(bad);
+  eq([Pb.passed, Pb.avail, Pb.grade], [0, 9, 'weak'], 'deteriorating company: 0/9 → weak');
+  eq(Pb.tests.find(t => t.key === 'dil').pass, false, '+30% shares with equity raised beyond profit → dilution FAIL');
+  // Bonus issue: +10% shares, equity grows only by retained profit → n.a. (not a capital raise).
+  const bonus = pioStock({ bs:[ { fiscal_date:'2025-12-31', total_assets:1000, long_term_debt:100, ordinary_shares_number:110, total_equity:600 },
+                                 { fiscal_date:'2024-12-31', total_assets:1000, long_term_debt:200, ordinary_shares_number:100, total_equity:500 } ] });
+  eq(_piotroski(bonus).tests.find(t => t.key === 'dil').pass, null, 'bonus shares (+10% count, no new equity) → n.a., not a fail');
+  eq(_piotroski({ ...pioStock(), sector:'Banking' }).applicable, false, 'banks → not applicable');
+  eq(_piotroski(pioStock({ is:[ { fiscal_date:'2025-12-31', net_income:1 }, { fiscal_date:'2023-12-31', net_income:1 } ] })), null, 'non-consecutive fiscal years → null');
+}
+{
+  // Value-trap guard inside the Fundamental score. Cheap on P/E (8 → +22) and P/B (0.8 → +16).
+  const bad = { sector:'Industrial', pe:8, pb:0.8, roe:null, npm:null, de:null, dy:null, fcf:null, rg:null, eg:null, rawTwelveData:{ annual:{
+    is:[ { fiscal_date:'2025-12-31', revenue:800, gross_profit:160, net_income:-20 }, { fiscal_date:'2024-12-31', revenue:1000, gross_profit:300, net_income:50 } ],
+    bs:[ { fiscal_date:'2025-12-31', total_assets:1000, long_term_debt:300, current_assets:300, current_liabilities:300, total_equity:600 },
+         { fiscal_date:'2024-12-31', total_assets:1000, long_term_debt:200, current_assets:400, current_liabilities:250, total_equity:400 } ],
+    cf:[ { fiscal_date:'2025-12-31', operating_activities:-30 } ] } } };
+  const r = scoreFundamental(bad), vt = r.steps.find(s => s.vt);
+  eq(vt && vt.delta, -12, 'cheap (+38 valuation pts) + weak F-score → value-trap penalty −12 (half, capped)');
+  const noTrap = scoreFundamental({ ...bad, pe:30, pb:4 });
+  eq(noTrap.steps.some(s => s.vt), false, 'same weak F-score but not cheap → no trap penalty');
+  eq(noTrap.steps.find(s => s.label === 'Piotroski F-score').delta, 0, '… neutral F-score step instead');
+  const good = scoreFundamental({ ...pioStock(), pe:8, pb:0.8, roe:null, npm:null, de:null, dy:null, fcf:null, rg:null, eg:null });
+  eq(good.steps.find(s => s.label === 'Piotroski F-score').delta, 4, 'strong F-score (9/9) → +4 bonus');
+  eq(scoreFundamental({ sector:'Consumer', pe:8, pb:0.8 }).steps.some(s => /Piotroski|Value-trap/.test(s.label)), false, 'no statements → no Piotroski step at all');
+}
+
+// ════════ Debt capacity: net debt / EBITDA + interest cover ════════
+{
+  const q = ['2026-06-30','2026-03-31','2025-12-31','2025-09-30'];
+  const d = { sector:'Industrial', rawTwelveData:{
+    quarterly:{ is:q.map(f => ({ fiscal_date:f, ebitda:25, operating_income:20, interest_expense:-4 })),
+                bs:[{ fiscal_date:'2026-06-30', long_term_debt:250, short_term_debt:50, cash_and_equivalents:100 }] },
+    annual:{ is:[{ fiscal_date:'2025-12-31', ebitda:80, operating_income:60, interest_expense:10 }],
+             bs:[{ fiscal_date:'2025-12-31', long_term_debt:500, cash_and_equivalents:0 }] } } };
+  const m = _debtMetrics(d);
+  eq(m.netDebt, 200, 'net debt from the newest balance sheet: 250 + 50 − 100');
+  eq([m.ebitda, m.ebitdaBasis], [100, 'TTM'], 'EBITDA = TTM of 4 consecutive quarters');
+  eq(m.ndEbitda, 2, 'ND/EBITDA = 200 / 100');
+  eq([m.cover, m.coverBasis], [5, 'TTM'], 'interest cover = TTM EBIT 80 ÷ |interest| 16 (sign-agnostic)');
+  // Semi-annual "quarterly" rows → annual fallback (never a 4-row sum of half-years).
+  const semi = { ...d, rawTwelveData:{ ...d.rawTwelveData, quarterly:{ ...d.rawTwelveData.quarterly,
+    is:['2026-06-30','2025-12-31','2025-06-30','2024-12-31'].map(f => ({ fiscal_date:f, ebitda:60, operating_income:50, interest_expense:5 })) } } };
+  const ms = _debtMetrics(semi);
+  eq([ms.ebitda, ms.ebitdaBasis, ms.cover], [80, 'FY2025', 6], 'semi-annual rows → latest annual EBITDA/cover');
+  eq(_debtMetrics({ ...d, sector:'Banking' }), null, 'banks → n/a');
+  eq(_ndEbitdaTier({ netDebt:-5, netCash:true }, 'Industrial').key, 'netcash', 'net cash → strongest band');
+  eq(_ndEbitdaTier({ netDebt:10, ebitda:-1 }, 'Industrial').tier, 5, 'net debt with EBITDA ≤ 0 → worst band');
+  eq(_ndEbitdaTier({ netDebt:350, ebitda:100, ndEbitda:3.5 }, 'Consumer').key, 'elevated', '3.5x → elevated (3–4x)');
+  eq(_ndEbitdaTier({ netDebt:350, ebitda:100, ndEbitda:3.5 }, 'Utilities').key, 'ok', 'utilities bands ×2.5 → 3.5x is ok');
+  eq([_coverTier(9).key, _coverTier(5).key, _coverTier(2).key, _coverTier(1).key], ['strong','ok','weak','danger'], 'interest-cover bands >8 / 3–8 / 1.5–3 / <1.5');
+  eq(_leverageCapacity({ netDebt:-1, netCash:true, cover:0.5 }, 'Industrial').tier, 1, 'net cash overrides a weak interest cover');
+  eq(_leverageCapacity({ netDebt:100, ebitda:100, ndEbitda:1, cover:2 }, 'Industrial').tier, 4, 'capacity = weaker of ND/EBITDA (ok) and cover (weak)');
+}
+{
+  // Leverage slot: D/E 90% for Consumer = +2 ("elevated"); ND/EBITDA 5x = high (tier 4 → −8) → one blended step round((2−8)/2) = −3.
+  const q = ['2026-06-30','2026-03-31','2025-12-31','2025-09-30'];
+  const d = { sector:'Consumer', pe:null, pb:null, roe:null, npm:null, dy:null, fcf:null, rg:null, eg:null, de:90, rawTwelveData:{
+    quarterly:{ is:q.map(f => ({ fiscal_date:f, ebitda:25, operating_income:25, interest_expense:2 })), bs:[{ fiscal_date:'2026-06-30', long_term_debt:500, cash_and_equivalents:0 }] } } };
+  const f = scoreFundamental(d);
+  eq(f.steps.filter(s => /Debt|Leverage/.test(s.label)).length, 1, 'leverage counted ONCE (no extra ND/EBITDA step)');
+  eq(f.steps.find(s => s.label === 'Leverage').delta, -3, 'fundamental leverage = avg of D/E (+2) and capacity (−8) → −3');
+  const b = scoreBuffett(d).steps.find(s => s.label.startsWith('Leverage'));
+  eq(b.delta, -10, 'Buffett leverage = avg of D/E (90% > 70% threshold → −10) and capacity (−10) → −10');
+  eq(scoreBuffett(d).criteria.lowDebt, false, 'Buffett lowDebt follows the blended result');
+  // Missing statements → unchanged D/E logic.
+  eq(scoreFundamental({ ...d, rawTwelveData:null }).steps.find(s => s.label === 'Debt/Equity').delta, 2, 'no debt-capacity data → plain D/E step (+2)');
+  // Risk rating: D/E 0.9x (1 pt) + capacity tier 4 (2 pts) → round(1.5) = 2 → High leverage flag.
+  const rr = computeRiskRating({ ...d, cr:null });
+  eq(rr.steps.find(s => s.label === 'Leverage').pts, 2, 'risk leverage blends D/E and debt capacity');
+  eq(rr.flags.includes('High leverage'), true, 'risk flags High leverage');
+}
+
+// ════════ DCF engine, reverse DCF, implied ROE ════════
+{
+  const pj = _dcfProject(100, [0.1, 0.1], 0.10, 0.02);
+  eq(pj.proj.map(x => +x.toFixed(6)), [110, 121], 'projection compounds the growth path');
+  eq(pj.ev, 110/1.1 + 121/1.21 + 121*1.02/0.08/1.21, 'EV = PV of FCFs + PV of terminal value');
+  eq(_dcfProject(100, [0], 0.03, 0.02).termVal, 100*1.02/0.02, 'terminal spread floored at 2%');
+  // Reverse DCF recovers the growth used to build the price.
+  const P = { baseFCF:1e9, wacc:0.11, termGrowth:0.025, netDebt:2e9, shares:1e8 };
+  const price = (_dcfProject(P.baseFCF, new Array(5).fill(0.08), P.wacc, P.termGrowth).ev - P.netDebt) / P.shares;
+  const rv = _reverseDCF({ ...P, price });
+  eq(rv.status, 'ok', 'reverse DCF solves');
+  eq(+rv.g.toFixed(6), 0.08, 'reverse DCF recovers the 8% growth implied by the price');
+  eq(_reverseDCF({ ...P, price:1 }).status, 'below', 'price below even −30%/yr value → below');
+  eq(_reverseDCF({ ...P, price:1e6 }).status, 'above', 'price needing >60%/yr → above');
+  eq(_reverseDCF({ ...P, baseFCF:-5, price }).status, 'na', 'no positive FCF base → n/a');
+  // Verdicts vs history (revenue CAGR first).
+  const hist = { rev:{ cagr:0.05, yrs:4 }, ni:{ cagr:0.2, yrs:4 }, fcf:null };
+  eq(_impliedGrowthVerdict(0.20, hist).col, 'var(--red)', 'implied 20% vs 5% history → much faster (red)');
+  eq(_impliedGrowthVerdict(0.08, hist).col, 'var(--tx2)', 'implied 8% vs 5% → roughly in line');
+  eq(_impliedGrowthVerdict(-0.02, hist).col, 'var(--green)', 'implied −2% vs 5% → undemanding (green)');
+  eq(_impliedGrowthVerdict(0.05, {}).ref, null, 'no history → no reference');
+  // Implied ROE inverts the justified P/B: plugging it back gives the market P/B.
+  const ir = _impliedROE(1.8, 0.11, 0.03);
+  eq(ir, 0.03 + 1.8 * 0.08, 'implied ROE = g + P/B × (ke − g)');
+  eq((ir - 0.03) / (0.11 - 0.03), 1.8, 'justified P/B at the implied ROE equals the market P/B');
+  eq(_impliedROE(null, 0.11, 0.03), null, 'no P/B → null');
+  eq(_histGrowth({ is:[{ fiscal_date:'2025-12-31', revenue:121, net_income:5 }, { fiscal_date:'2023-12-31', revenue:100, net_income:-1 }] }).rev.cagr.toFixed(4), '0.1000', '_histGrowth revenue CAGR over 2 yrs');
 }
 
 // ── result ──
