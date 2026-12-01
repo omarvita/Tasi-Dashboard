@@ -8,7 +8,7 @@ const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.in
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
 const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
-  '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
+  '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
 global.portfolioV3 = null;
 global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
@@ -250,5 +250,25 @@ ok(!vsT.insufficient && vsT.n === 25, 'vs TASI: 25 aligned months (n=' + vsT.n +
 ok(near(vsT.beta, 1 / (1 + 0.035 / 12), 1e-4) && near(vsT.corr, 1, 1e-4), 'beta vs TASI TR ≈ 1 (' + vsT.beta.toFixed(4) + ')');
 ok(near(vsT.priceOnly.alpha, 0, 1e-4) && Math.abs(vsT.alpha + 0.035) < 0.003, 'alpha: price-only 0, vs total return ' + (vsT.alpha * 100).toFixed(2) + '%/yr (≈ −3.5% missed dividends)');
 delete global.allData; delete global.tasiIndex;
+
+// Fund trades act as NAV updates (owner request 2026-12-01): a fund buy/sell price dated after
+// the current NAV becomes the NAV; an older trade never replaces a newer NAV; gold is excluded.
+{ const F = { type: 'manual', unit: 'unit', ccy: 'SAR', navPrice: 10, navDate: '2026-05-01', history: [
+    { id: 'f1', ts: 1, d: '2026-01-10', t: 'buy', u: 100, price: 9.5 },
+    { id: 'f2', ts: 2, d: '2026-05-01', t: 'nav', nav: true, price: 10 },
+    { id: 'f3', ts: 3, d: '2026-06-15', t: 'buy', u: 50, price: 10.8 } ] };
+  _pv3Rebuild(F); ok(_pv3FundNavFromTrades(F) && F.navPrice === 10.8 && F.navDate === '2026-06-15', 'fund: newer buy price becomes the NAV (10 → 10.8 on 2026-06-15)');
+  F.history.push({ id: 'f4', ts: 4, d: '2026-03-01', t: 'buy', u: 10, price: 9.9 }); _pv3Rebuild(F);
+  ok(!_pv3FundNavFromTrades(F) && F.navPrice === 10.8, 'fund: a backdated buy does not replace the newer NAV');
+  F.history = F.history.filter(h => h.id !== 'f3'); F.navDate = '2026-06-15'; _pv3SyncNavPrice(F);
+  ok(F.navPrice === 10 && F.navDate === '2026-05-01', 'fund: deleting the trade that set the NAV falls back to the newest remaining price (NAV row 10)');
+  const G = { type: 'manual', unit: 'gram', ccy: 'SAR', navPrice: 300, navDate: '2026-01-01', history: [ { id: 'g1', ts: 1, d: '2026-06-01', t: 'buy', u: 10, price: 420 } ] };
+  _pv3Rebuild(G); ok(!_pv3FundNavFromTrades(G) && G.navPrice === 300, 'gold: purchase price (incl. dealer premium) does NOT become the NAV');
+  const L = { type: 'manual', unit: 'unit', ccy: 'SAR', navPrice: 10, navDate: '2026-01-01', history: [ { id: 'l1', ts: 1, d: '2026-06-01', t: 'buy', u: 10, price: 12, legacy: true } ] };
+  _pv3Rebuild(L); ok(!_pv3FundNavFromTrades(L), 'fund: legacy-migrated rows are not treated as NAV observations');
+  const S = { type: 'manual', unit: 'unit', ccy: 'SAR', navPrice: 10, navDate: '2026-06-01', history: [
+    { id: 's1', ts: 5, d: '2026-06-01', t: 'nav', nav: true, price: 10 }, { id: 's2', ts: 9, d: '2026-06-01', t: 'buy', u: 5, price: 10.2 } ] };
+  _pv3SyncNavPrice(S); ok(S.navPrice === 10.2, 'fund: same-day NAV row and buy → the most recently entered price wins');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

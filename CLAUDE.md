@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (229 assertions) and `node tests/portfolio_ledger.test.cjs` (69 assertions:
+  Tests: `node tests/run_tests.mjs` (249 assertions) and `node tests/portfolio_ledger.test.cjs` (75 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -203,3 +203,14 @@ earnings-revision breadth.
   shares count toward nisab); `_pv3DivIncome` income by year/YTD vs same period/TTM/fwd12/YoC/CAGR.
   OPEN: volatility still on raw closes; rights issue after the latest balance sheet not captured until next
   statement; printable snapshot lacks the new portfolio stats; gold spot source; 2nd TASI history source.
+- 2026-12-01 (v20261201b): owner screenshot (4323.SR quarterly table full of "—"). Causes: `loadRepoStatements` only
+  seeded stocks with NO statements, and `_applyStmtFundamentalsToAllData` kept "whichever copy has more rows" →
+  a Drive copy with more but sparser rows hid snapshot figures. Now `_mergeStmtByAge` (field-by-field, newer
+  source wins conflicts) at snapshot load, Drive apply and `buildFinancials.enrichAndRender`; snapshot kept in
+  `_stmtSnapData`/`_stmtSnapGenerated`. Display-only `_stmtFillGaps` (italic cells, data-tip reason; NEVER
+  stored/scored): Q4 = FY − Q1..Q3 (H2 = FY − H1 for half-year filers; skipped if quarters out-sum the year),
+  year-end BS from annual, liabilities/equity identity, FCF = OCF − |capex|; EPS = NI ÷ that period's
+  `ordinary_shares_number`. QoQ/HoH rows via `_prevPeriodIdx(rows,i,semi)` (half-year window ONLY for
+  half-year filers). Funds: `_pv3IsFund` (manual, not gold), `_pv3PriceObs` (nav rows + non-legacy fund
+  trades, same-day → latest ts), `_pv3FundNavFromTrades` (forward-only, run in `_pv3NormalizeAll`),
+  `_portV3SaveTxn` sets navPrice when trade date ≥ navDate, edit/delete re-sync. Guide v1.5.
