@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Headless backtest → data/backtest.json
+// Serves this repo on 127.0.0.1, opens TASI_Dashboard.html in headless Chromium (Playwright) with
+// EVERY non-local request blocked (so the page runs only on the bundled snapshots in data/), waits
+// until the market + statements snapshots are applied, runs the page's own _btRun() — the same
+// point-in-time scoring code the dashboard uses live — and writes the result. Fails loudly (exit 1)
+// when the result looks broken, so the workflow opens an issue instead of committing nonsense.
+//   node scripts/run_backtest.mjs            (BT_PORT=8791 by default; BT_CHROMIUM=/path optional)
+// Public data only: the page is opened in a fresh profile, so no portfolio can be present.
+import http from 'node:http';
+import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { dirname, join, normalize, extname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = Number(process.env.BT_PORT || 8791);
+const OUT = join(ROOT, 'data', 'backtest.json');
+const t0 = Date.now();
+const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+
+async function loadPlaywright() {
+  try { return await import('playwright'); } catch (e) { /* fall through to a global install */ }
+  const req = createRequire(import.meta.url);
+  const roots = [process.env.PLAYWRIGHT_NODE_PATH, (() => { try { return execSync('npm root -g', { encoding: 'utf8' }).trim(); } catch (e) { return null; } })()].filter(Boolean);
+  for (const r of roots) { try { return req(join(r, 'playwright')); } catch (e) {} }
+  throw new Error('playwright not found — npm install playwright (see .github/workflows/backtest.yml)');
+}
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+function serve() {
+  const srv = http.createServer((req, res) => {
+    try {
+      const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      const f = normalize(join(ROOT, p));
+      if (!f.startsWith(ROOT + sep) || !existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); res.end('not found'); return; }
+      res.writeHead(200, { 'Content-Type': TYPES[extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.end(readFileSync(f));
+    } catch (e) { res.writeHead(500); res.end(String(e)); }
+  });
+  return new Promise((ok, bad) => { srv.once('error', bad); srv.listen(PORT, '127.0.0.1', () => ok(srv)); });
+}
+
+function validate(r) {
+  const errs = [];
+  const fin = x => typeof x === 'number' && Number.isFinite(x);
+  if (!r || r.version !== 1) errs.push('missing/unknown version');
+  if (!(r?.period?.rebalances >= 6)) errs.push(`only ${r?.period?.rebalances} rebalance periods (need ≥ 6)`);
+  const sc = r?.universe?.scored || [];
+  if (!(sc[0] >= 50)) errs.push(`only ${sc[0]} scored stocks on the first date`);
+  for (const k of ['top10', 'top10q', 'buy', 'ew']) {
+    const s = r?.strategies?.[k];
+    if (!s || !fin(s.cagr) || !fin(s.cum) || !fin(s.maxDD)) { errs.push(`strategy ${k}: non-finite stats`); continue; }
+    if (s.cagr < -0.9 || s.cagr > 3) errs.push(`strategy ${k}: implausible CAGR ${(s.cagr * 100).toFixed(1)}%`);
+  }
+  const n = r?.curves?.dates?.length;
+  for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) if (r?.curves?.[k]?.length !== n) errs.push(`curve ${k} length mismatch`);
+  if (!r?.factorIC?.keys?.length) errs.push('no factor ICs');
+  if (!r?.timeMachine?.dates?.length) errs.push('empty time machine');
+  return errs;
+}
+
+const srv = await serve();
+log(`serving ${ROOT} on http://127.0.0.1:${PORT}`);
+let browser;
+let code = 0;
+try {
+  const { chromium } = await loadPlaywright();
+  browser = await chromium.launch({ headless: true, executablePath: process.env.BT_CHROMIUM || undefined });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await ctx.route('**/*', route => {
+    const u = new URL(route.request().url());
+    if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Number(u.port) === PORT) return route.continue();
+    return route.abort();   // Yahoo, proxies, Google, CDN: the page must run on the snapshots alone
+  });
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', e => pageErrors.push(String(e && e.message || e)));
+  page.on('console', m => { const t = m.text(); if (t.startsWith('[BT]')) log(t); });
+  await page.goto(`http://127.0.0.1:${PORT}/TASI_Dashboard.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  log('page loaded — waiting for the market + statements snapshots…');
+  await page.waitForFunction(() =>
+    typeof _btRun === 'function' && window._snapGenerated > 0 && typeof _stmtSnapGenerated !== 'undefined' && _stmtSnapGenerated > 0 &&
+    allData.filter(d => d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly) && (d.closes || []).length > 200).length > 150,
+    null, { timeout: 180000, polling: 1000 });
+  const info = await page.evaluate(() => ({ stocks: allData.length, withCloses: allData.filter(d => (d.closes || []).length > 60).length,
+    withStmts: allData.filter(d => d.rawTwelveData && d.rawTwelveData.annual).length, market: new Date(window._snapGenerated).toISOString(),
+    statements: new Date(_stmtSnapGenerated).toISOString(), events: Object.keys(_corpEv).length }));
+  log('snapshots applied:', JSON.stringify(info));
+  const json = await page.evaluate(async () => {
+    let last = -1;
+    const r = await _btRun({ env: 'headless' }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
+    return JSON.stringify(r);
+  });
+  const res = JSON.parse(json);
+  const errs = validate(res);
+  if (pageErrors.length) log(`page errors during the run (${pageErrors.length}):`, pageErrors.slice(0, 5).join(' | '));
+  if (errs.length) { console.error('✗ Backtest result rejected:\n  - ' + errs.join('\n  - ')); code = 1; }
+  else {
+    writeFileSync(OUT, json);
+    const s = res.strategies, pc = x => x == null ? '—' : (x * 100).toFixed(1) + '%';
+    log(`✓ wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB) · ${res.period.start} → ${res.period.end} · ${res.period.rebalances} rebalances · run ${(res.runtimeMs / 1000).toFixed(1)} s`);
+    for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) log(`  ${s[k].label.padEnd(48)} CAGR ${pc(s[k].cagr).padStart(7)} · cum ${pc(s[k].cum).padStart(7)} · maxDD ${pc(s[k].maxDD).padStart(6)} · hit vs EW ${pc(s[k].hitEW)}`);
+    if (json.length > 1.5 * 1024 * 1024) log('⚠ result larger than 1.5 MB');
+  }
+} catch (e) {
+  console.error('✗ Backtest failed:', e && e.stack || e);
+  code = 1;
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  srv.close();
+}
+process.exit(code);
