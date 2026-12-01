@@ -8037,6 +8037,39 @@ function _histGrowth(annual){
 // = average NI ÷ CURRENT share count (bonus issues/splits don't distort old EPS that way);
 // without a share count, the average of reported EPS. Normalized P/E = price ÷ normalized EPS
 // (= market cap ÷ average NI). Not inflation-adjusted (≈1.8%/yr would lift a 4-yr-old year ~7%).
+// When a positive P/E must NOT earn "cheap" points (owner check 2026-12-01: the backtest put
+// Sipchem #1 in Apr 2023 on its record FY2022 — the top of the petrochemical cycle — and it then
+// fell ~64%). Returns a plain reason, or null when the P/E is a usable valuation signal.
+//  · P/E < 3: almost always a one-off gain (asset sale, share distribution — e.g. Savola's 2025
+//    Almarai distribution read P/E 0.7) or a data error, not a bargain.
+//  · a commodity-cyclical without normalized earnings (fewer than 3 annual years of statements):
+//    a single year's P/E may be a cycle peak.
+// Callers keep "expensive" penalties (negative points) — only the cheap credit is withheld.
+function _peUnreliable(d, peUsed, nrm){
+  if (peUsed != null && peUsed > 0 && peUsed < 3)
+    return `P/E ${peUsed.toFixed(1)}× is implausibly low — almost always a one-off gain (asset sale, share distribution) or a data error, not a bargain`;
+  if (_CYCLICAL_SCORE.has(d?.sector) && !nrm)
+    return `single-year P/E of a commodity-cyclical (${d.sector}) — fewer than 3 years of statements to average earnings over, so this year may be a cycle peak`;
+  return null;
+}
+// Commodity-cyclical with no through-cycle history (fewer than 2 annual years for _cycleMetrics):
+// one year's ROE / margin may be a cycle peak — same reasoning as _peUnreliable.
+function _cycProfitUnreliable(d, cyc){
+  return (_CYCLICAL_SCORE.has(d?.sector) && !cyc)
+    ? `single-year profitability of a commodity-cyclical (${d.sector}) — not enough years of statements to judge it across the cycle, so this year may be a peak`
+    : null;
+}
+// Withhold the positive points of the step labelled `label` (scores' add() steps). Returns the
+// number of points removed so the caller can subtract them from its running total.
+function _withholdCheapCredit(steps, label, reason){
+  const s = steps.slice().reverse().find(x => x.label === label);
+  if (!s || !(s.delta > 0)) return 0;
+  const removed = s.delta;
+  s.delta = 0;
+  s.why = `${/P\/E/.test(label) ? 'No cheap-P/E credit' : 'No credit for this'} — ${reason}`;
+  s.detail = `Withheld +${removed} points: ${reason}. This reading is not reliable evidence on its own, so it is scored neutral (a poor reading would still count against the stock). ` + (s.detail || '');
+  return removed;
+}
 function _normalizedEarnings(d){
   const aIS = d?.rawTwelveData?.annual?.is;
   if (!Array.isArray(aIS)) return null;
@@ -8324,6 +8357,7 @@ function scoreFundamental(d){
     }
   } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
   else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
+  { const _pr = _peUnreliable(d, peS, _nrm); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
 
   if(pb!=null){
     if(pb<1)add("P/B Ratio",pb.toFixed(2),+16,"Trading below book value","You buy SAR 1 of net assets for less than SAR 1 — classic deep value. Strong asset protection on your downside. Check asset quality: cash and receivables are high quality, while property and equipment are less liquid. Rare on TASI and worth investigating carefully.");
@@ -8360,6 +8394,7 @@ function scoreFundamental(d){
     else if(npmEff>0)add("Net Margin",N,-3,"Thin net margins below 8%","Low pricing power. Small revenue declines or cost increases wipe out most profit. Only acceptable if compensated by high asset turnover (revenue/assets above 1.5x). Supermarkets, distributors, and commodity processors often operate here — the business model depends on volume, not margin."+_nc);
     else add("Net Margin",N,-14,"Negative net margins — operating at a loss","Revenue does not cover operating costs. The business model is broken at current scale or pricing. Before writing it off check: is this a temporary commodity cycle downturn (will recover when petrochem or cement prices recover) or a permanent structural problem (pricing power permanently lost to competition)?"+_nc);
   }
+  { const _cr = _cycProfitUnreliable(d, _cyc); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
 
   // Debt capacity (net debt/EBITDA + interest cover) from statements; banks/insurers n/a.
   const _lev = (d.sector==='Banking'||d.sector==='Insurance') ? null : _leverageCapacity(_debtMetrics(d), d.sector);
@@ -8560,6 +8595,11 @@ function scoreBuffett(d){
       "Buffett has never invested in a company with negative margins hoping for a turnaround. He says 'when a management with a reputation for brilliance tackles a business with a reputation for poor economics, the business's reputation remains intact.' A structurally loss-making business rarely recovers."+_ncB,
       "goodMargins");
   }
+  { const _cr = _cycProfitUnreliable(d, _cycB);
+    if (_cr) {
+      const r1 = _withholdCheapCredit(steps, "ROE (Return on Equity)", _cr); if (r1) { p -= r1; crit.highROE = false; }
+      const r2 = _withholdCheapCredit(steps, "Net Profit Margin", _cr);      if (r2) { p -= r2; crit.goodMargins = false; }
+    } }
 
   // ── Debt: financial strength ──
   crit.lowDebt=(de==null)||(de<deT);
@@ -8643,6 +8683,7 @@ function scoreBuffett(d){
       "P/E above 50 is speculative territory. Even Buffett's best investments (See's Candies, Coca-Cola) were bought at reasonable multiples. At P/E 50+, you need 25%+ annual earnings growth for a decade just to justify the price. Very few companies achieve this. 'Risk comes from not knowing what you're doing.'"+_pbN,
       "reasonablePE");
   }
+  { const _pr = _peUnreliable(d, peB, _nB); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
 
   // ── P/B ──
   crit.belowBook=(pb!=null&&pb<pbT);
@@ -8904,7 +8945,10 @@ function scorePEGFor(d){
   const n0 = _CYCLICAL_SCORE.has(d?.sector) ? _normalizedEarnings(d) : null;
   if (n0 && n0.lossMaking) return { score:50, peg:null, steps:[{ label:"PEG Ratio", raw:"N/A", delta:0, why:`Cyclical — ${n0.years}-yr average earnings ≤ 0, no meaningful through-cycle P/E for PEG; scored neutral` }] };
   const useN = n0 && n0.pe != null;
+  const _nrmV = (n0 && (n0.lossMaking || n0.pe != null)) ? n0 : null;
+  const _pr = _peUnreliable(d, useN ? n0.pe : d.pe, _nrmV);
   const r = scorePEG(useN ? n0.pe : d.pe, d.eg, d.rawTwelveData?.annual?.is, d.sector);
+  if (_pr && r && r.score > 50) return { score:50, peg:r.peg, steps:[{ label:"PEG Ratio", raw:r.peg!=null?String(r.peg):"N/A", delta:0, why:`Scored neutral — ${_pr}` }] };
   if (useN && r.steps?.[0]) r.steps[0] = { ...r.steps[0], why: r.steps[0].why + ` · uses the ${n0.years}-yr normalized P/E ${n0.pe.toFixed(1)}x (cyclical)` };
   return r;
 }
@@ -17386,7 +17430,7 @@ function _renderIndicatorHistChart(ctx) {
 //                buffett,peg,dcf} (normalized, the Combined weights used), horizons [1,3,6,12],
 //                lagDays {q,a}, tasiDivProxy, priceGapDays, minIcStocks, dcf }
 //   universe   { dates [YYYY-MM-DD per rebalance], priced [n tradable], scored [n with statements] }
-//   strategies { top10, top10q, buy, ew, tasi } each { label, cagr, cum, maxDD, vol, hitEW, hitTASI,
+//   strategies { top10, top10q, top10main (no Nomu, added later — may be absent), buy, ew, tasi } each { label, cagr, cum, maxDD, vol, hitEW, hitTASI,
 //                turnover (avg one-way per rebalance, after the first), periods, avgHoldings,
 //                cashPeriods? (buy: months with no BUY signal → cash) }      — fractions, not %
 //   curves     { dates [start, every rebalance…, final data day], top10, top10q, buy, ew, tasi
@@ -18002,6 +18046,10 @@ async function _btRunInner(opts, onProgress) {
   };
   const sTop = simulate(rec => rec.ranked.slice(0, o.topN).map(r => r.k), 1);
   const sTopQ = simulate(rec => rec.ranked.slice(0, o.topN).map(r => r.k), o.quarterlyEvery);
+  // Main Market only — Nomu (parallel market, 9xxx) stocks are often thinly traded (a few thousand
+  // shares a day), so this shows the edge without relying on stocks that are hard to buy in size.
+  const _isNomuK = k => /^9\d{3}\.SR$/i.test(String(bases[k]?.d?.ticker || ''));   // k = index into bases
+  const sTopM = simulate(rec => rec.ranked.filter(r => !_isNomuK(r.k)).slice(0, o.topN).map(r => r.k), 1);
   const sBuy = simulate(rec => rec.ranked.filter(r => r.c >= o.buyThreshold).map(r => r.k), 1);
   const ewRets = recs.map((rec, i) => mean(rec.rows.map(r => pret(r.k, i))) ?? 0);
   const tasiC = (tasiIndex && tasiIndex.closes) || [], tasiT = (tasiIndex && tasiIndex.timestamps) || [];
@@ -18026,11 +18074,12 @@ async function _btRunInner(opts, onProgress) {
   const strategies = {
     top10:  strat(`Top-${o.topN} by Combined, monthly`, sTop.rets, { turnover: avg(sTop.turns), avgHoldings: avg(sTop.holds) }),
     top10q: strat(`Top-${o.topN} by Combined, quarterly`, sTopQ.rets, { turnover: avg(sTopQ.turns), avgHoldings: avg(sTopQ.holds) }),
+    top10main: strat(`Top-${o.topN}, Main Market only (no Nomu), monthly`, sTopM.rets, { turnover: avg(sTopM.turns), avgHoldings: avg(sTopM.holds) }),
     buy:    strat(`All BUY signals (Combined ≥ ${o.buyThreshold}), monthly`, sBuy.rets, { turnover: avg(sBuy.turns), avgHoldings: avg(sBuy.holds), cashPeriods: sBuy.cashP }),
     ew:     strat('Equal-weight universe (all priced stocks)', ewRets, { turnover: null, avgHoldings: avg(recs.map(r => r.rows.length)) }),
     tasi:   strat(`TASI index + ${(_BT_TASI_DIV * 100).toFixed(1)}%/yr dividend proxy`, tasiRets, { turnover: null, avgHoldings: null, reconPeriods: tasiRecon.filter(Boolean).length }),
   };
-  const curves = { dates: curveDays.map(iso), top10: curve(sTop.rets), top10q: curve(sTopQ.rets), buy: curve(sBuy.rets), ew: curve(ewRets), tasi: curve(tasiRets), tasiRecon };
+  const curves = { dates: curveDays.map(iso), top10: curve(sTop.rets), top10q: curve(sTopQ.rets), top10main: curve(sTopM.rets), buy: curve(sBuy.rets), ew: curve(ewRets), tasi: curve(tasiRets), tasiRecon };
   prog(0.88, 'Quintiles, score bands, factor ICs…');
   await breathe();
 
@@ -18437,7 +18486,7 @@ function _btPanelHTML(res) {
   // strategy table
   const row = (k, s) => s ? `<tr><td>${escapeHTML(s.label)}</td><td style="color:${_btCol(s.cagr)}">${_btP(s.cagr)}</td><td>${_btP(s.cum)}</td><td>${s.maxDD != null ? '−' + _btP(s.maxDD, 1, false) : '—'}</td><td class="bt-hide-m">${_btP(s.vol, 1, false)}</td><td>${k === 'ew' ? '—' : _btP(s.hitEW, 0, false)}</td><td class="bt-hide-m">${s.turnover != null ? _btP(s.turnover, 0, false) : '—'}</td><td class="bt-hide-m">${s.avgHoldings != null ? s.avgHoldings.toFixed(1) : '—'}</td></tr>` : '';
   h += `<div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th>Strategy</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_cum')}>Total</th><th ${T('bt_maxdd')}>Max DD</th><th class="bt-hide-m" ${T('bt_vol')}>Vol.</th><th ${T('bt_hit')}>Hit vs avg</th><th class="bt-hide-m" ${T('bt_turnover')}>Turnover</th><th class="bt-hide-m" ${T('bt_holdings')}>Holdings</th></tr></thead><tbody>
-    ${['top10', 'top10q', 'buy', 'ew', 'tasi'].map(k => row(k, S[k])).join('')}</tbody></table></div>
+    ${['top10', 'top10q', 'top10main', 'buy', 'ew', 'tasi'].filter(k => S[k]).map(k => row(k, S[k])).join('')}</tbody></table></div>
     <div class="bt-small" style="margin-top:4px" ${T('bt_cost')}>Strategies after ${((res.params?.costPerSide || 0) * 100).toFixed(3)}% per buy/sell · total returns with dividends reinvested · BUY-signal strategy sits in cash when no stock scores ≥ ${res.params?.buyThreshold || 65} (${bu.cashPeriods || 0} months).</div>`;
   // (2) equity curves
   h += `<div class="bt-sec" ${T('bt_cagr')}>Growth of 100 SAR</div>
@@ -18627,7 +18676,7 @@ function _btCSV(res) {
   const L = [], row = a => L.push(a.map(_btCsvCell).join(','));
   row([`TASI Dashboard backtest — generated ${res.generatedISO} (${res.env}) — ${res.period.start} to ${res.period.end}, ${res.period.rebalances} monthly rebalances — returns as fractions (0.05 = 5%)`]);
   L.push(''); row(['[Strategies]']); row(['strategy', 'cagr', 'total', 'maxDD', 'volatility', 'hitVsAvgStock', 'hitVsTASI', 'turnover', 'avgHoldings', 'periods']);
-  for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) { const s = res.strategies[k]; if (s) row([s.label, s.cagr, s.cum, s.maxDD, s.vol, s.hitEW, s.hitTASI, s.turnover, s.avgHoldings, s.periods]); }
+  for (const k of ['top10', 'top10q', 'top10main', 'buy', 'ew', 'tasi']) { const s = res.strategies[k]; if (s) row([s.label, s.cagr, s.cum, s.maxDD, s.vol, s.hitEW, s.hitTASI, s.turnover, s.avgHoldings, s.periods]); }
   L.push(''); row(['[Quintiles by Combined score]']); row(['quintile', 'avg1m', 'avg3m', 'avg6m', 'avg12m', 'median12m', 'beatAvg12m', 'stockBeatAvg12m', 'cagr']);
   for (const q of res.quintiles || []) row(['Q' + q.q, q.m1, q.m3, q.m6, q.m12, q.med12, q.hit12, q.stockHit12, q.cagr]);
   L.push(''); row(['[Combined score bands — pooled stock-months]']); row(['band', 'obs12m', 'avg12m', 'median12m', 'excess12m', 'beatAvg', 'obs3m', 'avg3m']);
