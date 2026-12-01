@@ -425,6 +425,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 #tt{position:fixed;z-index:99999;max-width:270px;background:#05050f;border:1px solid #2d3748;border-radius:6px;padding:7px 11px;font-family:var(--mono);font-size:9px;line-height:1.65;color:#94a3b8;pointer-events:none;display:none;box-shadow:0 6px 24px rgba(0,0,0,.8);word-break:break-word}
 [data-tip]{cursor:help}
 #pv3-radar summary::-webkit-details-marker{display:none}
+#pv3-radar details[open] .rr-sum{display:none}
 /* ── PASSWORD LOCK SCREEN ── */
 #pw-lock{position:fixed;inset:0;background:#0a0a0f;z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px}
 #pw-lock .pw-box{background:var(--bg2);border:1px solid var(--b2);border-radius:12px;padding:32px 36px;width:320px;text-align:center}
@@ -3114,7 +3115,7 @@ function _atCompute(raw, opts) {
   if (evCap) components.push({ label: 'Evidence guard', value: 'active', effect: 'max 59',
     note: 'Similar past readings (≥ 60 days over ≥ 3 separate years) were followed by a negative median 12-month return and under 45% positive outcomes.' });
   components.push({ label: 'Buy-timing score', value: `${score}/100`, effect: (_AT_ZONES[_atZone(score)] || {}).label || '', note: 'Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid.' });
-  return { score, zone: _atZone(score), upside, upsideBasis, reasons, evidence: ev, components, value: Math.round(sc.value),
+  return { score, zone: _atZone(score), upside, upsideBasis, reasons, evidence: ev, components, value: Math.round(sc.value), r3m: st.r3m,
            asOf: new Date(s.t[n - 1]).toISOString().slice(0, 10), price: st.p, cadence, n, vol: st.vol,
            knife: sc.knife, evCap, kind: opts.kind };
 }
@@ -3176,18 +3177,21 @@ function _pv3FundTiming(series, opts) {
   if (equityLike && !foreign && market && market.val != null) {
     const vLab = v => v < 25 ? 'cheap' : v < 45 ? 'modestly cheap' : v < 60 ? 'fair' : v < 75 ? 'modestly expensive' : 'expensive';
     let sc = 100 - market.val, trendPts = 0;
-    if (market.trend != null) { if (market.trend < 25) trendPts = -10; else if (market.trend >= 60) trendPts = 5; }
-    sc = Math.round(_atClamp(sc + trendPts, 0, 74));
-    return { score: sc, zone: _atZone(sc), proxy: true, kind: 'fund', vol, asOf, evidence: null,
+    if (market.trend != null) { if (market.trend < 25) trendPts = -10; else if (market.trend < 45) trendPts = -5; else if (market.trend >= 60) trendPts = 5; }
+    const knife = !!market.knife;
+    sc = Math.round(_atClamp(sc + trendPts + (knife ? -15 : 0), 0, knife ? 59 : 74));
+    return { score: sc, zone: _atZone(sc), proxy: true, knife, value: 100 - market.val, kind: 'fund', vol, asOf, evidence: null,
       upside: null, upsideBasis: 'no estimate — the fund has too little NAV history of its own',
       reasons: [
         `PROXY: ${short.charAt(0).toLowerCase() + short.slice(1)}, so the Saudi market's valuation is used instead (assumes a Saudi equity fund)`,
         `Market Valuation Score ${market.val}/100 — the market is ${vLab(market.val)} vs its own history (cheaper → higher score)`,
-        market.trend != null ? `Market Trend Gauge ${market.trend}/100${trendPts < 0 ? ' — weak, falling market (−10)' : trendPts > 0 ? ' — firm uptrend (+5)' : ''}` : 'Market trend not available',
+        ...(knife ? [`TASI itself is still falling (below its 50- and 200-day averages, ${_atPct(market.r3m)} over 3 months) — wait for the market to stabilise (capped at Hold)`] : []),
+        market.trend != null ? `Market Trend Gauge ${market.trend}/100${trendPts === -10 ? ' — weak market (−10)' : trendPts === -5 ? ' — soft market (−5)' : trendPts > 0 ? ' — firm uptrend (+5)' : ''}` : 'Market trend not available',
       ],
       components: [
         { label: 'Market Valuation Score', value: `${market.val}/100`, effect: `${100 - market.val} = 100 − score`, note: 'Saudi market P/E, dividend yield, P/B and P/S vs their own history (Market Valuation panel). 0 = cheap, 100 = expensive.' },
-        { label: 'Market Trend Gauge', value: market.trend != null ? `${market.trend}/100` : '—', effect: trendPts ? (trendPts > 0 ? '+' : '−') + Math.abs(trendPts) : '0', note: 'Breadth and 52-week highs/lows. Below 25 (weak): −10; 60+ (firm): +5.' },
+        { label: 'Market Trend Gauge', value: market.trend != null ? `${market.trend}/100` : '—', effect: trendPts ? (trendPts > 0 ? '+' : '−') + Math.abs(trendPts) : '0', note: 'Breadth and 52-week highs/lows. Below 25 (weak): −10; 25–45 (soft): −5; 60+ (firm): +5.' },
+        { label: 'TASI falling knife', value: knife ? 'yes' : 'no', effect: knife ? '−15, max 59' : '0', note: 'The TASI index itself checked with the same falling-knife rule as every other asset (below its 50- and 200-day averages and down over 3 months).' },
         { label: 'Proxy cap', value: 'max 74', effect: 'never "strong"', note: 'A market-wide proxy can say the market is cheap, not that this particular fund is.' },
         { label: 'NAV volatility', value: volTxt, effect: 'equity-like', note: 'From the few NAVs recorded so far.' },
       ] };
@@ -3238,15 +3242,19 @@ function _pv3StockOppFallback(d, timing) {
 
 // Rank radar items [{id, name, kind, wPct, target, res}] → ordered list, best buy-timing pick and
 // the "next SAR" suggestion: the highest score in a buy zone (≥ 60); among holdings within 5
-// points of it, the one furthest below its target allocation wins. Cash-like / low-volatility
-// funds and holdings without a score are never "best" (listed after the ranked ones).
+// points of it, the one furthest below its target allocation wins. Holdings scored from their own
+// history win over market-proxy funds (a proxy is picked only when nothing else is in a buy zone).
+// Cash-like / low-volatility funds and holdings without a score are never "best" (listed last).
 const _RADAR_TIE = 5;
 function _pv3RadarRank(items) {
   const isRank = it => it.res && it.res.score != null && !it.res.cashLike && !it.res.lowVol;
   const ranked = items.filter(isRank).sort((x, y) => y.res.score - x.res.score || ((y.res.upside ?? -9) - (x.res.upside ?? -9)));
   const steady = items.filter(it => it.res && (it.res.cashLike || it.res.lowVol));
   const rest = items.filter(it => !isRank(it) && !steady.includes(it));
-  const best = ranked[0] || null, inZone = ranked.filter(it => it.res.score >= 60);
+  // A holding scored from its OWN history beats a market-proxy fund for "best" (proxy only when nothing else is in a buy zone).
+  const own = ranked.filter(it => !it.res.proxy);
+  const inZone = (own.some(it => it.res.score >= 60) ? own : ranked).filter(it => it.res.score >= 60);
+  const best = inZone[0] || ranked[0] || null;
   let next = null, nextWhy = '';
   if (inZone.length) {
     const top = inZone[0].res.score;
@@ -3268,7 +3276,12 @@ function _pv3MarketProxy() {
     const m = _marketConditions(); if (!m) return null;
     const val = _computeOverallScore(m, _indHistPctile);
     if (val == null) return null;
-    return { val, trend: _computeTrendScore(m, _indHistPctile) };
+    let knife = false, r3m = null;
+    if (typeof tasiIndex !== 'undefined' && (tasiIndex.closes || []).length >= 250 && tasiIndex.timestamps?.length === tasiIndex.closes.length) {
+      const t = _assetTiming({ t: tasiIndex.timestamps, c: tasiIndex.closes }, { key: 'tasi-idx', kind: 'index' });
+      knife = !!t.knife; r3m = t.r3m != null ? t.r3m : null;
+    }
+    return { val, trend: _computeTrendScore(m, _indHistPctile), knife, r3m };
   } catch (e) { return null; }
 }
 
@@ -3343,21 +3356,21 @@ function _pv3RadarHTML() {
   const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid ${col};color:${col};white-space:nowrap">${txt}</span>`;
   const chip = res => res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
     : res.score == null ? pill('No signal', 'var(--tx3)') : pill(escapeHTML(zl(res).short || '') + ' ' + res.score + (res.proxy ? '*' : ''), zl(res).col || 'var(--tx3)');
-  const upTxt = res => res.upside == null ? '' : `<span style="font-family:var(--mono);font-size:9px;color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${res.cashLike || res.lowVol ? '≈' + pctTxt(res.upside).replace('+', '') + '/yr' : pctTxt(res.upside)}</span>`;
+  const upTxt = res => res.upside == null ? '' : `<span style="font-family:var(--mono);font-size:9px;color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${res.cashLike || res.lowVol ? '≈' + pctTxt(res.upside).replace('+', '') + '/yr' : '<span style="color:var(--tx3)">est.</span> ' + pctTxt(res.upside)}</span>`;
   const T = 'font-family:var(--mono);font-size:9px;line-height:1.5';
 
   // ── Headline: answer the owner's question directly ──
   let head;
   if (rk.best && rk.best.res.score >= 60) {
     const b = rk.best.res;
-    head = `🎯 Best buy-timing right now: <b>${escapeHTML(nm(rk.best))}</b> — ${b.score}/100, <span style="color:${zl(b).col}">${escapeHTML(zl(b).label)}</span>${b.upside != null ? `, upside ${pctTxt(b.upside)} <span style="color:var(--tx3)">(${escapeHTML(b.upsideBasis)})</span>` : ''}${b.proxy ? ' <span style="color:var(--tx3)">(* market proxy)</span>' : ''}.`;
+    head = `🎯 Best buy-timing right now: <b>${escapeHTML(nm(rk.best))}</b> — ${b.score}/100, <span style="color:${zl(b).col}">${escapeHTML(zl(b).label)}</span>${b.upside != null ? `, upside ${pctTxt(b.upside)} <span style="color:var(--tx3)">(${escapeHTML(b.upsideBasis)})</span>` : ''}${b.proxy ? ' <span style="color:var(--tx3)">(* based on the Saudi market\'s valuation — the fund has too little NAV history of its own)</span>' : ''}.`;
   } else {
     const cf = rk.cash[0];
     head = `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
   }
   // Cheap vs their own history but still falling (falling-knife cap) — worth watching, not buying yet
   const watch = rk.ordered.filter(it => it.res.knife && it.res.value >= 70);
-  if (watch.length) head += `<br><span style="color:var(--tx2)">👀 Watch: <b>${watch.map(it => escapeHTML(nm(it))).join(', ')}</b> — cheap vs ${watch.length === 1 ? 'its' : 'their'} own history but still falling; the score rises once the price stabilises.</span>`;
+  if (watch.length) head += `<br><span style="color:var(--tx2)">👀 Watch: <b>${watch.map(it => escapeHTML(nm(it)) + (it.res.proxy ? ' <span style="font-weight:400;color:var(--tx3)">(via the Saudi market)</span>' : '')).join(', ')}</b> — cheap vs ${watch.length === 1 ? 'its' : 'their'} own history but still falling; the score rises once the price stabilises.</span>`;
   let nextLine = '';
   if (rk.next) {
     const it = rk.next, over = it.target > 0 && it.wPct > it.target;
@@ -3370,11 +3383,11 @@ function _pv3RadarHTML() {
   // ── One expandable row per holding ──
   const rowsHtml = rk.ordered.map(it => {
     const res = it.res;
-    const top = (res.reasons || []).slice(0, res.score == null || res.cashLike || res.lowVol ? 2 : 3);
+    const top = (res.reasons || []).slice(0, 2);
     const comp = (res.components || []).map(c => `<tr style="border-bottom:1px solid var(--b1)">
-        <td style="${T};padding:3px 4px;color:var(--tx2);overflow-wrap:anywhere"${c.note ? ` data-tip="${escapeHTML(c.note)}"` : ''}>${escapeHTML(c.label)}${c.note ? ' <span style="color:var(--tx3)">ⓘ</span>' : ''}</td>
-        <td style="${T};padding:3px 4px;text-align:right;overflow-wrap:anywhere">${escapeHTML(String(c.value ?? '—'))}</td>
-        <td style="${T};padding:3px 4px;text-align:right;color:var(--tx3);overflow-wrap:anywhere">${escapeHTML(String(c.effect ?? ''))}</td></tr>`).join('');
+        <td style="${T};padding:3px 4px;color:var(--tx2);white-space:normal;overflow-wrap:anywhere;vertical-align:top"${c.note ? ` data-tip="${escapeHTML(c.note)}"` : ''}>${escapeHTML(c.label)}${c.note ? ' <span style="color:var(--tx3)">ⓘ</span>' : ''}</td>
+        <td style="${T};padding:3px 4px;text-align:right;white-space:normal;overflow-wrap:anywhere;vertical-align:top">${escapeHTML(String(c.value ?? '—'))}</td>
+        <td style="${T};padding:3px 4px;text-align:right;color:var(--tx3);white-space:normal;overflow-wrap:anywhere;vertical-align:top">${escapeHTML(String(c.effect ?? ''))}</td></tr>`).join('');
     const ev = res.evidence;
     const bar = (lbl, s, col) => s && s.hitRate != null ? `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="${T};color:var(--tx3);width:62px;flex-shrink:0">${lbl}</span><div style="flex:1;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;min-width:0"><div style="height:100%;width:${(s.hitRate * 100).toFixed(0)}%;background:${col}"></div></div><span style="${T};width:84px;flex-shrink:0;text-align:right">${(s.hitRate * 100).toFixed(0)}% up · ${pctTxt(s.fwd12Median)}</span></div>` : '';
     const evHtml = ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
@@ -3400,7 +3413,7 @@ function _pv3RadarHTML() {
           <span style="font-family:var(--mono);font-size:10px;color:var(--tx);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(nm(it))}</span>
           ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
-        ${top.length ? `<div style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => '• ' + escapeHTML(x)).join('<br>')}</div>` : ''}
+        ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
   }).join('');
 
