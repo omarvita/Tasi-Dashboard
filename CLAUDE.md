@@ -21,8 +21,10 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (92 assertions) and `node tests/portfolio_ledger.test.cjs` (21 ledger
-  scenarios: migration exactness, backdating, CSV order, Drive merge, modified Dietz, DRIP, benchmark). Both run in CI.
+  Tests: `node tests/run_tests.mjs` (229 assertions) and `node tests/portfolio_ledger.test.cjs` (69 assertions:
+  ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
+  Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
+  `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
 - Commit messages end with the attribution lines the system reminder specifies.
 - `gh auth status` reports an invalid token but `gh api …` and `git push` work.
 
@@ -96,8 +98,10 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [x] Persistent cash burners get positive base FCF (40% of OCF). Banks get Yahoo D/E & FCF scoring.
 - [x] Sector comparison "ROE vs sector avg" uses a mean → shows −81% (outliers); use median.
 - [x] Dividend history panel says "No dividend history" for payers (e.g. 2320.SR) — investigate.
-- [ ] DEFERRED: closes are unadjusted (`quote.close`) → ex-div drops look like losses. Switching to adjclose
-  must be done in BOTH the client and the snapshot spark fetch at once (date-merge would otherwise mix series).
+- [x] Closes unadjusted → ex-div drops looked like losses. FIXED v20261201a WITHOUT switching to adjclose:
+  stored closes stay RAW; snapshot `events` (dividends+splits, daily) → client derives total-return series
+  (`_totalReturnCloses`/`_trSeriesFor`/`_techFor`). Do NOT switch stored closes to adjclose (date-merge,
+  market caps and portfolio month-end pricing need raw prices).
 
 ### Batch 4 — market module
 - [x] Market P/E excludes loss-makers (12.7 vs 16.5 incl.) and P/E≥60; tile/history/chart use 3
@@ -121,14 +125,14 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [x] Contrast `--tx3` 2.6:1, many 7px labels; undefined CSS vars `--grn --amber --tx1`.
 
 ### Better methods (after bugs)
-Stocks: sector-relative percentile scoring with each factor counted once; normalized 5y earnings
-for cyclicals; Piotroski F-score value-trap filter; accruals/FCF conversion/FCF yield; ROIC−WACC
-instead of ROE; 12-1 momentum + low-vol instead of RSI/1M; reverse DCF; forward estimates when ≥3
-analysts; net debt/EBITDA + interest cover; dividend record from stored history (not 18-ticker table).
-Portfolio: month-end valuation engine (prerequisite), attribution, alpha/beta/TE vs TASI (add ~3.5%
-div for total return), Sortino/rolling, income growth, "where should next SAR go", zakat estimate.
-Market: shared P/E incl. loss-makers + median, real CAPE, point-in-time statements, valuation
-z-scores separate from trend gauge, earnings-revision breadth.
+DONE v20261201a: normalized earnings for cyclicals, Piotroski value-trap guard, reverse DCF, net debt/EBITDA +
+interest cover, month-end valuation engine, alpha/beta/TE vs TASI total return, income growth, zakat estimate,
+dividend-adjusted returns, share-count-aware market-cap history. (Market items done in Batch 4.)
+Still open (only if owner asks — he declined sector-concentration hint & special-situation flag earlier):
+Stocks: sector-relative percentile scoring; accruals/FCF conversion/FCF yield; ROIC−WACC instead of ROE;
+12-1 momentum + low-vol; forward estimates when ≥3 analysts; dividend record from stored history.
+Portfolio: attribution, Sortino/rolling, "where should next SAR go". Market: valuation z-scores,
+earnings-revision breadth.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
@@ -169,5 +173,33 @@ z-scores separate from trend gauge, earnings-revision breadth.
   inline handler args, JSON import validate+confirm+backup (`TASI_portfolio_v3_backup`), CSP pinned to Chart.js
   path (no connect-src on purpose), hidden-chart rebuilds gated, v1 panel can't clobber v3, holdings removed
   from comments/guide examples, --tx3 contrast AA, 8px labels. Chart render fns guard `typeof Chart`.
-  OPEN: adjclose (deferred); historical mktcap vs rights issues/splits; `_epsTimeline` quarterly sums lack spacing check.
+  (Those OPEN items were all closed in v20261201a — see below.)
   Next: "Better methods" list.
+- 2026-12-01 (v20261201a): owner asked for all 10 recommendations; 3 worktree agents + merge. Guide v1.4.
+  STOCKS: `_ttmSum`/`_sameQtrLastYearIdx`/`_cagrRows`/`_yearsBetween` — YoY by date not row offset (semi-annual,
+  missing quarters), growth over real elapsed years; new statement fields `current_assets`, `current_liabilities`,
+  `ordinary_shares_number` (fetch_statements + Yahoo client parsers; NOT Argaam/StockAnalysis — unit scaling);
+  `_piotroski` (9 tests, n/a≠fail, banks/insurers n/a, bonus issue ≠ dilution) → value-trap guard in
+  scoreFundamental (F≤3 with ≥7 tests and ≥10 valuation pts: −half, max −12; F≥7 +4) + "⚠ value-trap" chip;
+  `_dcfProject` single DCF engine, `_reverseDCF` (implied FCF growth −30..+60%) / `_impliedROE` for banks —
+  interpretation only, NOT in composite FV; `_normalizedEarnings` (3–5y avg NI ÷ current shares) for
+  `_CYCLICAL_SCORE` sectors in P/E scoring, `scorePEGFor`, P/E fair value, `sectorMedianNormPE`;
+  `_debtMetrics`/`_leverageCapacity` (ND/EBITDA bands × sector factor, interest cover) blended into the ONE
+  leverage slot of fundamental/Buffett/risk; `_modalStock()` resolves the open modal by TICKER (re-sorts used
+  to swap the stock under the header).
+  PRICES: snapshot `events:{fetched,data:{tk:{d:[[exSec,amt]],s:[[sec,num,den]]}},stats}` fetched ≤1×/20h,
+  carried on failure; `_totalReturnCloses` (Yahoo adjclose method) used for technical score, MACD/Bollinger,
+  return strip (1M–5Y), "Total return" chart toggle, compare row; raw kept for price/52w/breadth/volatility/
+  market caps/portfolio. Dividend panel falls back to snapshot events. `_shareFactorTimeline` (split-adjusted
+  reported shares) scales historical caps in `_buildMktValHistory` (needs `ordinary_shares_number` → after the
+  weekly statements job runs). Live breadth uses raw SMA-50.
+  PORTFOLIO: `_pv3MonthEndCloses` — TASI stocks/snapshot ETFs valued at month-end closes (only if recorded trade
+  prices are within 8% of that day's close), `ts.cover` excludes stale months from stats; TASI total-return
+  proxy `_pv3TotalReturnMap` with `_pv3TasiYieldNow` (cap-weighted dy, Aramco blended at its ~12% INDEX weight
+  `_PV3_ARAMCO_TASI_W` — full cap gave 4.6%); `_pv3BenchStats` (beta, Jensen alpha, TE, IR, corr, capture; ≥12
+  months); zakat card `_pv3ZakatCalc` — new top-level ADDITIVE field `portfolioV3.zakat` {due,basis,stocks,
+  stockPct,etf,etfPct,goldSarGram?,goldDate?,ts} merged newest-ts-wins (old clients incl. TASI_Dashboard_test.html
+  drop it on re-save; new client restores it on next merge); nisab judged on TOTAL portfolio value (company-paid
+  shares count toward nisab); `_pv3DivIncome` income by year/YTD vs same period/TTM/fwd12/YoC/CAGR.
+  OPEN: volatility still on raw closes; rights issue after the latest balance sheet not captured until next
+  statement; printable snapshot lacks the new portfolio stats; gold spot source; 2nd TASI history source.
