@@ -170,6 +170,9 @@ zk = _pv3ZakatCalc([{ id: 'f', name: 'Fund', kind: 'fund', mv: 20000 }], zs({}),
 ok(zk.nisabMet === false && zk.due === 0 && near(zk.total, 500), 'below nisab (20,000 < 34,000) → 0 due');
 zk = _pv3ZakatCalc([{ id: 'f', name: 'Fund', kind: 'fund', mv: 20000 }], zs({ stocks: 'company' }), null, '2026-12-01');
 ok(zk.nisab === null && zk.nisabMet === null && near(zk.due, 500), 'no gold price → nisab unknown, estimate still shown');
+{ const items = [{ id: 's', name: 'S', kind: 'stock', mv: 100000 }, { id: 'f', name: 'F', kind: 'fund', mv: 20000 }];
+  const z = _pv3ZakatCalc(items, zs({ stocks: 'company', due: '' }), { sarGram: 400 }, '2026-12-01');
+  ok(z.nisabMet === true && near(z.due, 500) && near(z.zakatable, 20000) && near(z.wealth, 120000), 'company-paid shares still count toward nisab (120k ≥ 34k) → 2.5% due on the fund only (500)'); }
 ok(_pv3ZakatCalc([], zs({ due: '2026-12-31' }), gold, '2026-12-01').daysLeft === 30, 'due date 30 days away');
 zk = _pv3ZakatCalc([], zs({ due: '2026-01-10' }), gold, '2026-12-01');
 ok(zk.rolled && zk.dueDate === '2026-12-30' && zk.daysLeft === 29, 'passed lunar due date rolls forward 354 days → ' + zk.dueDate);
