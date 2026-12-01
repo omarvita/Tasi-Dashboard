@@ -670,7 +670,7 @@
       </div>
 
       <ul>
-        <li><strong>GitHub Action snapshots:</strong> A scheduled GitHub Action runs three times daily to capture prices and runs weekly to pull annual + quarterly financial statements (Income Statement, Balance Sheet, Cash Flow). These snapshots are stored as JSON files in the same repository, so they are loaded without cross-origin (CORS) complications.</li>
+        <li><strong>GitHub Action snapshots:</strong> A scheduled GitHub Action runs several times daily to capture prices (and once a day each stock's dividend and split history) and runs weekly to pull annual + quarterly financial statements (Income Statement, Balance Sheet, Cash Flow). These snapshots are stored as JSON files in the same repository, so they are loaded without cross-origin (CORS) complications.</li>
         <li><strong>Google Drive cache:</strong> If you connect your Google Drive in Settings, all fundamentals, statements, and price data are stored in your personal Drive for up to 30 days. This means the dashboard loads quickly on repeat visits and works across devices without re-fetching everything.</li>
         <li><strong>Yahoo Finance live quotes:</strong> Between GitHub Action runs, current prices (last traded price, day change, volume) are fetched live from Yahoo Finance to ensure the screener reflects the latest market close. Note that Yahoo Finance data is subject to their terms of service and occasional delays.</li>
       </ul>
@@ -770,6 +770,11 @@
 
       <p>The score is built from four primary components: RSI (momentum oscillator), Simple Moving Average crossover (trend), 1-month price momentum (absolute return), and current price position relative to its moving averages.</p>
 
+      <div class="callout">
+        <div class="callout-title">Dividends are not counted as price falls</div>
+        On the day a stock goes ex-dividend its price drops by roughly the dividend — the money has moved to the shareholder, nobody lost it. A plain price chart books that drop as a loss, which used to make high-yield stocks look weak in momentum and RSI. The Technical Score (RSI, both moving averages and 1-month momentum) is therefore computed on <strong>total-return prices</strong>: every price before an ex-dividend date is scaled down by <em>(1 − dividend ÷ previous close)</em> — the same "adjusted close" method Yahoo uses. Today's price is unchanged, so the SAR levels shown (e.g. SMA-20) are still comparable with the current price. When a stock had a dividend in its window the score breakdown shows a <em>"Price basis · incl. div."</em> line. A stock with no dividends scores exactly as before. The dividend dates come from the daily data snapshot; if that list is not available yet, the score falls back to plain prices.
+      </div>
+
       <h3>RSI (Relative Strength Index)</h3>
       <p>RSI measures how fast and how strongly a stock has moved up or down over the past 14 trading sessions. It ranges from 0 to 100. Readings above 70 suggest the stock may be <em>overbought</em> (buyers have pushed it up quickly, a pullback is possible). Readings below 30 suggest it may be <em>oversold</em> (sellers have pushed it down, a bounce is possible).</p>
 
@@ -800,7 +805,7 @@
       <p>Note that the Golden Cross is rewarded more asymmetrically than the Death Cross is punished. This reflects the fact that the Saudi market has a structural upward bias over long periods (Vision 2030 infrastructure, oil revenues, expanding institutional participation), so a crossover to the upside carries more statistical weight than one to the downside.</p>
 
       <h3>1-Month Price Momentum</h3>
-      <p>This measures the stock's total return over the past 21 trading days (approximately one calendar month). Strong positive momentum is associated with continued outperformance in the near term (momentum factor). Negative momentum is associated with continued underperformance.</p>
+      <p>This measures the stock's total return — price change plus any dividend that went ex in the window — over the past 21 trading days (approximately one calendar month). Strong positive momentum is associated with continued outperformance in the near term (momentum factor). Negative momentum is associated with continued underperformance.</p>
 
       <table class="score-table">
         <thead>
@@ -1252,6 +1257,8 @@
           <tr><td class="metric">Revenue Growth</td><td>YoY revenue growth (TTM vs prior year TTM).</td></tr>
           <tr><td class="metric">Earnings Growth</td><td>YoY EPS growth (TTM vs prior year TTM).</td></tr>
           <tr><td class="metric">Market Cap</td><td>Current price × shares outstanding (in SAR millions).</td></tr>
+          <tr><td class="metric">vs TASI (1Y)</td><td>The stock's price change over the last 12 months minus the TASI index's. TASI is a <em>price</em> index (dividends are not added back), so both sides are price-only for a fair comparison; the stock's total return including dividends is shown in brackets.</td></tr>
+          <tr><td class="metric">Dividend history</td><td>Every dividend by ex-date, with yearly totals. Loaded live from Yahoo; if that download fails, the list saved in the daily data snapshot is shown instead (with a Retry link) rather than an error.</td></tr>
           <tr><td class="metric">Beta</td><td>Blended beta (Yahoo vs S&amp;P 500 + sector default). See Section 7.</td></tr>
           <tr><td class="metric">Fair Value</td><td>Composite fair value estimate from the methods in Section 8. Shown with a ±range.</td></tr>
           <tr><td class="metric">Analyst Consensus</td><td>Aggregated analyst recommendation (Buy/Hold/Sell) and target price from Yahoo Finance.</td></tr>
@@ -1271,6 +1278,8 @@
       <p>Forward analyst earnings estimates — EPS and Revenue — for the next 2 fiscal years, sourced from Yahoo Finance. Includes the number of analysts contributing and the range (high/low estimates). Use this to understand market expectations baked into the current price.</p>
 
       <h3>Chart Tab</h3>
+      <p><strong>Performance strip</strong> — returns over 1M, 3M, 6M, YTD, 1Y, 3Y and 5Y, ending at the latest close. The big figure is the <strong>total return including dividends</strong> (dividends reinvested on their ex-dates); the small "price" line under it is the plain price change. The gap between the two is what the dividends added. Windows longer than the stored price history are left out. Until the dividend list has loaded the strip says "price only".</p>
+      <p><strong>Price / Total return toggle</strong> — the <em>Total return</em> button switches the main line from the traded price to the total-return line (same end point today, earlier points lower by the dividends paid since). SMA, Bollinger, RSI and MACD follow the selected line; volume colours and the stochastic always use traded prices. The 52-week high/low and the price you see everywhere else are always the real traded price.</p>
       <p>Interactive OHLCV candlestick chart (Open, High, Low, Close, Volume) with three technical sub-charts:</p>
       <ul>
         <li><strong>RSI:</strong> 14-period Relative Strength Index with overbought (70) and oversold (30) bands.</li>
@@ -1282,7 +1291,7 @@
       <p>An automated narrative summary that characterises the company using a growth/value/distress framework. The narrative synthesises score components, margin trends, and capital allocation into plain-language paragraphs — mimicking how a professional fund manager might describe the investment case in a few sentences. This is a starting point for forming your own view, not a substitute for it.</p>
 
       <h3>Compare Tab</h3>
-      <p>Select a second stock from the dropdown to run a side-by-side comparison across all key metrics: P/E, P/B, ROE, Net Margin, Revenue Growth, D/E, FCF, and all five sub-scores. Useful for deciding between two similar companies in the same sector.</p>
+      <p>Select a second stock from the dropdown to run a side-by-side comparison across all key metrics: P/E, P/B, ROE, Net Margin, Revenue Growth, D/E, FCF, the 1-year total return including dividends, and all five sub-scores. Useful for deciding between two similar companies in the same sector.</p>
     </section>
 
     <!-- ════════════════════════════════════════════ -->
@@ -1393,7 +1402,7 @@
       </div>
       <div class="callout">
         <div class="callout-title">"Couldn't reach Yahoo" vs "no dividends"</div>
-        Dividend history comes from Yahoo through free relay servers that are sometimes down. If the stock page or ⚡ Auto-fill says <em>Couldn't reach Yahoo — Retry</em>, the data simply didn't load; tap Retry or try later. Only <em>"No dividend payments recorded"</em> means the stock genuinely has none on Yahoo.
+        Dividend history comes from Yahoo through free relay servers that are sometimes down. If ⚡ Auto-fill says <em>Couldn't reach Yahoo — Retry</em>, the data simply didn't load; tap Retry or try later. The stock page instead shows the dividend list saved in the daily data snapshot when the live download fails (labelled "Source: daily data snapshot"). Only <em>"No dividend payments recorded"</em> means the stock genuinely has none on Yahoo.
       </div>
 
       <h3>Performance metrics</h3>
@@ -1649,6 +1658,7 @@
 
       <h3>Where the history comes from</h3>
       <p>The history charts are rebuilt from the companies' <em>actual reported</em> financial statements combined with daily prices — no estimates or projections. A date is only plotted when companies covering at least half of the market's value have reported data for it, so the lines start around 2023, when statement coverage begins. To avoid hindsight, a quarterly result only counts from 45 days after its quarter ends (90 days for annual results) — when it would actually have been published.</p>
+      <p><strong>Past market values use the share count of the time.</strong> Each company's market value on a past date is its price that day × the number of shares it had then. The share count comes from the reported balance sheets (ordinary shares), corrected for bonus issues and splits, and changes at each reporting date. Without this, a company that raised capital through a rights issue would have its earlier value overstated (today's larger share count × the old price), which flattered past P/E, P/B, P/S, CAPE and the Buffett indicator. Changes under 1% (treasury shares) are ignored, and where the share counts aren't available yet today's count is used as before. Prices here are the real traded prices (not dividend-adjusted).</p>
 
       <div class="callout">
         <div class="callout-title">Reading the market tools</div>
@@ -1672,7 +1682,8 @@
         <li><strong>"⚠ snapshot Nd old"</strong> in the header — the server job hasn't updated for N days (amber if live quotes still arrive, red if none). If it lasts more than a couple of days, the job has a problem; it also opens an issue automatically in the GitHub repository.</li>
         <li><strong>TASI "⚠ as of DATE"</strong> — the TASI <em>index</em> feed has stopped updating since that date. Individual stock prices are still current; only the index level, YTD and the TASI benchmark line are affected.</li>
         <li><strong>Gap in the TASI index chart (mid-July → late November 2026):</strong> Yahoo stopped providing the index's price history, so those months are missing and drawn as a straight line. Since 30 Nov 2026 each day's index price is recorded again.</li>
-        <li><strong>"Couldn't reach Yahoo — Retry"</strong> — a temporary download failure (dividends, statements), not missing data.</li>
+        <li><strong>"Couldn't reach Yahoo — Retry"</strong> — a temporary download failure (dividends, statements), not missing data. For dividends the stock page first falls back to the list saved in the daily snapshot.</li>
+        <li><strong>Dividend dates</strong> (used for total returns and the dividend list) are refreshed by the server job once a day; between refreshes, and if a refresh fails, the previous list is kept. A dividend announced today shows up after the next daily refresh.</li>
         <li><strong>Amber ⚠ on a fund</strong> in your portfolio — its manual NAV is more than 14 days old.</li>
       </ul>
 
