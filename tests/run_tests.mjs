@@ -925,6 +925,9 @@ const pioStock = (over = {}) => ({
   const fProxy = _pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: () => ({ val: 20, trend: 50 }) });
   eq(fProxy.proxy === true && fProxy.score === 74 && fProxy.upside === null, true, 'radar: short equity fund → market proxy, capped at 74, no upside invented');
   eq(_pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: { val: 20, trend: 10 } }).score, 70, 'radar: proxy −10 in a weak market trend');
+  eq(_pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: { val: 20, trend: 30 } }).score, 74, 'radar: proxy −5 in a soft market (75, then capped at 74)');
+  const fKnife = _pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: { val: 20, trend: 50, knife: true, r3m: -0.09 } });
+  eq(fKnife.score === 59 && fKnife.knife === true && fKnife.reasons.some(x => /TASI itself is still falling/.test(x)), true, 'radar: proxy capped at Hold while TASI itself is a falling knife');
   const fNone = _pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: null });
   eq(fNone.score === null && /12 are needed/.test(fNone.reasons[0]), true, 'radar: short history and no proxy → says how many NAV points are missing');
   eq(_pv3FundTiming(shortEq, { name: 'US Tech Equity Fund', market: { val: 20, trend: 50 } }).score, null, 'radar: a foreign-named fund never gets the Saudi market proxy');
@@ -952,6 +955,9 @@ const pioStock = (over = {}) => ({
   const rk = _pv3RadarRank(items);
   eq(rk.ordered.map(x => x.id).join(''), 'ABDCE', 'radar: ranked by score; cash-like and unscored listed last');
   eq([rk.best.id, rk.next.id], ['A', 'B'], 'radar: best = top score; next SAR = within 5 points and furthest below target');
+  const rkP = _pv3RadarRank([it('P', 74, { res: { proxy: true } }), it('G', 62, {})]);
+  eq([rkP.ordered[0].id, rkP.best.id, rkP.next.id], ['P', 'G', 'G'], 'radar: a holding scored on its own history beats a higher market-proxy score for best / next SAR');
+  eq(_pv3RadarRank([it('P', 74, { res: { proxy: true } }), it('G', 50, {})]).best.id, 'P', 'radar: proxy can be best only when nothing else is in a buy zone');
   const rk2 = _pv3RadarRank([it('A', 55, {}), it('C', 50, { res: { cashLike: true } })]);
   eq([rk2.anyBuy, rk2.next, rk2.cash[0].id], [false, null, 'C'], 'radar: nothing in a buy zone → no pick, cash-like fund offered as parking');
 }
