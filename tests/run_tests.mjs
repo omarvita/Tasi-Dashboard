@@ -60,6 +60,16 @@ for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'sco
                   '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
+// Opportunity Radar (portfolio buy-timing) — consts first, then the pure functions.
+for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\};/m, /^const _atCache = [^;\n]+;/m, /^const _RADAR_TIE = [^;\n]+;/m]) {
+  const m = html.match(re); if (!m) throw new Error(`${re} not found in TASI_Dashboard.html`);
+  vm.runInContext(m[0], ctx);
+}
+for (const fn of ['dcfUpsideToScore', '_atZone', '_atClamp', '_atPct', '_atNormSeries', '_atCadence', '_atMonthly', '_atStates', '_atScore', '_atStats',
+                  '_atEvidence', '_assetTiming', '_atCompute', '_pv3FundTiming', '_pv3StockOppFallback', '_pv3RadarRank']) {
+  vm.runInContext(extractFunction(fn), ctx);
+}
+const { _atZone, _atNormSeries, _atStates, _atScore, _atEvidence, _assetTiming, _pv3FundTiming, _pv3StockOppFallback, _pv3RadarRank } = ctx;
 // Data-job helpers (scripts/fetch_market_data.mjs) — same brace-matched extraction from the script.
 const jobSrc = readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8');
 const jobCtx = vm.createContext({ console });
@@ -824,6 +834,126 @@ const pioStock = (over = {}) => ({
   eq(m1.is.find(r => r.fiscal_date === '2025-03-31').revenue, 101.5, 'merge: snapshot fills the year-ago revenue the cached copy lacked');
   eq(m1.is.find(r => r.fiscal_date === '2026-03-31').revenue, 185.5, 'merge: newer source wins a field both report');
   eq(_mergeStmtByAge(drive, 1000, snap, 2000, 60).is.find(r => r.fiscal_date === '2026-03-31').revenue, 999, 'merge: when the snapshot is newer it wins conflicts');
+}
+
+// ════════ Opportunity Radar: _assetTiming / funds / stock fallback / ranking (synthetic data only) ════════
+{
+  const DAY = 864e5, YR = 365.25 * DAY;
+  const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  // Daily (weekday) series from a path of segments [{days, to}] with multiplicative noise.
+  const build = (start, segs, noise, seed, t0 = Date.UTC(2019, 0, 2)) => {
+    const r = rng(seed), t = [], c = []; let p = start, d = t0;
+    for (const sg of segs) {
+      const step = Math.pow(sg.to / p, 1 / sg.days);
+      for (let k = 0; k < sg.days; k++) {
+        do { d += DAY; } while ([0, 6].includes(new Date(d).getUTCDay()));
+        p *= step; t.push(d); c.push(p * (1 + (r() - 0.5) * 2 * noise));
+      }
+    }
+    return { t, c };
+  };
+  eq([_atZone(80), _atZone(75), _atZone(74.9), _atZone(60), _atZone(45), _atZone(25), _atZone(10), _atZone(null)],
+     ['strong', 'strong', 'accumulate', 'accumulate', 'hold', 'expensive', 'avoid', null], 'radar: zone thresholds 75/60/40/25');
+  const ns = _atNormSeries({ timestamps: [200000, 100000, 100500, 300000], closes: [2, 1, 1.5, -1] });
+  eq([ns.t, ns.c], [[100500000, 200000000], [1.5, 2]], 'radar: series normalized — seconds→ms, sorted, same-day later entry wins, bad prices dropped');
+
+  // 1) deep drawdown, then stabilizing → high score
+  const dd = build(100, [{ days: 1000, to: 200 }, { days: 85, to: 110 }, { days: 65, to: 125 }], 0.006, 1);
+  const r1 = _assetTiming(dd, { kind: 'gold' });
+  eq(r1.zone === 'strong' && r1.score >= 75, true, `radar: deep drawdown + stabilizing → strong buy zone (score ${r1.score})`);
+  eq(r1.knife, false, 'radar: recovering price is not a falling knife');
+  eq(r1.reasons.some(x => /below its/.test(x)), true, 'radar: reasons explain the cheapness in plain language');
+  eq(typeof r1.upside === 'number' && r1.upsideBasis.length > 0, true, 'radar: upside comes with its basis');
+  eq(r1.components.some(c => /Z-score/.test(c.label)) && r1.components.some(c => /RSI/.test(c.label)), true, 'radar: why-table lists every component');
+  // 2) the same fall still in progress → falling knife caps the score at 65
+  const knife = build(100, [{ days: 1000, to: 200 }, { days: 150, to: 105 }], 0.006, 2);
+  const r2 = _assetTiming(knife, { kind: 'gold' });
+  eq(r2.knife === true && r2.score <= 59 && r2.zone === 'hold' && r2.value >= 70, true, `radar: still falling → falling-knife cap at Hold ≤ 59 although cheap (score ${r2.score}, value ${r2.value})`);
+  // 3) parabolic rally → low score
+  const para = build(100, [{ days: 1000, to: 105 }, { days: 130, to: 260 }], 0.004, 3);
+  const r3 = _assetTiming(para, { kind: 'etf' });
+  eq(r3.score < 25 && r3.zone === 'avoid', true, `radar: parabolic rally → avoid (score ${r3.score})`);
+  eq(r3.upside < 0, true, 'radar: after a parabolic rally the conservative estimate is negative');
+  // 4) too short → no score, says so
+  const shortS = build(100, [{ days: 120, to: 110 }], 0.01, 4);
+  const r4 = _assetTiming(shortS, {});
+  eq(r4.score === null && r4.insufficient && /at least a year/.test(r4.reasons[0]), true, 'radar: < 1 year of daily prices → no score, plain reason');
+
+  // 5) no look-ahead: the state/score on day i is identical when every later price is removed
+  const full = build(100, [{ days: 700, to: 150 }, { days: 300, to: 90 }, { days: 400, to: 140 }], 0.01, 5);
+  const stF = _atStates(full, 'daily');
+  let same = true;
+  for (const i of [300, 640, 999, 1200]) {
+    const tr = { t: full.t.slice(0, i + 1), c: full.c.slice(0, i + 1) };
+    const stT = _atStates(tr, 'daily')[i];
+    if (!stT || JSON.stringify(stT) !== JSON.stringify(stF[i]) || JSON.stringify(_atScore(stT)) !== JSON.stringify(_atScore(stF[i]))) same = false;
+  }
+  eq(same, true, 'radar: past states use only data up to that day (identical on truncated series)');
+  // 6) evidence only counts days whose 12-month forward return is fully known
+  const scores = stF.map(x => { const r = _atScore(x); return r ? r.score : null; });
+  const tLast = full.t[full.t.length - 1];
+  const nowSc = scores[scores.length - 1];
+  const ev = _atEvidence(full, scores, nowSc, 'daily');
+  const eligible = full.t.filter((t, i) => scores[i] != null && t + YR <= tLast).length;
+  eq(ev.base.n, eligible, `radar: evidence baseline n = days with a known 12-month forward return (${eligible})`);
+  // brute-force the forward returns of the selected days and compare the median
+  const fwd = [];
+  full.t.forEach((t, i) => {
+    if (scores[i] == null || t + YR > tLast || Math.abs(scores[i] - nowSc) > (ev.band[1] - nowSc)) return;
+    let k = i; while (k + 1 < full.t.length && full.t[k + 1] <= t + YR) k++;
+    fwd.push(full.c[k] / full.c[i] - 1);
+  });
+  fwd.sort((a, b) => a - b);
+  const med = fwd.length % 2 ? fwd[(fwd.length - 1) / 2] : (fwd[fwd.length / 2 - 1] + fwd[fwd.length / 2]) / 2;
+  eq(ev.n === fwd.length && Math.abs(ev.fwd12Median - med) < 1e-12, true, 'radar: evidence median = brute-force median of similar days\' 12-month forward returns');
+  const cut = { t: full.t.slice(0, 1100), c: full.c.slice(0, 1100) };
+  const scCut = _atStates(cut, 'daily').map(x => { const r = _atScore(x); return r ? r.score : null; });
+  const evCut = _atEvidence(cut, scCut, 50, 'daily');
+  eq(evCut.base.n, cut.t.filter((t, i) => scCut[i] != null && t + YR <= cut.t[1099]).length, 'radar: a shorter series has fewer evidence days (windows not yet complete are excluded)');
+  eq(ev.nIndep >= 1 && ev.nIndep <= Math.ceil((tLast - full.t[0]) / YR), true, 'radar: nIndep counts non-overlapping 12-month windows');
+
+  // 7) funds
+  const mDates = n => Array.from({ length: n }, (_, i) => Date.UTC(2023, i, 28));
+  const cash = _pv3FundTiming({ t: mDates(20), c: mDates(20).map((_, i) => 10 * Math.pow(1.05, i / 12)) }, { name: 'Money Market', rf: 0.055 });
+  eq(cash.cashLike === true && cash.zone === 'hold' && Math.abs(cash.upside - 0.05) < 0.002, true, 'radar: smooth 5%/yr NAV → cash-like, upside ≈ its yield');
+  eq(/doesn't matter/.test(cash.reasons[0]), true, 'radar: cash-like fund says timing does not matter');
+  const rr = rng(7);
+  const eqNav = mDates(30).map((_, i) => 10 * Math.exp(Math.sin(i / 3) * 0.15 + (rr() - 0.5) * 0.08));
+  const fFull = _pv3FundTiming({ t: mDates(30), c: eqNav }, { name: 'Saudi Equity Fund' });
+  eq(fFull.score != null && fFull.cadence === 'monthly' && !fFull.proxy, true, 'radar: equity fund with ≥ 12 monthly NAVs → its own timing signals (monthly)');
+  const shortEq = { t: mDates(5), c: [10, 11.2, 9.6, 10.9, 9.8] };
+  const fProxy = _pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: () => ({ val: 20, trend: 50 }) });
+  eq(fProxy.proxy === true && fProxy.score === 74 && fProxy.upside === null, true, 'radar: short equity fund → market proxy, capped at 74, no upside invented');
+  eq(_pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: { val: 20, trend: 10 } }).score, 70, 'radar: proxy −10 in a weak market trend');
+  const fNone = _pv3FundTiming(shortEq, { name: 'Saudi Equity Fund', market: null });
+  eq(fNone.score === null && /12 are needed/.test(fNone.reasons[0]), true, 'radar: short history and no proxy → says how many NAV points are missing');
+  eq(_pv3FundTiming(shortEq, { name: 'US Tech Equity Fund', market: { val: 20, trend: 50 } }).score, null, 'radar: a foreign-named fund never gets the Saudi market proxy');
+  const lowV = _pv3FundTiming({ t: mDates(20), c: mDates(20).map((_, i) => 10 * Math.pow(1.04, i / 12) * (1 + (i % 2 ? 0.006 : -0.006))) }, { name: 'Sukuk Fund' });
+  eq(lowV.lowVol === true && !lowV.cashLike, true, 'radar: 2–5%/yr NAV volatility → low-volatility income fund (not ranked)');
+
+  // 8) stock fallback + Piotroski value-trap cap
+  const timing = { score: 60, reasons: ['Close to its 3-year average price'], upside: 0.1, upsideBasis: 'x', evidence: null };
+  const sf = _pv3StockOppFallback({ sector: 'Industrial', combined: 70, dcfUpside: 0.3, dcfMethod: 'Composite (FCF-DCF+P/E)' }, timing);
+  eq(sf.score, 70, 'radar: stock fallback = 40% combined + 30% fair value + 30% price timing');
+  eq(sf.upside, 0.3, 'radar: stock upside = composite fair value');
+  const weak = { sector: 'Industrial', combined: 80, dcfUpside: 0.4, dcfMethod: 'Composite (FCF-DCF)', rawTwelveData: { annual: {
+    is: [ { fiscal_date: '2024-12-31', revenue: 80, gross_profit: 16, net_income: -10 }, { fiscal_date: '2023-12-31', revenue: 100, gross_profit: 30, net_income: 5 } ],
+    bs: [ { fiscal_date: '2024-12-31', total_assets: 200, long_term_debt: 80, current_assets: 50, current_liabilities: 60, total_equity: 100, ordinary_shares_number: 130 },
+          { fiscal_date: '2023-12-31', total_assets: 180, long_term_debt: 50, current_assets: 60, current_liabilities: 50, total_equity: 90, ordinary_shares_number: 100 },
+          { fiscal_date: '2022-12-31', total_assets: 170 } ],
+    cf: [ { fiscal_date: '2024-12-31', operating_activities: -15 } ] } } };
+  const trap = _pv3StockOppFallback(weak, null);
+  eq(trap.score === 59 && trap.zone === 'hold' && trap.reasons[0].includes('Value-trap'), true, 'radar: Piotroski ≤ 3 (≥ 7 tests) caps a stock at Hold (59)');
+
+  // 9) ranking + next SAR (tie → below-target holding)
+  const it = (id, score, extra) => ({ id, name: id, kind: 'stock', wPct: extra.wPct || 0, target: extra.target || null, res: { score, upside: 0.1, ...extra.res } });
+  const items = [ it('A', 70, { wPct: 20, target: 10 }), it('B', 68, { wPct: 10, target: 30 }), it('C', 50, { res: { cashLike: true } }),
+                  it('D', 40, {}), it('E', null, { res: { score: null } }) ];
+  const rk = _pv3RadarRank(items);
+  eq(rk.ordered.map(x => x.id).join(''), 'ABDCE', 'radar: ranked by score; cash-like and unscored listed last');
+  eq([rk.best.id, rk.next.id], ['A', 'B'], 'radar: best = top score; next SAR = within 5 points and furthest below target');
+  const rk2 = _pv3RadarRank([it('A', 55, {}), it('C', 50, { res: { cashLike: true } })]);
+  eq([rk2.anyBuy, rk2.next, rk2.cash[0].id], [false, null, 'C'], 'radar: nothing in a buy zone → no pick, cash-like fund offered as parking');
 }
 
 // ── result ──
