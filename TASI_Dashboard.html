@@ -2285,8 +2285,8 @@ function _portV3TimeSeries() {
 // TASI is a PRICE index: its dividends (~3–5%/yr) are not in it, so comparing a portfolio
 // that collects dividends with plain TASI flatters the portfolio. The proxy adds the
 // market's dividend yield back, accrued monthly and reinvested.
-// Yield = cap-weighted trailing dividend yield of ALL listed stocks (Aramco included;
-// non-payers count as 0%), clamped to 2–6%; 3.5% (TASI long-run average) when fewer than
+// Yield = cap-weighted trailing dividend yield of the listed stocks (non-payers count as 0%;
+// Aramco blended in at its ~12% index weight by _pv3TasiYieldBlend), clamped to 2–6%; 3.5% (TASI long-run average) when fewer than
 // 30 stocks have data. stocks: [{ mc: market cap SAR, dy: trailing yield as a fraction }].
 function _pv3TasiDivYield(stocks) {
   let cap = 0, wsum = 0, n = 0;
@@ -2299,13 +2299,30 @@ function _pv3TasiDivYield(stocks) {
   const raw = wsum / cap, y = Math.min(0.06, Math.max(0.02, raw));
   return { y, raw, n, fallback: false, clamped: Math.abs(y - raw) > 1e-12 };
 }
+// TASI weights constituents by FREE-FLOAT cap: Aramco is ~70% of the full market cap but only
+// ~12% of the index (the TASI reconstruction regression in fetch_market_data fits ≈0.12 on
+// Aramco's return). Weighting Aramco at full cap would push the benchmark yield to ~4.6% vs
+// ~3.3% for the rest of the market, so Aramco's yield gets the index weight instead.
+const _PV3_ARAMCO_TASI_W = 0.12;
+function _pv3TasiYieldBlend(stocks, aramcoDy) {
+  const r = _pv3TasiDivYield(stocks);              // stocks: ex-Aramco
+  if (r.fallback || aramcoDy == null || !isFinite(+aramcoDy) || +aramcoDy < 0 || +aramcoDy > 0.25) return r;
+  const raw = (1 - _PV3_ARAMCO_TASI_W) * r.raw + _PV3_ARAMCO_TASI_W * (+aramcoDy);
+  const y = Math.min(0.06, Math.max(0.02, raw));
+  return { ...r, y, raw, clamped: Math.abs(y - raw) > 1e-12, aramcoW: _PV3_ARAMCO_TASI_W };
+}
 // Live yield from the screener (allData), else from the snapshot quotes.
 function _pv3TasiYieldNow() {
   let r = { y: 0.035, raw: null, n: 0, fallback: true, clamped: false };
   try {
-    if (typeof allData !== 'undefined' && allData.length) r = _pv3TasiDivYield(allData.map(d => ({ mc: d.mktCap, dy: d.dy })));
-    if (r.fallback && typeof _snapshotData !== 'undefined' && _snapshotData?.quotes)
-      r = _pv3TasiDivYield(Object.values(_snapshotData.quotes).map(q => ({ mc: q?.mc, dy: q?.dy })));
+    if (typeof allData !== 'undefined' && allData.length) {
+      const ar = allData.find(d => d.ticker === '2222.SR');
+      r = _pv3TasiYieldBlend(allData.filter(d => d.ticker !== '2222.SR').map(d => ({ mc: d.mktCap, dy: d.dy })), ar ? ar.dy : null);
+    }
+    if (r.fallback && typeof _snapshotData !== 'undefined' && _snapshotData?.quotes) {
+      const q = _snapshotData.quotes;
+      r = _pv3TasiYieldBlend(Object.entries(q).filter(([t]) => t !== '2222.SR').map(([, x]) => ({ mc: x?.mc, dy: x?.dy })), q['2222.SR']?.dy);
+    }
   } catch(e) {}
   return r;
 }
