@@ -5,7 +5,9 @@ const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), 'utf8');
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr'];
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+  '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
+  '_pv3MonthEndCloses','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
 global.portfolioV3 = null;
 global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
@@ -108,5 +110,137 @@ ok(_pv3EffSellPrice({ type: 'manual' }, prev, { price: 10, legacy: 1 }, 10) === 
 
 // 11) total bought includes closed positions; USD scaled
 ok(_pv3TotalBought({ ccy: 'USD', history: [{ t: 'buy', u: 10, price: 40 }, { t: 'sell', u: 10, price: 50 }] }) === 1500, 'total bought (USD 400 × 3.75 = 1500 SAR)');
+
+const near = (a, b, tol = 1e-6) => a != null && b != null && Math.abs(a - b) <= tol;
+
+// 12) TASI dividend yield for the total-return proxy: cap-weighted incl. the giant, clamped, fallback
+const stocks = [{ mc: 7000, dy: 0.05 }, ...Array.from({ length: 39 }, () => ({ mc: 100, dy: 0.03 })), { mc: 500, dy: null }, { mc: 0, dy: 0.2 }];
+let ty = _pv3TasiDivYield(stocks);
+ok(near(ty.y, (7000 * 0.05 + 3900 * 0.03) / 10900) && ty.n === 40 && !ty.fallback, 'TASI yield cap-weighted incl. largest stock = ' + (ty.y * 100).toFixed(3) + '% (unknown yields skipped)');
+ok(_pv3TasiDivYield(stocks.slice(0, 20)).y === 0.035 && _pv3TasiDivYield([]).fallback, 'TASI yield: < 30 stocks → 3.5% fallback');
+ty = _pv3TasiDivYield(Array.from({ length: 40 }, () => ({ mc: 1, dy: 0.10 })));
+ok(ty.y === 0.06 && ty.clamped, 'TASI yield clamped to 6% (raw 10%)');
+ok(near(_pv3TasiDivYield(Array.from({ length: 40 }, (_, i) => ({ mc: 1, dy: i < 20 ? 0.06 : 0 }))).y, 0.03), 'non-payers count as 0% (half at 6% → 3%)');
+
+// 13) total-return map: flat price + 6%/yr accrues y/12 a month; gaps accrue every month; current month pro-rata
+const flat = {}; for (let m = 1; m <= 12; m++) flat['2024-' + String(m).padStart(2, '0')] = 100; flat['2025-01'] = 100;
+let tr = _pv3TotalReturnMap(flat, 0.06, '2026-06-15');
+ok(near(tr['2025-01'], 100 * Math.pow(1.005, 12), 1e-9), 'TR flat price 12 months at 6% = ' + tr['2025-01'].toFixed(4) + ' (100 × 1.005^12)');
+tr = _pv3TotalReturnMap({ '2024-01': 100, '2024-04': 110 }, 0.06, '2026-01-01');
+ok(near(tr['2024-04'], 110 * Math.pow(1.005, 3), 1e-9) && tr['2024-02'] == null, 'TR across a 2-month data gap accrues 3 months, gap months stay empty');
+tr = _pv3TotalReturnMap({ '2025-02': 100, '2025-03': 100 }, 0.06, '2025-03-15');
+ok(near(tr['2025-03'], 100 * (1 + 0.005 * 15 / 31), 1e-9), 'TR current month accrues only the elapsed 15/31');
+
+// 14) alpha / beta / tracking error from aligned monthly returns
+let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const bR = Array.from({ length: 24 }, () => (rnd() - 0.45) * 0.08);
+let bs = _pv3BenchStats(bR.map(b => 2 * b), bR, 0.055);
+const rfm = Math.pow(1.055, 1 / 12) - 1;
+ok(near(bs.beta, 2, 1e-9) && near(bs.corr, 1, 1e-9), 'portfolio = 2 × benchmark → beta ' + bs.beta.toFixed(3) + ', corr ' + bs.corr.toFixed(3));
+ok(near(bs.alpha, 12 * rfm, 1e-9), 'Jensen alpha of 2× leverage with no cost = +rf (' + (bs.alpha * 100).toFixed(2) + '%/yr)');
+ok(bs.upCap > 1.5 && bs.downCap > 1.5, 'up/down capture of 2× ≈ 2 (' + bs.upCap.toFixed(2) + ' / ' + bs.downCap.toFixed(2) + ')');
+bs = _pv3BenchStats(bR.map(b => b + 0.01), bR, 0.055);
+ok(near(bs.beta, 1, 1e-9) && near(bs.alpha, 0.12, 1e-9) && bs.te < 1e-9 && bs.ir === null, 'benchmark + 1%/month → beta 1, alpha +12%/yr, tracking error 0');
+bs = _pv3BenchStats(bR.map((b, i) => b - 0.005 + (i % 2 ? 0.002 : -0.002)), bR, 0.055);
+ok(bs.alpha < 0 && bs.ir < 0 && near(bs.te, Math.sqrt(0.002 * 0.002 * 24 / 23 * 12), 1e-9), 'lagging portfolio → negative alpha ' + (bs.alpha * 100).toFixed(2) + '%, IR ' + bs.ir.toFixed(2) + ', TE ' + (bs.te * 100).toFixed(2) + '%');
+ok(_pv3BenchStats(bR.slice(0, 11), bR.slice(0, 11), 0.055).insufficient, '< 12 months → insufficient (no noisy numbers)');
+const withNulls = bR.slice(0, 14).map((b, i) => i < 3 ? null : b);
+bs = _pv3BenchStats(withNulls, bR.slice(0, 14), 0.055);
+ok(bs.insufficient && bs.n === 11, 'skipped (null) months do not count toward the 12 (n=' + bs.n + ')');
+
+// 15) zakat: each treatment, nisab above/below, due-date countdown and roll-forward
+const zItems = [{ id: 's', name: 'Stock', kind: 'stock', mv: 100000 }, { id: 'r', name: 'REIT', kind: 'reit', mv: 20000 },
+  { id: 'e', name: 'ETF', kind: 'etf', mv: 50000 }, { id: 'g', name: 'Gold', kind: 'gold', mv: 30000 }, { id: 'f', name: 'Fund', kind: 'fund', mv: 10000 }];
+const gold = { sarGram: 400, date: '2026-11-30', src: 'test' };
+const zs = o => _pv3ZakatSettings({ zakat: o });
+let zk = _pv3ZakatCalc(zItems, zs({}), gold, '2026-12-01');
+ok(near(zk.total, 5250) && zk.nisab === 34000 && zk.nisabMet && near(zk.due, 5250), 'zakat default (2.5% of market value, lunar) = 5,250 on 210,000; nisab 34,000 met');
+zk = _pv3ZakatCalc(zItems, zs({ stocks: 'company' }), gold, '2026-12-01');
+ok(near(zk.total, 2750) && zk.rows.find(r => r.id === 's').zakat === 0 && near(zk.rows.find(r => r.id === 'r').zakat, 500) && zk.zakatable === 110000, 'long-term (company pays): stock 0, REIT still 2.5% → 2,750');
+zk = _pv3ZakatCalc(zItems, zs({ stocks: 'custom', stockPct: 1 }), gold, '2026-12-01');
+ok(near(zk.total, 1000 + 200 + 2250), 'custom 1% for Saudi-listed (stock + REIT), others 2.5% → 3,450');
+zk = _pv3ZakatCalc(zItems, zs({ basis: 'gregorian', etf: 'custom', etfPct: 1.5 }), gold, '2026-12-01');
+ok(near(zk.rows.find(r => r.id === 'e').zakat, 750) && near(zk.total, 160000 * 0.02577 + 750), 'Gregorian 2.577% + ETF custom 1.5% → ' + zk.total.toFixed(1));
+zk = _pv3ZakatCalc([{ id: 'f', name: 'Fund', kind: 'fund', mv: 20000 }], zs({}), gold, '2026-12-01');
+ok(zk.nisabMet === false && zk.due === 0 && near(zk.total, 500), 'below nisab (20,000 < 34,000) → 0 due');
+zk = _pv3ZakatCalc([{ id: 'f', name: 'Fund', kind: 'fund', mv: 20000 }], zs({ stocks: 'company' }), null, '2026-12-01');
+ok(zk.nisab === null && zk.nisabMet === null && near(zk.due, 500), 'no gold price → nisab unknown, estimate still shown');
+ok(_pv3ZakatCalc([], zs({ due: '2026-12-31' }), gold, '2026-12-01').daysLeft === 30, 'due date 30 days away');
+zk = _pv3ZakatCalc([], zs({ due: '2026-01-10' }), gold, '2026-12-01');
+ok(zk.rolled && zk.dueDate === '2026-12-30' && zk.daysLeft === 29, 'passed lunar due date rolls forward 354 days → ' + zk.dueDate);
+zk = _pv3ZakatCalc([], zs({ due: '2026-03-01', basis: 'gregorian' }), gold, '2026-12-01');
+ok(zk.dueDate === '2027-03-01' && zk.daysLeft === 90, 'passed Gregorian due date rolls forward a year → ' + zk.dueDate);
+const bad = _pv3ZakatSettings({ zakat: { due: 'soon', basis: 'x', stocks: 'all', stockPct: 400, etf: 1, goldSarGram: -5 } });
+ok(bad.due === '' && bad.basis === 'lunar' && bad.stocks === 'mv' && bad.stockPct === 2.5 && bad.etf === 'mv' && bad.goldSarGram === null && _pv3ZakatSettings({ zakat: [] }).stocks === 'mv', 'zakat settings: invalid values fall back to defaults');
+ok(_pv3ZakatKind({ type: 'tasi' }, false) === 'stock' && _pv3ZakatKind({ type: 'tasi' }, true) === 'reit' && _pv3ZakatKind({ type: 'yahoo' }) === 'etf'
+   && _pv3ZakatKind({ type: 'manual', unit: 'gram' }) === 'gold' && _pv3ZakatKind({ type: 'manual', unit: 'unit' }) === 'fund', 'asset → zakat kind mapping');
+
+// 16) zakat settings sync: newer ts wins; an old client's copy (no zakat) doesn't erase it; import validation
+const zA = { schema: 3, savedAt: 9000, assets: { X: clone(base.assets.X) }, zakat: { due: '2027-01-01', stocks: 'mv', ts: 100 } };
+const zB = { schema: 3, savedAt: 1000, assets: { X: clone(base.assets.X) }, zakat: { due: '2027-02-02', stocks: 'company', ts: 200 } };
+ok(_portV3MergeData(clone(zA), clone(zB)).zakat.stocks === 'company' && _portV3MergeData(clone(zB), clone(zA)).zakat.stocks === 'company', 'merge: zakat settings edited later win (either side)');
+const zOld = clone(zB); delete zOld.zakat; zOld.savedAt = 99999;
+ok(_portV3MergeData(clone(zA), zOld).zakat?.due === '2027-01-01', 'merge: copy from an old client (no zakat) keeps the settings');
+ok(_portV3ValidateImport({ schema: 3, assets: { X: { history: [] } }, zakat: { due: '2027-01-01' } }).ok && !_portV3ValidateImport({ schema: 3, assets: { X: { history: [] } }, zakat: 'x' }).ok, 'import validation accepts zakat object, rejects malformed');
+
+// 17) dividend income: per year, YTD vs same period, TTM, forward, yields, CAGR, DRIP once, USD in SAR
+const incA = {
+  S: { type: 'tasi', ccy: 'SAR', history: [{ id: 's1', d: '2022-03-01', t: 'buy', u: 100, price: 10 }],
+       dividends: [{ d: '2022-06-01', amount: 100, perUnit: 1 }, { d: '2023-06-01', amount: 150 }, { d: '2024-06-01', amount: 200 }, { d: '2025-06-01', amount: 250 },
+                   { d: '2025-11-15', amount: 50 }, { d: '2026-06-01', amount: 300, perUnit: 3 }, { d: '2027-01-05', amount: 999 }] },
+  U: { type: 'yahoo', ccy: 'USD', history: [{ id: 'u1', d: '2023-01-10', t: 'buy', u: 10, price: 100 }],
+       dividends: [{ d: '2025-12-15', amount: 37.5, perUnit: 3.75 }, { d: '2026-03-15', amount: 37.5, perUnit: 3.75 }] },
+  D: { type: 'manual', ccy: 'SAR', history: [{ id: 'd1', d: '2024-01-05', t: 'buy', u: 1000, price: 10 }, { id: 'd2', d: '2025-09-10', t: 'reinvest', u: 10, price: 10 },
+       { id: 'd3', d: '2026-04-10', t: 'reinvest', u: 20, price: 10 }], dividends: [{ d: '2026-03-28', amount: 200 }] },
+  C: { type: 'tasi', ccy: 'SAR', history: [{ id: 'c1', d: '2023-01-01', t: 'buy', u: 10, price: 10 }, { id: 'c2', d: '2026-02-01', t: 'sell', u: 10, price: 12 }],
+       dividends: [{ d: '2026-01-15', amount: 30 }] } };
+Object.values(incA).forEach(_pv3Rebuild);
+const mvs = { S: 1500, U: 4500, D: 10815 };
+const inc = _pv3DivIncome(incA, '2026-12-01', id => mvs[id] || 0);
+ok(inc.years.join() === '2022,2023,2024,2025,2026' && inc.amounts.join() === '100,150,200,438,568', 'income per year incl. 2026 YTD: ' + inc.amounts.join(' / ') + ' (future-dated dividend ignored)');
+ok(near(inc.ytd, 567.5) && near(inc.samePeriodLY, 400) && near(inc.ytdGrowth, 567.5 / 400 - 1), 'YTD 567.5 vs same period last year 400 (Dec-15 dividend excluded) → +' + (inc.ytdGrowth * 100).toFixed(1) + '%');
+ok(inc.dripCount === 1 && near(inc.dripAmt, 100), 'DRIP: reinvest matched to a recorded dividend counted once; unmatched reinvest (100) counted as income');
+ok(near(inc.ttm, 605) && near(inc.ttmHeld, 575), 'TTM 605 (incl. closed position 30), from current holdings 575');
+ok(near(inc.fwd12, 300 + 75 + 1030 * 200 / 1010, 1e-6), 'forward 12m = units × TTM per-unit (USD perUnit already SAR, not ×3.75 again) = ' + inc.fwd12.toFixed(2));
+ok(near(inc.costHeld, 1000 + 3750 + 10300) && near(inc.yoc, 575 / 15050) && near(inc.curYield, 575 / 16815), 'yield on cost uses SAR cost (USD ×3.75): ' + (inc.yoc * 100).toFixed(2) + '%, current yield ' + (inc.curYield * 100).toFixed(2) + '%');
+ok(near(inc.cagr, Math.sqrt(437.5 / 150) - 1) && inc.cagrFrom === 2023 && inc.cagrTo === 2025 && inc.partialFirst, 'dividend CAGR over full years 2023→2025 (2022 partial) = ' + (inc.cagr * 100).toFixed(1) + '%/yr');
+const late = _pv3DivIncome({ S: { ...incA.S, history: [{ id: 'x', d: '2024-05-01', t: 'buy', u: 1, price: 1 }], dividends: incA.S.dividends.filter(d => d.d >= '2024') } }, '2026-12-01');
+ok(late.cagr === null && late.fullYears === 1, 'CAGR needs ≥ 3 full years (a May-2024 start has 1: 2025)');
+ok(_pv3DivIncome({ Z: { type: 'tasi', history: [] } }, '2026-12-01').years.length === 0, 'no dividends → no bars');
+
+// 18) month-end marking of TASI stocks from the screener's daily closes
+const sec = iso => Date.parse(iso + 'T09:00:00Z') / 1000;
+const mk = (pairs) => ({ closes: pairs.map(p => p[1]), timestamps: pairs.map(p => sec(p[0])) });
+const hist1 = mk([['2025-01-05', 10], ['2025-01-29', 10.5], ['2025-02-03', 10.6], ['2025-02-27', 11], ['2025-03-30', 10]]);
+const T = { type: 'tasi', ccy: 'SAR', ticker: 'T.SR', history: [{ id: 't1', d: '2025-01-05', t: 'buy', u: 100, price: 10 }] };
+_pv3Rebuild(T);
+const me = _pv3MonthEndCloses(T, hist1.closes, hist1.timestamps);
+ok(me && me['2025-01'] === 10.5 && me['2025-02'] === 11 && me['2025-03'] === 10, 'month-end closes = last close of each month');
+ok(_pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-06', u: 1, price: 11 }] }, hist1.closes, hist1.timestamps) === null,
+   'trade price 10% off the close (split-adjusted history / wrong ticker) → no marking');
+global.allData = [{ ticker: 'T.SR', ...hist1 }];
+global.portfolioV3 = { assets: { T } }; global.__live = 0;
+ts = _portV3TimeSeries();
+const mi = m => ts.months.indexOf(m);
+ok(ts.mv[mi('2025-01')] === 1050 && ts.mv[mi('2025-02')] === 1100 && ts.mv[mi('2025-03')] === 1000, 'buy-and-hold stock valued at month-end closes (1050 / 1100 / 1000), not flat at cost');
+ok(ts.cover[mi('2025-02')] === 1 && ts.cover[mi('2025-05')] === 0, 'price coverage: 100% while closes exist, 0% when only carried forward');
+rets = _portV3MonthlyReturns(ts);
+ok(near(rets[mi('2025-02') - 1], 1100 / 1050 - 1, 1e-9), 'monthly return from month-end marks: Feb ' + (rets[mi('2025-02') - 1] * 100).toFixed(2) + '%');
+
+// 19) end-to-end vs TASI: a stock that tracks TASI exactly and pays nothing → beta ≈ 1,
+//     price-only alpha 0, total-return alpha ≈ −(TASI dividend yield, 3.5% fallback here)
+const now = new Date(), mlist = [];
+for (let k = 26; k >= 1; k--) { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 26)); mlist.push(d.toISOString().slice(0, 10)); }
+let P = 10000; seed = 11; const idxPairs = mlist.map((d, k) => { if (k) P *= 1 + (rnd() - 0.47) * 0.1; return [d, +P.toFixed(4)]; });
+global.tasiIndex = mk(idxPairs);
+const stk = mk(idxPairs.map(([d, p]) => [d, p / 1000]));
+global.allData = [{ ticker: 'X.SR', ...stk }];
+const X = { type: 'tasi', ccy: 'SAR', ticker: 'X.SR', history: [{ id: 'x1', d: mlist[0], t: 'buy', u: 100000, price: stk.closes[0] }] };   // large position: mv is rounded to whole SAR
+_pv3Rebuild(X); global.portfolioV3 = { assets: { X } };
+const vsT = _portV3VsTasi();
+ok(!vsT.insufficient && vsT.n === 25, 'vs TASI: 25 aligned months (n=' + vsT.n + ')');
+ok(near(vsT.beta, 1 / (1 + 0.035 / 12), 1e-4) && near(vsT.corr, 1, 1e-4), 'beta vs TASI TR ≈ 1 (' + vsT.beta.toFixed(4) + ')');
+ok(near(vsT.priceOnly.alpha, 0, 1e-4) && Math.abs(vsT.alpha + 0.035) < 0.003, 'alpha: price-only 0, vs total return ' + (vsT.alpha * 100).toFixed(2) + '%/yr (≈ −3.5% missed dividends)');
+delete global.allData; delete global.tasiIndex;
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
