@@ -134,6 +134,30 @@ Stocks: sector-relative percentile scoring; accruals/FCF conversion/FCF yield; R
 Portfolio: attribution, Sortino/rolling, "where should next SAR go". Market: valuation z-scores,
 earnings-revision breadth.
 
+## BACKTEST + OPPORTUNITY RADAR project (owner request 2026-12-01) — status: PHASE 1 IN PROGRESS
+Goal: (1) time machine — scores/valuation AS KNOWN at a past date + what following the dashboard returned;
+(2) MOST IMPORTANT: which portfolio holding (stock / fund / gold / ETF) is at a great buy point with big upside;
+fully automated, no AI. Owner will share backtest results so we can tune criteria/weights.
+Design (decided):
+- Point-in-time engine IN TASI_Dashboard.html (same scoring code as live): clone stock at date t — closes ≤ t,
+  price(t), cap(t) = curMC×close/price×`_shareFactorTimeline`, statements filtered by publication lag
+  (`_MKT_Q_LAG_MS`/`_MKT_A_LAG_MS`), dy from snapshot `events` (ex-date ≤ t), quote-only fields (beta, fwdEps,
+  analyst, seed P/E/ROE table, dcf cache, earningsTrend) NULLED; sector medians recomputed at t; then
+  applyDerivedMetrics + scoreFundamental/scoreBuffett/scorePEGFor/_techFor + calcCombined (SCORE_WEIGHTS).
+- Backtest: month-end rebalances (fundamentals from ~Apr 2023; FY2022 is the first full statement year),
+  forward total returns (dividend-adjusted, events), strategies Top-N combined / BUY-signal / quintiles,
+  benchmarks equal-weight universe TR + TASI (+3.5%/yr), costs ~0.155%/side, factor rank-ICs, weight grid
+  search with in-/out-of-sample split. Survivorship bias (current constituents only) disclosed.
+- Runs headless in a GitHub Action (Playwright on the real page) → `data/backtest.json` (public, no portfolio
+  data); in-browser re-run fallback. UI: 🧪 Backtest panel (summary, curves, quintiles, factor table, time
+  machine date picker, CSV/JSON export for the owner).
+- Opportunity Radar (portfolio, client-side only — holdings are private): per-holding buy-timing score +
+  upside + evidence. Stocks: `_stockOpportunity(d)` (combined, FV upside, P/E vs own history, Piotroski, trend,
+  pullback; factor weights from backtest ICs when available). Gold (needs GC=F 10y history in snapshot
+  `gold.closes/timestamps`), ETFs (`external[tk].closes`), funds (own NAV rows; cash-like if vol < 2%):
+  mean-reversion/trend signals with conditional forward-return stats from the asset's own history.
+Phase 2 (after owner shares results): apply tuned weights (Settings SCORE_WEIGHTS), strategy refinements.
+
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
   monthly-interval request + query2 retry; `fetchDividendSchedule` returns null on failure), XIRR
