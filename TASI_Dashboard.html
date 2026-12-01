@@ -424,6 +424,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 }
 #tt{position:fixed;z-index:99999;max-width:270px;background:#05050f;border:1px solid #2d3748;border-radius:6px;padding:7px 11px;font-family:var(--mono);font-size:9px;line-height:1.65;color:#94a3b8;pointer-events:none;display:none;box-shadow:0 6px 24px rgba(0,0,0,.8);word-break:break-word}
 [data-tip]{cursor:help}
+#pv3-radar summary::-webkit-details-marker{display:none}
 /* ── PASSWORD LOCK SCREEN ── */
 #pw-lock{position:fixed;inset:0;background:#0a0a0f;z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px}
 #pw-lock .pw-box{background:var(--bg2);border:1px solid var(--b2);border-radius:12px;padding:32px 36px;width:320px;text-align:center}
@@ -1808,7 +1809,7 @@ function _portV3CommitCSVImport(rows) {
 
 function _portV3Render() {
   const el = document.getElementById('portfolio-panel');
-  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); }
+  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); _pv3RadarWatch(); }
 }
 
 // Strip HTML-tag-looking substrings from every string value (deep). Keys — asset ids
@@ -2813,6 +2814,643 @@ function _portV3ZakatHTML() {
       </div>
     </div></details></div>`;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// 🎯 OPPORTUNITY RADAR — which holding (TASI stock / gold / ETF / fund) is at a good buy point.
+// Rules-based and fully automated (no AI): every number comes from the asset's OWN price history
+// (plus the screener's scores for TASI stocks). Computed in the browser only — holdings never
+// leave the device. Documented for the owner in docs/guide.html §12 "Opportunity Radar".
+//
+// _assetTiming(series, opts) — buy-timing score for any price series (gold SAR/g, an ETF, a
+// fund's NAV observations, a stock's total-return closes). Returns
+//   { score 0–100 | null, zone, upside, upsideBasis, reasons[], evidence, components[], … }
+// VALUE (0–100, "cheap vs its own history") = 65% z-score part + 35% drawdown part:
+//   z-score part  = 50 − 25·z (clamped 0..100); z = (ln price − mean ln price over the last
+//                   3 years) ÷ sd — mean reversion: −2σ → 100, 0 → 50, +2σ → 0.
+//   drawdown part = 25 + 50·u (clamped); u = fall from the 5-year high ÷ annualized volatility
+//                   (at the high → 25; a fall of 1.5× a typical year's swing → 100).
+// ADJUSTMENTS (points, each listed in the "why"):
+//   falling knife −15 AND score capped at 59 (Hold) — below the 200- and 50-day averages and down more
+//     than ¼ of a yearly swing over 3 months (monthly series: below the 10-month average, last
+//     month down);  stabilising +5 — below the 200-day but back above the 50-day;
+//   12-1 momentum (12 months ago → 1 month ago) ≥ +¼ yearly swing +5, ≤ −½ swing −5;
+//   RSI(14) < 30 +5, > 70 −8 (daily series);  3-month volatility > 1.5× its 3-year level −5;
+//   evidence guard — if ≥ 60 similar past days spread over ≥ 3 separate years were followed by a
+//     NEGATIVE median 12-month return and < 45% positive outcomes, the score is capped at 59.
+//     Evidence can only lower a score, never raise it.
+// ZONES: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid.
+// EVIDENCE (no look-ahead): the same score is computed for every past day from data up to that
+//   day only; days whose following 12 months are fully known get their 12-month forward return;
+//   "similar" = score within ±10 of today's (±15 when fewer than 20 such days). nIndep counts
+//   non-overlapping 12-month windows (≈ independent episodes). Baseline = all past days.
+// UPSIDE (conservative) = the LOWER of (a) the median 12-month return after similar readings
+//   (needs ≥ 20 days over ≥ 2 separate years) and (b) the move back to the 3-year average price.
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+const _AT_YR = 365.25 * 864e5, _AT_MO = _AT_YR / 12;
+const _AT_ZONES = {
+  strong:     { lo: 75, label: 'Strong buy zone', short: 'Strong buy', col: 'var(--green)' },
+  accumulate: { lo: 60, label: 'Accumulate',      short: 'Accumulate', col: '#7bed9f' },
+  hold:       { lo: 40, label: 'Hold',            short: 'Hold',       col: 'var(--amb)' },
+  expensive:  { lo: 25, label: 'Expensive',       short: 'Expensive',  col: '#ff7f50' },
+  avoid:      { lo: 0,  label: 'Avoid for now',   short: 'Avoid',      col: 'var(--red)' },
+};
+function _atZone(score) {
+  if (score == null || !isFinite(score)) return null;
+  return score >= 75 ? 'strong' : score >= 60 ? 'accumulate' : score >= 40 ? 'hold' : score >= 25 ? 'expensive' : 'avoid';
+}
+function _atClamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+function _atPct(x, d) { return x == null || !isFinite(x) ? '—' : (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d == null ? 0 : d) + '%'; }
+
+// {t|timestamps:[sec|ms], c|closes:[price]} → {t:[ms], c:[price]} oldest→newest, one point per
+// UTC day (the later entry wins a same-day tie), non-positive prices dropped.
+function _atNormSeries(s) {
+  const T = (s && (s.t || s.timestamps)) || [], C = (s && (s.c || s.closes)) || [];
+  const byDay = new Map();
+  for (let i = 0; i < Math.min(T.length, C.length); i++) {
+    let t = Number(T[i]); const c = Number(C[i]);
+    if (!(t > 0) || !(c > 0) || !isFinite(c)) continue;
+    if (t < 1e12) t *= 1000;
+    byDay.set(Math.floor(t / 864e5), [t, c]);
+  }
+  const rows = [...byDay.values()].sort((a, b) => a[0] - b[0]);
+  return { t: rows.map(r => r[0]), c: rows.map(r => r[1]) };
+}
+// Daily data (median gap ≤ 5 days) or sparse (weekly/monthly NAVs → resampled to month-ends).
+function _atCadence(s) {
+  const g = [];
+  for (let i = 1; i < s.t.length; i++) g.push((s.t[i] - s.t[i - 1]) / 864e5);
+  if (!g.length) return 'daily';
+  g.sort((a, b) => a - b);
+  return g[Math.floor(g.length / 2)] <= 5 ? 'daily' : 'monthly';
+}
+// Last observation of each calendar month (UTC).
+function _atMonthly(s) {
+  const t = [], c = [], mk = x => new Date(x).toISOString().slice(0, 7);
+  for (let i = 0; i < s.t.length; i++) {
+    if (t.length && mk(t[t.length - 1]) === mk(s.t[i])) { t[t.length - 1] = s.t[i]; c[c.length - 1] = s.c[i]; }
+    else { t.push(s.t[i]); c.push(s.c[i]); }
+  }
+  return { t, c };
+}
+
+// Signal state at EVERY observation, each using only data up to that observation (rolling
+// windows / running sums — never a later price). null until there is enough history:
+// daily ≥ 200 closes spanning ≥ ~1 year; monthly ≥ 12 month-ends.
+function _atStates(s, cadence) {
+  const n = s.t.length, out = new Array(n).fill(null);
+  if (n < 3) return out;
+  const daily = cadence !== 'monthly', T = s.t, C = s.c, L0 = Math.log(C[0]);
+  const PL = new Float64Array(n + 1), PL2 = new Float64Array(n + 1), PC = new Float64Array(n + 1),
+        PR = new Float64Array(n + 1), PR2 = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const l = Math.log(C[i]) - L0, r = i ? Math.log(C[i] / C[i - 1]) : 0;
+    PL[i + 1] = PL[i] + l; PL2[i + 1] = PL2[i] + l * l; PC[i + 1] = PC[i] + C[i];
+    PR[i + 1] = PR[i] + r; PR2[i + 1] = PR2[i] + r * r;
+  }
+  // Wilder RSI(14) on daily closes
+  const rsi = new Array(n).fill(null);
+  if (daily && n > 14) {
+    let ag = 0, al = 0;
+    for (let i = 1; i <= 14; i++) { const d = C[i] - C[i - 1]; if (d > 0) ag += d; else al -= d; }
+    ag /= 14; al /= 14; rsi[14] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+    for (let i = 15; i < n; i++) {
+      const d = C[i] - C[i - 1];
+      ag = (ag * 13 + (d > 0 ? d : 0)) / 14; al = (al * 13 + (d < 0 ? -d : 0)) / 14;
+      rsi[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+    }
+  }
+  const minWin = daily ? 200 : 12, maN = daily ? 200 : 10, tol = (daily ? 10 : 45) * 864e5;
+  const dq = []; let dqH = 0;                     // monotonic deque → highest close of the last 5 years
+  let j3 = 0, j5 = 0, k1 = 0, k3 = 0, k12 = 0;
+  const at = (k, target) => (T[k] <= target && target - T[k] <= tol) ? C[k] : null;
+  for (let i = 0; i < n; i++) {
+    const t = T[i], p = C[i];
+    while (dq.length > dqH && C[dq[dq.length - 1]] <= p) dq.pop();
+    dq.push(i);
+    while (T[j3] < t - 3 * _AT_YR) j3++;
+    while (T[j5] < t - 5 * _AT_YR) j5++;
+    while (dq[dqH] < j5) dqH++;
+    while (k1 < i && T[k1 + 1] <= t - _AT_MO) k1++;
+    while (k3 < i && T[k3 + 1] <= t - 3 * _AT_MO) k3++;
+    while (k12 < i && T[k12 + 1] <= t - _AT_YR) k12++;
+    if (i + 1 < minWin || (daily && t - T[0] < 0.95 * _AT_YR)) continue;
+    const cnt3 = i - j3 + 1, zYrs = (t - T[j3]) / _AT_YR;
+    let z = null, geo3 = null;
+    if (cnt3 >= minWin) {
+      const m = (PL[i + 1] - PL[j3]) / cnt3, v = (PL2[i + 1] - PL2[j3]) / cnt3 - m * m;
+      geo3 = Math.exp(m + L0);
+      if (v > 1e-12) z = (Math.log(p) - L0 - m) / Math.sqrt(v);
+    }
+    const hi5 = C[dq[dqH]], ddYrs = (t - T[j5]) / _AT_YR;
+    let vol = null, vol3m = null;
+    const nr = i - j3, spanY = (t - T[j3]) / _AT_YR;
+    if (nr >= (daily ? 60 : 8) && spanY > 0) {
+      const m = (PR[i + 1] - PR[j3 + 1]) / nr, v = (PR2[i + 1] - PR2[j3 + 1]) / nr - m * m;
+      vol = Math.sqrt(Math.max(v, 0) * nr / spanY);          // × observations per year
+      if (daily && i >= 63) {
+        const m3 = (PR[i + 1] - PR[i - 62]) / 63, v3 = (PR2[i + 1] - PR2[i - 62]) / 63 - m3 * m3;
+        vol3m = Math.sqrt(Math.max(v3, 0) * nr / spanY);
+      }
+    }
+    const ma = i + 1 >= maN ? (PC[i + 1] - PC[i + 1 - maN]) / maN : null;
+    const ma50 = daily && i + 1 >= 50 ? (PC[i + 1] - PC[i - 49]) / 50 : null;
+    const p1 = at(k1, t - _AT_MO), p3 = at(k3, t - 3 * _AT_MO), p12 = at(k12, t - _AT_YR);
+    out[i] = { i, t, p, z, zYrs, geo3, dd: p / hi5 - 1, ddYrs, hi5, vol, vol3m,
+               volRatio: vol3m != null && vol > 0 ? vol3m / vol : null,
+               dev200: ma ? p / ma - 1 : null, ma50dev: ma50 ? p / ma50 - 1 : null,
+               r1m: p1 ? p / p1 - 1 : null, r3m: p3 ? p / p3 - 1 : null,
+               mom: p1 && p12 ? p1 / p12 - 1 : null, rsi: rsi[i] };
+  }
+  return out;
+}
+
+// Score one state (see the header). Pure; used for today AND every past day (evidence).
+function _atScore(st) {
+  if (!st) return null;
+  const sig = Math.max(st.vol || 0, 0.05);    // a typical year's swing (floored: calm series)
+  const sZ = st.z != null ? _atClamp(50 - 25 * st.z, 0, 100) : null;
+  const u = st.dd != null ? -st.dd / sig : null;
+  const sD = u != null ? _atClamp(25 + 50 * u, 0, 100) : null;
+  if (sZ == null && sD == null) return null;
+  const value = sZ != null && sD != null ? 0.65 * sZ + 0.35 * sD : (sZ != null ? sZ : sD);
+  const adj = [];
+  const below50 = st.ma50dev != null ? st.ma50dev < 0 : (st.r1m != null && st.r1m < 0);
+  const above50 = st.ma50dev != null ? st.ma50dev >= 0 : (st.r1m != null && st.r1m >= 0);
+  const knife = st.dev200 != null && st.dev200 < 0 && st.r3m != null && st.r3m < -0.25 * sig && below50;
+  if (knife) adj.push({ k: 'knife', pts: -15 });
+  else if (st.dev200 != null && st.dev200 < 0 && above50) adj.push({ k: 'stab', pts: 5 });
+  if (st.mom != null) { const m = st.mom / sig; if (m >= 0.25) adj.push({ k: 'mom+', pts: 5 }); else if (m <= -0.5) adj.push({ k: 'mom-', pts: -5 }); }
+  if (st.rsi != null) { if (st.rsi < 30) adj.push({ k: 'rsiLo', pts: 5 }); else if (st.rsi > 70) adj.push({ k: 'rsiHi', pts: -8 }); }
+  if (st.volRatio != null && st.volRatio > 1.5) adj.push({ k: 'vol', pts: -5 });
+  let score = _atClamp(value + adj.reduce((a, x) => a + x.pts, 0), 0, 100);
+  if (knife) score = Math.min(score, 59);
+  return { score: Math.round(score), value, sZ, sD, u, adj, knife, sig };
+}
+
+// Forward-return statistics for time-ordered [{t, f}] (f = 12-month forward return).
+function _atStats(arr) {
+  const n = arr.length; if (!n) return null;
+  const f = arr.map(x => x.f).sort((a, b) => a - b);
+  const q = p => { const pos = (n - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return f[lo] + (f[hi] - f[lo]) * (pos - lo); };
+  let nIndep = 0, lastT = -Infinity;
+  for (const x of arr) if (x.t >= lastT + _AT_YR) { nIndep++; lastT = x.t; }
+  return { n, nIndep, fwd12Mean: f.reduce((a, b) => a + b, 0) / n, fwd12Median: q(0.5), p25: q(0.25),
+           hitRate: f.filter(x => x > 0).length / n };
+}
+// Evidence from the asset's own past: scores[i] = score on day i (data ≤ day i only). Only
+// days whose 12-month forward price is fully known count (no look-ahead, no partial windows).
+function _atEvidence(s, scores, nowScore, cadence) {
+  const n = s.t.length; if (n < 2 || nowScore == null) return null;
+  const tLast = s.t[n - 1], tol = (cadence === 'monthly' ? 45 : 10) * 864e5, pairs = [];
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const target = s.t[i] + _AT_YR;
+    if (target > tLast) break;                              // the following 12 months aren't over yet
+    if (scores[i] == null) continue;
+    while (k + 1 < n && s.t[k + 1] <= target) k++;
+    if (k <= i || target - s.t[k] > tol) continue;          // no price near the 12-month mark
+    pairs.push({ t: s.t[i], sc: scores[i], f: s.c[k] / s.c[i] - 1 });
+  }
+  const base = _atStats(pairs);
+  if (!base) return null;
+  let w = 10, sel = pairs.filter(x => Math.abs(x.sc - nowScore) <= w);
+  if (sel.length < 20) { w = 15; sel = pairs.filter(x => Math.abs(x.sc - nowScore) <= w); }
+  const st = _atStats(sel) || { n: 0, nIndep: 0, fwd12Mean: null, fwd12Median: null, p25: null, hitRate: null };
+  const lo = Math.max(0, nowScore - w), hi = Math.min(100, nowScore + w);
+  return { label: `past days with a similar score (${lo}–${hi})`, band: [lo, hi], ...st,
+           base: { label: 'all past days', ...base } };
+}
+
+const _atCache = new Map();
+function _assetTiming(series, opts) {
+  opts = opts || {};
+  const raw = _atNormSeries(series), n0 = raw.t.length;
+  const key = opts.key && n0 ? [opts.key, opts.cadence || '', n0, raw.t[0], raw.t[n0 - 1], raw.c[n0 - 1], raw.c[0]].join('|') : null;
+  let res = key ? _atCache.get(key) : null;
+  if (!res) {
+    res = _atCompute(raw, opts);
+    if (key) { if (_atCache.size > 80) _atCache.clear(); _atCache.set(key, res); }
+  }
+  // Staleness note (not cached — depends on today's date)
+  const lastT = raw.t[n0 - 1], now = opts.now || Date.now();
+  if (lastT && res.score != null && now - lastT > (res.cadence === 'monthly' ? 45 : 10) * 864e5)
+    return { ...res, stale: true, reasons: [`Latest price is from ${new Date(lastT).toISOString().slice(0, 10)} — the signals describe that date`, ...res.reasons] };
+  return res;
+}
+function _atCompute(raw, opts) {
+  const fail = msg => ({ score: null, zone: null, upside: null, upsideBasis: '', reasons: [msg], evidence: null, components: [], insufficient: true, kind: opts.kind });
+  if (raw.t.length < 3) return fail('No usable price history yet.');
+  const cadence = opts.cadence || _atCadence(raw);
+  const s = cadence === 'monthly' ? _atMonthly(raw) : raw;
+  const states = _atStates(s, cadence);
+  const n = s.t.length, st = states[n - 1];
+  const spanM = Math.round((s.t[n - 1] - s.t[0]) / _AT_MO);
+  if (!st) return fail(cadence === 'monthly'
+    ? `Only ${n} monthly price point${n === 1 ? '' : 's'} — at least 12 are needed for timing signals.`
+    : `Only ${spanM} month${spanM === 1 ? '' : 's'} of daily prices — at least a year is needed for timing signals.`);
+  const sc = _atScore(st);
+  if (!sc) return fail('Not enough history to compare today\'s price with its own past.');
+  const scores = states.map(x => { const r = _atScore(x); return r ? r.score : null; });
+  const ev = _atEvidence(s, scores, sc.score, cadence);
+  let score = sc.score, evCap = false;
+  if (ev && ev.n >= 60 && ev.nIndep >= 3 && ev.fwd12Median < 0 && ev.hitRate < 0.45 && score > 59) { score = 59; evCap = true; }
+  const yrs = x => x >= 2.95 ? String(Math.round(x)) : x.toFixed(1);
+  const zY = yrs(st.zYrs), dY = yrs(st.ddYrs), monthly = cadence === 'monthly';
+  // Upside: the more conservative of the evidence median and reversion to the 3-year average
+  const evUp = ev && ev.n >= 20 && ev.nIndep >= 2 && ev.fwd12Median != null ? ev.fwd12Median : null;
+  const revUp = st.geo3 > 0 ? st.geo3 / st.p - 1 : null;
+  let upside = null, upsideBasis = 'not enough history for an estimate';
+  if (evUp != null && (revUp == null || evUp <= revUp)) {
+    upside = evUp; upsideBasis = `median 12-month return after similar past readings (${ev.n} days, ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'})`;
+  } else if (revUp != null) {
+    upside = revUp; upsideBasis = `move back to its ${zY}-year average price`;
+  }
+  // Plain-language reasons, most influential first
+  const R = [], pts = k => { const a = sc.adj.find(x => x.k === k); return a ? (a.pts > 0 ? '+' : '−') + Math.abs(a.pts) : '0'; };
+  if (st.z != null) {
+    const az = Math.abs(st.z).toFixed(1);
+    R.push({ w: Math.abs(sc.sZ - 50) * 0.65, txt: st.z <= -1 ? `Cheap vs its own history: ${az} standard deviations below its ${zY}-year average price`
+      : st.z >= 1 ? `Expensive vs its own history: ${az} standard deviations above its ${zY}-year average price`
+      : `Close to its ${zY}-year average price (${st.z >= 0 ? '+' : '−'}${az} standard deviations)` });
+  }
+  if (st.dd != null) R.push({ w: Math.abs(sc.sD - 50) * 0.35, txt: st.dd > -0.02 ? `At or near its ${dY}-year high`
+    : `${Math.abs(st.dd * 100).toFixed(0)}% below its ${dY}-year high${sc.u >= 1 ? ' — a big fall for this asset (more than a typical year\'s swing)' : ''}` });
+  const TXT = {
+    knife: monthly ? `Still falling — below its 10-month average, down last month and ${_atPct(st.r3m)} over 3 months; wait for it to stabilise (capped at Hold until it does)`
+                   : `Still falling — below its 50- and 200-day averages and ${_atPct(st.r3m)} over 3 months; wait for it to stabilise (capped at Hold until it does)`,
+    stab: monthly ? 'Stabilising — latest month up, though still below its 10-month average'
+                  : 'Stabilising — back above its 50-day average (still below the 200-day)',
+    'mom+': `Positive 12-month trend (${_atPct(st.mom)} from 12 months to 1 month ago)`,
+    'mom-': `Weak 12-month trend (${_atPct(st.mom)} from 12 months to 1 month ago)`,
+    rsiLo: `RSI ${st.rsi != null ? st.rsi.toFixed(0) : ''} — short-term oversold`,
+    rsiHi: `RSI ${st.rsi != null ? st.rsi.toFixed(0) : ''} — overbought after a sharp run-up`,
+    vol: `Unusually turbulent: ${st.vol3m != null ? (st.vol3m * 100).toFixed(0) : '—'}%/yr volatility over 3 months vs ${st.vol != null ? (st.vol * 100).toFixed(0) : '—'}% normally — consider buying in stages`,
+  };
+  for (const a of sc.adj) R.push({ w: Math.abs(a.pts) + (a.k === 'knife' ? 25 : 0), txt: TXT[a.k] });
+  if (evCap) R.push({ w: 40, txt: `Own history: after similar readings it was lower 12 months later more often than not (${Math.round(ev.hitRate * 100)}% positive) — capped at Hold` });
+  const reasons = R.sort((a, b) => b.w - a.w).map(x => x.txt);
+  const ma200L = monthly ? '10-month average' : '200-day average';
+  const components = [
+    { label: `Z-score vs ${zY}-yr average`, value: st.z == null ? '—' : (st.z >= 0 ? '+' : '−') + Math.abs(st.z).toFixed(2) + 'σ',
+      effect: sc.sZ == null ? 'n/a' : `${Math.round(sc.sZ)}/100 · 65% of value`,
+      note: `Today's price vs its average over the last ${zY} years, in standard deviations of the log price (mean reversion). −2σ scores 100, 0 scores 50, +2σ scores 0.` },
+    { label: `Drawdown from ${dY}-yr high`, value: _atPct(st.dd), effect: sc.sD == null ? 'n/a' : `${Math.round(sc.sD)}/100 · 35% of value`,
+      note: `Fall from the highest price of the last ${dY} years = ${sc.u != null ? sc.u.toFixed(1) : '—'}× its yearly volatility (${(sc.sig * 100).toFixed(0)}%). At the high scores 25; a fall of 1.5× scores 100.` },
+    { label: 'Value (cheapness)', value: `${Math.round(sc.value)}/100`, effect: 'starting score', note: '65% z-score part + 35% drawdown part. The adjustments below are added to it.' },
+    { label: `Price vs ${ma200L}`, value: _atPct(st.dev200, 1), effect: sc.knife ? 'part of falling knife' : pts('stab') !== '0' ? 'part of stabilising' : '—',
+      note: `Trend filter: below the ${ma200L} = downtrend. Used together with the shorter-term checks to tell a falling knife from a stabilising price.` },
+  ];
+  if (!monthly) components.push({ label: 'Price vs 50-day average', value: _atPct(st.ma50dev, 1), effect: sc.knife ? 'part of falling knife' : pts('stab') !== '0' ? `${pts('stab')} stabilising` : '—',
+    note: 'Back above the 50-day average while still below the 200-day = stabilising (+5).' });
+  components.push(
+    { label: '3-month change', value: _atPct(st.r3m, 1), effect: sc.knife ? '−15, max 59 (falling knife)' : '—',
+      note: `Falling knife = below the ${monthly ? '10-month average and down last month' : '50- and 200-day averages'} and down more than ¼ of a yearly swing (${(sc.sig * 25).toFixed(1)}%) over 3 months: −15 points and the score cannot exceed 59 (Hold) until it stabilises.` },
+    { label: '12-1 momentum', value: _atPct(st.mom, 1), effect: pts('mom+') !== '0' ? pts('mom+') : pts('mom-'),
+      note: 'Return from 12 months ago to 1 month ago (the latest month is skipped — it tends to reverse). ≥ +¼ of a yearly swing: +5; ≤ −½: −5.' });
+  if (st.rsi != null) components.push({ label: 'RSI (14)', value: st.rsi.toFixed(0), effect: pts('rsiLo') !== '0' ? pts('rsiLo') : pts('rsiHi'),
+    note: 'Relative Strength Index of the last 14 sessions. Below 30 = oversold (+5); above 70 = overbought (−8).' });
+  components.push({ label: 'Volatility', value: st.vol != null ? (st.vol * 100).toFixed(0) + '%/yr' + (st.vol3m != null ? ` · 3-mo ${(st.vol3m * 100).toFixed(0)}%` : '') : '—',
+    effect: pts('vol'), note: 'Annualized volatility over 3 years (and the last 3 months). Recent volatility above 1.5× its normal level: −5 (turbulent — buy in stages).' });
+  if (evCap) components.push({ label: 'Evidence guard', value: 'active', effect: 'max 59',
+    note: 'Similar past readings (≥ 60 days over ≥ 3 separate years) were followed by a negative median 12-month return and under 45% positive outcomes.' });
+  components.push({ label: 'Buy-timing score', value: `${score}/100`, effect: (_AT_ZONES[_atZone(score)] || {}).label || '', note: 'Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid.' });
+  return { score, zone: _atZone(score), upside, upsideBasis, reasons, evidence: ev, components, value: Math.round(sc.value),
+           asOf: new Date(s.t[n - 1]).toISOString().slice(0, 10), price: st.p, cadence, n, vol: st.vol,
+           knife: sc.knife, evCap, kind: opts.kind };
+}
+
+// ── Funds: timing from the fund's OWN NAV observations (_pv3PriceObs + current NAV) ──
+// Order of checks: (1) NAV volatility < 2%/yr → CASH-LIKE (steady accrual, timing irrelevant);
+// (2) < 5%/yr → LOW-VOLATILITY income fund (NAV mostly drifts up; a "vs its average" signal would
+// always read expensive) — not ranked; (3) ≥ 12 month-ends → the full _assetTiming engine on the
+// monthly NAV series; (4) shorter history but equity-like (volatility ≥ 6%/yr, or an equity name
+// when volatility can't be measured) and not obviously a foreign fund → the Saudi market's
+// Valuation Score / Trend Gauge as a clearly-labelled PROXY, capped at 74 (never "strong");
+// (5) otherwise: not enough history — say so. Volatility from irregular dates: drift-adjusted log
+// returns, variance per day × 365.25 (gaps > 120 days skipped).
+function _pv3FundTiming(series, opts) {
+  opts = opts || {};
+  const raw = _atNormSeries(series), n = raw.t.length;
+  const months = _atMonthly(raw).t.length;
+  const spanD = n > 1 ? (raw.t[n - 1] - raw.t[0]) / 864e5 : 0;
+  const asOf = n ? new Date(raw.t[n - 1]).toISOString().slice(0, 10) : null;
+  let vol = null, growth = null;
+  if (n >= 4 && spanD >= 60) {
+    const rs = []; let sr = 0, sg = 0;
+    for (let i = 1; i < n; i++) {
+      const g = (raw.t[i] - raw.t[i - 1]) / 864e5; if (g < 0.5 || g > 120) continue;
+      const r = Math.log(raw.c[i] / raw.c[i - 1]); rs.push([r, g]); sr += r; sg += g;
+    }
+    if (rs.length >= 3 && sg > 0) { const mu = sr / sg; let ss = 0; for (const [r, g] of rs) ss += (r - mu * g) * (r - mu * g); vol = Math.sqrt(ss / sg * 365.25); }
+  }
+  if (n >= 2 && spanD >= 90) growth = Math.pow(raw.c[n - 1] / raw.c[0], 365.25 / spanD) - 1;
+  const rf = opts.rf != null ? opts.rf : 0.055;
+  const volTxt = vol != null ? (vol * 100).toFixed(1) + '%/yr' : '—';
+  const growTxt = growth != null ? (growth >= 0 ? '' : '−') + Math.abs(growth * 100).toFixed(1) + '%/yr' : '—';
+  const mths = Math.round(spanD / 30.44);
+  const steady = (cashLike) => ({
+    score: 50, zone: 'hold', cashLike, lowVol: !cashLike, kind: 'fund', vol, asOf, evidence: null,
+    upside: growth, upsideBasis: growth != null ? `its NAV growth over the last ${mths} months (≈ its yield — not a forecast)` : 'n/a',
+    reasons: [
+      cashLike ? `Steady accrual — the NAV barely moves (volatility ${volTxt}), so when you buy doesn't matter`
+               : `Low volatility (${volTxt}) — the NAV mostly drifts upward, so buy-timing signals add little`,
+      growth != null ? `Earning about ${growTxt} — compare with alternatives (Saudi risk-free ≈ ${(rf * 100).toFixed(1)}%, other money-market/sukuk funds)`
+                     : 'Compare its yield with alternatives (other money-market / sukuk funds, deposits)',
+    ],
+    components: [
+      { label: 'NAV volatility', value: volTxt, effect: cashLike ? '< 2%/yr → cash-like' : '2–5%/yr → low-volatility', note: 'From the dated NAVs and fund trades you recorded (drift removed).' },
+      { label: 'NAV growth', value: growTxt, effect: '≈ yield', note: `Annualized change from the first to the latest NAV (${n} observations over ${mths} months).` },
+    ],
+  });
+  if (vol != null && vol < 0.02) return steady(true);
+  if (vol != null && vol < 0.05) return steady(false);
+  if (months >= 12 && spanD >= 330) {
+    const r = _assetTiming(raw, { cadence: 'monthly', kind: 'fund', now: opts.now });
+    if (r.score != null) return r;
+  }
+  const name = String(opts.name || '');
+  const equityLike = vol != null ? vol >= 0.06 : /equit|stock|share|أسهم|اسهم|growth|index|tasi|mena|gcc|saudi/i.test(name);
+  const foreign = /\b(us|usa|u\.s\.|global|world|international|emerging|china|japan|europe|asia|nasdaq|s&p|america|india)\b/i.test(name);
+  const market = typeof opts.market === 'function' ? opts.market() : opts.market;
+  const short = `Only ${months} monthly NAV point${months === 1 ? '' : 's'}${n ? ` (${n} recorded)` : ''} — 12 are needed for its own timing signals`;
+  if (equityLike && !foreign && market && market.val != null) {
+    const vLab = v => v < 25 ? 'cheap' : v < 45 ? 'modestly cheap' : v < 60 ? 'fair' : v < 75 ? 'modestly expensive' : 'expensive';
+    let sc = 100 - market.val, trendPts = 0;
+    if (market.trend != null) { if (market.trend < 25) trendPts = -10; else if (market.trend >= 60) trendPts = 5; }
+    sc = Math.round(_atClamp(sc + trendPts, 0, 74));
+    return { score: sc, zone: _atZone(sc), proxy: true, kind: 'fund', vol, asOf, evidence: null,
+      upside: null, upsideBasis: 'no estimate — the fund has too little NAV history of its own',
+      reasons: [
+        `PROXY: ${short.charAt(0).toLowerCase() + short.slice(1)}, so the Saudi market's valuation is used instead (assumes a Saudi equity fund)`,
+        `Market Valuation Score ${market.val}/100 — the market is ${vLab(market.val)} vs its own history (cheaper → higher score)`,
+        market.trend != null ? `Market Trend Gauge ${market.trend}/100${trendPts < 0 ? ' — weak, falling market (−10)' : trendPts > 0 ? ' — firm uptrend (+5)' : ''}` : 'Market trend not available',
+      ],
+      components: [
+        { label: 'Market Valuation Score', value: `${market.val}/100`, effect: `${100 - market.val} = 100 − score`, note: 'Saudi market P/E, dividend yield, P/B and P/S vs their own history (Market Valuation panel). 0 = cheap, 100 = expensive.' },
+        { label: 'Market Trend Gauge', value: market.trend != null ? `${market.trend}/100` : '—', effect: trendPts ? (trendPts > 0 ? '+' : '−') + Math.abs(trendPts) : '0', note: 'Breadth and 52-week highs/lows. Below 25 (weak): −10; 60+ (firm): +5.' },
+        { label: 'Proxy cap', value: 'max 74', effect: 'never "strong"', note: 'A market-wide proxy can say the market is cheap, not that this particular fund is.' },
+        { label: 'NAV volatility', value: volTxt, effect: 'equity-like', note: 'From the few NAVs recorded so far.' },
+      ] };
+  }
+  return { score: null, zone: null, insufficient: true, kind: 'fund', vol, asOf, evidence: null, upside: null, upsideBasis: '',
+    reasons: [ `${short}. Record the NAV each month (↻ Update NAV) — the radar starts scoring this fund automatically.`,
+               vol != null ? `NAV volatility so far ${volTxt}${vol >= 0.06 && foreign ? ' (equity-like, but the name suggests a non-Saudi fund — the Saudi market proxy would not fit)' : ''}` : 'Too few dated NAVs to measure its volatility yet' ],
+    components: [] };
+}
+
+// ── TASI stocks: fallback used ONLY when _stockOpportunity (backtest-weighted, from the stock
+// engine) isn't loaded. Blend: combined score 40% · composite fair-value upside 30% (15% when it
+// is only the P/E estimate) · price timing vs the stock's own total-return history 30% (else the
+// technical score at 15%), re-weighted over what's available. Value-trap guard: Piotroski F ≤ 3
+// with ≥ 7 tests → capped at 59 (Hold). Upside = composite fair value (a model estimate).
+function _pv3StockOppFallback(d, timing) {
+  if (!d) return null;
+  const parts = [];
+  if (d.combined != null && isFinite(d.combined)) parts.push({ w: 0.40, v: d.combined, label: 'Combined score', value: `${Math.round(d.combined)}/100`, note: 'The screener\'s combined score (fundamental, technical, Buffett, PEG, DCF).' });
+  const weakFV = d.dcfMethod === 'P/E Est.';
+  if (d.dcfUpside != null && isFinite(d.dcfUpside)) parts.push({ w: weakFV ? 0.15 : 0.30, v: dcfUpsideToScore(d.dcfUpside), label: 'Fair-value upside', value: _atPct(d.dcfUpside) + (d.dcfMethod ? ` · ${d.dcfMethod}` : ''), note: '+50% upside or more scores 100, 0% scores 50, −50% scores 0.' + (weakFV ? ' Only the P/E estimate is available, so it counts half.' : '') });
+  if (timing && timing.score != null) parts.push({ w: 0.30, v: timing.score, label: 'Price timing (own history)', value: `${timing.score}/100`, note: 'The stock\'s total-return price vs its own 3-year average, 5-year high and trend — the same engine as gold and ETFs.' });
+  else if (d.technical != null && isFinite(d.technical)) parts.push({ w: 0.15, v: d.technical, label: 'Technical score', value: `${Math.round(d.technical)}/100`, note: 'Used because the price history is too short for the timing engine.' });
+  if (!parts.length) return { score: null, zone: null, insufficient: true, kind: 'stock', upside: null, upsideBasis: '', evidence: null, components: [], reasons: ['Scores are still loading for this stock.'] };
+  const tw = parts.reduce((a, p) => a + p.w, 0);
+  let score = Math.round(parts.reduce((a, p) => a + p.v * p.w, 0) / tw);
+  const pio = typeof _piotroski === 'function' ? _piotroski(d) : null;
+  const trap = !!(pio && pio.applicable && pio.avail >= 7 && pio.norm <= 3);
+  const capped = trap && score > 59;
+  if (capped) score = 59;
+  const R = [];
+  if (d.combined != null) R.push({ w: Math.abs(d.combined - 50), txt: `Screener combined score ${Math.round(d.combined)}/100 (${d.combined >= 65 ? 'Buy' : d.combined >= 45 ? 'Hold' : 'Watch'} signal)` });
+  if (d.dcfUpside != null) R.push({ w: Math.abs(d.dcfUpside) * 100 * (weakFV ? 0.5 : 1), txt: d.dcfUpside >= 0 ? `Model fair value ${_atPct(d.dcfUpside)} above today's price${weakFV ? ' (P/E estimate only)' : ''}` : `Price is ${_atPct(-d.dcfUpside).slice(1)} above the model's fair value${weakFV ? ' (P/E estimate only)' : ''}` });
+  if (timing && timing.score != null && timing.reasons && timing.reasons[0]) R.push({ w: Math.abs(timing.score - 50) * 0.8, txt: 'Price: ' + timing.reasons[0].charAt(0).toLowerCase() + timing.reasons[0].slice(1) });
+  if (capped) R.push({ w: 99, txt: `⚠ Value-trap guard: Piotroski F-score ${pio.passed}/${pio.avail} — most quality measures are deteriorating, capped at Hold` });
+  else if (pio && pio.applicable && pio.avail >= 7 && pio.norm >= 7) R.push({ w: 10, txt: `Strong Piotroski F-score (${pio.passed}/${pio.avail}) — the business is improving` });
+  const components = parts.map(p => ({ label: p.label, value: p.value, effect: `${Math.round(p.v)}/100 · ${Math.round(p.w / tw * 100)}%`, note: p.note }));
+  if (pio && pio.applicable) components.push({ label: 'Piotroski F-score', value: `${pio.passed}/${pio.avail}`, effect: capped ? 'value trap → max 59' : trap ? 'weak (score already ≤ 59)' : 'no cap', note: 'F ≤ 3 with at least 7 of the 9 tests available = value-trap guard: the score cannot exceed 59 (Hold).' });
+  components.push({ label: 'Buy-timing score', value: `${score}/100`, effect: (_AT_ZONES[_atZone(score)] || {}).label || '', note: 'Fallback blend — used until the backtest-weighted stock opportunity score is available.' });
+  const useFV = d.dcfUpside != null && isFinite(d.dcfUpside);
+  return { score, zone: _atZone(score), kind: 'stock', fallback: true,
+    upside: useFV ? d.dcfUpside : (timing ? timing.upside : null),
+    upsideBasis: useFV ? `composite fair value${d.dcfMethod ? ' (' + d.dcfMethod + ')' : ''} — a model estimate` : (timing ? timing.upsideBasis : ''),
+    reasons: R.sort((a, b) => b.w - a.w).map(x => x.txt),
+    evidence: timing && timing.evidence ? { ...timing.evidence, label: 'price-timing part only — ' + timing.evidence.label } : null,
+    components };
+}
+
+// Rank radar items [{id, name, kind, wPct, target, res}] → ordered list, best buy-timing pick and
+// the "next SAR" suggestion: the highest score in a buy zone (≥ 60); among holdings within 5
+// points of it, the one furthest below its target allocation wins. Cash-like / low-volatility
+// funds and holdings without a score are never "best" (listed after the ranked ones).
+const _RADAR_TIE = 5;
+function _pv3RadarRank(items) {
+  const isRank = it => it.res && it.res.score != null && !it.res.cashLike && !it.res.lowVol;
+  const ranked = items.filter(isRank).sort((x, y) => y.res.score - x.res.score || ((y.res.upside ?? -9) - (x.res.upside ?? -9)));
+  const steady = items.filter(it => it.res && (it.res.cashLike || it.res.lowVol));
+  const rest = items.filter(it => !isRank(it) && !steady.includes(it));
+  const best = ranked[0] || null, inZone = ranked.filter(it => it.res.score >= 60);
+  let next = null, nextWhy = '';
+  if (inZone.length) {
+    const top = inZone[0].res.score;
+    const tied = inZone.filter(it => top - it.res.score <= _RADAR_TIE);
+    const under = tied.filter(it => it.target > 0 && it.wPct < it.target).sort((x, y) => (y.target - y.wPct) - (x.target - x.wPct));
+    next = under[0] || tied[0];
+    nextWhy = under[0] ? (under[0] === inZone[0] ? 'highest buy-timing score, and below its target allocation'
+                                                 : `within ${_RADAR_TIE} points of the top score and furthest below its target allocation`)
+                       : 'highest buy-timing score';
+  }
+  return { ordered: [...ranked, ...steady, ...rest], best, next, nextWhy, cash: steady.filter(it => it.res.cashLike), steady, anyBuy: inZone.length > 0 };
+}
+
+// Saudi market Valuation Score / Trend Gauge (Market Valuation panel) — the proxy for equity funds
+// with too little NAV history. null while market data/history is still loading.
+function _pv3MarketProxy() {
+  try {
+    if (typeof _marketConditions !== 'function') return null;
+    const m = _marketConditions(); if (!m) return null;
+    const val = _computeOverallScore(m, _indHistPctile);
+    if (val == null) return null;
+    return { val, trend: _computeTrendScore(m, _indHistPctile) };
+  } catch (e) { return null; }
+}
+
+// One radar item per OPEN holding (closed positions excluded), from live/snapshot data.
+function _pv3RadarItems() {
+  const { rows, totalMV } = _portV3ComputeRows();
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const usdsar = portfolioV3?.fx?.USDSAR || 3.75;
+  const none = (kind, msg) => ({ score: null, zone: null, insufficient: true, kind, upside: null, upsideBasis: '', evidence: null, components: [], reasons: [msg] });
+  let market; const getMarket = () => (market !== undefined ? market : (market = _pv3MarketProxy()));
+  const out = [];
+  for (const r of rows) {
+    const a = r.a;
+    if (!(r.qty > 1e-9)) continue;
+    let kind = 'fund', res = null;
+    try {
+      if (a.type === 'tasi') {
+        kind = 'stock';
+        const d = (typeof allData !== 'undefined' ? allData : []).find(s => s.ticker === a.ticker);
+        if (!d) res = none(kind, 'Not in the screener\'s stock list — no scores available.');
+        else {
+          if (typeof _stockOpportunity === 'function') {
+            try { res = _stockOpportunity(d, window._btResults); } catch (e) { console.warn('[Radar] _stockOpportunity', a.ticker, e); res = null; }
+          }
+          if (!res) {
+            let timing = null;
+            if ((d.closes || []).length >= 200 && (d.timestamps || []).length === d.closes.length) {
+              const tr = typeof _trSeriesFor === 'function' ? _trSeriesFor(d.ticker, d.closes, d.timestamps) : { c: d.closes };
+              if ((tr.c || []).length === d.timestamps.length) timing = _assetTiming({ t: d.timestamps, c: tr.c }, { key: 'stk:' + d.ticker, kind: 'stock' });
+            }
+            res = _pv3StockOppFallback(d, timing);
+          }
+        }
+      } else if (a.unit === 'gram') {
+        kind = 'gold';
+        const g = snap?.gold;
+        res = g?.closes?.length && g?.timestamps?.length === g.closes.length
+          ? _assetTiming({ t: g.timestamps, c: g.closes.map(v => v * usdsar / 31.1034768) }, { key: 'gold', kind })
+          : none(kind, 'Gold price history is not in the market data yet — it arrives with the next data update.');
+      } else if (a.ticker && snap?.external?.[a.ticker]?.closes?.length) {
+        kind = a.type === 'yahoo' ? 'etf' : 'fund';
+        const e = snap.external[a.ticker];
+        res = _assetTiming({ t: e.timestamps, c: e.closes }, { key: 'ext:' + a.ticker, kind });
+      } else if (a.type === 'yahoo') {
+        kind = 'etf';
+        res = none(kind, 'No price history for ' + (a.ticker || 'this ETF') + ' in the market data.');
+      } else {
+        const obs = _pv3PriceObs(a).map(h => [Date.parse(h.d + 'T12:00:00Z'), h.price]);
+        const lastD = obs.length ? new Date(obs[obs.length - 1][0]).toISOString().slice(0, 10) : '';
+        if (a.navPrice > 0 && a.navDate && a.navDate > lastD) obs.push([Date.parse(a.navDate + 'T12:00:00Z'), a.navPrice]);
+        res = _pv3FundTiming({ t: obs.map(o => o[0]), c: obs.map(o => o[1]) },
+          { name: a.name, market: getMarket, rf: typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055 });
+      }
+    } catch (e) { console.warn('[Radar]', a.name, e); res = none(kind, 'Could not compute signals for this holding.'); }
+    if (!res) res = none(kind, 'No signals available.');
+    out.push({ id: r.id, a, name: a.name || r.id, kind, mv: r.mv, wPct: totalMV > 0 ? r.mv / totalMV * 100 : 0, target: a.target > 0 ? a.target : null, res });
+  }
+  return out;
+}
+
+function _pv3RadarHTML() {
+  if (!portfolioV3?.assets) return '';
+  let items;
+  try { items = _pv3RadarItems(); } catch (e) { console.warn('[Radar]', e); return ''; }
+  if (!items.length) return '';
+  const rk = _pv3RadarRank(items);
+  const pctTxt = x => x == null || !isFinite(x) ? '—' : _atPct(x, Math.abs(x) < 0.1 ? 1 : 0);
+  const nm = it => (it.kind === 'stock' ? (it.a.ticker || '').replace('.SR', '') + ' · ' : '') + it.name;
+  const zl = res => (_AT_ZONES[res.zone] || {});
+  const BADGE = { stock: ['STOCK', '#5b9bd5', '#1a2a4a'], gold: ['GOLD', '#ffd700', '#2a2000'], etf: ['ETF', '#f5a623', '#2a1a0a'], fund: ['FUND', '#a78bfa', '#1a0a2a'] };
+  const badge = k => { const b = BADGE[k] || BADGE.fund; return `<span style="font-size:8px;padding:1px 4px;background:${b[2]};color:${b[1]};border-radius:3px;font-family:var(--mono);font-weight:600;flex-shrink:0">${b[0]}</span>`; };
+  const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid ${col};color:${col};white-space:nowrap">${txt}</span>`;
+  const chip = res => res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
+    : res.score == null ? pill('No signal', 'var(--tx3)') : pill(escapeHTML(zl(res).short || '') + ' ' + res.score + (res.proxy ? '*' : ''), zl(res).col || 'var(--tx3)');
+  const upTxt = res => res.upside == null ? '' : `<span style="font-family:var(--mono);font-size:9px;color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${res.cashLike || res.lowVol ? '≈' + pctTxt(res.upside).replace('+', '') + '/yr' : pctTxt(res.upside)}</span>`;
+  const T = 'font-family:var(--mono);font-size:9px;line-height:1.5';
+
+  // ── Headline: answer the owner's question directly ──
+  let head;
+  if (rk.best && rk.best.res.score >= 60) {
+    const b = rk.best.res;
+    head = `🎯 Best buy-timing right now: <b>${escapeHTML(nm(rk.best))}</b> — ${b.score}/100, <span style="color:${zl(b).col}">${escapeHTML(zl(b).label)}</span>${b.upside != null ? `, upside ${pctTxt(b.upside)} <span style="color:var(--tx3)">(${escapeHTML(b.upsideBasis)})</span>` : ''}${b.proxy ? ' <span style="color:var(--tx3)">(* market proxy)</span>' : ''}.`;
+  } else {
+    const cf = rk.cash[0];
+    head = `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
+  }
+  // Cheap vs their own history but still falling (falling-knife cap) — worth watching, not buying yet
+  const watch = rk.ordered.filter(it => it.res.knife && it.res.value >= 70);
+  if (watch.length) head += `<br><span style="color:var(--tx2)">👀 Watch: <b>${watch.map(it => escapeHTML(nm(it))).join(', ')}</b> — cheap vs ${watch.length === 1 ? 'its' : 'their'} own history but still falling; the score rises once the price stabilises.</span>`;
+  let nextLine = '';
+  if (rk.next) {
+    const it = rk.next, over = it.target > 0 && it.wPct > it.target;
+    nextLine = `💵 Next SAR → <b>${escapeHTML(nm(it))}</b> <span style="color:var(--tx3)">— ${escapeHTML(rk.nextWhy)}${it.target > 0 ? ` (now ${it.wPct.toFixed(1)}% vs target ${it.target.toFixed(0)}%)` : ''}${over ? '; already above its target, so consider a smaller amount' : ''}.</span>`;
+  } else if (items.length) {
+    const cf = rk.cash[0];
+    nextLine = `💵 Next SAR → ${cf ? `<b>${escapeHTML(cf.name)}</b> <span style="color:var(--tx3)">(cash-like) until a holding reaches the Accumulate zone</span>` : '<span style="color:var(--tx3)">keep it as cash until a holding reaches the Accumulate zone (60+)</span>'}.`;
+  }
+
+  // ── One expandable row per holding ──
+  const rowsHtml = rk.ordered.map(it => {
+    const res = it.res;
+    const top = (res.reasons || []).slice(0, res.score == null || res.cashLike || res.lowVol ? 2 : 3);
+    const comp = (res.components || []).map(c => `<tr style="border-bottom:1px solid var(--b1)">
+        <td style="${T};padding:3px 4px;color:var(--tx2);overflow-wrap:anywhere"${c.note ? ` data-tip="${escapeHTML(c.note)}"` : ''}>${escapeHTML(c.label)}${c.note ? ' <span style="color:var(--tx3)">ⓘ</span>' : ''}</td>
+        <td style="${T};padding:3px 4px;text-align:right;overflow-wrap:anywhere">${escapeHTML(String(c.value ?? '—'))}</td>
+        <td style="${T};padding:3px 4px;text-align:right;color:var(--tx3);overflow-wrap:anywhere">${escapeHTML(String(c.effect ?? ''))}</td></tr>`).join('');
+    const ev = res.evidence;
+    const bar = (lbl, s, col) => s && s.hitRate != null ? `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="${T};color:var(--tx3);width:62px;flex-shrink:0">${lbl}</span><div style="flex:1;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;min-width:0"><div style="height:100%;width:${(s.hitRate * 100).toFixed(0)}%;background:${col}"></div></div><span style="${T};width:84px;flex-shrink:0;text-align:right">${(s.hitRate * 100).toFixed(0)}% up · ${pctTxt(s.fwd12Median)}</span></div>` : '';
+    const evHtml = ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
+        <div style="${T};color:var(--tx2);font-weight:600">📜 Evidence from its own history <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
+        <div style="${T};color:var(--tx2);margin-top:2px">${ev.n ? `On <b>${ev.n.toLocaleString()}</b> ${escapeHTML(ev.label)}, the next 12 months returned a median <b>${pctTxt(ev.fwd12Median)}</b> (mean ${pctTxt(ev.fwd12Mean)}), positive <b>${Math.round(ev.hitRate * 100)}%</b> of the time; 1 in 4 times worse than ${pctTxt(ev.p25)}. ≈ ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'} of data${ev.nIndep < 3 ? ' — <span style="color:var(--amb)">thin evidence</span>' : ''}.` : `No past days with a similar score whose following 12 months are known yet.`}
+        ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}</div>
+        ${bar('Similar', ev.n ? ev : null, zl(res).col || 'var(--acc)')}${bar('All days', ev.base, 'var(--tx3)')}
+      </div>` : '';
+    const body = `<div style="padding:4px 2px 8px">
+        ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>` : ''}
+        ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
+        ${comp ? `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:44%"><col style="width:26%"><col style="width:30%"></colgroup>
+          <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
+          <tbody>${comp}</tbody></table>` : ''}
+        ${evHtml}
+        ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Prices as of ${escapeHTML(res.asOf)}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
+        <button onclick="_portV3AssetDetail(${_jsArg(it.id)})" style="margin-top:6px;font-family:var(--mono);font-size:9px;padding:3px 9px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Open holding ›</button>
+      </div>`;
+    return `<details data-rid="${escapeHTML(it.id)}" style="border-top:1px solid var(--b1)">
+      <summary style="cursor:pointer;list-style:none;padding:7px 2px;user-select:none">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0">
+          ${badge(it.kind)}
+          <span style="font-family:var(--mono);font-size:10px;color:var(--tx);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(nm(it))}</span>
+          ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
+        </div>
+        ${top.length ? `<div style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => '• ' + escapeHTML(x)).join('<br>')}</div>` : ''}
+      </summary>${body}</details>`;
+  }).join('');
+
+  return `<div id="pv3-radar" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--acc)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+      <span class="mil" style="margin:0;color:var(--acc)">🎯 Opportunity Radar</span>
+      <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">buy-timing · ${items.length} holding${items.length === 1 ? '' : 's'} · tap a row for why</span>
+    </div>
+    <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere">${head}</div>
+    ${nextLine ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--tx);line-height:1.55;margin-top:4px;overflow-wrap:anywhere">${nextLine}</div>` : ''}
+    <div style="margin-top:8px">${rowsHtml}</div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from each holding's own past prices (and the screener's scores for stocks) — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
+  </div>`;
+}
+
+// Re-render only the radar (keeps the rest of the panel, its charts and the open rows).
+function _pv3RadarRefresh() {
+  const el = document.getElementById('pv3-radar'); if (!el) return;
+  const open = [...el.querySelectorAll('details[data-rid]')].filter(d => d.open).map(d => d.dataset.rid);
+  const tmp = document.createElement('div'); tmp.innerHTML = _pv3RadarHTML();
+  const fresh = tmp.firstElementChild; if (!fresh) return;
+  fresh.querySelectorAll('details[data-rid]').forEach(d => { if (open.includes(d.dataset.rid)) d.open = true; });
+  el.replaceWith(fresh);
+  _pv3RadarSig = _pv3RadarDataSig();
+}
+// Snapshot / backtest / stock scores load asynchronously: while the radar is on screen, poll a
+// cheap signature of its inputs and re-render it when any of them changes.
+let _pv3RadarTimer = null, _pv3RadarSig = '';
+function _pv3RadarDataSig() {
+  const snap = typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0;
+  const bt = window._btResults ? (window._btResults.generated || window._btResults.generatedISO || 1) : 0;
+  let s = 0;
+  for (const a of Object.values(portfolioV3?.assets || {})) {
+    if (a.type !== 'tasi' || !a.ticker || typeof allData === 'undefined') continue;
+    const d = allData.find(x => x.ticker === a.ticker);
+    if (d) s += (d.price || 0) + (d.combined || 0) * 7 + (d.dcfUpside || 0) * 1000 + (d.closes || []).length + (d.technical || 0) * 3;
+  }
+  return [snap, bt, typeof _stockOpportunity === 'function' ? 1 : 0, Math.round(s * 100)].join('|');
+}
+function _pv3RadarWatch() {
+  _pv3RadarSig = _pv3RadarDataSig();
+  if (_pv3RadarTimer) return;
+  _pv3RadarTimer = setInterval(() => {
+    if (!document.getElementById('pv3-radar')) { clearInterval(_pv3RadarTimer); _pv3RadarTimer = null; return; }
+    if (_pv3RadarDataSig() !== _pv3RadarSig) { try { _pv3RadarRefresh(); } catch (e) { console.warn('[Radar] refresh', e); } }
+  }, 4000);
+}
+// The backtest loader (or anything else) can push an immediate refresh.
+window._pv3RadarRefresh = _pv3RadarRefresh;
+document.addEventListener('tasi:backtest', () => { try { _pv3RadarRefresh(); } catch (e) {} });
 
 // Market value grouped by sector bucket
 function _portV3SectorAlloc() {
@@ -5971,7 +6609,7 @@ function showPortfolioPanel() {
     </div>
   </div></div>`;
   document.body.insertAdjacentHTML('beforeend', html);
-  if (useV3) { _portV3DrawCharts(); _portV3RefreshLinkedFunds(); }
+  if (useV3) { _portV3DrawCharts(); _portV3RefreshLinkedFunds(); _pv3RadarWatch(); }
 }
 
 function renderPortfolioV3HTML() {
@@ -6038,6 +6676,9 @@ function renderPortfolioV3HTML() {
     ${vs.upCap!=null||vs.downCap!=null?`<div class="mi"><div class="mil" data-tip="Up capture = how much of TASI's gains you caught in the months TASI rose (100% = all of them). Down capture = how much of its losses you took in the months it fell — lower is better. Ideal: up above 100%, down below 100%.">Up / Down Capture</div><div class="miv" style="color:var(--tx2);font-size:11px">${vs.upCap!=null?(vs.upCap*100).toFixed(0)+'%':'—'} / ${vs.downCap!=null?(vs.downCap*100).toFixed(0)+'%':'—'}</div></div>`:''}`}
   </div>
   <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:-8px 0 10px;line-height:1.5">ⓘ <b>Portfolio CAGR</b> is money-weighted (XIRR) and <b>includes dividends</b>. <b>TWR</b> removes contribution-timing effects. <b>Price CAGR</b> column below is price-only. Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
+
+  // ── 🎯 Opportunity Radar — buy-timing per holding (right after the summary: the owner's main question) ──
+  html += _pv3RadarHTML();
 
   // ── Concentration & risk panel ──
   if (conc) {
