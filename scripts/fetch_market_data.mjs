@@ -8,7 +8,8 @@
 //   generated: 1760000000000, generatedISO: "...",
 //   quotes: { "1010.SR": { p, c, pe, eps, pb, mc, v, av, h52, l52, dy } },
 //   closes: { "1010.SR": { c: [..], t: [..] } },          // ~5y daily
-//   tasi:   { price, change, closes, timestamps, ytdReturn }
+//   tasi:   { price, change, closes, timestamps, ytdReturn },
+//   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
 // }
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -39,10 +40,10 @@ async function getCrumb() {
   } catch { return null; }
 }
 
-async function fetchJSON(url, headers = UA, tries = 3) {
+async function fetchJSON(url, headers = UA, tries = 3, timeoutMs = 20000) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
       if (r.status === 429) { await sleep(3000 * (i + 1)); continue; }
       if (r.status === 404) { const e = new Error('HTTP 404'); e.permanent = true; throw e; }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -335,6 +336,102 @@ async function fetchGDP() {
   } catch (e) { console.warn(`GDP: ${e.message}`); return null; }
 }
 
+// ── 7. Corporate events — cash dividends + splits/bonus issues per stock ──────
+// Stored ADDITIVELY in the snapshot (old dashboards ignore the field):
+//   events: { fetched: <ms of the last good fetch>,
+//             data: { "1010.SR": { d: [[exDateSec, amount], …], s: [[dateSec, num, den], …] } },
+//             stats: { ok, failed, skipped, divs, splits, ms } }
+// d = cash dividends keyed by EX-date (Yahoo's amounts, already adjusted for later splits —
+//     the same share basis as the split-adjusted daily closes), oldest first, last ~11 years.
+// s = splits / bonus issues: num new shares per den old (Yahoo also adjusts closes for these).
+// A ticker with neither is omitted. The dashboard turns d into total-return (dividend-
+// reinvested) price series and uses s to put reported share counts on today's basis.
+// Events change rarely: fetched at most once per ~day (a run <20h after the last good fetch
+// carries the previous block forward unchanged), and any ticker that fails — or that the time
+// budget doesn't reach — keeps its previous entry.
+const EV_MAX_AGE_MS = 20 * 36e5;      // refetch at most once per ~day
+const EV_BUDGET_MS = 4 * 60e3;        // no new ticker after 4 min (+≤45s in flight) — the 15-min job timeout is never at risk
+const EV_CONC = 4;                    // modest concurrency
+const EV_KEEP_YEARS = 11;             // closes reach ≤10y back — older dividends adjust nothing
+const EV_URL = (host, tk) =>
+  `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(tk)}?range=max&interval=1mo&events=div%7Csplit`;
+
+// Yahoo chart JSON → { d, s } (possibly empty arrays), or null when the payload has no result.
+// Two dividend entries on the same UTC day are summed (regular + special), unless the amounts
+// are identical — that is a duplicated record, not a second payment.
+function parseChartEvents(j, nowSec = Date.now() / 1000) {
+  const res = j?.chart?.result?.[0];
+  if (!res) return null;
+  const ev = res.events || {};
+  const minSec = nowSec - EV_KEEP_YEARS * 365.25 * DAY;
+  const byDay = new Map();
+  for (const e of Object.values(ev.dividends || {})) {
+    const t = Number(e?.date), a = Number(e?.amount);
+    if (!(t > 0) || !(a > 0) || t < minSec) continue;
+    const k = Math.floor(t / DAY), cur = byDay.get(k);
+    if (!cur) byDay.set(k, { t, a, seen: [a] });
+    else if (!cur.seen.some(x => Math.abs(x - a) < 1e-9)) { cur.a += a; cur.seen.push(a); }
+  }
+  const d = [...byDay.values()].sort((x, y) => x.t - y.t).map(o => [o.t, Math.round(o.a * 1e6) / 1e6]);
+  const s = Object.values(ev.splits || {})
+    .map(e => [Number(e?.date), Number(e?.numerator), Number(e?.denominator)])
+    .filter(([t, n, dd]) => t > 0 && n > 0 && dd > 0 && n !== dd)
+    .sort((x, y) => x[0] - y[0]);
+  return { d, s };
+}
+
+// Build this run's events block from per-ticker results. `got` maps ticker → {d,s} for every
+// ticker fetched OK this run (even with no events); every other ticker keeps its previous entry.
+function mergeEventsCarry(tickers, got, prev, stats, now = Date.now()) {
+  const data = {};
+  for (const tk of tickers) {
+    const e = tk in got ? got[tk] : prev?.data?.[tk];
+    if (!e) continue;
+    const o = {};
+    if (e.d?.length) o.d = e.d;
+    if (e.s?.length) o.s = e.s;
+    if (o.d || o.s) data[tk] = o;
+  }
+  // Only a run that reached most tickers counts as "fetched" — otherwise the next run retries.
+  const good = stats.ok >= tickers.length * 0.8;
+  return { fetched: good ? now : (prev?.fetched || 0), data, stats };
+}
+
+async function fetchEvents(tickers, prev) {
+  const age = prev?.fetched ? Date.now() - prev.fetched : Infinity;
+  if (prev?.data && age < EV_MAX_AGE_MS) {
+    console.log(`Events: carried forward (last fetch ${(age / 36e5).toFixed(1)}h ago, ${Object.keys(prev.data).length} tickers with events)`);
+    return prev;
+  }
+  const t0 = Date.now(), got = {}, queue = [...tickers];
+  let ok = 0, failed = 0, skipped = 0, streak = 0, abort = false;
+  const worker = async () => {
+    while (queue.length) {
+      if (abort || Date.now() - t0 > EV_BUDGET_MS) { skipped += queue.length; queue.length = 0; break; }
+      const tk = queue.shift();
+      let ev = null;
+      for (const host of ['query1', 'query2']) {
+        try { ev = parseChartEvents(await fetchJSON(EV_URL(host, tk), UA, 2, 10000)); if (ev) break; }
+        catch (e) { if (e.permanent) break; }          // 404: unknown to Yahoo — query2 won't differ
+      }
+      if (ev) { got[tk] = ev; ok++; streak = 0; }
+      else { failed++; if (++streak >= 25) abort = true; }   // 25 failures in a row: Yahoo is refusing us — stop
+      await sleep(150);
+    }
+  };
+  await Promise.all(Array.from({ length: EV_CONC }, worker));
+  const vals = Object.values(got);
+  const stats = { ok, failed, skipped, divs: vals.reduce((s, e) => s + e.d.length, 0),
+                  splits: vals.reduce((s, e) => s + e.s.length, 0), ms: Date.now() - t0 };
+  const out = mergeEventsCarry(tickers, got, prev, stats);
+  const why = skipped ? `, ${skipped} not attempted — ${abort ? 'Yahoo refusing, stopped early' : 'time budget reached'}` : '';
+  const msg = `Events: ${ok}/${tickers.length} fetched (${failed} failed${why}) · ` +
+              `${stats.divs} dividends, ${stats.splits} splits · ${Object.keys(out.data).length} tickers with events · ${(stats.ms / 1000).toFixed(0)}s`;
+  if (ok >= tickers.length * 0.8) console.log(msg);
+  else console.warn(`${msg} — partial run, previous entries kept for the rest; will retry next run`);
+  return out;
+}
+
 // ── main ──
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
@@ -515,7 +612,13 @@ const DELIST_MS = 35 * 24 * 36e5;
 const delisted = tickers.filter(t => seen[t] != null && now - seen[t] > DELIST_MS);
 if (delisted.length) console.warn(`Possibly delisted/suspended (${delisted.length}): ${delisted.join(', ')}`);
 
-const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 } };
+// Dividends + splits (once a day; carried forward otherwise / on failure). Never fatal.
+let events = prevSnap?.events || null;
+try { events = await fetchEvents(tickers, prevSnap?.events); }
+catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
+
+const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
+                   ...(events ? { events } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 writeFileSync(join(ROOT, 'data', 'market_snapshot.json'), JSON.stringify(snapshot));
 console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB)`);

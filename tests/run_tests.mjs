@@ -47,16 +47,39 @@ vm.runInContext('let sectorMedianPE = {};', ctx);
 { const m = html.match(/const _clamp01 = [^;]+;/); if (m) vm.runInContext(m[0], ctx); }
 // Market statement timelines depend on the availability-lag / staleness consts.
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
-for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline']) {
+for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
+                  '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
+// Data-job helpers (scripts/fetch_market_data.mjs) — same brace-matched extraction from the script.
+const jobSrc = readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8');
+const jobCtx = vm.createContext({ console });
+{
+  const extractFrom = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    if (start < 0) throw new Error(`function ${name} not found in fetch_market_data.mjs`);
+    let depth = 0;
+    for (let i = src.indexOf('{', start); i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+    }
+    throw new Error(`unbalanced braces extracting ${name}`);
+  };
+  for (const re of [/^const DAY = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m]) {
+    const m = jobSrc.match(re); if (!m) throw new Error(`${re} not found in fetch_market_data.mjs`);
+    vm.runInContext(m[0], jobCtx);
+  }
+  for (const fn of ['parseChartEvents', 'mergeEventsCarry']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
+}
+const { parseChartEvents, mergeEventsCarry } = jobCtx;
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 // `const` declarations aren't exposed on the context object — re-export the table by
 // reference so tests can read its (mutating) values.
 vm.runInContext('globalThis.__GDP = SAUDI_GDP_BY_YEAR;', ctx);
 const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot, __GDP,
         _cycleMetrics, scoreFundamental, scoreBuffett, _computeOverallScore, _computeTrendScore, _pctileVerdict,
-        _asof, _stmtTimeline } = ctx;
+        _asof, _stmtTimeline, _totalReturnCloses, _mergeDivLists, _periodReturns, _shareFactorTimeline,
+        _shareFactorAt, scoreTechnicalWithSteps } = ctx;
 
 // ── tiny assertion harness ──
 let passed = 0, failed = 0;
@@ -378,6 +401,134 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   // Colours track the verdict (green cheap, red rich).
   eq(_pctileVerdict(0.05, 'richHigh').col, '#2ed573', 'cheap → green');
   eq(_pctileVerdict(0.95, 'richHigh').col, '#e74c3c', 'rich → red');
+}
+
+// ════════ _totalReturnCloses — dividend-adjusted (total-return) series ════════
+{
+  const DAYS = 86400, T0 = Date.UTC(2025, 0, 5, 7) / 1000;          // 07:00 UTC ≈ Tadawul close stamp
+  const ts = [0, 1, 2, 3, 4].map(i => T0 + i * DAYS);
+  const c  = [10, 10, 10, 9.5, 9.6];
+  // No events → the very same array (stocks without dividends behave exactly as before).
+  const none = _totalReturnCloses(c, ts, []);
+  eq(none.c === c, true, 'TR: no events → input array returned unchanged');
+  eq(none.n, 0, 'TR: no events → 0 dividends applied');
+  eq(_totalReturnCloses(c, ts.slice(1), [[ts[3], 0.5]]).n, 0, 'TR: length mismatch → passthrough');
+  // Single dividend: ex-date = day 3, prior close 10 → factor 0.95 on days 0-2; ex-day and after untouched.
+  const one = _totalReturnCloses(c, ts, [[ts[3] - 3600 * 4, 0.5]]);   // ex-date stamped 03:00 UTC same day
+  eq(one.n, 1, 'TR: single dividend applied once');
+  eq(one.c, [9.5, 9.5, 9.5, 9.5, 9.6], 'TR: closes before the ex-date scaled by 1 − D/prior close');
+  eq(one.c[4], c[4], 'TR: last close equals the real price');
+  eq(one.c[4] / one.c[0] - 1, 9.6 / 9.5 - 1, 'TR: total return +1.05% where price return is −4%');
+  // Multiple dividends: product of factors for the earliest closes.
+  const two = _totalReturnCloses(c, ts, [[ts[1], 0.2], [ts[3], 0.5]]);
+  eq(two.n, 2, 'TR: two dividends applied');
+  eq(two.c[0], 10 * (1 - 0.2 / 10) * 0.95, 'TR: close before both ex-dates gets both factors');
+  eq(two.c[1], 10 * 0.95, 'TR: close between the ex-dates gets only the later factor');
+  // Dividend on the first day / before the series → nothing earlier to adjust.
+  eq(_totalReturnCloses(c, ts, [[ts[0], 0.5]]).n, 0, 'TR: ex-date on the first close → no adjustment');
+  eq(_totalReturnCloses(c, ts, [[ts[0] - 30 * DAYS, 0.5]]).n, 0, 'TR: ex-date before the series → no adjustment');
+  // Dividend on the last day → every earlier close adjusted, last close untouched.
+  const last = _totalReturnCloses(c, ts, [[ts[4], 0.48]]);
+  eq(last.c, [10, 10, 10, 9.5, 9.6].map((v, i) => i < 4 ? v * (1 - 0.48 / 9.5) : v), 'TR: ex-date on the last close adjusts all earlier closes');
+  // Ex-date after the last close: the drop is not in our data yet → ignored.
+  eq(_totalReturnCloses(c, ts, [[ts[4] + 5 * DAYS, 0.5]]).n, 0, 'TR: ex-date after the last close → ignored');
+  // Missing prior close (data hole > 15 days): cum-dividend price = ex-day close + dividend.
+  const tg = [T0, T0 + 40 * DAYS, T0 + 41 * DAYS], cg = [8, 10, 10.2];
+  const gap = _totalReturnCloses(cg, tg, [[tg[1], 1]]);
+  eq(gap.c[0], 8 * (1 - 1 / (10 + 1)), 'TR: missing prior close → factor from ex-day close + dividend');
+  // Millisecond timestamps behave the same; same-day amounts are summed; absurd dividends skipped.
+  eq(_totalReturnCloses(c, ts.map(t => t * 1000), [[ts[3], 0.5]]).c, one.c, 'TR: ms timestamps accepted');
+  eq(_totalReturnCloses(c, ts, [[ts[3], 0.3], [ts[3] + 60, 0.2]]).c, one.c, 'TR: same-day dividends summed');
+  eq(_totalReturnCloses(c, ts, [[ts[3], 6]]).n, 0, 'TR: dividend ≥ 50% of price treated as a data error');
+  // Technical score on a high-yielder: flat price that only drops on ex-dates → momentum not negative.
+  const N = 80, tsl = Array.from({ length: N }, (_, i) => T0 + i * DAYS);
+  const raw = Array.from({ length: N }, (_, i) => i < 70 ? 20 : 19);  // 1 SAR dividend went ex on day 70
+  const trS = _totalReturnCloses(raw, tsl, [[tsl[70], 1]]);
+  eq(scoreTechnicalWithSteps(raw).momentum < -0.04, true, 'TR: raw series books the dividend as a −5% month');
+  eq(scoreTechnicalWithSteps(trS.c).momentum, 0, 'TR: total-return momentum is flat (dividend is not a loss)');
+  // _mergeDivLists: union by day, first list wins a shared day, within-list same-day summed.
+  eq(_mergeDivLists([[ts[1], 0.2]], [[ts[1] + 120, 0.2001], [ts[3], 0.5]]), [[ts[1], 0.2], [ts[3], 0.5]], 'merge: snapshot wins shared day, live adds new day');
+  eq(_mergeDivLists(null, [[ts[3], 0.3], [ts[3] + 60, 0.2]]), [[ts[3], 0.5]], 'merge: same-day amounts in one list summed');
+}
+
+// ════════ _periodReturns — windows, YTD base, reachability ════════
+{
+  const DAYS = 86400, end = Date.UTC(2026, 10, 30, 7) / 1000;          // 2026-11-30
+  const n = 800, ts = Array.from({ length: n }, (_, i) => end - (n - 1 - i) * DAYS);
+  const px = ts.map((_, i) => 100 * Math.pow(1.0005, i));
+  const r = _periodReturns(px, null, ts);
+  eq(r['1Y'].px, Math.pow(1.0005, 365) - 1, '1Y price return over exactly 365 days');
+  eq(r['1Y'].tr, r['1Y'].px, 'no TR series → tr equals price return');
+  eq(r['3Y'], null, '3Y unreachable with ~2.2y of history → null');
+  const ytdBase = ts.findIndex(t => t >= Date.UTC(2026, 0, 1) / 1000) - 1;   // last close of 2025
+  eq(r['YTD'].px, px[n - 1] / px[ytdBase] - 1, 'YTD measured from the previous year\'s final close');
+  // With a dividend: TR beats price by the reinvested dividend.
+  const divDay = n - 100;
+  const pxD = px.map((v, i) => i >= divDay ? v - 3 : v);
+  const trD = _totalReturnCloses(pxD, ts, [[ts[divDay], 3]]).c;
+  const rD = _periodReturns(pxD, trD, ts);
+  eq(rD['1Y'].tr > rD['1Y'].px, true, 'high-yield stock: 1Y total return > price return');
+  eq(Math.abs(rD['1M'].tr - rD['1M'].px) < 1e-12, true, 'window without an ex-date: TR = price return');
+  // Series starting 1 day after the 5Y window start → first close accepted (≤7 days late).
+  const ts5 = Array.from({ length: 1826 }, (_, i) => end - (1825 - i) * DAYS);
+  eq(_periodReturns(ts5.map(() => 1), null, ts5)['5Y'] != null, true, '5Y accepted when history starts ≤7 days late');
+  eq(_periodReturns([1], null, [end])['1M'], null, 'single close → null');
+}
+
+// ════════ _shareFactorTimeline / _shareFactorAt — market-cap share-count history ════════
+{
+  const Y = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  const rows = (pairs) => pairs.map(([d, v]) => ({ fiscal_date: d, ordinary_shares_number: v }));
+  // Rights issue between Q2 and Q3 2024: 100 → 150 shares. Earlier caps must use 100/150.
+  const q = rows([['2024-03-31', 100], ['2024-06-30', 100], ['2024-09-30', 150], ['2024-12-31', 150]]);
+  const tl = _shareFactorTimeline(q, [], []);
+  eq(tl.map(p => +p.f.toFixed(6)), [0.666667, 0.666667, 1, 1], 'rights issue: factor 100/150 before, 1 after');
+  eq(_shareFactorAt(tl, Y('2023-01-01')), 2 / 3, 'before the first report → earliest count');
+  eq(_shareFactorAt(tl, Y('2024-08-15')), 2 / 3, 'step as of period end: Q2 count until the Q3 period end');
+  eq(_shareFactorAt(tl, Y('2024-10-01')), 1, 'after the Q3 period end → today\'s count');
+  eq(_shareFactorAt(null, Y('2024-10-01')), 1, 'no timeline → factor 1');
+  // Bonus issue reported AS IS (2:1 split between Q2 and Q3; closes are split-adjusted by Yahoo)
+  // → split-adjusted counts are flat → no factor needed.
+  const split = [[Y('2024-08-15') / 1000, 2, 1]];
+  eq(_shareFactorTimeline(rows([['2024-03-31', 100], ['2024-06-30', 100], ['2024-09-30', 200], ['2024-12-31', 200]]), [], split),
+     null, 'bonus/split as reported → adjusted counts flat → null (factor 1)');
+  // Counts already RESTATED for the split (flat 200s): not applied twice.
+  eq(_shareFactorTimeline(rows([['2024-03-31', 200], ['2024-06-30', 200], ['2024-09-30', 200]]), [], split),
+     null, 'counts already restated for the split → split not applied again');
+  // Bonus 2:1 plus a later 25% rights issue: split-adjust first, then the rights step remains.
+  const both = _shareFactorTimeline(rows([['2024-03-31', 100], ['2024-09-30', 200], ['2025-03-31', 250]]), [], split);
+  eq(both.map(p => +p.f.toFixed(4)), [0.8, 0.8, 1], 'bonus + rights issue: only the rights issue moves the factor');
+  // Splits outside the reported range scale every point equally → cancel.
+  eq(_shareFactorTimeline(q, [], [[Y('2026-01-10') / 1000, 11, 10]]).map(p => +p.f.toFixed(6)), [0.666667, 0.666667, 1, 1], 'split after the last report cancels out');
+  // Missing / insufficient data → null (today's behaviour).
+  eq(_shareFactorTimeline([{ fiscal_date: '2024-03-31', total_equity: 5 }], [], []), null, 'field missing → null');
+  eq(_shareFactorTimeline(rows([['2024-03-31', 100]]), [], []), null, 'one data point → null');
+  eq(_shareFactorTimeline(null, undefined, null), null, 'no rows at all → null');
+  // Treasury-share noise (< 1%) ignored; unit-error outliers dropped; annual wins a same-date tie.
+  eq(_shareFactorTimeline(rows([['2024-03-31', 100], ['2024-06-30', 100.5], ['2024-09-30', 99.6]]), [], []), null, 'changes < 1% → null');
+  eq(_shareFactorTimeline(rows([['2024-03-31', 100], ['2024-06-30', 100000], ['2024-09-30', 100]]), [], []), null, 'x1000 unit error dropped');
+  const tie = _shareFactorTimeline(rows([['2024-12-31', 999]]), rows([['2023-12-31', 100], ['2024-12-31', 150]]), []);
+  eq(tie.map(p => +p.f.toFixed(6)), [0.666667, 1], 'annual row wins a same-date tie with a quarterly row');
+}
+
+// ════════ data job: parseChartEvents / mergeEventsCarry ════════
+{
+  const now = Date.UTC(2026, 11, 1) / 1000, D = 86400;
+  const j = { chart: { result: [{ meta: {}, events: {
+    dividends: { a: { amount: 0.5, date: now - 100 * D }, b: { amount: 0.5, date: now - 100 * D + 60 },  // duplicate
+                 c: { amount: 0.25, date: now - 100 * D + 120 },                                           // 2nd payment same day
+                 d: { amount: 1.2, date: now - 400 * D }, old: { amount: 9, date: now - 12 * 365.25 * D } },
+    splits: { s: { date: now - 300 * D, numerator: 11, denominator: 10, splitRatio: '11:10' } } } }] } };
+  const ev = parseChartEvents(j, now);
+  eq(ev.d, [[now - 400 * D, 1.2], [now - 100 * D, 0.75]], 'job: dividends sorted, duplicate dropped, same-day payments summed, >11y dropped');
+  eq(ev.s, [[now - 300 * D, 11, 10]], 'job: split kept as [date, num, den]');
+  eq(parseChartEvents({ chart: { result: null, error: { code: 'Not Found' } } }, now), null, 'job: no result → null (failure, carry previous)');
+  eq(parseChartEvents({ chart: { result: [{ meta: {} }] } }, now), { d: [], s: [] }, 'job: result without events → empty (non-payer)');
+  const prev = { fetched: 1, data: { A: { d: [[1, 1]] }, B: { d: [[2, 2]] }, C: { s: [[3, 2, 1]] } } };
+  const out = mergeEventsCarry(['A', 'B', 'C', 'D'], { A: { d: [[5, 5]], s: [] }, B: { d: [], s: [] } }, prev, { ok: 2 }, 999);
+  eq(out.data, { A: { d: [[5, 5]] }, C: { s: [[3, 2, 1]] } }, 'job: fresh data replaces, fetched-empty removes, failed carries previous');
+  eq(out.fetched, 1, 'job: < 80% fetched → keep previous fetched time (retry next run)');
+  eq(mergeEventsCarry(['A'], { A: { d: [], s: [] } }, null, { ok: 1 }, 999).fetched, 999, 'job: ≥ 80% fetched → fetched = now');
 }
 
 // ── result ──
