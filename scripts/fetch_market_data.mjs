@@ -10,6 +10,7 @@
 //   closes: { "1010.SR": { c: [..], t: [..] } },          // ~5y daily
 //   tasi:   { price, change, closes, timestamps, ytdReturn },
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
+//   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // ~10y daily
 // }
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -511,7 +512,58 @@ async function fetchGold() {
   }
   return null;
 }
-const gold = (await fetchGold()) || prevSnap?.gold || null;
+// ── Gold price HISTORY — daily USD/oz closes, ~10 years, for the portfolio's Opportunity Radar
+// (gold vs its own past: z-score, drawdown, trend). Stored ADDITIVELY in the gold object as
+// gold.closes / gold.timestamps (+ histSym); old dashboards ignore the fields. The client
+// converts to SAR/gram (× USDSAR 3.75 ÷ 31.1035) — the peg is constant, so ratios are identical.
+// Source: Yahoo GC=F = the COMEX FRONT-MONTH futures contract, not spot (the spot symbols
+// XAUUSD=X / XAU=X 404 on the chart API). It tracks spot closely (≈0.5%); each contract roll
+// shifts the series by that small futures-vs-spot basis, which is noise for month/year signals.
+// Merged BY TRADING DAY with the previous snapshot's history (fresh wins on the same day), so a
+// failed or shorter fetch never loses history; trimmed to the last GOLD_HIST_YEARS (~45 KB).
+const GOLD_HIST_YEARS = 10.5;
+// Yahoo chart JSON → { timestamps:[sec], closes:[usdOz] } oldest→newest, or null.
+function parseGoldHistory(j) {
+  const res = j?.chart?.result?.[0];
+  if (!res) return null;
+  const ts = res.timestamp || [], cl = res.indicators?.quote?.[0]?.close || [];
+  const timestamps = [], closes = [];
+  for (let k = 0; k < Math.min(ts.length, cl.length); k++) {
+    const t = Number(ts[k]), c = Number(cl[k]);
+    if (t > 0 && c > 0 && Number.isFinite(c)) { timestamps.push(t); closes.push(Math.round(c * 100) / 100); }
+  }
+  return closes.length ? { timestamps, closes } : null;
+}
+// Union the previous history with this run's (fresh wins per UTC day), keep the last ~10.5 years.
+function mergeGoldHistory(prevGold, fresh, nowSec = Date.now() / 1000) {
+  const u = unionByDay(prevGold?.closes?.length ? prevGold : null, fresh);
+  const minSec = nowSec - GOLD_HIST_YEARS * 365.25 * DAY;
+  const keep = [];
+  for (let i = 0; i < u.timestamps.length; i++) if (u.timestamps[i] >= minSec) keep.push(i);
+  return { timestamps: keep.map(i => u.timestamps[i]), closes: keep.map(i => u.closes[i]) };
+}
+async function fetchGoldHistory(get = fetchJSON) {
+  for (const [host, range] of [['query1', '10y'], ['query2', '10y'], ['query1', '5y']]) {
+    try {
+      const h = parseGoldHistory(await get(`https://${host}.finance.yahoo.com/v8/finance/chart/GC%3DF?range=${range}&interval=1d`));
+      if (h && h.closes.length >= 200) return h;
+      console.warn(`gold history ${host}/${range}: only ${h ? h.closes.length : 0} closes`);
+    } catch (e) { console.warn(`gold history ${host}/${range}: ${e.message}`); }
+  }
+  return null;
+}
+let gold = (await fetchGold()) || prevSnap?.gold || null;
+const goldHist = await fetchGoldHistory();
+if (!gold && goldHist) {   // quote failed but history arrived — price from its last close
+  const n = goldHist.closes.length, usdOz = goldHist.closes[n - 1], prev = goldHist.closes[n - 2];
+  gold = { sarGram: r2(usdOz / G_PER_OZT * USDSAR), usdOz, change: prev > 0 ? r2((usdOz - prev) / prev * 100) : null, sym: 'GC=F', ts: Date.now() };
+}
+if (gold) {
+  const h = mergeGoldHistory(prevSnap?.gold, goldHist);
+  if (h.closes.length) gold = { ...gold, closes: h.closes, timestamps: h.timestamps, histSym: 'GC=F' };
+  if (h.closes.length) console.log(`Gold history: ${h.closes.length} daily closes ${isoDay(h.timestamps[0])} → ${isoDay(h.timestamps[h.timestamps.length - 1])}${goldHist ? '' : ' (fetch failed — previous history carried forward)'}`);
+  else console.warn('Gold history: unavailable (no previous history to carry)');
+}
 console.log(gold ? `Gold: ${gold.sarGram} SAR/gram (${gold.usdOz} USD/oz via ${gold.sym})` : 'Gold: unavailable this run');
 
 // Fill quote gaps from spark closes (price = last close, change = vs previous).
