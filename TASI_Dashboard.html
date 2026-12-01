@@ -3494,6 +3494,7 @@ function showComparePanel() {
     {label:'EPS Growth',           tip:TIPS.eps_growth,     fn: d => d.eg!=null?(d.eg>=0?'+':'')+(d.eg*100).toFixed(1)+'%':'—'},
     {label:'Fundamental Score',    tip:TIPS.fundamental,    fn: d => d.fundamental+'/100'},
     {label:'Technical Score',      tip:TIPS.technical_score,fn: d => d.technical+'/100'},
+    {label:'1Y Return (incl. div.)', tip:TIPS.perf_tr,      fn: d => { const r = _stockReturns(d)?.['1Y']; return r ? (r.tr>=0?'+':'')+(r.tr*100).toFixed(1)+'%' : '—'; }},
     {label:'Buffett Score',        tip:TIPS.buffett_score,  fn: d => d.buffett+'/100'},
     {label:'Combined Score',       tip:TIPS.combined,       fn: d => d.combined+'/100'},
     {label:'Signal',               tip:TIPS.signal,         fn: d => getSig(d.combined,d.buffett).label},
@@ -3509,7 +3510,7 @@ function showComparePanel() {
     const best = higher ? Math.max(...nums.filter(n=>!isNaN(n))) : Math.min(...nums.filter(n=>!isNaN(n)));
     return nums.indexOf(best);
   };
-  const specialHigher = new Set(['ROE','Net Margin','Div. Yield','Revenue Growth','EPS Growth','Fundamental Score','Technical Score','Buffett Score','Combined Score','Revenue (SAR B)','Net Income (SAR B)']);
+  const specialHigher = new Set(['ROE','Net Margin','Div. Yield','Revenue Growth','EPS Growth','Fundamental Score','Technical Score','1Y Return (incl. div.)','Buffett Score','Combined Score','Revenue (SAR B)','Net Income (SAR B)']);
   const specialLower = new Set(['P/E Ratio','P/B Ratio','PEG Ratio','Debt/Equity']);
 
   const html = `
@@ -6424,6 +6425,13 @@ let allData=[],filtData=[],activeSector="All",activeMarket="All",sortKey="combin
 let sectorMedianPE = {}; // populated after refreshAll completes
 let tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null }; // TASI ^TASI index
 let _fetchingAllFin = false; // true while bulk financial-statement retrieval runs
+// Corporate events (dividends + splits) — see the TOTAL RETURN section near _mergeStockCloses.
+let _corpEv = {};          // ticker → { d:[[exDateSec, amt],…], s:[[sec, num, den],…] } from the snapshot
+let _corpEvLive = {};      // ticker → [[exDateSec, amt],…] from the modal's live Yahoo dividend fetch
+let _corpEvVer = 0;        // bumps whenever either source changes (TR-series cache key)
+let _corpEvSig = '';       // signature of the snapshot events block last applied
+let _corpEvAsOf = 0;       // ms — when the snapshot's events were last fetched in full (0 = unknown)
+const _trCache = new Map(); // ticker → { key, res } memoised total-return series
 
 // ── COMBINED SCORE WEIGHTS ──
 let SCORE_WEIGHTS = JSON.parse(localStorage.getItem('tasi_score_weights') || 'null') || {fundamental:30,technical:20,buffett:35,peg:15,dcf:0};
@@ -6489,10 +6497,12 @@ const TIPS = {
   gm_trend:       'Direction of Gross Margin over time (in percentage points). Expanding = pricing power or efficiency. Contracting = competitive pressure or cost inflation.',
   fcf_quality:    'FCF as % of Net Income. Above 80% means earnings are well-supported by actual cash. Below 50% may indicate aggressive accounting or heavy reinvestment.',
   capex_intensity:'CapEx as % of Revenue. High intensity (>10%) signals an asset-heavy business model. Compare CapEx to D&A — large excess indicates growth investment.',
-  rsi:            'Relative Strength Index (14-day) — momentum oscillator. Above 70 = potentially overbought; below 30 = potentially oversold. Use with trend context.',
-  sma20:          '20-day Simple Moving Average — short-term trend. Price above SMA-20 is a bullish signal; below is bearish. Reacts quickly to price changes.',
-  sma50:          '50-day Simple Moving Average — medium-term trend. Golden cross (SMA-20 crosses above SMA-50) is bullish; death cross is bearish.',
-  momentum:       'Short-term price momentum based on recent returns. Measures if recent price action is positive or negative relative to prior period.',
+  rsi:            'Relative Strength Index (14-day) — momentum oscillator. Above 70 = potentially overbought; below 30 = potentially oversold. Use with trend context. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score, so an ex-dividend drop does not read as selling.',
+  sma20:          '20-day Simple Moving Average — short-term trend. Price above SMA-20 is a bullish signal; below is bearish. Reacts quickly to price changes. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
+  sma50:          '50-day Simple Moving Average — medium-term trend. Golden cross (SMA-20 crosses above SMA-50) is bullish; death cross is bearish. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
+  momentum:       'Return over the last 21 trading sessions (~1 month) INCLUDING dividends: the drop on an ex-dividend day is added back, so a dividend is not counted as a loss. Equals the plain price change when no dividend went ex in the window.',
+  perf_tr:        'Total return = price change plus dividends reinvested on their ex-dates (the same adjusted-close method Yahoo uses). The small line under each figure is the plain price change; the gap between them is the dividends. Each window ends at the latest close. Dividend data comes from the daily data snapshot (and the live Yahoo fetch when you open a stock).',
+  chart_tr:       'Switch the price chart between the traded price and the total-return line (dividends reinvested). The total-return line ends at today\'s price; earlier points are scaled down by each later dividend, so the line shows what the shareholder actually earned. SMA, Bollinger, RSI and MACD follow the selected line.',
   volatility:     'Annualised standard deviation of daily returns. Higher volatility means more uncertainty and risk. Compare to TASI benchmark for context.',
   moat:           'Competitive advantage protecting profit margins from rivals — strong brand, switching costs, network effects, cost advantages, or regulatory licences.',
   reit:           'Real Estate Investment Trust — owns income-producing real estate. Required by law to distribute ≥90% of taxable income as dividends.',
@@ -6529,7 +6539,7 @@ const TIPS = {
   rev_momentum:   'Whether the most recent year\'s revenue growth rate is accelerating (above) or decelerating (below) the prior-year average.',
   price:          'Last traded share price on Tadawul (Saudi Exchange) in Saudi Riyals (SAR). Updated live when Yahoo Finance data is available.',
   fundamental:    'Composite score (0–100) measuring valuation, profitability, growth, and balance sheet strength. D/E thresholds are widened for regulated/capital-intensive sectors, and ROE & margins for commodity-cyclical sectors are scored on a multi-year through-cycle average. Higher = stronger financial fundamentals.',
-  technical_score:'Composite score (0–100) based on price momentum, RSI, moving average crossovers, and 52-week high/low position. Higher = stronger price trend.',
+  technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits, and through-cycle ROE/margins for cyclical (petrochem, materials, energy) names.',
   combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, and DCF/DDM scores. The overall ranking signal used to sort the dashboard.',
   signal:         'Buy/Hold/Sell recommendation derived from the Combined Score. Buy ≥ 65, Hold 45–64, Sell < 45. Quantitative model output — not financial advice.',
@@ -8194,7 +8204,7 @@ async function autoDiscoverSaudiStocks() {
           if (!hit || !(hit.closes || []).length) continue;
           const idx = allData.findIndex(x => x.ticker === d.ticker);
           if (idx < 0) continue;
-          const tRes = scoreTechnicalWithSteps(hit.closes);
+          const tRes = _techFor(d.ticker, hit.closes, hit.timestamps);
           Object.assign(allData[idx], {
             closes: hit.closes, timestamps: hit.timestamps,
             technical: tRes.score, techSteps: tRes.steps,
@@ -9030,7 +9040,7 @@ async function openModal(idx){
           const fRes = scoreFundamental(realD);
           const bRes = scoreBuffett(realD);
           const pegRes = scorePEG(realD.pe, realD.eg, realD.rawTwelveData?.annual?.is, realD.sector);
-          const tRes = scoreTechnicalWithSteps(realD.closes);
+          const tRes = _techFor(realD.ticker, realD.closes, realD.timestamps);
           realD.fundamental=fRes.score; realD.fundSteps=fRes.steps;
           realD.buffett=bRes.buffett; realD.criteria=bRes.criteria; realD.buffSteps=bRes.steps;
           realD.peg=pegRes.peg; realD.pegScore=pegRes.score; realD.pegSteps=pegRes.steps;
@@ -9083,7 +9093,7 @@ async function openModal(idx){
         const fRes = scoreFundamental(realD);
         const bRes = scoreBuffett(realD);
         const pegRes = scorePEG(realD.pe, realD.eg, realD.rawTwelveData?.annual?.is, realD.sector);
-        const tRes = scoreTechnicalWithSteps(realD.closes);
+        const tRes = _techFor(realD.ticker, realD.closes, realD.timestamps);
         realD.fundamental=fRes.score; realD.fundSteps=fRes.steps;
         realD.buffett=bRes.buffett; realD.criteria=bRes.criteria; realD.buffSteps=bRes.steps;
         realD.peg=pegRes.peg; realD.pegScore=pegRes.score; realD.pegSteps=pegRes.steps;
@@ -9193,9 +9203,27 @@ function switchTab(tab){
     fetchDividendSchedule(d.ticker).then(sched=>{
       const el=document.getElementById('div-sched-'+d.ticker);
       if(!el)return;
+      const _retry='<span onclick="switchTab(\'overview\')" style="cursor:pointer;color:var(--acc);text-decoration:underline">Retry</span>';
+      let srcNote=`Source: Yahoo Finance · ${(sched||[]).length} dividend payments found`;
       if(sched===null){
-        // Fetch FAILED (proxies down) — not the same as "pays no dividends".
-        el.innerHTML='<span style="color:var(--amb)">⚠ Couldn\'t reach Yahoo for dividend data right now.</span> <span onclick="switchTab(\'overview\')" style="cursor:pointer;color:var(--acc);text-decoration:underline">Retry</span>';return;
+        // Fetch FAILED (proxies down) — not the same as "pays no dividends". Fall back to the
+        // dividend events the daily data job saved in the snapshot (same Yahoo data).
+        const snapSched=_divScheduleFromEvents(d.ticker,d.price);
+        if(!snapSched){
+          el.innerHTML='<span style="color:var(--amb)">⚠ Couldn\'t reach Yahoo for dividend data right now.</span> '+_retry;return;
+        }
+        sched=snapSched;
+        srcNote=`Source: daily data snapshot (Yahoo dividends${_corpEvAsOf?', saved '+new Date(_corpEvAsOf).toISOString().slice(0,10):''}) · ${sched.length} payments in the last ~11 years · live fetch failed — ${_retry}`;
+      } else if(sched.length && _mergeLiveDivs(d.ticker,sched)){
+        // Live dividends can fill gaps in the snapshot's events → refresh this stock's
+        // total-return technical score.
+        const r=allData.find(a=>a.ticker===d.ticker);
+        if(r&&(r.closes||[]).length>5){
+          const t=_techFor(r.ticker,r.closes,r.timestamps);
+          r.technical=t.score;r.techSteps=t.steps;r.rsi=t.rsi;r.sma20=t.sma20;r.sma50=t.sma50;r.momentum=t.momentum;
+          try{r.combined=calcCombined(r);}catch(e){}
+          if(r._htmlCache)delete r._htmlCache.breakdown;
+        }
       }
       if(!sched.length){
         el.innerHTML='<span style="color:var(--tx3)">No dividend payments recorded on Yahoo for this stock.</span>';return;
@@ -9223,7 +9251,7 @@ function switchTab(tab){
             <tbody>${recentRows}</tbody>
           </table></div>
         </div>
-        <div style="font-size:8px;color:var(--tx3);margin-top:4px">Source: Yahoo Finance · ${sched.length} dividend payments found</div>`;
+        <div style="font-size:8px;color:var(--tx3);margin-top:4px">${srcNote}</div>`;
     });
   }
   else if(tab==="breakdown"){
@@ -9444,13 +9472,21 @@ function buildOverview(d){
       return `<div class="mi"><div class="mil">Avg Vol (3M)</div><div class="miv" style="color:var(--tx2)">${volStr}</div></div>`;
     })()}
     ${(()=>{
-      // Change 5: vs TASI 1-year return
+      // vs TASI over the last 365 days. Both sides PRICE-only: TASI is a price index (dividends
+      // not reinvested), so price vs price is the like-for-like comparison. The stock's total
+      // return incl. dividends is shown alongside. (Used to compare the WHOLE stored histories —
+      // ~5y of stock vs ~10y of index — under a "1Y" label.)
       if(!d.closes||d.closes.length<20||!tasiIndex.closes||tasiIndex.closes.length<20) return '';
-      const stockReturn = (d.closes[d.closes.length-1] - d.closes[0]) / d.closes[0];
-      const tasiReturn = (tasiIndex.closes[tasiIndex.closes.length-1] - tasiIndex.closes[0]) / tasiIndex.closes[0];
-      const vsIdx = stockReturn - tasiReturn;
+      const sr = _stockReturns(d), s1 = sr && sr['1Y'];
+      const t1 = _periodReturns(tasiIndex.closes, null, tasiIndex.timestamps)['1Y'];
+      if(!s1||!t1) return '';
+      const _end = a => { const t = a[a.length-1]; return t < 1e12 ? t : t/1000; };
+      if(Math.abs(_end(d.timestamps) - _end(tasiIndex.timestamps)) > 5*86400) return ''; // stale index → windows don't match
+      const vsIdx = s1.px - t1.px;
       const col = vsIdx >= 0 ? 'var(--green)' : 'var(--red)';
-      return `<div class="mi"><div class="mil">vs TASI (1Y)</div><div class="miv" style="color:${col}">${vsIdx>=0?'+':''}${(vsIdx*100).toFixed(1)}% <span style="font-size:8px;color:var(--tx3)">(stk ${stockReturn>=0?'+':''}${(stockReturn*100).toFixed(1)}%)</span></div></div>`;
+      const pc = v => (v>=0?'+':'')+(v*100).toFixed(1)+'%';
+      const tip = `Price return over the last 12 months minus TASI's (${pc(t1.px)}). TASI is a price index, so dividends are left out on both sides for a like-for-like comparison. The stock's total return including dividends was ${pc(s1.tr)}${sr.known?'':' (dividend data not loaded yet — price only)'}.`;
+      return `<div class="mi"><div class="mil" data-tip="${tip}">vs TASI (1Y)</div><div class="miv" style="color:${col}">${pc(vsIdx)} <span style="font-size:8px;color:var(--tx3)">(stk ${pc(s1.px)} price · ${pc(s1.tr)} incl. div.)</span></div></div>`;
     })()}
   </div>
   <div class="secl">Key Financials (SAR, ${d.finPeriod?d.finPeriod.slice(0,4)+' latest':d.fullLoaded?(d.ttmMethod||'TTM'):'est.'})</div>
@@ -11239,6 +11275,25 @@ function buildBuffett(d){
 
 // Chart state
 let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
+let chartShowTR=false; // price chart: false = traded price (default), true = total return (dividends reinvested)
+
+// Period-return strip for the Chart tab: total return incl. dividends per window, with the
+// price-only return underneath. Windows the stored history can't reach are left out.
+function _perfStripHTML(d){
+  const r=_stockReturns(d);
+  if(!r) return '';
+  const pc=v=>(v>=0?'+':'')+(v*100).toFixed(1)+'%';
+  const cells=['1M','3M','6M','YTD','1Y','3Y','5Y'].filter(k=>r[k]).map(k=>{
+    const v=r[k], from=new Date(v.from*1000).toISOString().slice(0,10);
+    const tip=r.known?`${k}: total return ${pc(v.tr)} including dividends (reinvested) since the close of ${from}; price-only ${pc(v.px)}. The difference is the dividends paid in the window.`
+                     :`${k}: price-only return since the close of ${from}. Dividend data has not loaded yet, so dividends are not included.`;
+    return `<div class="mi" style="min-width:0;padding:6px 4px;text-align:center" data-tip="${tip}"><div class="mil">${k}</div><div class="miv" style="font-size:12px;color:${v.tr>=0?'var(--green)':'var(--red)'}">${pc(v.tr)}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:1px">price ${pc(v.px)}</div></div>`;
+  });
+  if(!cells.length) return '';
+  const head=r.known?'Performance — total return incl. dividends (price-only below)':'Performance — price only (dividend data not loaded yet)';
+  return `<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin:8px 0 4px" ${T('perf_tr')}>${head} ⓘ</div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:4px;margin-bottom:4px">${cells.join('')}</div>`;
+}
 let volumeChartInst=null,macdChartInst=null,stochChartInst=null;
 // calDays used for timestamp-based range filtering (robust to weekly/monthly bars from Yahoo's max-range API).
 const RANGES=[
@@ -11280,11 +11335,15 @@ function buildChartPanel(d){
   const lows=d.lows||[];
   const volumes=d.volumes||[];
   const n=closes.length;
+  // Trend/momentum signal cards (MACD, Bollinger) use the dividend-adjusted series like the
+  // Technical Score (RSI/SMA cards read its values) — an ex-dividend drop is not a sell-off.
+  // Stochastic and volume stay on raw prices: they pair the close with raw highs/lows/up-days.
+  const trCl=_trSeriesFor(d.ticker,closes,d.timestamps).c;
 
   // MACD signal
   let macdSignal='neutral',macdDesc='';
   if(n>=27){
-    const {macd,signal:sig}=computeMACD(closes);
+    const {macd,signal:sig}=computeMACD(trCl);
     const m=macd[n-1],s=sig[n-1],mp=macd[n-2],sp=sig[n-2];
     if(m!=null&&s!=null&&mp!=null&&sp!=null){
       if(mp<=sp&&m>s){macdSignal='bullish';macdDesc='MACD crossed above signal — bullish crossover';}
@@ -11337,8 +11396,8 @@ function buildChartPanel(d){
   // Bollinger signal
   let bbSignal='neutral',bbDesc='';
   if(n>=20){
-    const bb=computeBollinger(closes);
-    const cur=closes[n-1],bu=bb[n-1]?.upper,bl=bb[n-1]?.lower,bm=bb[n-1]?.mid;
+    const bb=computeBollinger(trCl);
+    const cur=trCl[n-1],bu=bb[n-1]?.upper,bl=bb[n-1]?.lower,bm=bb[n-1]?.mid;
     if(bu&&bl&&bm){
       const pct=((cur-bl)/(bu-bl)*100);
       if(cur>bu){bbSignal='bearish';bbDesc='Price above upper band — overbought stretch';}
@@ -11424,6 +11483,7 @@ function buildChartPanel(d){
     <button id="ov-vol"   data-tip="${TIPS.vol_ratio}" onclick="chartShowVolume=!chartShowVolume;if(chartShowVolume&&!(window._fd?.[window._curIdx]?.volumes?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Volume</button>
     <button id="ov-macd"  data-tip="${TIPS.macd_ind}" onclick="chartShowMACD=!chartShowMACD;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">MACD</button>
     <button id="ov-stoch" data-tip="${TIPS.stochastic}" onclick="chartShowStoch=!chartShowStoch;if(chartShowStoch&&!(window._fd?.[window._curIdx]?.highs?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Stoch</button>
+    <button id="ov-tr" data-tip="${TIPS.chart_tr}" onclick="chartShowTR=!chartShowTR;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Total return</button>
     ${!hasData?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load chart</button>':""}
     ${hasData&&!hasFull?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load OHLCV</button>':""}
   </div>
@@ -11444,10 +11504,10 @@ function buildChartPanel(d){
     <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding:2px 0">Stochastic (14,3) &middot; Overbought &gt;80 &middot; Oversold &lt;20</div>
     <div class="cbox" style="height:${indH}px;margin-bottom:4px"><canvas id="stoch-chart"></canvas></div>
   </div>
+  ${_perfStripHTML(d)}
   <div class="mgrid" style="margin-top:6px">
     <div class="mi"><div class="mil" ${T('technical_score')}>Technical Score</div><div class="miv" style="color:${sc(d.technical)}">${d.technical}/100</div></div>
     <div class="mi"><div class="mil" ${T('rsi')}>RSI (14-day)</div><div class="miv" style="color:${d.rsi!=null?(d.rsi<30?"var(--green)":d.rsi>70?"var(--red)":"var(--tx)"):"var(--tx3)"}">${d.rsi!=null?d.rsi.toFixed(1):"—"}</div></div>
-    <div class="mi"><div class="mil">6M Price Chg</div><div class="miv">${d.closes?.length>1?((d.closes[d.closes.length-1]-d.closes[0])/d.closes[0]*100).toFixed(2)+"%":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('sma20')}>SMA-20</div><div class="miv">${d.sma20!=null?d.sma20.toFixed(2)+" SAR":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('sma50')}>SMA-50</div><div class="miv">${d.sma50!=null?d.sma50.toFixed(2)+" SAR":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('momentum')}>1M Momentum</div><div class="miv ${d.momentum!=null?(d.momentum>=0?'pos':'neg'):''}">${d.momentum!=null?(d.momentum>=0?"+":"")+(d.momentum*100).toFixed(1)+"%":"—"}</div></div>
@@ -11627,6 +11687,7 @@ const CC = {
   msig:  '#fb923c',   // orange     — MACD signal
   stk:   '#c084fc',   // purple     — Stochastic %K
   std:   '#818cf8',   // indigo-400 — Stochastic %D
+  tr:    '#34d399',   // green-400  — total-return line (price chart toggle)
 };
 
 function redrawChart(){
@@ -11643,7 +11704,8 @@ function redrawChart(){
    ["rsi",chartShowRSI,CC.rsi],
    ["vol",chartShowVolume,CC.vol],
    ["macd",chartShowMACD,CC.macd],
-   ["stoch",chartShowStoch,CC.stk]
+   ["stoch",chartShowStoch,CC.stk],
+   ["tr",chartShowTR,CC.tr]
   ].forEach(([id,on,clr])=>{
     const b=document.getElementById("ov-"+id);
     if(!b)return;
@@ -11669,6 +11731,12 @@ function drawChart(d){
     if(ctx2){const c=ctx2.getContext("2d");if(c){c.fillStyle="#4a5568";c.font="11px IBM Plex Mono";c.fillText("No price data — click 'Load chart data'",20,80);}}
     return;
   }
+  // "Total return" toggle: the dividend-adjusted series (same dates; ends at today's real
+  // price) drives the line and the SMA/Bollinger/RSI/MACD overlays. Raw closes are kept for the
+  // stochastic (pairs the close with raw highs/lows) and the volume up/down colouring.
+  const _trOn=chartShowTR&&timestamps.length===closes.length;
+  let rawCloses=closes;
+  if(_trOn) closes=_trSeriesFor(d.ticker,closes,timestamps).c;
   // Apply range filter — use calendar-time cutoff so the range is correct even when Yahoo
   // returns weekly/monthly bars for older history (count-based slice would undercount).
   // Volume/high/low arrays are sliced in lockstep so they stay aligned with the price labels.
@@ -11676,15 +11744,18 @@ function drawChart(d){
   if(_rng.calDays<99999 && timestamps.length>0){
     const cutoffSec=Math.floor(Date.now()/1000)-_rng.calDays*86400;
     const idx=timestamps.findIndex(t=>t>=cutoffSec);
-    if(idx>0){closes=closes.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
+    if(idx>0){closes=closes.slice(idx);rawCloses=rawCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
   } else if(closes.length>_rng.days){
-    closes=closes.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
+    closes=closes.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
   }
   setTimeout(()=>{
     try{
+      if(typeof Chart==='undefined')return;
       const ctx=document.getElementById("price-chart");if(!ctx)return;
       const labels=timestamps.map(t=>{const d=new Date(t*1000);return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+String(d.getFullYear()).slice(-2);});
-      const datasets=[{label:"Price (SAR)",data:closes,borderColor:CC.price,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}];
+      const datasets=[_trOn
+        ?{label:"Total return (div. reinvested)",data:closes,borderColor:CC.tr,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}
+        :{label:"Price (SAR)",data:closes,borderColor:CC.price,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}];
       if(chartShowSMA20){
         const sma20arr=closes.map((_,i)=>{if(i<19)return null;return closes.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20;});
         datasets.push({label:"SMA-20",data:sma20arr,borderColor:CC.sma20,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[4,3],tension:0.2});
@@ -11748,7 +11819,7 @@ function drawChart(d){
             return;
           }
           const volSMA20=vols.map((_,i)=>{if(i<19)return null;const sl=vols.slice(i-19,i+1).filter(v=>v!=null);return sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null;});
-          const slicedCloses=closes; // already sliced by range above
+          const slicedCloses=rawCloses; // already sliced by range above; up/down = traded price
           const upClr='rgba(34,197,94,0.75)',dnClr='rgba(239,68,68,0.70)',neutClr='rgba(99,102,241,0.65)';
           const volColors=slicedCloses.map((_,i)=>i===0?neutClr:slicedCloses[i]>=slicedCloses[i-1]?upClr:dnClr);
           const volBorderColors=slicedCloses.map((_,i)=>i===0?'rgba(99,102,241,0.4)':slicedCloses[i]>=slicedCloses[i-1]?'rgba(34,197,94,0.4)':'rgba(239,68,68,0.4)');
@@ -11808,7 +11879,7 @@ function drawChart(d){
           const stCtx=document.getElementById("stoch-chart");
           if(!stCtx)return;
           if(stochChartInst){try{stochChartInst.destroy();}catch(e){}}
-          const {kLine,dLine}=computeStochastic(highs,lows,closes);
+          const {kLine,dLine}=computeStochastic(highs,lows,rawCloses);
           stochChartInst=new Chart(stCtx,{
             type:"line",
             data:{labels,datasets:[
@@ -12020,6 +12091,10 @@ async function loadRepoSnapshot() {
     // Saudi GDP from the World Bank (written by the Action) — merge over the hardcoded
     // seed table so the Buffett indicator/breakdown track official figures automatically.
     if (snap.gdp) applyGdpFromSnapshot(snap.gdp);
+    // Dividend + split events (added 2026-12; older snapshots have none → price-only as before).
+    // Applied BEFORE the closes loop so every technical score below is computed on total return.
+    let evChanged = false;
+    try { evChanged = _applyCorpEvents(snap.events); } catch(e) { console.warn('[Snapshot] events ignored', e); }
     const idxMap = new Map(allData.map((d, i) => [d.ticker, i]));
     // Delisting markers from the Action: tickers Yahoo hasn't returned a quote for in 35+ days
     for (const t of snap.delisted || []) {
@@ -12063,7 +12138,7 @@ async function loadRepoSnapshot() {
       const sc = snap.closes?.[tk];
       if (sc?.c?.length && _mergeStockCloses(d, sc.c, sc.t || [])) {
         if (d.closes.length > 5) {
-          const tRes = scoreTechnicalWithSteps(d.closes);
+          const tRes = _techFor(d.ticker, d.closes, d.timestamps);
           d.technical = tRes.score; d.techSteps = tRes.steps;
           d.rsi = tRes.rsi; d.sma20 = tRes.sma20; d.sma50 = tRes.sma50; d.momentum = tRes.momentum;
         }
@@ -12103,6 +12178,14 @@ async function loadRepoSnapshot() {
         const ytdEl = document.getElementById('tasi-idx-ytd');
         if (ytdEl && !stale && st.ytdReturn != null) ytdEl.innerHTML = `<span style="color:var(--tx3)">YTD: <span style="color:${st.ytdReturn>=0?'var(--green)':'var(--red)'}">${st.ytdReturn>=0?'+':''}${(st.ytdReturn*100).toFixed(1)}%</span></span>`;
       }
+    }
+    if (evChanged) {
+      // New/changed dividends → every technical score (total-return basis) and the share-count
+      // factors of the market-cap history (splits) change, not just the stocks whose closes moved.
+      const nT = _retechAll();
+      _mktValHistCache = null;
+      console.log(`[Snapshot] Dividend/split events for ${Object.keys(_corpEv).length} stocks (fetched ${_corpEvAsOf ? new Date(_corpEvAsOf).toISOString().slice(0,10) : '?'}) — ${nT} technical scores on total return`);
+      if (!applied) { doFilter(); updateMetrics(); }
     }
     if (applied > 0) {
       allData.forEach(_deriveSharesMktCap);
@@ -12222,7 +12305,7 @@ async function _fetchTVQuotes() {
     if (volume != null) d.volume = volume;
     if (dyPct != null && dyPct >= 0) d.dy = +(dyPct / 100).toFixed(4); // TV yield is percent
     if ((d.closes || []).length > 5) {
-      const tRes = scoreTechnicalWithSteps(d.closes);
+      const tRes = _techFor(d.ticker, d.closes, d.timestamps);
       d.technical = tRes.score; d.techSteps = tRes.steps;
       d.rsi = tRes.rsi; d.sma20 = tRes.sma20; d.sma50 = tRes.sma50; d.momentum = tRes.momentum;
     }
@@ -12446,7 +12529,7 @@ async function refreshAll(forceRefresh=false){
         d.dataSource = 'drive-cache';
         if (c.priceUpdated) d.dataDate = new Date(c.priceUpdated).toISOString().slice(0,10);
         if ((d.closes || []).length > 5) {
-          const tRes = scoreTechnicalWithSteps(d.closes);
+          const tRes = _techFor(d.ticker, d.closes, d.timestamps);
           d.technical = tRes.score; d.techSteps = tRes.steps;
           d.rsi = tRes.rsi; d.sma20 = tRes.sma20; d.sma50 = tRes.sma50; d.momentum = tRes.momentum;
         }
@@ -12530,7 +12613,7 @@ async function refreshAll(forceRefresh=false){
         // Preserve existing closes from Drive/memory; v7/quote has no closes
         const existingCloses     = allData[idx].closes || [];
         const existingTimestamps = allData[idx].timestamps || [];
-        const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
+        const tRes = _techFor(allData[idx].ticker, existingCloses.length > 5 ? existingCloses : [], existingTimestamps);
         const liveEPS = _qpe.eps;
         // Mutate in-place so window._fd references auto-update without a Map rebuild
         const combined = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
@@ -12634,7 +12717,7 @@ async function refreshAll(forceRefresh=false){
           const _qpe2 = _quotePE(allData[idx], q, price);
           const livePE = _qpe2.pe, livepeLoaded = _qpe2.livepeLoaded;
           const existingCloses = allData[idx].closes || [];
-          const tRes = scoreTechnicalWithSteps(existingCloses.length > 5 ? existingCloses : []);
+          const tRes = _techFor(allData[idx].ticker, existingCloses.length > 5 ? existingCloses : [], allData[idx].timestamps || []);
           const _combined2 = calcCombined({...allData[idx], price, pe: livePE, technical: tRes.score});
           const _obj2 = allData[idx];
           Object.assign(_obj2, { price, change, pe: livePE, pb: q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : _obj2.pb,
@@ -12705,7 +12788,7 @@ async function refreshAll(forceRefresh=false){
   // missing fields fall back to the existing object value via `??`.
   const _applyFetchedCloses = (idx, fetched) => {
     if (!((fetched.closes||[]).length > 5)) return false;
-    const tRes = scoreTechnicalWithSteps(fetched.closes);
+    const tRes = _techFor(allData[idx].ticker, fetched.closes, fetched.timestamps);
     // Recompute daily change from fresh closes when market appears open: closes[-1] is the
     // last completed day's close; if live price differs meaningfully, the market is intraday
     // and the closes-based change is more reliable.
@@ -13182,6 +13265,272 @@ function _mergeStockCloses(target, closes, timestamps, preferNew = true) {
                || m.t[m.t.length - 1] !== oldT[oldT.length - 1];
   if (changed) { target.closes = m.c; target.timestamps = m.t; }
   return changed;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TOTAL RETURN (dividend-reinvested) SERIES & SHARE-COUNT HISTORY
+// Stored closes are Yahoo `close`: adjusted for splits/bonus issues but NOT for dividends, so
+// on every ex-dividend day the price drops by the dividend and a plain price return books the
+// dividend as a loss — high-yielders looked weak in momentum and the technical score. The
+// stored closes stay RAW on purpose: the displayed price, 52-week range, price chart, market-cap
+// history and the by-date merge of cached/snapshot series all need real traded prices (mixing
+// adjclose into the merge would splice two different series). Total-return views are DERIVED
+// on the fly, with Yahoo's adjclose method, from the dividend events the data job stores in
+// the snapshot (`events`), merged with the modal's live dividend fetch.
+// Used for: technical score (RSI, SMAs, 1-month momentum), the modal's MACD/Bollinger signal
+// cards and period-return figures. NOT for: price display, 52w high/low, market breadth (price
+// convention, matches its history), market-cap math, volatility, or the portfolio (own ledger).
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Total-return series, Yahoo's adjclose method: for each ex-date, every close BEFORE it is
+// multiplied by (1 − dividend ÷ close on the last trading day before the ex-date). The last
+// close is unchanged, so the series ends at today's real price and SMA/RSI levels stay in SAR.
+// Yahoo's dividend amounts are already split-adjusted — the same basis as the split-adjusted
+// closes, so splits need no handling here.
+//   closes/timestamps: oldest→newest, equal length (seconds or ms) · divs: [[exDateSec, amount],…]
+// An ex-date on/before the first close or after the last close changes nothing (no earlier close
+// to adjust / the drop is not in the data yet). Missing prior close — the last close before the
+// ex-date is >15 days older (data hole, suspension): the ex-day close + the dividend stands in
+// for the cum-dividend price. A "dividend" ≥ 50% of the price is skipped as a data error.
+// Same-day amounts are summed. Returns { c, n } — n = dividends applied; with none, c IS the
+// input array, so a stock without events behaves exactly as before.
+function _totalReturnCloses(closes, timestamps, divs) {
+  const n = closes ? closes.length : 0;
+  if (!n || !Array.isArray(timestamps) || timestamps.length !== n || !Array.isArray(divs) || !divs.length) return { c: closes || [], n: 0 };
+  const day = t => Math.floor((t < 1e12 ? t : t / 1000) / 86400);
+  const days = timestamps.map(day);
+  const byDay = new Map();
+  for (const e of divs) {
+    const t = Number(e && e[0]), a = Number(e && e[1]);
+    if (!(t > 0) || !(a > 0)) continue;
+    const k = day(t); byDay.set(k, (byDay.get(k) || 0) + a);
+  }
+  const evs = [];   // [index of the last close before the ex-date, factor], ascending
+  let lo = 0;
+  for (const [k, amt] of [...byDay].sort((x, y) => x[0] - y[0])) {
+    while (lo < n && days[lo] < k) lo++;      // lo = first close on/after the ex-date
+    const j = lo - 1;
+    if (j < 0 || lo >= n) continue;
+    let P = closes[j];
+    if (!(P > 0) || k - days[j] > 15) P = closes[lo] > 0 ? closes[lo] + amt : 0;
+    if (!(P > 0)) continue;
+    const f = 1 - amt / P;
+    if (!(f >= 0.5 && f < 1)) continue;
+    evs.push([j, f]);
+  }
+  if (!evs.length) return { c: closes, n: 0 };
+  const out = new Array(n);
+  let F = 1, p = evs.length - 1;
+  for (let i = n - 1; i >= 0; i--) {
+    while (p >= 0 && evs[p][0] >= i) { F *= evs[p][1]; p--; }
+    out[i] = closes[i] > 0 ? closes[i] * F : closes[i];
+  }
+  return { c: out, n: evs.length };
+}
+
+// Union two dividend lists by UTC ex-date day; `a` wins on a day both have (both are Yahoo —
+// different rounding only). Amounts within ONE list on the same day are summed first.
+function _mergeDivLists(a, b) {
+  const day = t => Math.floor((t < 1e12 ? t : t / 1000) / 86400);
+  const group = list => {
+    const g = new Map();
+    for (const e of list || []) {
+      const t = Number(e && e[0]), v = Number(e && e[1]);
+      if (!(t > 0) || !(v > 0)) continue;
+      const k = day(t), cur = g.get(k);
+      g.set(k, cur ? [cur[0], cur[1] + v] : [t, v]);
+    }
+    return g;
+  };
+  const m = group(b);
+  for (const [k, e] of group(a)) m.set(k, e);
+  return [...m.values()].sort((x, y) => x[0] - y[0]);
+}
+
+// Period returns ending at the LAST close: { '1M': {tr, px, from}, … } for 1M 3M 6M YTD 1Y 3Y 5Y.
+// tr = total return incl. dividends (trCloses), px = price-only return (closes); both from the
+// SAME base close: the last close on/before the window start (YTD: the previous year's final
+// close), accepted when ≤10 days before the start, or the first close when it lies ≤7 days after
+// the start (a "5-year" history that begins a day late). A window the history can't reach → null.
+function _periodReturns(closes, trCloses, timestamps) {
+  const keys = [['1M', 30], ['3M', 91], ['6M', 182], ['YTD', null], ['1Y', 365], ['3Y', 1096], ['5Y', 1826]];
+  const n = closes ? closes.length : 0, out = {};
+  for (const [k] of keys) out[k] = null;
+  if (n < 2 || !Array.isArray(timestamps) || timestamps.length !== n) return out;
+  const tr = trCloses && trCloses.length === n ? trCloses : closes;
+  const sec = t => (t < 1e12 ? t : t / 1000);
+  const endS = sec(timestamps[n - 1]);
+  for (const [k, days] of keys) {
+    const ytd = days == null;
+    const startS = ytd ? Date.UTC(new Date(endS * 1000).getUTCFullYear(), 0, 1) / 1000 : endS - days * 86400;
+    let lo = 0, hi = n - 1, idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, s = sec(timestamps[mid]);
+      if (ytd ? s < startS : s <= startS) { idx = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (idx >= 0 && startS - sec(timestamps[idx]) > 10 * 86400) idx = -1;
+    if (idx < 0 && !ytd) { const s0 = sec(timestamps[0]); if (s0 >= startS && s0 - startS <= 7 * 86400) idx = 0; }
+    if (idx < 0 || idx >= n - 1 || !(closes[idx] > 0) || !(tr[idx] > 0) || !(closes[n - 1] > 0)) continue;
+    out[k] = { tr: tr[n - 1] / tr[idx] - 1, px: closes[n - 1] / closes[idx] - 1, from: sec(timestamps[idx]) };
+  }
+  return out;
+}
+
+// Share-count factor history for the market-cap reconstruction (_buildMktValHistory).
+// Input: balance-sheet rows carrying `ordinary_shares_number` (annual + quarterly, AS REPORTED,
+// not split-adjusted) and Yahoo split/bonus events [[sec, num, den],…]. Each count is put on
+// today's basis by the ratio of every split dated after its period end — the same events Yahoo
+// divides the closes by, so close(t) × adjShares(t) is the true cap at t (consistency needs
+// closes split-adjusted iff a split event exists: Yahoo's behaviour). Only splits BETWEEN two
+// reported points matter (one before/after every point scales all equally and cancels in the
+// ratio); if the counts were already restated for it (the count across the split is closer to
+// unchanged than to the split ratio) it is not applied twice. Step function as of each period
+// end; a change < 1% vs the current level is treasury-share noise; a count > 5× from the median
+// is dropped as a unit error. Returns ascending [{pMs, f}] with f = adjShares ÷ latest adjShares
+// (clamped 0.2–5), or null with < 2 usable points or no material change (→ today's count).
+function _shareFactorTimeline(qRows, aRows, splits) {
+  const byP = new Map();
+  const add = (rows, pri) => {
+    for (const r of rows || []) {
+      const pMs = new Date(r && (r.fiscal_date || r.date)).getTime();
+      const v = parseFloat(r && r.ordinary_shares_number);
+      if (!(pMs > 0) || !(v > 0)) continue;
+      const cur = byP.get(pMs);
+      if (!cur || pri > cur.pri) byP.set(pMs, { pMs, sh: v, pri });
+    }
+  };
+  add(qRows, 0); add(aRows, 1);                       // annual (audited) wins a same-date tie
+  let pts = [...byP.values()].sort((a, b) => a.pMs - b.pMs);
+  if (pts.length < 2) return null;
+  const sorted = pts.map(p => p.sh).sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+  pts = pts.filter(p => p.sh / med <= 5 && p.sh / med >= 0.2);
+  if (pts.length < 2) return null;
+  const sp = (splits || []).map(s => ({ ms: s[0] < 1e12 ? s[0] * 1000 : s[0], r: s[1] / s[2] }))
+    .filter(s => s.ms > 0 && s.r > 0 && isFinite(s.r) && s.r !== 1).sort((a, b) => a.ms - b.ms);
+  const mult = pts.map(() => 1);
+  for (const s of sp) {
+    const k = pts.findIndex(p => p.pMs >= s.ms);       // first reported point on/after the split
+    if (k <= 0) continue;
+    const raw = pts[k].sh / (pts[k - 1].sh * mult[k - 1]);
+    if (Math.abs(Math.log(raw / s.r)) > Math.abs(Math.log(raw))) continue;  // already restated
+    for (let i = 0; i < k; i++) mult[i] *= s.r;
+  }
+  const lv = [];
+  let L = pts[0].sh * mult[0];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i].sh * mult[i];
+    if (Math.abs(a / L - 1) >= 0.01) L = a;
+    lv.push(L);
+  }
+  const last = lv[lv.length - 1];
+  const tl = pts.map((p, i) => ({ pMs: p.pMs, f: Math.min(5, Math.max(0.2, lv[i] / last)) }));
+  return tl.some(x => x.f !== 1) ? tl : null;
+}
+
+// Factor in force at tMs (step as of period end). Before the first reported count the earliest
+// count is the best estimate; no timeline → 1 (today's share count, the old behaviour).
+function _shareFactorAt(tl, tMs) {
+  if (!tl || !tl.length) return 1;
+  let f = tl[0].f;
+  for (const p of tl) { if (p.pMs <= tMs) f = p.f; else break; }
+  return f;
+}
+
+// Snapshot `events` block → _corpEv. Returns true when anything changed.
+function _applyCorpEvents(ev) {
+  if (!ev || typeof ev !== 'object' || !ev.data || typeof ev.data !== 'object') return false;
+  if (!Object.keys(ev.data).length) return false;   // an empty block (job never got through) ≠ "no dividends"
+  let cnt = 0;
+  for (const v of Object.values(ev.data)) cnt += ((v && v.d) || []).length + ((v && v.s) || []).length;
+  const sig = `${ev.fetched || 0}|${Object.keys(ev.data).length}|${cnt}`;
+  if (sig === _corpEvSig) return false;
+  const next = {};
+  for (const [tk, v] of Object.entries(ev.data)) {
+    const d = Array.isArray(v && v.d) ? v.d.filter(e => Array.isArray(e) && e[0] > 0 && e[1] > 0) : [];
+    const s = Array.isArray(v && v.s) ? v.s.filter(e => Array.isArray(e) && e[0] > 0 && e[1] > 0 && e[2] > 0) : [];
+    if (d.length || s.length) next[tk] = { d, s };
+  }
+  _corpEv = next; _corpEvSig = sig; _corpEvAsOf = ev.fetched || 0; _corpEvVer++;
+  return true;
+}
+
+// Is dividend data available for this ticker (snapshot block loaded, or a live fetch done)?
+function _divDataKnown(tk) { return _corpEvSig !== '' || !!_corpEvLive[tk]; }
+function _divsFor(tk) { return _mergeDivLists(_corpEv[tk] && _corpEv[tk].d, _corpEvLive[tk]); }
+
+// Memoised total-return series for a stock (keyed by series identity/shape + events version).
+function _trSeriesFor(tk, closes, timestamps) {
+  const n = closes ? closes.length : 0;
+  if (!tk || n < 2) return { c: closes || [], n: 0 };
+  const key = `${_corpEvVer}|${n}|${timestamps && timestamps[0]}|${timestamps && timestamps[n - 1]}|${closes[0]}|${closes[n - 1]}`;
+  const hit = _trCache.get(tk);
+  if (hit && hit.key === key && hit.src === closes && hit.ts === timestamps) return hit.res;
+  const res = _totalReturnCloses(closes, timestamps, _divsFor(tk));
+  _trCache.set(tk, { key, src: closes, ts: timestamps, res });
+  return res;
+}
+
+// Technical score on the total-return series — same return shape as scoreTechnicalWithSteps,
+// and identical to it for a stock with no known dividends in its window.
+function _techFor(tk, closes, timestamps) {
+  const tr = _trSeriesFor(tk, closes, timestamps);
+  const res = scoreTechnicalWithSteps(tr.c);
+  res.trN = tr.n;
+  if (tr.n > 0 && (tr.c || []).length >= 20 && Array.isArray(res.steps)) {
+    res.steps.unshift({ label: 'Price basis', raw: 'incl. div.', delta: 0,
+      why: `Total return: ${tr.n} ex-dividend drop${tr.n > 1 ? 's' : ''} added back, so dividends are not scored as losses`,
+      detail: 'RSI, the moving averages and 1-month momentum below are computed on dividend-adjusted (total-return) closes — Yahoo\'s adjusted-close method: every close before an ex-dividend date is scaled down by (1 − dividend ÷ prior close). The latest close equals today\'s real price, so the SAR levels stay comparable. Without this, every dividend looked like a price fall and high-yield stocks scored weaker than they performed.' });
+  }
+  return res;
+}
+
+// Recompute every stock's technical fields (dividend events arrived or changed).
+function _retechAll() {
+  let n = 0;
+  for (const d of allData) {
+    if ((d.closes || []).length <= 5) continue;
+    const t = _techFor(d.ticker, d.closes, d.timestamps);
+    d.technical = t.score; d.techSteps = t.steps;
+    d.rsi = t.rsi; d.sma20 = t.sma20; d.sma50 = t.sma50; d.momentum = t.momentum;
+    if (!(d.noHardcodedData && !d.priceLoaded)) { try { d.combined = calcCombined(d); } catch(e) {} }
+    if (d._htmlCache) delete d._htmlCache.breakdown;
+    n++;
+  }
+  return n;
+}
+
+// Merge a live fetchDividendSchedule() result into the event store. True when it changed.
+function _mergeLiveDivs(tk, sched) {
+  if (!tk || !Array.isArray(sched) || !sched.length) return false;
+  const list = sched.map(e => [Math.floor(Date.parse(String(e && e.date) + 'T00:00:00Z') / 1000), Number(e && e.amount)])
+                    .filter(e => e[0] > 0 && e[1] > 0).sort((x, y) => x[0] - y[0]);
+  const sig = l => (l || []).map(e => e[0] + ':' + e[1]).join(',');
+  if (!list.length || sig(_corpEvLive[tk]) === sig(list)) return false;
+  _corpEvLive[tk] = list; _corpEvVer++;
+  return true;
+}
+
+// Snapshot dividends in fetchDividendSchedule()'s format (newest first) — the dividend panel's
+// fallback when the live Yahoo fetch fails. null when the snapshot has none for this ticker.
+function _divScheduleFromEvents(tk, price) {
+  const d = (_corpEv[tk] && _corpEv[tk].d) || [];
+  if (!d.length) return null;
+  return d.slice().sort((a, b) => b[0] - a[0]).map(([t, a]) => ({
+    date: new Date(t * 1000).toISOString().slice(0, 10),
+    amount: Math.round(a * 1e4) / 1e4,
+    yieldAtPrice: price > 0 ? Math.round(a / price * 1e4) / 100 : null,
+    type: 'Cash',
+  }));
+}
+
+// Period returns for a stock (total return + price-only), or null without a usable series.
+function _stockReturns(d) {
+  const c = (d && d.closes) || [], t = (d && d.timestamps) || [];
+  if (c.length < 2 || t.length !== c.length) return null;
+  const tr = _trSeriesFor(d.ticker, c, t);
+  const r = _periodReturns(c, tr.c, t);
+  r.divN = tr.n; r.known = _divDataKnown(d.ticker);
+  return r;
 }
 
 function _applyTASICloses(closes, timestamps) {
@@ -13791,9 +14140,12 @@ function _marketConditions() {
   pbStocks.forEach(d=>{ const mc=getMC(d); if(mc>0){ pbCapSum+=mc; pbEqSum+=mc/d.pb; } });
   const wtdPB = sa.pb != null ? sa.pb : (pbEqSum>0 ? pbCapSum/pbEqSum : null);
 
-  // Breadth — % of stocks trading above their 50-day SMA (trend participation)
-  const brStocks = allData.filter(d=>d.priceLoaded && d.price>0 && d.sma50>0);
-  const aboveSMA50 = brStocks.filter(d=>d.price>d.sma50).length;
+  // Breadth — % of stocks trading above their 50-day SMA (trend participation). Measured on RAW
+  // traded closes (market-breadth convention, and what the reconstructed history uses) — d.sma50
+  // is the Technical Score's dividend-adjusted SMA and would not match the history.
+  const _rawSma50 = d => { const c = d.closes || []; if (c.length < 20) return null; const w = c.slice(-Math.min(50, c.length)); return w.reduce((a,b)=>a+b,0) / w.length; };
+  const brStocks = allData.filter(d=>d.priceLoaded && d.price>0 && _rawSma50(d)>0);
+  const aboveSMA50 = brStocks.filter(d=>d.price>_rawSma50(d)).length;
   const breadth = brStocks.length>0 ? aboveSMA50/brStocks.length : null;
 
   // Breadth >SMA-200 — longer-term trend health
@@ -14017,8 +14369,12 @@ function _stmtTimeline(qRows, aRows, field, isFlow) {
 }
 
 // Reconstruct each indicator's history from stored per-stock price closes: market cap at date t =
-// today's cap × close(t)/price, fundamentals = the REAL reported figures publicly available at t
-// (_stmtTimeline/_asof). Returns Map<dateStr, {t, ...indicators}>.
+// today's cap × close(t)/price × shareFactor(t), fundamentals = the REAL reported figures publicly
+// available at t (_stmtTimeline/_asof). shareFactor = reported shares at t ÷ latest reported shares,
+// both split-adjusted (_shareFactorTimeline) — without it every earlier cap assumed TODAY's share
+// count and was overstated before a rights issue. No share data → factor 1 (the old behaviour).
+// Closes are RAW (split- but not dividend-adjusted): caps must be price-based.
+// Returns Map<dateStr, {t, ...indicators}>.
 //   P/E   — the shared definition (_mktPEFinalize): Σcap ÷ ΣTTM net income over the ex-Aramco,
 //           ex-REIT basket, loss-makers included; plotted only where the stocks with a close AND
 //           known earnings that day hold ≥ _MKT_MIN_COV of the basket's cap (all basket stocks
@@ -14061,6 +14417,10 @@ function _buildMktValHistory() {
     const revTL = _stmtTimeline(_st.quarterly?.is, _st.annual?.is, 'revenue',        true);
     const eqTL  = _stmtTimeline(_st.quarterly?.bs, _st.annual?.bs, 'total_equity',   false);
     const divTL = _stmtTimeline(_st.quarterly?.cf, _st.annual?.cf, 'dividends_paid', true);
+    // Share-count history (reported ordinary shares, split-adjusted to today's basis) — after a
+    // rights issue today's share count overstates every earlier cap; null → today's count.
+    const shTL = _shareFactorTimeline(_st.quarterly?.bs, _st.annual?.bs, _corpEv[s.ticker]?.s);
+    let shK = -1, shF = shTL ? shTL[0].f : 1;
     // Per-stock CAPE inputs (P/E basket dates with known earnings), in date order
     const cA = [], cT = [], cMC = [], cE = [];
     // Prefix sums for O(1) SMA-50/SMA-200 per point
@@ -14084,7 +14444,9 @@ function _buildMktValHistory() {
       const ratio  = c / s.price;
       const dateStr = new Date(tMs).toISOString().slice(0, 10);
       const A = getA(dateStr, tMs);
-      const histMC = curMC > 0 ? curMC * ratio : 0;
+      // Share factor in force at t (same step rule as _shareFactorAt; closes ascend → pointer walk)
+      if (shTL) while (shK + 1 < shTL.length && shTL[shK + 1].pMs <= tMs) shF = shTL[++shK].f;
+      const histMC = curMC > 0 ? curMC * ratio * shF : 0;
       if (histMC > 0 && !isAramco) {
         // Buffett (total market cap / GDP) is price-measured — applies to every stock.
         A.capExA += histMC;
