@@ -798,6 +798,9 @@ const pioStock = (over = {}) => ({
   eq(_mergeStmtByAge(drive, 1000, snap, 2000, 60).is.find(r => r.fiscal_date === '2026-03-31').revenue, 999, 'merge: when the snapshot is newer it wins conflicts');
 }
 
+// ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
+await import('./backtest.test.mjs');
+
 // ── result ──
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
