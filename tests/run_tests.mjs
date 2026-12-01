@@ -54,7 +54,7 @@ for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/g
 for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', 'gdpAt', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
                   '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps',
                   // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
-                  '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings',
+                  '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit',
                   '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
                   '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth',
                   '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge']) {
@@ -101,7 +101,7 @@ const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot
         _cycleMetrics, scoreFundamental, scoreBuffett, _computeOverallScore, _computeTrendScore, _pctileVerdict,
         _asof, _stmtTimeline, _totalReturnCloses, _mergeDivLists, _periodReturns, _shareFactorTimeline,
         _shareFactorAt, scoreTechnicalWithSteps,
-        _yearsBetween, _sameQtrLastYearIdx, _ttmSum, _cagrRows, _histGrowth, _normalizedEarnings, _piotroski, _debtMetrics,
+        _yearsBetween, _sameQtrLastYearIdx, _ttmSum, _cagrRows, _histGrowth, _normalizedEarnings, _peUnreliable, _piotroski, _debtMetrics,
         _ndEbitdaTier, _coverTier, _leverageCapacity, _dcfProject, _reverseDCF, _impliedGrowthVerdict, _impliedROE,
         scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed, _prevPeriodIdx, _isSemiAnnualRows, _stmtFillGaps, mergeStatements, _mergeStmtByAge } = ctx;
 
@@ -650,6 +650,19 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   __setNormMed({ Petrochemicals: 25 });   // peers' normalized median → sector-relative: 20/25 = 0.8 → +10
   eq(scoreFundamental({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label === 'P/E Ratio').delta, 10, 'cyclical vs peers\' normalized median (80% → Attractive +10)');
   __setNormMed({});
+  // P/E reliability guard (owner check 2026-12-01: Sipchem #1 in Apr 2023 on its peak FY2022, then −64%)
+  const one = { ...base, rawTwelveData:{ annual:{ is:ann.is.slice(0,1) } } };      // a single annual year
+  const stC = scoreFundamental({ ...one, sector:'Petrochemicals' });
+  const peC = stC.steps.find(s => s.label === 'P/E Ratio');
+  eq([peC.delta, /No cheap-P\/E credit/.test(peC.why)], [0, true], 'cyclical with < 3 years: single-year P/E 10x earns no cheap credit (was +22)');
+  eq(scoreFundamental({ ...one, sector:'Consumer' }).steps.find(s => s.label === 'P/E Ratio').delta, 22, 'non-cyclical with 1 year keeps its cheap credit');
+  eq(scoreFundamental({ ...one, sector:'Petrochemicals', pe:60 }).steps.find(s => s.label === 'P/E Ratio').delta < 0, true, 'cyclical with < 3 years: an EXPENSIVE P/E still counts against it');
+  const tiny = scoreFundamental({ ...one, sector:'Consumer', pe:0.7 }).steps.find(s => s.label === 'P/E Ratio');
+  eq([tiny.delta, /one-off gain/.test(tiny.why)], [0, true], 'P/E 0.7 (one-off gain) earns no cheap credit');
+  eq(_peUnreliable({ sector:'Banking' }, 9, null), null, 'normal P/E of a non-cyclical is reliable');
+  const b1 = scoreBuffett({ ...one, sector:'Petrochemicals' });
+  eq(b1.steps.find(s => s.label === 'P/E Ratio (Price Discipline)').delta, 0, 'Buffett: cyclical single-year P/E gets no price-discipline credit');
+  eq(scorePEGFor({ ...one, sector:'Petrochemicals', eg:0.3 }).score, 50, 'PEG: cyclical single-year P/E → neutral');
   eq(scoreBuffett({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label.startsWith('P/E')).delta, 5, 'Buffett price discipline on normalized P/E 20 (+5), not TTM 10 (+10… +14)');
   // PEG: cyclical uses the normalized P/E. 2-yr EPS CAGR 1.44/1.00 → 20% → PEG 20/20 = 1.0 (vs 10/20 = 0.5 on TTM).
   const pegD = { ...base, sector:'Petrochemicals', eg:0.2, rawTwelveData:{ annual:{ is:[
