@@ -653,8 +653,8 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
       <thead><tr>
         <th class="col-rk" style="width:36px;cursor:pointer" onclick="sk('liveRank')" title="Rank by Combined score among all stocks (1 = best). Click to sort." data-sk="liveRank"># <span class="tha">↕</span></th>
         <th class="col-tk" style="width:58px">Ticker</th>
-        <th class="col-co" style="width:145px">Company</th>
-        <th class="col-px" style="width:60px;cursor:pointer" onclick="sk('price')" title="Sort by price" data-sk="price">SAR <span class="tha">↕</span></th>
+        <th class="col-co" style="width:130px">Company</th>
+        <th class="col-px" style="width:76px;cursor:pointer" onclick="sk('price')" title="Sort by price" data-sk="price">SAR <span class="tha">↕</span></th>
         <th class="col-chg" style="width:50px;cursor:pointer" onclick="sk('change')" title="Sort by daily change" data-sk="change">Chg% <span class="tha">↕</span></th>
         <th class="col-pe" style="width:46px;cursor:pointer" onclick="sk('pe')" title="P/E Ratio" data-sk="pe">P/E <span class="tha">↕</span></th>
         <th class="col-eg" style="width:52px;cursor:pointer" onclick="sk('eg')" title="Earnings Growth" data-sk="eg">EG% <span class="tha">↕</span></th>
@@ -11252,21 +11252,21 @@ function _updateSortHeaders(){
 // Stored per device in localStorage `tasi_table_cols` = {v:1, hidden:[keys]} — only HIDDEN keys are
 // stored, so a column added in a later version starts visible; unknown keys are ignored.
 const TABLE_COLS = [
-  { k:'rk',  label:'# Rank (by Combined)',      card:true },
-  { k:'px',  label:'Price (SAR)',               card:true },
-  { k:'chg', label:'Daily change %',            card:true },
+  { k:'rk',  label:'# Rank (by Combined)',      card:'rank (#N by the ticker)' },
+  { k:'px',  label:'Price (SAR)',               card:'price' },
+  { k:'chg', label:'Daily change %',            card:'change' },
   { k:'pe',  label:'P/E' },
   { k:'eg',  label:'Earnings growth %' },
-  { k:'peg', label:'PEG',                       card:true },
+  { k:'peg', label:'PEG',                       card:'PEG' },
   { k:'fu',  label:'Fundamental score' },
   { k:'te',  label:'Technical score' },
   { k:'bu',  label:'Buffett score' },
-  { k:'mo',  label:'Momentum (12-1) ★',         card:true },
-  { k:'sc',  label:'Combined score',            card:true },
-  { k:'sig', label:'Signal (Buy/Hold/Watch)',   card:true },
-  { k:'tr',  label:'Fair value / analyst target', card:true },
-  { k:'st',  label:'★ Watchlist star',          card:true },
-  { k:'cp',  label:'⊕ Compare',                 card:true },
+  { k:'mo',  label:'Momentum (12-1) ★',         card:'momentum' },
+  { k:'sc',  label:'Combined score',            card:'score' },
+  { k:'sig', label:'Signal (Buy/Hold/Watch)',   card:'signal chip' },
+  { k:'tr',  label:'Fair value / analyst target', card:'fair value' },
+  { k:'st',  label:'★ Watchlist star',          card:'★' },
+  { k:'cp',  label:'⊕ Compare',                 card:'⊕' },
   { k:'vw',  label:'View button' },
 ];
 const TABLE_COLS_KEY = 'tasi_table_cols';
@@ -11319,7 +11319,7 @@ function _colsApply() {
 function _colsRenderPanel() {
   const p = document.getElementById('cols-panel');
   if (!p) return;
-  const cardCols = TABLE_COLS.filter(c => c.card).map(c => c.label.replace(/ \(.*\)$/, '')).join(', ');
+  const cardCols = TABLE_COLS.filter(c => c.card).map(c => c.card).join(', ');
   p.innerHTML = `<div class="cols-head">Show columns <span style="text-transform:none;letter-spacing:0">· ticker &amp; company always shown · saved on this device</span></div>`
     + `<div class="cols-grid">${TABLE_COLS.map(c => `<label class="cols-item"><input type="checkbox" data-col="${c.k}"${_tblHidden.has(c.k) ? '' : ' checked'} onchange="_colsToggle(this)">${escapeHTML(c.label)}</label>`).join('')}</div>`
     + `<div class="cols-note cols-mobnote">Phone cards show ${escapeHTML(cardCols)}; the other columns appear under ⊞ All Columns.</div>`
@@ -11355,6 +11355,19 @@ function _colsReset() {
   if (wasMo && !_tblHidden.has('mo')) _colsRerenderMo();
 }
 try { _colsApply(); } catch (e) {}
+// ticker → raw 12-1 momentum of one live-universe object (_momUniverseLive returns the SAME object
+// until a raw momentum changes, so this map is built once per change, not per render or per row).
+const _momRawMapCache = new WeakMap();
+function _momRawMap(u) {
+  if (!u || typeof u !== 'object') return null;
+  let m = _momRawMapCache.get(u);
+  if (!m) {
+    m = new Map();
+    if (Array.isArray(u.tks) && Array.isArray(u.raws)) u.tks.forEach((t, i) => { if (t) m.set(t, u.raws[i]); });
+    _momRawMapCache.set(u, m);
+  }
+  return m;
+}
 
 function prevPage(){if(curPage>1){curPage--;renderTable();}}
 function nextPage(){if(curPage*PG<filtData.length){curPage++;renderTable();}}
@@ -11367,15 +11380,19 @@ function renderTable(){
   // Momentum column: ONE memoized pass over the live universe per render (skipped while the column
   // is hidden); each visible row then only looks its score up and reads its own 12-1 return.
   const _showMo = !_tblHidden.has('mo');
-  let _mu = null;
-  if(_showMo){ try{ _mu=_momUniverseLive(); }catch(e){ _mu=null; } }
+  let _mu = null, _muRaw = null;
+  if(_showMo){ try{ _mu=_momUniverseLive(); _muRaw=_mu?_momRawMap(_mu):null; }catch(e){ _mu=null; _muRaw=null; } }
   tb.innerHTML=page.map((d,i)=>{
     const sig=getSig(d.combined,d.buffett);
     let ms=null, mRaw=null;
     if(_showMo){
       const v=_mu?_mu.byTk.get(d.ticker):d.momScore;
       ms=(typeof v==='number'&&Number.isFinite(v))?v:null;
-      if(ms!=null){ try{ mRaw=_momRawFor(d); }catch(e){ mRaw=null; } }
+      if(ms!=null){
+        const r=_muRaw?_muRaw.get(d.ticker):undefined;
+        if(typeof r==='number'&&Number.isFinite(r)) mRaw=r;
+        else if(r===undefined){ try{ mRaw=_momRawFor(d); }catch(e){ mRaw=null; } }
+      }
     }
     const mRawTxt = mRaw!=null ? (mRaw>=0?'+':'')+(mRaw*100).toFixed(0)+'%' : '';
     const moCell = !_showMo ? '' : ms!=null
