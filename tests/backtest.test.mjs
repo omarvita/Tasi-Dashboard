@@ -51,7 +51,7 @@ for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/g
 for (const m of html.matchAll(/^const _(?:BT|OPP)_[A-Z0-9_]+ = [^\n]+;$/gm)) vm.runInContext(m[0], ctx);
 vm.runInContext(html.match(/^const _btCleanMemo = new WeakMap\(\);$/m)[0], ctx);
 // weight keys / defaults / momentum constants exactly as in the page
-for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
+for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _CLASSIC_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
                   /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
@@ -503,13 +503,21 @@ const DAY = 864e5;
 {
   const pw = G('_parseScoreWeights');
   eq(pw('{"fundamental":30,"technical":0,"buffett":35,"peg":20,"dcf":15}'), { fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }, 'weights stored before momentum existed → momentum 0, the rest kept');
-  eq(pw(null), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'nothing stored → defaults (momentum 0)');
+  // DEFAULT-WEIGHTS MIGRATION (2026-12-02): nothing stored → the new Recommended default; anything stored is kept as is
+  eq(pw(null), { fundamental: 30, technical: 0, buffett: 0, peg: 30, dcf: 20, momentum: 20 }, 'nothing stored → the Recommended default 30/0/0/30/20/20');
+  eq(G('_DEFAULT_SCORE_WEIGHTS'), { fundamental: 30, technical: 0, buffett: 0, peg: 30, dcf: 20, momentum: 20 }, 'default constant = Recommended (backtest)');
+  eq(G('_CLASSIC_SCORE_WEIGHTS'), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'Classic preset = the defaults before 2026-12-02');
+  eq(pw('{"fundamental":30,"technical":20,"buffett":35,"peg":15,"dcf":0,"momentum":0}'), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'stored OLD default weights are NOT silently switched to the new default');
+  eq(pw('{"fundamental":30,"technical":0,"buffett":35,"peg":20,"dcf":15}'), { fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }, 'stored custom weights (owner\'s old 30/0/35/20/15) kept untouched');
+  ok(pw(null) !== G('_DEFAULT_SCORE_WEIGHTS'), 'defaults returned as a copy (editing SCORE_WEIGHTS never mutates the default constant)');
   eq(pw('{oops'), pw(null), 'unreadable → defaults');
+  eq(pw('[]'), pw(null), 'an array stored → defaults');
   eq(pw('{"fundamental":-5,"technical":"x","buffett":35,"momentum":20}'), { fundamental: 0, technical: 0, buffett: 35, peg: 0, dcf: 0, momentum: 20 }, 'negative / non-numeric → 0');
   const pre = G('_momPresetWeights');
   eq(pre({ fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }), { w: { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }, mode: 'move' }, 'preset: Technical\'s 20% moves to Momentum');
-  eq(pre({ fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }), { w: { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }, mode: 'default' }, 'preset with Technical already 0 (owner 30/0/35/20/15) → default weights with Technical → Momentum (30/0/35/15/0/20)');
+  eq(pre({ fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }), { w: { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }, mode: 'default' }, 'preset with Technical already 0 (owner 30/0/35/20/15) → Classic weights with Technical → Momentum (30/0/35/15/0/20)');
   eq(pre({ fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }).mode, 'none', 'already using momentum with Technical 0 → nothing to do');
+  eq(pre(G('_DEFAULT_SCORE_WEIGHTS')).mode, 'none', 'the Recommended default already uses momentum instead of Technical → preset does nothing');
   const pf = pre({ fundamental: 0.3, technical: 0, buffett: 0.35, peg: 0.2, dcf: 0.15, momentum: 0 }).w;
   ok(Math.abs(pf.momentum - 0.2) < 1e-12 && Math.abs(pf.peg - 0.15) < 1e-12, 'preset on fractions keeps the fraction scale');
   const lw = G('_btLabMomW');
