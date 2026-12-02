@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (362 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (362 assertions + imports tests/backtest.test.mjs 77 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -186,6 +186,12 @@ Work split (2 worktree agents):
     not-viable (keep while rank ≤ 25 & score ≥ 60), momentum filter (12-1 > 0), combined+momentum blend,
     "Technical → momentum" weights variant; each with first-half / second-half CAGR (OOS honesty); independent IC
     verification; panel "Strategy lab" section. Live scoring defaults NOT changed until owner agrees.
+  A DONE (merged 17a23da, not yet deployed): `_assetModelBacktest` (month-end point-in-time `_goldTiming`/`_btcTiming`,
+  next-day trade, 0.25%/switch, cash 0% and 3%), `assets` field in backtest.json, panel section, radar line
+  `_pv3AssetBtLine`, tests/asset_backtest.test.mjs (60). RESULTS: gold timing (≥60) −1.1%/yr vs hold +8.1%
+  (2008–26), IC 0.16 — NO timing evidence; BTC timing +22.7% vs hold +41.5% (2019–26), IC 0.52 (weak, <2 cycles);
+  graded exposure (score/100) ≈ same-exposure buy&hold. Suggestion: treat "Hold" as keep-holding (not cash);
+  gold value half kept score < 60 through the 2024–26 rally.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
