@@ -1187,6 +1187,23 @@ await import('./asset_backtest.test.mjs');
   eq(bf4, recent, 'backfill: a failing request leaves the history unchanged (never fatal)');
 }
 
+// ════════ Radar: monthly buying vs buying at signals (owner Q 2026-12-02) ════════
+{
+  const src = html; const i0 = src.indexOf('function _pv3DcaCompare('); let dd = 0, j = src.indexOf('{', i0);
+  for (; j < src.length; j++) { if (src[j] === '{') dd++; if (src[j] === '}' && !--dd) break; }
+  const f = new Function(src.slice(i0, j + 1) + '; return _pv3DcaCompare;')();
+  const price = [], score = [];
+  for (let k = 0; k < 36; k++) { price.push(k < 18 ? 100 - k * 2 : 64 + (k - 18) * 4); score.push(k >= 12 && k < 18 ? 80 : 30); }
+  price.push(140);
+  const r = f({ price, score });
+  eq(r.months, 36, 'DCA compare: one buy per month');
+  eq(Math.abs(r.dca.mult - (36 ? price.slice(0, 36).reduce((s, p) => s + 140 / p, 0) / 36 : 0)) < 1e-9, true, 'monthly buying = average of final/price over the months');
+  const always = f({ price, score: score.map(() => 70) });
+  eq(Math.abs(always.signal.mult - always.dca.mult) < 1e-12, true, 'score always ≥ 60 → buying at signals = monthly buying');
+  eq(f({ price, score: score.map(() => 30) }).signal.mult, 1, 'score never ≥ 60 → all money stays in cash (1.0× the money in)');
+  eq(f({ price: [1, 2], score: [50] }), null, 'too short a series → null');
+}
+
 // ── result ──
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
