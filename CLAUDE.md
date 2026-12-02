@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (292 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (299 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -262,3 +262,14 @@ Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_
 - 2026-12-01 (v20261201d): Backtest & Time Machine + Opportunity Radar (2 worktree agents, merged). See project
   section above for results/TODO. 2020.SR relabelled SABIC Agri-Nutrients (Petrochemicals). Guide v1.7 (§19 Backtest,
   §12 Opportunity Radar). Backtest Action first real run triggered after deploy.
+- 2026-12-02 (v20261202a): owner's time-machine check (Sipchem #1 in Apr 2023 on peak FY2022, then −64%) →
+  `_peUnreliable` (cyclical w/o normalized earnings = <3 annual yrs, or P/E < 3) and `_cycProfitUnreliable`
+  (cyclical w/o `_cycleMetrics` = <2 yrs) WITHHOLD positive points via `_withholdCheapCredit` in scoreFundamental
+  (P/E, ROE, Net Margin), scoreBuffett (P/E, ROE, margin + crit flags) and scorePEGFor (→ neutral 50). Live impact
+  today: none (all 39 cyclicals have ≥3 yrs). Backtest: Top-10 3.7→8.1%/yr, BUY 0.3→3.2%, Q5−Q1 4.0→5.2 pts, OOS
+  unchanged. New strategy `top10main` (no Nomu 9xxx; note ranked rows' `k` is an INDEX into `bases`) 7.4%/yr.
+  Owner's export also showed Adeer (9634, Nomu, ~1.2k shares/day) often #1 — real numbers, illiquid.
+  NEXT: gold + bitcoin-specific radar models (first agent attempt lost when the container restarted) —
+  gold: 10-month MA trend, 12m momentum, real price vs 10y real avg, drawdown; GC=F range=max history.
+  Bitcoin (IBIT etc.): BTC-USD range=max history in snapshot `crypto.BTC`, Mayer multiple, 200-week MA,
+  drawdown from ATH, halving phase, 12m momentum, evidence from BTC history.
