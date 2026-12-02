@@ -18014,8 +18014,8 @@ function _btHasEarnings(stm) {
 //   P/E(t) = market cap(t) ÷ TTM net income(t) — the split-proof form of price ÷ EPS: the closes are
 //   split-adjusted but the EPS reported for older periods is not restated for later bonus issues.
 //   Dividend yield(t) = dividends with ex-date in (t − 365 d, t] ÷ close(t) (snapshot events, Yahoo
-//   split-adjusted like the closes); a stock with no event entries keeps the statement-based yield
-//   (dividends paid in the latest published fiscal year ÷ cap(t)).
+//   split-adjusted like the closes); a stock with no event entry on or before t keeps the
+//   statement-based yield (dividends paid in the latest published fiscal year ÷ cap(t)).
 //   ctx (optional; filled from the live stores when absent): divs [[exSec,amt]], splits
 //   [[sec,num,den]], sfTl (share-factor timeline), steps (corporate-action steps from
 //   _btCleanCloses — d.closes should then be the cleaned closes), dcf:false skips the fair-value model,
@@ -18065,8 +18065,11 @@ function _btStockAt(d, tMs, ctx) {
     if (k >= 0 && closes[k] > 0 && from - _btMs(timestamps[k]) <= 10 * _BT_DAY) h.w52change = price / closes[k] - 1;
   }
   const divs = ctx.divs !== undefined ? (ctx.divs || []) : _divsFor(d.ticker);
-  const hasEv = ctx.divs !== undefined ? divs.length > 0
-    : !!((_corpEv[d.ticker] && _corpEv[d.ticker].d && _corpEv[d.ticker].d.length) || _corpEvLive[d.ticker]);
+  // Yield source chosen POINT-IN-TIME: the dividend events when the stock has an ex-date on or
+  // before t, else the statement-based yield. (Deciding on "has any event", including events AFTER
+  // t, was look-ahead: a stock whose first Yahoo dividend came later was scored "no dividend" on
+  // earlier dates — found by the strategy lab's look-ahead self-check, 26 of 661 stock-dates.)
+  const hasEv = divs.some(e => Number(e[1]) > 0 && _btMs(Number(e[0])) <= tMs);
   const prev = _btRunning; _btRunning = true;
   try {
     applyDerivedMetrics(h);
@@ -18500,7 +18503,7 @@ async function _btRun(opts, onProgress) {
   finally { _btRun._busy = false; }
 }
 async function _btRunInner(opts, onProgress) {
-  const o = Object.assign({ topN: 10, quarterlyEvery: 3, costPerSide: 0.00155, buyThreshold: 65, minCoverage: 0.6, minIcStocks: 20, dcf: true, env: 'browser', tmTop: 20 }, opts);
+  const o = Object.assign({ topN: 10, quarterlyEvery: 3, costPerSide: 0.00155, buyThreshold: 65, minCoverage: 0.6, minIcStocks: 20, dcf: true, env: 'browser', tmTop: 20, auditDates: 6 }, opts);
   const T0 = Date.now();
   const prog = (p, msg) => { try { if (onProgress) onProgress(Math.max(0, Math.min(1, p)), msg); } catch (e) {} };
   const breathe = () => new Promise(r => setTimeout(r, 0));
@@ -18719,7 +18722,7 @@ async function _btRunInner(opts, onProgress) {
   try {
     lab = _btLabRun({ recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK,
                       iso, tk, splitISO: weights ? weights.oosRange[0] : null, nIS: gs ? gs.nIS : null, bench3: bench.map(b => b[3]), minN: o.minIcStocks });
-    lab.checks = _btSelfChecks({ recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P, minN: o.minIcStocks, dcf: o.dcf });
+    lab.checks = _btSelfChecks({ recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P, minN: o.minIcStocks, dcf: o.dcf, auditDates: o.auditDates });
   } catch (e) { lab = { error: String((e && e.message) || e) }; }
   prog(0.97, 'Time machine…');
 
@@ -18955,9 +18958,10 @@ function _btSelfChecks(X) {
   }
   // (3) look-ahead audit
   {
-    const idx = [...new Set([0, Math.floor(P / 3), Math.floor(2 * P / 3)])].filter(i => i < P);
+    const nA = Math.max(1, Math.min(P, X.auditDates || 3));
+    const idx = [...new Set(Array.from({ length: nA }, (_, q) => nA === 1 ? 0 : Math.round(q * (P - 1) / (nA - 1))))];
     const same = (a, b) => (a == null && b == null) || (typeof a === 'number' && typeof b === 'number' && (a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))));
-    const mism = []; let stocks = 0, fields = 0, nMis = 0;
+    const mism = [], byField = {}, tks = new Set(); let stocks = 0, fields = 0, nMis = 0;
     for (const i of idx) {
       const rec = recs[i], j = rec.j, t = tOf(ME[j]);
       const basesT = [];
@@ -18982,11 +18986,16 @@ function _btSelfChecks(X) {
         ['fundamental', 'technical', 'buffett', 'peg', 'dcfScore'].forEach((nm, q) => cmp.push([nm, r.comps[q], [h.fundamental, h.technical, h.buffett, h.pegScore, dS][q]]));
         for (const key of _OPP_KEYS) cmp.push(['f.' + key, r.f[key], f[key]]);
         stocks++;
-        for (const [nm, a, b] of cmp) { fields++; if (!same(a, b)) { nMis++; if (mism.length < 12) mism.push({ d: iso(ME[j]), tk: h.ticker, field: nm, full: r6(a), cut: r6(b) }); } }
+        for (const [nm, a, b] of cmp) {
+          fields++;
+          if (same(a, b)) continue;
+          nMis++; byField[nm] = (byField[nm] || 0) + 1; tks.add(iso(ME[j]) + ' ' + h.ticker);
+          if (mism.length < 12) mism.push({ d: iso(ME[j]), tk: h.ticker, field: nm, full: r6(a), cut: r6(b) });
+        }
       }
       if (clones.length !== rec.rows.length) { nMis++; if (mism.length < 12) mism.push({ d: iso(ME[j]), tk: '*', field: 'stock count', full: rec.rows.length, cut: clones.length }); }
     }
-    out.lookahead = { dates: idx.map(i => iso(recs[i].day)), stocks, fields, mismatches: nMis, examples: mism, ok: stocks > 0 && nMis === 0 };
+    out.lookahead = { dates: idx.map(i => iso(recs[i].day)), stocks, fields, mismatches: nMis, stocksAffected: tks.size, byField, examples: mism, ok: stocks > 0 && nMis === 0 };
   }
   // (4) fast Combined (weight search / lab) ≡ live Combined rule
   {
