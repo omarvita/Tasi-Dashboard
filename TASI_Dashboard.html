@@ -19343,9 +19343,12 @@ async function _btRunInner(opts, onProgress) {
   try {
     let peS = null;
     try { if (typeof _mktValHist === 'function') peS = _btMktPESeries(_mktValHist()); } catch (e) { peS = null; }
-    const ind = _btMarketIndicators({ recs, tOf, series: bases.map(b => ({ c: b.d.closes, ts: b.d.timestamps })), tasiT, tasiC, recon, peS });
+    const mX = { tOf, series: bases.map(b => ({ c: b.d.closes, ts: b.d.timestamps })), tasiT, tasiC, recon, peS };
+    const ind = _btMarketIndicators(Object.assign({ recs }, mX));
+    const nowInd = _btMarketIndicators(Object.assign({}, mX, { recs: [{ day: endDay }] }))[0];   // readings on the latest data day
     marketOverlay = _btMarketOverlay({ recs, P, pret, curveDays, years, nComplete, costPerSide: o.costPerSide, isNomuK: _isNomuK, iso,
-                                       splitISO: weights ? weights.oosRange[0] : null, topN: o.topN, buyThreshold: o.buyThreshold, ind });
+                                       splitISO: weights ? weights.oosRange[0] : null, topN: o.topN, buyThreshold: o.buyThreshold, ind,
+                                       nowInd, nowDay: endDay });
   } catch (e) { marketOverlay = { error: String((e && e.message) || e) }; }
   prog(0.97, 'Time machine…');
 
@@ -19659,13 +19662,15 @@ function _btMarketOverlay(X) {
       verdict = { tag: 'risk', text: `No market filter raised the Top-${topN} return in both halves. They do cut the losses: ${name(c0)} limited the worst fall to −${pc(c0.maxDD)} (vs −${pc(B.maxDD)} always invested) but returned ${pc(c0.cagr)}/yr vs ${pc(B.cagr)} (${pt(c0.cagr - B.cagr)} pts) because it sat in cash during some rebounds.${pos.length ? ` Positive in both halves: ${pos.join(', ')}.` : ''} Read the market section as a risk dial — buy in stages or hold some cash when the market trend and breadth are weak — not as an on/off switch.` };
     } else verdict = { tag: 'none', text: `No market filter improved the Top-${topN} strategy here (return or worst fall) — keep picking stocks by score and ignore market timing.` };
   }
-  const last = ind.length ? ind[ind.length - 1] : null;
+  // "now" = readings on the latest data day when supplied (X.nowInd), else at the last rebalance
+  const last = X.nowInd || (ind.length ? ind[ind.length - 1] : null);
+  const lastDay = X.nowInd && X.nowDay != null ? X.nowDay : (recs.length ? recs[recs.length - 1].day : null);
   return {
     version: 1, split: iso(recs[s].day), h1Range: [iso(recs[0].day), iso(recs[s].day)], h2Range: [iso(recs[s].day), iso(days[days.length - 1])],
     cashRates: [0, 0.03], hindsight: true,
     rules: rules.map(R => ({ id: R.id, short: R.short, label: R.label })), bases: bases.map(b => ({ id: b.id, label: b.label })), rows,
     indicators: { dates: recs.map(r => iso(r.day)), tasi12: ind.map(x => r4(x.tasi12)), tasiRecon: ind.map(x => x.tasiRecon), br200: ind.map(x => r4(x.br200)), pePct: ind.map(x => r4(x.pePct)), pe: ind.map(x => x.pe == null ? null : Math.round(x.pe * 100) / 100) },
-    now: last ? { date: iso(recs[recs.length - 1].day), tasi12: r4(last.tasi12), br200: r4(last.br200), pePct: r4(last.pePct), pe: last.pe == null ? null : Math.round(last.pe * 100) / 100 } : null,
+    now: last && lastDay != null ? { date: iso(lastDay), tasi12: r4(last.tasi12), br200: r4(last.br200), pePct: r4(last.pePct), pe: last.pe == null ? null : Math.round(last.pe * 100) / 100 } : null,
     verdict,
     notes: [
       'Each rule decides at the month-end close from data available that day only: TASI closes up to then, each stock\'s own closes up to then (repaired like the backtest\'s prices), and the market P/E from statements already published — compared only with its own PAST readings (expanding window).',
@@ -20468,7 +20473,7 @@ function _btMarketHTML(res) {
   const B = Object.fromEntries((M.bases || []).map(b => [b.id, b]));
   const N = M.now;
   const state = (v, ok) => v == null ? 'no reading → invested' : ok ? 'invested' : '<b style="color:var(--amb)">cash</b>';
-  const nowTxt = N ? `At the latest month-end (${escapeHTML(N.date)}): TASI 12-month trend ${_btP(N.tasi12)} → ${state(N.tasi12, N.tasi12 > 0)} · breadth ${N.br200 != null ? Math.round(N.br200 * 100) + '%' : '—'} of stocks above their 200-day average → ${state(N.br200, N.br200 >= 0.5)} · market P/E ${N.pe != null ? N.pe.toFixed(1) : '—'} at the ${N.pePct != null ? Math.round(N.pePct * 100) + 'th percentile' : '—'} of its history so far → ${state(N.pePct, N.pePct <= 0.7)} · risk dial: ${N.tasi12 != null && N.tasi12 <= 0 && N.br200 != null && N.br200 < 0.5 ? '<b style="color:var(--amb)">half</b>' : 'full'}.` : '';
+  const nowTxt = N ? `Readings on ${escapeHTML(N.date)} (latest data): TASI 12-month trend ${_btP(N.tasi12)} → ${state(N.tasi12, N.tasi12 > 0)} · breadth ${N.br200 != null ? Math.round(N.br200 * 100) + '%' : '—'} of stocks above their 200-day average → ${state(N.br200, N.br200 >= 0.5)} · market P/E ${N.pe != null ? N.pe.toFixed(1) : '—'} at the ${N.pePct != null ? Math.round(N.pePct * 100) + 'th percentile' : '—'} of its history so far → ${state(N.pePct, N.pePct <= 0.7)} · risk dial: ${N.tasi12 != null && N.tasi12 <= 0 && N.br200 != null && N.br200 < 0.5 ? '<b style="color:var(--amb)">half</b>' : 'full'}.` : '';
   const tone = { helps: 'var(--green)', risk: 'var(--amb)', none: 'var(--tx3)' }[(M.verdict || {}).tag] || 'var(--tx3)';
   return `<div class="bt-sec" ${T('bt_mkt')}>Strategy lab — market filters</div>
     <div class="bt-note">Can the <b>Market Valuation</b> section tell you <i>when</i> to buy? Each rule decides at every month-end from what was known that day — invested in the strategy, or in cash. Ranked against the same strategy always invested (highlighted). CAGR and halves with cash earning 3%/yr.</div>
