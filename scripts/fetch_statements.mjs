@@ -40,9 +40,9 @@ function extractTickers() {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // History caps — must match the dashboard's STMT_QTR_MAX / STMT_ANNUAL_MAX so the
-// snapshot accumulates a bounded but generous window (15y quarters / 20y annual).
-const STMT_QTR_MAX    = 60;
-const STMT_ANNUAL_MAX = 20;
+// snapshot accumulates a bounded but generous window (30y quarters / 40y annual) — never trims real history.
+const STMT_QTR_MAX    = 120;
+const STMT_ANNUAL_MAX = 40;
 
 // Union freshly-fetched periods with the previous snapshot's by fiscal date so the
 // snapshot ACCUMULATES history. Fresh data wins on field conflicts (restatements);

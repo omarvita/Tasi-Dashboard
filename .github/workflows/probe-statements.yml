@@ -4,7 +4,7 @@ on:
     branches: [claude/fix-financial-statements-retrieval-dFB8s]
     paths: ['scripts/probe_statements.mjs', '.github/workflows/probe-statements.yml', 'scripts/lib/**', 'scripts/fetch_statements.mjs']
 permissions:
-  contents: read
+  contents: write
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -18,6 +18,16 @@ jobs:
         run: node scripts/fetch_statements.mjs
       - name: Compare with committed snapshot
         run: node scripts/probe_statements.mjs
+      - name: Save the probe snapshot to the WORKING BRANCH only (public data; for local debugging)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp data/statements_snapshot.json data/statements_snapshot.probe.json
+          git checkout -- data/statements_snapshot.json
+          git add data/statements_snapshot.probe.json
+          git commit -m "probe: statements snapshot with StockAnalysis supplement (branch only)"
+          git push origin HEAD:claude/fix-financial-statements-retrieval-dFB8s
+          cp data/statements_snapshot.probe.json data/statements_snapshot.json
       - name: Install Playwright (pinned) + Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.63.0

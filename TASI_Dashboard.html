@@ -6427,8 +6427,10 @@ function validateAndMerge(primary, secondary) {
 // time (each fetch only returns a recent window; merging unions them by fiscal date).
 // 15 years of quarters / 20 annual periods keeps full reportable history without
 // letting the Drive snapshot grow unbounded.
-const STMT_QTR_MAX    = 60;
-const STMT_ANNUAL_MAX = 20;
+// Generous on purpose: statements only ever ACCUMULATE (owner keeps older quarters on Drive) — 120
+// quarters = 30 years, 40 annual years; nothing realistic is ever trimmed by these caps.
+const STMT_QTR_MAX    = 120;
+const STMT_ANNUAL_MAX = 40;
 
 // Merge two {is,bs,cf} statement objects by fiscal date. `primary` wins on field
 // conflicts (newest/restated values), `secondary` contributes any periods/fields the
@@ -6486,6 +6488,11 @@ const GD_FUND_TTL  = 90 * 24 * 60 * 60 * 1000;  // 90 days TTL for fundamentals 
 const GD_FUND_VER  = 3;                          // bump to invalidate old Drive caches
 const GD_STMT_TTL  = 30 * 24 * 60 * 60 * 1000;  // 30 days TTL for financial statements + DCF
 const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with statements; same 30d TTL
+// Method version of a cached DCF result (additive field dcfResult.ver). v2 (2026-12-02): cost of equity
+// uses the stock's own beta vs TASI for EVERY stock (was Yahoo's S&P-500 beta only for stocks that had been
+// opened) — results cached under an older method are recomputed, never reused.
+const DCF_VER = 2;
+const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
 
@@ -6722,7 +6729,7 @@ function _applyDriveValuations() {
     if (st.earningsTrend?.length && (Date.now() - (st.trendUpdated || 0) < GD_TREND_TTL))
       d.earningsTrend = st.earningsTrend;
     const r = st.dcfResult;
-    if (r && r.dcfPS > 0 && (Date.now() - (st.dcfUpdated || 0) < GD_STMT_TTL)) {
+    if (_dcfCacheOk(r, st.dcfUpdated)) {
       d.dcfPS = r.dcfPS;
       d.dcfMethod = r.dcfMethod;
       d.dcfUpside = d.price > 0 ? (r.dcfPS - d.price) / d.price : r.dcfUpside;
@@ -9070,7 +9077,7 @@ const TIPS = {
   cr:             'Current Ratio — short-term liquidity. Formula: Current Assets ÷ Current Liabilities. Below 1.0 may signal difficulty meeting near-term obligations.',
   dy:             'Dividend Yield — annual dividend as % of share price. Formula: DPS ÷ Price. Verify sustainability by checking if dividends are covered by free cash flow.',
   peg:            'Price/Earnings-to-Growth — adjusts P/E for expected growth. Formula: P/E ÷ Earnings Growth %. Below 1.0 often indicates undervaluation relative to growth.',
-  beta:           'Stock volatility relative to the market. Beta > 1 = more volatile than market; < 1 = more stable. Used in WACC and risk calculations.',
+  beta:           'How strongly the stock moves with the TASI index, measured from its own last 2 years of weekly prices (same method for every stock). Beta > 1 = moves more than the market; < 1 = calmer. Blended 50/50 with its sector average, it sets the cost of equity in the fair-value (DCF) calculation. (Yahoo’s beta is measured against the US S&P 500, where Saudi stocks correlate little, so it is not used.)',
   mktcap:         'Market Capitalisation — total market value of all shares. Formula: Price × Shares Outstanding. Determines Large/Mid/Small-cap classification.',
   wacc:           'Weighted Average Cost of Capital — the minimum return needed to create value. Formula: ke × E/(D+E) + kd×(1−t) × D/(D+E). TASI range: 9–13%.',
   ke:             'Cost of Equity — the return shareholders require. Calculated via CAPM: Risk-Free Rate + Beta × Equity Risk Premium.',
@@ -12402,18 +12409,12 @@ async function openModal(idx){
         const f = driveStock.fundamentals;
         const realD = allData.find(a => a.ticker === d.ticker);
         if (realD && f) {
-          const keys = ['pe','pb','roe','npm','de','dy','fcf','cr','rg','eg','beta','w52high','w52low','w52change','mktCap','eps','fwdEps','dataDate','finPeriod','ttmRev','ttmNI','sharesOutstanding','assets'];
-          const _finCoM = realD.sector === 'Banking' || realD.sector === 'Insurance';
-          // Older caches hold Yahoo's deposit-inflated D/E for banks/insurers — don't apply it.
-          keys.forEach(k => { if (k === 'de' && _finCoM) return; if (f[k] != null) realD[k] = f[k]; });
-          // Update rev/ni from Yahoo TTM values (more accurate than hardcoded STOCKS data)
-          if (f.ttmRev) realD.rev = f.ttmRev / 1e9;
-          if (f.ttmNI)  realD.ni  = f.ttmNI  / 1e9;
-          // Recompute P/E from current live price + cached EPS — P/E shifts daily with price
-          if(realD.eps > 0 && realD.price > 0) realD.pe = +(realD.price / realD.eps).toFixed(2);
-          else if(realD.eps != null && realD.eps <= 0) realD.pe = null; // loss-maker — P/E undefined
-          // Recompute net margin from cached TTM values — stays consistent with live rev/NI
-          if(f.ttmRev > 0 && f.ttmNI != null) realD.npm = f.ttmNI / f.ttmRev;
+          // DISPLAY-ONLY fields. Opening a stock must not change its score: every score input (P/E, P/B,
+          // ROE, margins, D/E, yield, FCF, growth, EPS, shares, market cap) stays on the same basis as every
+          // other stock in the table (statements + daily snapshot). Yahoo's beta is kept for display only —
+          // fair value uses the stock's own beta vs TASI (_betaVsTasi).
+          const keys = ['beta','w52high','w52low','w52change','fwdEps','dataDate','finPeriod'];
+          keys.forEach(k => { if (f[k] != null) realD[k] = f[k]; });
           // Restore earningsTrend and DCF result from Drive if available
           if (driveStock.earningsTrend?.length && (Date.now() - (driveStock.trendUpdated||0) < GD_TREND_TTL))
             realD.earningsTrend = driveStock.earningsTrend;
@@ -12425,7 +12426,7 @@ async function openModal(idx){
             realD.analystCount  = f.analystCount;
             realD.analystRec    = f.analystRec;
           }
-          if (driveStock.dcfResult?.dcfPS > 0 && (Date.now() - (driveStock.dcfUpdated||0) < GD_STMT_TTL)) {
+          if (_dcfCacheOk(driveStock.dcfResult, driveStock.dcfUpdated)) {
             realD.dcfPS = driveStock.dcfResult.dcfPS;
             realD.dcfMethod = driveStock.dcfResult.dcfMethod;
             // dcfPS is price-independent; recompute upside against current live price
@@ -12457,24 +12458,13 @@ async function openModal(idx){
       const full = await fetchStockFull(d);
       const realD = allData.find(a=>a.ticker===d.ticker);
       if(realD && full){
-        if(full.pe!=null) realD.pe=full.pe;
-        else if(full.peLoss) realD.pe=null; // loss-maker — don't keep an older positive P/E
-        if(full.pb!=null) realD.pb=full.pb;
-        if(full.roe!=null) realD.roe=full.roe;
-        if(full.npm!=null) realD.npm=full.npm;
-        if(full.de!=null) realD.de=full.de;
-        if(full.dy!=null) realD.dy=full.dy;
-        if(full.cr!=null) realD.cr=full.cr;
-        if(full.rg!=null) realD.rg=full.rg;
-        if(full.eg!=null) realD.eg=full.eg;
-        if(full.fcf!=null) realD.fcf=full.fcf;
-        if(full.assets!=null) realD.assets=full.assets;
+        // Score inputs (P/E, P/B, ROE, margins, D/E, yield, FCF, growth, EPS, market cap) are NOT taken
+        // from this one-stock download: they stay on the same basis as every other stock (statements +
+        // daily snapshot), so opening a stock never moves its score or rank. Display-only extras below.
         if(full.finPeriod) realD.finPeriod=full.finPeriod;
         if(full.w52high) realD.w52high=full.w52high;
         if(full.w52low) realD.w52low=full.w52low;
-        if(full.mktCap!=null) realD.mktCap=full.mktCap;
-        if(full.beta!=null) realD.beta=full.beta;
-        if(full.eps!=null) realD.eps=full.eps;
+        if(full.beta!=null) realD.beta=full.beta;   // Yahoo (vs S&P 500) — display only; fair value uses _betaVsTasi
         if(full.dataDate) realD.dataDate=full.dataDate;
         if(full.closes?.length) _mergeStockCloses(realD, full.closes, full.timestamps||[]);
         if(full.rawYahoo) realD.rawYahoo = full.rawYahoo;
@@ -13002,7 +12992,7 @@ function buildOverview(d){
       return pill('Hardcoded estimates','var(--tx3)');
     })()}
     ${d.fullLoaded?'<span style="font-family:var(--mono);font-size:9px;padding:2px 7px;border-radius:3px;background:var(--gdim);color:var(--green);border:1px solid #166534">✓ Full data loaded</span>':'<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Full fundamentals load when you click a stock</span>'}
-    ${d.beta!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('beta')}>Beta: ${d.beta.toFixed(2)}</span>`:''}
+    ${(()=>{const b=_betaVsTasi(d);return b!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('beta')}>Beta (vs TASI): ${b.toFixed(2)}</span>`:'';})()}
     ${d.mktCap!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('mktcap')}>Market cap: ${(d.mktCap/1e9).toFixed(1)}B SAR</span>`:''}
   </div>
   ${d.w52high||d.w52low?`<div class="mgrid" style="margin-bottom:8px">
@@ -13416,9 +13406,47 @@ function mergeStatementYears(newStmt, oldStmt) {
   return result;
 }
 
+// Beta vs the TASI index from the stock's OWN price history: non-overlapping 5-trading-day returns over
+// the last ~2 years (≥ 52 weeks), matched by date. Only the stock's own dates are used, so a backtest
+// clone (closes ≤ t) gets a point-in-time beta. Weekly moves beyond ±35% (splits / rights issues in the
+// raw closes) are dropped. null when the history is too short.
+const _betaCache = new Map();
+function _betaVsTasi(d) {
+  const c = d && d.closes, t = d && d.timestamps, T = typeof tasiIndex !== 'undefined' ? tasiIndex : null;
+  if (!Array.isArray(c) || !Array.isArray(t) || c.length < 120 || t.length !== c.length || !T || !Array.isArray(T.closes) || T.closes.length < 120) return null;
+  const key = `${d.ticker}|${t[t.length - 1]}|${c.length}|${c[c.length - 1]}|${T.closes.length}|${T.timestamps[T.timestamps.length - 1]}`;
+  if (_betaCache.has(key)) return _betaCache.get(key);
+  const day = s => Math.floor(_btMs(s) / 864e5);
+  const tm = new Map();
+  for (let i = 0; i < T.timestamps.length; i++) if (T.closes[i] > 0) tm.set(day(T.timestamps[i]), T.closes[i]);
+  const pts = [];
+  for (let i = 0; i < c.length; i++) { const m = tm.get(day(t[i])); if (c[i] > 0 && m > 0) pts.push([c[i], m]); }
+  const P = pts.slice(-505), rs = [], rm = [];
+  for (let i = P.length - 1; i - 5 >= 0; i -= 5) {
+    const a = P[i][0] / P[i - 5][0] - 1, b = P[i][1] / P[i - 5][1] - 1;
+    if (Math.abs(a) <= 0.35) { rs.push(a); rm.push(b); }
+  }
+  let beta = null;
+  if (rs.length >= 52) {
+    const n = rs.length, ms = rs.reduce((s, v) => s + v, 0) / n, mm = rm.reduce((s, v) => s + v, 0) / n;
+    let cov = 0, vm = 0;
+    for (let i = 0; i < n; i++) { cov += (rs[i] - ms) * (rm[i] - mm); vm += (rm[i] - mm) ** 2; }
+    beta = vm > 0 ? cov / vm : null;
+    if (beta != null && !Number.isFinite(beta)) beta = null;
+  }
+  if (_betaCache.size > 5000) _betaCache.clear();
+  _betaCache.set(key, beta);
+  return beta;
+}
+
 async function buildFinancials(d, period, forceRefetch=false) {
   const isQ = period === 'quarterly';
   const cacheKey = isQ ? 'quarterly' : 'annual';
+  // Build on what is already known — a fresh download NEVER drops an older period or a figure it
+  // lacks: fresh values win, then the Drive copy and the in-memory copy (server snapshot, earlier
+  // loads this session) fill every period/field the download does not have (field by field).
+  const _cap = isQ ? STMT_QTR_MAX : STMT_ANNUAL_MAX;
+  const _buildOn = (fresh, drv) => mergeStatements(mergeStatements(fresh, drv, _cap), d.rawTwelveData?.[cacheKey], _cap);
 
   function enrichAndRender(stmtData, src, srcTs) {
     // Fill fields/periods this copy lacks from the repo statements snapshot (newer wins).
@@ -13483,7 +13511,7 @@ async function buildFinancials(d, period, forceRefetch=false) {
   ].filter(Boolean);
 
   if (validated.is || validated.bs || validated.cf) {
-    const withHistory = mergeStatementYears(validated, driveStmt);
+    const withHistory = _buildOn(validated, driveStmt);
     if (!d.rawTwelveData) d.rawTwelveData = {};
     d.rawTwelveData[cacheKey] = withHistory;
     tdCacheSet(d.ticker, d.rawTwelveData.quarterly||null, d.rawTwelveData.annual||null);
@@ -13501,7 +13529,7 @@ async function buildFinancials(d, period, forceRefetch=false) {
     tdLog(`Fetching ${period} statements from FMP…`, true);
     const fmp = await fetchFMPStatements(d.ticker, period);
     if (fmp.is || fmp.bs || fmp.cf) {
-      const withHistory = mergeStatementYears(fmp, driveStmt);
+      const withHistory = _buildOn(fmp, driveStmt);
       if (!d.rawTwelveData) d.rawTwelveData = {};
       d.rawTwelveData[cacheKey] = withHistory;
       tdCacheSet(d.ticker, d.rawTwelveData.quarterly||null, d.rawTwelveData.annual||null);
@@ -13513,7 +13541,7 @@ async function buildFinancials(d, period, forceRefetch=false) {
   // 7. Web scraping fallback (StockAnalysis, Macrotrends)
   const scraped = await scrapeFinancials(d.ticker, period);
   if (scraped.is || scraped.bs || scraped.cf) {
-    const withHistory = mergeStatementYears(scraped, driveStmt);
+    const withHistory = _buildOn(scraped, driveStmt);
     if (!d.rawTwelveData) d.rawTwelveData = {};
     d.rawTwelveData[cacheKey] = withHistory;
     tdCacheSet(d.ticker, d.rawTwelveData.quarterly||null, d.rawTwelveData.annual||null);
@@ -13954,7 +13982,7 @@ async function buildDCF(d, _opts={}) {
   // ── FAST PATH: return cached DCF result from Drive if fresh ──
   if (GD_TOKEN && !_bt) {
     const driveStock = gdGetStatement(d.ticker);
-    if (driveStock?.dcfResult?.dcfPS > 0 && driveStock.dcfUpdated && (Date.now() - driveStock.dcfUpdated < GD_DCF_TTL)) {
+    if (_dcfCacheOk(driveStock?.dcfResult, driveStock?.dcfUpdated)) {
       const r = driveStock.dcfResult;
       d.dcfPS = r.dcfPS;
       d.dcfUpside = d.price > 0 ? (r.dcfPS - d.price) / d.price : r.dcfUpside;
@@ -14098,14 +14126,14 @@ async function buildDCF(d, _opts={}) {
     'Consumer':0.95,'Utilities':0.75,'Transportation':0.95,'Industrial':1.00,
   };
   const sectorBeta = SECTOR_BETA[d.sector] || 1.0;
-  // Yahoo computes beta against the S&P 500 (5Y monthly). Tadawul stocks have low
-  // SPX correlation, so those betas are structurally understated (often 0.2–0.6) —
-  // they passed the old 0.1–2.5 filter, depressed ke, and inflated every DCF/DDM
-  // fair value. Blend 50/50 with the Damodaran-calibrated sector beta and floor at
-  // 0.65: keeps stock-specific information without letting a cross-market artifact
-  // halve the cost of equity.
-  const _yBetaOk = d.beta != null && d.beta > 0.1 && d.beta < 2.5;
-  const betaBlend = _yBetaOk ? Math.max(0.65, (d.beta + sectorBeta) / 2) : sectorBeta;
+  // The stock's OWN beta vs the TASI index (2-yr weekly returns, _betaVsTasi) — the same for every stock
+  // and point-in-time in the backtest. (Yahoo's beta is measured against the S&P 500, where Tadawul
+  // stocks correlate little, so it read structurally low — and it was only present for stocks that had
+  // been opened, so opening a stock changed its fair value.) Blended 50/50 with the Damodaran-calibrated
+  // sector beta (single-stock betas are noisy) and floored at 0.65.
+  const _ownBeta = _betaVsTasi(d);
+  const _yBetaOk = _ownBeta != null && _ownBeta > 0.1 && _ownBeta < 3;
+  const betaBlend = _yBetaOk ? Math.max(0.65, (_ownBeta + sectorBeta) / 2) : sectorBeta;
   // ── Capital structure ──
   // d.de is FINANCIAL debt ÷ equity × 100 (statements: LT + ST debt; Yahoo debtToEquity:
   // total debt). The old 0.30–0.65 "liabilities → financial debt" haircut assumed d.de was
@@ -14146,7 +14174,7 @@ async function buildDCF(d, _opts={}) {
   const betaUnlev = _finCo ? betaBlend : betaBlend / (1 + (1 - taxRate) * _deSector);
   const beta = _finCo ? betaBlend
     : Math.min(3.0, Math.max(0.65, betaUnlev * (1 + (1 - taxRate) * deRatio)));
-  const betaSource = (_yBetaOk ? `Yahoo ${d.beta.toFixed(2)} blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
+  const betaSource = (_yBetaOk ? `own beta vs TASI ${_ownBeta.toFixed(2)} (2-yr weekly) blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
     + (_finCo ? '' : `; relevered: βu ${betaUnlev.toFixed(2)} @ sector D/E ${(_deSector*100).toFixed(0)}% → D/E ${(deRatio*100).toFixed(0)}%`);
   const ke = rfRate + beta * erp;
   const eWeight = 1 / (1 + deRatio);
@@ -14424,7 +14452,7 @@ async function buildDCF(d, _opts={}) {
   if (primaryPS != null) {
     d.dcfPS = primaryPS; d.dcfUpside = primaryUpside; d.dcfMethod = primaryMethod;
     const _rescored = _dcfRescore(d);   // live stock: refresh Combined (a clone's Combined is set by _btFairValue)
-    if (!_bt) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod }, dcfUpdated: Date.now() });
+    if (!_bt) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod, ver: DCF_VER }, dcfUpdated: Date.now() });
     // Keep the main table in sync — the cell renders d.dcfPS which just changed (and, if the
     // Combined score moved with it, re-sort + re-rank). Skip when called in bulk (noHtml) — the
     // caller refreshes once at the end.
@@ -15118,7 +15146,7 @@ function buildChartPanel(d){
     <div class="mi"><div class="mil" ${T('vol_ratio')}>Vol / Avg</div><div class="miv" style="color:${volRatio!=null?(volRatio>1.5?"var(--green)":volRatio<0.5?"var(--red)":"var(--tx)"):"var(--tx3)"}">${volRatio!=null?volRatio.toFixed(2)+"x":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${d.w52high!=null?d.w52high.toFixed(2)+" SAR":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${d.w52low!=null?d.w52low.toFixed(2)+" SAR":"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('beta')}>Beta</div><div class="miv">${d.beta!=null?d.beta.toFixed(2):"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('beta')}>Beta (vs TASI)</div><div class="miv"${d.beta!=null?` title="Yahoo's beta (measured against the US S&amp;P 500): ${d.beta.toFixed(2)} — not used"`:''}>${(()=>{const b=_betaVsTasi(d);return b!=null?b.toFixed(2):"—";})()}</div></div>
     <div class="mi"><div class="mil" ${T('vol_profile')}>Volatility (Ann.)</div><div class="miv">${d.volatility!=null?(d.volatility*100).toFixed(1)+"%":"—"}</div></div>
   </div>
 

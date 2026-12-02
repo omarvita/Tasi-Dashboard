@@ -66,7 +66,7 @@ function validate(r) {
   else {
     if (!(L.variants?.length >= 10) || L.variants.some(v => !fin(v.cagr) || !fin(v.maxDD))) errs.push('strategy lab: missing variants or non-finite stats');
     const C = L.checks || {};
-    for (const k of ['ic', 'dividends', 'lookahead', 'combined', 'momentum']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] || null).slice(0, 300)}`);
+    for (const k of ['ic', 'dividends', 'lookahead', 'combined', 'momentum']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] ? Object.assign({}, C[k], { dates: undefined }) : null).slice(0, 2500)}`);
   }
   return errs;
 }
