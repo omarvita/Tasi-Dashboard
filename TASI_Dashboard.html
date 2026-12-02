@@ -19341,14 +19341,14 @@ async function _btRunInner(opts, onProgress) {
   // 9c) Market filters — should the market's condition decide WHEN to hold stocks? (res.marketOverlay)
   let marketOverlay = null;
   try {
-    let peS = null;
-    try { if (typeof _mktValHist === 'function') peS = _btMktPESeries(_mktValHist()); } catch (e) { peS = null; }
-    const mX = { tOf, series: bases.map(b => ({ c: b.d.closes, ts: b.d.timestamps })), tasiT, tasiC, recon, peS };
+    let peS = null, mktRows = null;
+    try { if (typeof _mktValHist === 'function') { const hist = _mktValHist(); peS = _btMktPESeries(hist); mktRows = _btMktRows(hist); } } catch (e) { peS = null; mktRows = null; }
+    const mX = { tOf, series: bases.map(b => ({ c: b.d.closes, ts: b.d.timestamps })), tasiT, tasiC, recon, peS, mktRows };
     const ind = _btMarketIndicators(Object.assign({ recs }, mX));
     const nowInd = _btMarketIndicators(Object.assign({}, mX, { recs: [{ day: endDay }] }))[0];   // readings on the latest data day
     marketOverlay = _btMarketOverlay({ recs, P, pret, curveDays, years, nComplete, costPerSide: o.costPerSide, isNomuK: _isNomuK, iso,
                                        splitISO: weights ? weights.oosRange[0] : null, topN: o.topN, buyThreshold: o.buyThreshold, ind,
-                                       nowInd, nowDay: endDay });
+                                       nowInd, nowDay: endDay, bench3: bench.map(b => b[3]), bench12: bench.map(b => b[12]) });
   } catch (e) { marketOverlay = { error: String((e && e.message) || e) }; }
   prog(0.97, 'Time machine…');
 
@@ -19528,7 +19528,11 @@ function _btLabRun(X) {
 //              Trend Gauge lines are percentile-scored over the FULL series — look-ahead — so they
 //              are NOT used here.)
 //   dial       "risk dial": half invested when the TASI trend AND breadth are both negative, else full
+//   val        Valuation Score REBUILT with expanding windows (_btMktExpandingScores) ≥ 0.5 → invested
+//   trend      Trend Gauge REBUILT with expanding windows ≥ 0.5 → invested
+//   graded     share invested = (val + trend) ÷ 2 (one missing → the other)
 // A missing reading (too little history) = no signal = stays invested (counted in `unknown`).
+// Also `predict`: rank correlation of each reading with the average stock's next 3 / 12 months.
 // Indicator helpers (pure; each reads only data stamped ≤ tMs):
 // TASI 12-month trend at tMs: last close ≤ tMs (≤ 7 days old) ÷ the last close ≤ one year before it
 // (≤ 10 days earlier) − 1. → { r, d0, d1 (day numbers of the two closes) } or null.
@@ -19567,6 +19571,34 @@ function _btExpPctileAt(S, tMs, minN) {
   for (let q = 0; q <= i; q++) if (S[q].v <= cur) at++;
   return { pct: at / (i + 1), cur, n: i + 1 };
 }
+// The Market Valuation section's two composites REBUILT WITHOUT LOOK-AHEAD, at tMs, from the market
+// history rows (ascending [{ t (ms), pe, pb, ps, dy, cape, br50, br200, hl52 }], _buildMktValHistory).
+// The section's own Valuation Score / Trend Gauge lines rank each reading against the FULL series
+// (later readings included), so they cannot be used to decide at a past date. Here every reading is
+// ranked only against the readings up to tMs (expanding window, share at or below it; ≥ minN, default
+// 120, readings needed) and oriented so 1 = favourable: cheap for P/E, P/B, P/S and CAPE (1 −
+// percentile), a high dividend yield, strong breadth / more 52-week highs. Row in force = latest row
+// stamped ≤ tMs, no more than 10 days old.
+// → { f { pe, pb, ps, dy, cape, br50, br200, hl52 } (0–1 or null), val = mean of the available
+//     P/E, P/B, P/S, dividend-yield scores (the Valuation Score's components), trend = mean of the
+//     available breadth >50-day, >200-day and 52-week high/low scores (the Trend Gauge's) } or null.
+function _btMktExpandingScores(rows, tMs, minN) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  let lo = 0, hi = rows.length - 1, i = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (rows[m].t <= tMs) { i = m; lo = m + 1; } else hi = m - 1; }
+  if (i < 0 || tMs - rows[i].t > 10 * _BT_DAY) return null;
+  const min = minN || 120, DIR = { pe: -1, pb: -1, ps: -1, cape: -1, dy: 1, br50: 1, br200: 1, hl52: 1 };
+  const fin = v => typeof v === 'number' && Number.isFinite(v), f = {};
+  for (const k of Object.keys(DIR)) {
+    const cur = rows[i][k];
+    if (!fin(cur)) { f[k] = null; continue; }
+    let n = 0, at = 0;
+    for (let q = 0; q <= i; q++) { const v = rows[q][k]; if (fin(v)) { n++; if (v <= cur) at++; } }
+    f[k] = n >= min ? (DIR[k] > 0 ? at / n : 1 - at / n) : null;
+  }
+  const avg = ks => { const v = ks.map(k => f[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  return { f, val: avg(['pe', 'pb', 'ps', 'dy']), trend: avg(['br50', 'br200', 'hl52']) };
+}
 // The market P/E history (Market Valuation module, _buildMktValHistory: Σcap ÷ ΣTTM net income of the
 // ex-Aramco/ex-REIT basket from statements published by each day) → ascending [{ t, v }].
 function _btMktPESeries(hist) {
@@ -19574,16 +19606,25 @@ function _btMktPESeries(hist) {
   for (const v of (hist && typeof hist.values === 'function') ? hist.values() : []) if (v && v.pe > 0 && Number.isFinite(v.pe) && Number.isFinite(v.t)) out.push({ t: v.t, v: v.pe });
   return out.sort((a, b) => a.t - b.t);
 }
+// Market history (Map from _mktValHist) → ascending rows for _btMktExpandingScores.
+function _btMktRows(hist) {
+  const out = [];
+  for (const v of (hist && typeof hist.values === 'function') ? hist.values() : []) if (v && Number.isFinite(v.t)) out.push(v);
+  return out.sort((a, b) => a.t - b.t);
+}
 // Indicator readings at every rebalance date. X: { recs, tOf (day → end-of-day ms), series [{c, ts}]
-// (the backtest's cleaned closes), tasiT, tasiC, recon (Set of rebuilt TASI day numbers), peS }.
+// (the backtest's cleaned closes), tasiT, tasiC, recon (Set of rebuilt TASI day numbers), peS,
+// mktRows (market history rows for the expanding Valuation Score / Trend Gauge) }.
 function _btMarketIndicators(X) {
   return (X.recs || []).map(rec => {
     const t = X.tOf(rec.day);
     const a = _btTasiTrendAt(X.tasiT || [], X.tasiC || [], t);
     const b = _btBreadth200At(X.series, t, 20);
     const c = _btExpPctileAt(X.peS, t, 250);
+    const e = _btMktExpandingScores(X.mktRows, t, 120);
     return { tasi12: a ? a.r : null, tasiRecon: !!(a && X.recon && (X.recon.has(a.d0) || X.recon.has(a.d1))),
-             br200: b ? b.v : null, brN: b ? b.n : 0, pePct: c ? c.pct : null, pe: c ? c.cur : null, peN: c ? c.n : 0 };
+             br200: b ? b.v : null, brN: b ? b.n : 0, pePct: c ? c.pct : null, pe: c ? c.cur : null, peN: c ? c.n : 0,
+             val: e ? e.val : null, trend: e ? e.trend : null, f: e ? e.f : null };
   });
 }
 // The filters applied to three base strategies (Top-N, Top-N Main Market, all BUY signals), cash at 0 %
@@ -19615,6 +19656,10 @@ function _btMarketOverlay(X) {
     { id: 'pe', short: 'Market P/E not in its top 30%', label: 'Invested unless the market P/E is in the top 30% of its history so far', sig: x => x.pePct == null ? null : x.pePct <= 0.7, expo: x => onOff(x.pePct == null ? null : x.pePct <= 0.7) },
     { id: 'dial', short: 'Risk dial (½ when trend & breadth both down)', label: 'Fully invested, but only half when the TASI trend AND breadth are both negative', sig: x => (x.tasi12 == null || x.br200 == null) ? null : true,
       expo: x => (x.tasi12 != null && x.tasi12 <= 0 && x.br200 != null && x.br200 < 0.5) ? 0.5 : 1 },
+    { id: 'val', short: 'Valuation Score ≥ 50 (no look-ahead)', label: 'Invested while the market looks at least averagely cheap vs its own past (P/E, P/B, P/S, dividend yield — expanding window)', sig: x => x.val == null ? null : x.val >= 0.5, expo: x => onOff(x.val == null ? null : x.val >= 0.5) },
+    { id: 'trend', short: 'Trend Gauge ≥ 50 (no look-ahead)', label: 'Invested while breadth and new highs are at least average vs their own past (breadth >50-day, >200-day, 52-week highs vs lows — expanding window)', sig: x => x.trend == null ? null : x.trend >= 0.5, expo: x => onOff(x.trend == null ? null : x.trend >= 0.5) },
+    { id: 'graded', short: 'Graded: invested (Valuation + Trend) ÷ 2', label: 'Share invested = average of the Valuation Score and Trend Gauge (0–100 % of the money; one missing → the other; both missing → fully invested)', sig: x => (x.val == null && x.trend == null) ? null : true,
+      expo: x => { const v = [x.val, x.trend].filter(y => y != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 1; } },
   ];
   const cashFn = ann => ann > 0 ? (i => Math.pow(1 + ann, (days[i + 1] - days[i]) / 365.25) - 1) : null;
   const rows = [], baseRets = {};
@@ -19622,7 +19667,7 @@ function _btMarketOverlay(X) {
   for (const b of bases) for (const R of rules) {
     const e = ind.map(x => R.expo(x));
     const unknown = R.id === 'none' ? 0 : ind.filter(x => R.sig(x) == null).length;
-    let sw = 0; for (let i = 1; i < P; i++) if (e[i] !== e[i - 1]) sw++;
+    let sw = 0; for (let i = 1; i < P; i++) if (Math.abs(e[i] - e[i - 1]) >= 0.05) sw++;   // graded rule: moves of 5 %+ of the money
     for (const cash of [0, 0.03]) {
       const sim = _btSimulate(P, i => ({ rec: recs[i], i }), pret, x => {
         const ks = b.pick(x.rec), ex = e[x.i], m = new Map();
@@ -19656,11 +19701,34 @@ function _btMarketOverlay(X) {
     const both = alt.filter(r => r.h1.cagr > B.h1.cagr + 0.01 && r.h2.cagr > B.h2.cagr + 0.01);
     const cut = alt.filter(r => r.maxDD != null && B.maxDD != null && r.maxDD < B.maxDD - 0.02).sort((a, b) => a.maxDD - b.maxDD);
     const name = r => (rules.find(R => R.id === r.rule) || {}).short;
-    if (both.length) verdict = { tag: 'helps', text: `${both.map(name).join(' and ')} raised the Top-${topN} return in BOTH halves (${both.map(r => `${pc(r.cagr)}/yr vs ${pc(B.cagr)}`).join('; ')}) — a filter worth considering, but it was found on this same short sample.` };
+    const VAL_NOTE = 'Valuation (P/E, P/B, P/S, dividend yield vs history) is a long-horizon signal that ~3.5 years of data cannot really test.';
+    if (both.length) verdict = { tag: 'helps', text: `${both.map(name).join(' and ')} raised the Top-${topN} return in BOTH halves (${both.map(r => `${pc(r.cagr)}/yr vs ${pc(B.cagr)}`).join('; ')}) — a filter worth considering, but it was found on this same short sample. ${VAL_NOTE}` };
     else if (cut.length) {
       const c0 = cut[0], pos = alt.filter(r => r.h1.cagr > 0 && r.h2.cagr > 0).map(name);
-      verdict = { tag: 'risk', text: `No market filter raised the Top-${topN} return in both halves. They do cut the losses: ${name(c0)} limited the worst fall to −${pc(c0.maxDD)} (vs −${pc(B.maxDD)} always invested) but returned ${pc(c0.cagr)}/yr vs ${pc(B.cagr)} (${pt(c0.cagr - B.cagr)} pts) because it sat in cash during some rebounds.${pos.length ? ` Positive in both halves: ${pos.join(', ')}.` : ''} Read the market section as a risk dial — buy in stages or hold some cash when the market trend and breadth are weak — not as an on/off switch.` };
-    } else verdict = { tag: 'none', text: `No market filter improved the Top-${topN} strategy here (return or worst fall) — keep picking stocks by score and ignore market timing.` };
+      verdict = { tag: 'risk', text: `Market filters cut the worst falls but did not raise the Top-${topN} return in both halves in this sample: ${name(c0)} limited the worst fall to −${pc(c0.maxDD)} (vs −${pc(B.maxDD)} always invested) but returned ${pc(c0.cagr)}/yr vs ${pc(B.cagr)} (${pt(c0.cagr - B.cagr)} pts), because it sat out some rebounds.${pos.length ? ` Positive in both halves: ${pos.join(', ')}.` : ''} Breadth and trend are a risk signal for HOW FAST to buy — buy in stages, or keep some cash, when they are weak — not an on/off switch. ${VAL_NOTE}` };
+    } else verdict = { tag: 'none', text: `No market filter improved the Top-${topN} strategy here (return or worst fall) — keep picking stocks by score and ignore market timing. ${VAL_NOTE}` };
+  }
+  // Which market readings predicted the next 3 / 12 months of the AVERAGE stock (equal-weight
+  // universe)? Spearman rank correlation over the rebalance dates, readings oriented 1 = favourable.
+  // Consecutive windows overlap, so the independent observations are ≈ months ÷ horizon.
+  let predict = null;
+  if (Array.isArray(X.bench3) && Array.isArray(X.bench12)) {
+    const keys = [
+      ['tasi12', 'TASI 12-month trend', x => x.tasi12],
+      ['br200lvl', 'Breadth: share of stocks above their 200-day average', x => x.br200],
+      ['trend', 'Trend Gauge (breadth >50 & >200-day, 52-week highs; expanding)', x => x.trend],
+      ['f.br50', '· breadth >50-day vs its past', x => x.f && x.f.br50],
+      ['f.br200', '· breadth >200-day vs its past', x => x.f && x.f.br200],
+      ['f.hl52', '· 52-week highs vs lows vs its past', x => x.f && x.f.hl52],
+      ['val', 'Valuation Score (P/E, P/B, P/S, yield; expanding; cheap = high)', x => x.val],
+      ['f.pe', '· market P/E cheap vs its past', x => x.f && x.f.pe],
+      ['f.pb', '· P/B cheap vs its past', x => x.f && x.f.pb],
+      ['f.ps', '· P/S cheap vs its past', x => x.f && x.f.ps],
+      ['f.dy', '· dividend yield high vs its past', x => x.f && x.f.dy],
+      ['f.cape', 'CAPE cheap vs its past', x => x.f && x.f.cape],
+    ];
+    const ic = (get, y) => { const a = [], b = []; ind.forEach((x, i) => { const v = get(x), w = y[i]; if (typeof v === 'number' && Number.isFinite(v) && typeof w === 'number' && Number.isFinite(w)) { a.push(v); b.push(w); } }); return { rho: r4(_spearman(a, b)), n: a.length }; };
+    predict = keys.map(([id, label, get]) => { const a = ic(get, X.bench3), b = ic(get, X.bench12); return { id, label, h3: a, h12: b }; });
   }
   // "now" = readings on the latest data day when supplied (X.nowInd), else at the last rebalance
   const last = X.nowInd || (ind.length ? ind[ind.length - 1] : null);
@@ -19669,14 +19737,17 @@ function _btMarketOverlay(X) {
     version: 1, split: iso(recs[s].day), h1Range: [iso(recs[0].day), iso(recs[s].day)], h2Range: [iso(recs[s].day), iso(days[days.length - 1])],
     cashRates: [0, 0.03], hindsight: true,
     rules: rules.map(R => ({ id: R.id, short: R.short, label: R.label })), bases: bases.map(b => ({ id: b.id, label: b.label })), rows,
-    indicators: { dates: recs.map(r => iso(r.day)), tasi12: ind.map(x => r4(x.tasi12)), tasiRecon: ind.map(x => x.tasiRecon), br200: ind.map(x => r4(x.br200)), pePct: ind.map(x => r4(x.pePct)), pe: ind.map(x => x.pe == null ? null : Math.round(x.pe * 100) / 100) },
-    now: last && lastDay != null ? { date: iso(lastDay), tasi12: r4(last.tasi12), br200: r4(last.br200), pePct: r4(last.pePct), pe: last.pe == null ? null : Math.round(last.pe * 100) / 100 } : null,
-    verdict,
+    indicators: { dates: recs.map(r => iso(r.day)), tasi12: ind.map(x => r4(x.tasi12)), tasiRecon: ind.map(x => x.tasiRecon), br200: ind.map(x => r4(x.br200)), pePct: ind.map(x => r4(x.pePct)), pe: ind.map(x => x.pe == null ? null : Math.round(x.pe * 100) / 100),
+                  val: ind.map(x => r4(x.val)), trend: ind.map(x => r4(x.trend)) },
+    now: last && lastDay != null ? { date: iso(lastDay), tasi12: r4(last.tasi12), br200: r4(last.br200), pePct: r4(last.pePct), pe: last.pe == null ? null : Math.round(last.pe * 100) / 100, val: r4(last.val), trend: r4(last.trend) } : null,
+    verdict, predict,
     notes: [
       'Each rule decides at the month-end close from data available that day only: TASI closes up to then, each stock\'s own closes up to then (repaired like the backtest\'s prices), and the market P/E from statements already published — compared only with its own PAST readings (expanding window).',
       `Same stocks, dates, dividends and ${(costPerSide * 100).toFixed(3)}% cost per buy/sell as the strategy lab; moving between stocks and cash pays the cost too. Lines with cash at 3%/yr assume a deposit rate; at 0% the money just waits.`,
       `${ind.filter(x => x.tasiRecon).length} of ${P} TASI-trend readings use index levels rebuilt from the constituents (Yahoo stopped serving TASI history mid-July → late Nov 2026).`,
-      `No reading (too little history) counts as "no signal — stay invested": market P/E needs 250 daily readings first (${ind.filter(x => x.pePct == null).length} of ${P} months without one).`,
+      `No reading (too little history) counts as "no signal — stay invested": market P/E needs 250 daily readings first (${ind.filter(x => x.pePct == null).length} of ${P} months without one); the rebuilt Valuation Score / Trend Gauge need 120 readings per component (${ind.filter(x => x.val == null).length} / ${ind.filter(x => x.trend == null).length} months without one).`,
+      'Valuation Score and Trend Gauge here are REBUILT without look-ahead: each component (P/E, P/B, P/S, dividend yield; breadth above the 50- and 200-day averages, 52-week highs vs lows) is ranked only against its own readings up to that day. The lines on the Market Valuation chart rank against the whole history, later years included, so they would know the future of every past date.',
+      'Prediction table: rank correlation (Spearman) between each reading and what the average stock returned over the next 3 / 12 months. Consecutive months overlap (12-month windows share 11 months), so the independent observations are roughly the months ÷ 3 or ÷ 12 — a correlation from a dozen 12-month points is weak evidence.',
       'Hindsight: these rules were tried after a first look at this same data; with ~3.5 years and one bear phase, a filter that worked here may simply have caught that one episode.',
     ],
   };
@@ -20472,7 +20543,13 @@ function _btMarketHTML(res) {
   const B = Object.fromEntries((M.bases || []).map(b => [b.id, b]));
   const N = M.now;
   const state = (v, ok) => v == null ? 'no reading → invested' : ok ? 'invested' : '<b style="color:var(--amb)">cash</b>';
-  const nowTxt = N ? `Readings on ${escapeHTML(N.date)} (latest data): TASI 12-month trend ${_btP(N.tasi12)} → ${state(N.tasi12, N.tasi12 > 0)} · breadth ${N.br200 != null ? Math.round(N.br200 * 100) + '%' : '—'} of stocks above their 200-day average → ${state(N.br200, N.br200 >= 0.5)} · market P/E ${N.pe != null ? N.pe.toFixed(1) : '—'} at the ${N.pePct != null ? Math.round(N.pePct * 100) + 'th percentile' : '—'} of its history so far → ${state(N.pePct, N.pePct <= 0.7)} · risk dial: ${N.tasi12 != null && N.tasi12 <= 0 && N.br200 != null && N.br200 < 0.5 ? '<b style="color:var(--amb)">half</b>' : 'full'}.` : '';
+  const nowTxt = N ? `Readings on ${escapeHTML(N.date)} (latest data): TASI 12-month trend ${_btP(N.tasi12)} → ${state(N.tasi12, N.tasi12 > 0)} · breadth ${N.br200 != null ? Math.round(N.br200 * 100) + '%' : '—'} of stocks above their 200-day average → ${state(N.br200, N.br200 >= 0.5)} · market P/E ${N.pe != null ? N.pe.toFixed(1) : '—'} at the ${N.pePct != null ? Math.round(N.pePct * 100) + 'th percentile' : '—'} of its history so far → ${state(N.pePct, N.pePct <= 0.7)} · risk dial: ${N.tasi12 != null && N.tasi12 <= 0 && N.br200 != null && N.br200 < 0.5 ? '<b style="color:var(--amb)">half</b>' : 'full'} · Valuation Score ${N.val != null ? Math.round(N.val * 100) : '—'} · Trend Gauge ${N.trend != null ? Math.round(N.trend * 100) : '—'} (rebuilt, 100 = most favourable vs their own past) → graded ${(() => { const v = [N.val, N.trend].filter(x => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100) + '% invested' : 'fully invested'; })()}.` : '';
+  const P = Array.isArray(M.predict) ? M.predict : null;
+  const rhoCell = s => s && s.rho != null && s.n >= 6 ? `<td style="color:${_btCol(s.rho)}">${s.rho >= 0 ? '+' : ''}${s.rho.toFixed(2)}<span class="bt-small"> ·${s.n}</span></td>` : '<td>—</td>';
+  const predictHTML = P ? `<details style="margin-top:6px"><summary>Which market readings predicted the next 3 / 12 months?</summary>
+      <div class="bt-scroll" style="margin-top:4px"><table class="bt-t"><thead><tr><th>Reading (1 = favourable)</th><th ${T('bt_ic')}>3 m</th><th ${T('bt_ic')}>12 m</th></tr></thead><tbody>
+      ${P.map(x => `<tr><td>${escapeHTML(x.label)}</td>${rhoCell(x.h3)}${rhoCell(x.h12)}</tr>`).join('')}</tbody></table></div>
+      <div class="bt-small" style="margin-top:4px">Rank correlation with the average stock's return over the next 3 / 12 months (·n = months). Positive = favourable readings were followed by better returns. Windows overlap — 12-month windows share 11 months — so ${P[0] && P[0].h12 ? `${P[0].h12.n} monthly 12-month points are only about ${Math.max(1, Math.round(P[0].h12.n / 12))} independent years` : 'the independent observations are far fewer than the months'}: treat these as hints, not proof.</div></details>` : '';
   const tone = { helps: 'var(--green)', risk: 'var(--amb)', none: 'var(--tx3)' }[(M.verdict || {}).tag] || 'var(--tx3)';
   return `<div class="bt-sec" ${T('bt_mkt')}>Strategy lab — market filters</div>
     <div class="bt-note">Can the <b>Market Valuation</b> section tell you <i>when</i> to buy? Each rule decides at every month-end from what was known that day — invested in the strategy, or in cash. Ranked against the same strategy always invested (highlighted). CAGR and halves with cash earning 3%/yr.</div>
@@ -20483,6 +20560,7 @@ function _btMarketHTML(res) {
       <div class="bt-small" style="margin:6px 0 3px"><b>${escapeHTML((B.top10main || {}).label || '')}</b></div>${table('top10main')}
       <div class="bt-small" style="margin:8px 0 3px"><b>${escapeHTML((B.buy || {}).label || '')}</b></div>${table('buy')}
     </details>
+    ${predictHTML}
     <details style="margin-top:6px"><summary>Verdict for every filter (Top-10, cash 3%)</summary><ul style="margin:4px 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${(M.rules || []).filter(r => r.id !== 'none').map(r => { const a = get('top10', r.id, 0.03); return a ? `<li><b>${escapeHTML(r.label)}:</b> ${escapeHTML(a.verdict || '')}${a.unknown ? ` (${a.unknown} month(s) without a reading stayed invested)` : ''}</li>` : ''; }).join('')}</ul></details>
     <div class="bt-small" style="margin-top:4px">${hChip} = tried after a first look at this same data · In = months holding stocks · Switch = moves between stocks and cash · Max DD on month-end values.</div>
     <details style="margin-top:4px"><summary>How the market filters are measured</summary><ul style="margin:4px 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${(M.notes || []).map(n => `<li>${escapeHTML(n)}</li>`).join('')}</ul></details>`;
@@ -20651,8 +20729,10 @@ function _btCSV(res) {
     for (const x of MO.rows) row([x.base, x.rule, x.cash, x.cagr, x.cum, x.maxDD, x.vol, x.h1 && x.h1.cagr, x.h2 && x.h2.cagr, x.investedMonths, x.periods, x.avgExposure, x.switches, x.unknown, x.tVsBase, x.tag, x.verdict]);
     if (MO.verdict) row(['verdict', MO.verdict.text]);
     const I = MO.indicators;
-    if (I) { row(['[Market filter readings at each rebalance]']); row(['date', 'tasi12m', 'tasiRebuiltDays', 'breadth200', 'marketPE', 'marketPEpercentileSoFar']);
-      (I.dates || []).forEach((d, i) => row([d, I.tasi12[i], I.tasiRecon[i], I.br200[i], I.pe[i], I.pePct[i]])); }
+    if (I) { row(['[Market filter readings at each rebalance]']); row(['date', 'tasi12m', 'tasiRebuiltDays', 'breadth200', 'marketPE', 'marketPEpercentileSoFar', 'valuationScoreExpanding', 'trendGaugeExpanding']);
+      (I.dates || []).forEach((d, i) => row([d, I.tasi12[i], I.tasiRecon[i], I.br200[i], I.pe[i], I.pePct[i], I.val ? I.val[i] : '', I.trend ? I.trend[i] : ''])); }
+    if (Array.isArray(MO.predict)) { row(['[Market readings vs the average stock\'s next 3 / 12 months — Spearman rank correlation, readings oriented 1 = favourable; windows overlap]']); row(['reading', 'rho3m', 'months3m', 'rho12m', 'months12m']);
+      for (const x of MO.predict) row([x.label, x.h3 && x.h3.rho, x.h3 && x.h3.n, x.h12 && x.h12.rho, x.h12 && x.h12.n]); }
   }
   L.push(''); row(['[Time machine — top 20 by Combined score at each rebalance date]']);
   row(['date', 'rank', 'ticker', 'name', 'combined', 'signal', 'fvUpside', 'pe', 'priceThen', 'ret3m', 'ret12m', 'retToDate', 'avgStock3m', 'avgStock12m', 'avgStockToDate', 'tasi3m', 'tasi12m', 'tasiToDate']);
