@@ -10,7 +10,8 @@
 //   closes: { "1010.SR": { c: [..], t: [..] } },          // ~5y daily
 //   tasi:   { price, change, closes, timestamps, ytdReturn },
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
-//   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // ~10y daily
+//   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // daily since ~2000
+//   crypto: { BTC: { closes: [usd..], timestamps: [sec..], sym: 'BTC-USD', fetched } }       // daily since ~2014
 // }
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -512,17 +513,21 @@ async function fetchGold() {
   }
   return null;
 }
-// ── Gold price HISTORY — daily USD/oz closes, ~10 years, for the portfolio's Opportunity Radar
-// (gold vs its own past: z-score, drawdown, trend). Stored ADDITIVELY in the gold object as
+// ── Gold price HISTORY — daily USD/oz closes, as far back as Yahoo goes (GC=F: Aug 2000), for the
+// portfolio's Opportunity Radar gold model (10-month trend rule, 12-month momentum, REAL price vs
+// its 10-year real average, drawdown from the all-time high — the 10-year real average needs well
+// over 10 years of prices to be tested on its own past). Stored ADDITIVELY in the gold object as
 // gold.closes / gold.timestamps (+ histSym); old dashboards ignore the fields. The client
 // converts to SAR/gram (× USDSAR 3.75 ÷ 31.1035) — the peg is constant, so ratios are identical.
 // Source: Yahoo GC=F = the COMEX FRONT-MONTH futures contract, not spot (the spot symbols
 // XAUUSD=X / XAU=X 404 on the chart API). It tracks spot closely (≈0.5%); each contract roll
 // shifts the series by that small futures-vs-spot basis, which is noise for month/year signals.
 // Merged BY TRADING DAY with the previous snapshot's history (fresh wins on the same day), so a
-// failed or shorter fetch never loses history; trimmed to the last GOLD_HIST_YEARS (~45 KB).
-const GOLD_HIST_YEARS = 10.5;
-// Yahoo chart JSON → { timestamps:[sec], closes:[usdOz] } oldest→newest, or null.
+// failed or shorter fetch never loses history; trimmed to the last GOLD_HIST_YEARS (≈ 6.6k closes
+// since 2000 ≈ 130 KB — the cap only matters decades from now).
+const GOLD_HIST_YEARS = 30;
+// Yahoo chart JSON → { timestamps:[sec], closes:[price] } oldest→newest, or null. Generic for any
+// daily chart payload (used for gold and bitcoin).
 function parseGoldHistory(j) {
   const res = j?.chart?.result?.[0];
   if (!res) return null;
@@ -534,23 +539,63 @@ function parseGoldHistory(j) {
   }
   return closes.length ? { timestamps, closes } : null;
 }
-// Union the previous history with this run's (fresh wins per UTC day), keep the last ~10.5 years.
-function mergeGoldHistory(prevGold, fresh, nowSec = Date.now() / 1000) {
-  const u = unionByDay(prevGold?.closes?.length ? prevGold : null, fresh);
-  const minSec = nowSec - GOLD_HIST_YEARS * 365.25 * DAY;
+// Union the previous history with this run's (fresh wins per UTC day), keep the last `keepYears`.
+function mergeDailyHistory(prev, fresh, keepYears, nowSec = Date.now() / 1000) {
+  const u = unionByDay(prev?.closes?.length ? prev : null, fresh);
+  const minSec = nowSec - keepYears * 365.25 * DAY;
   const keep = [];
   for (let i = 0; i < u.timestamps.length; i++) if (u.timestamps[i] >= minSec) keep.push(i);
   return { timestamps: keep.map(i => u.timestamps[i]), closes: keep.map(i => u.closes[i]) };
 }
-async function fetchGoldHistory(get = fetchJSON) {
-  for (const [host, range] of [['query1', '10y'], ['query2', '10y'], ['query1', '5y']]) {
+function mergeGoldHistory(prevGold, fresh, nowSec = Date.now() / 1000) {
+  return mergeDailyHistory(prevGold, fresh, GOLD_HIST_YEARS, nowSec);
+}
+// A DAILY series (median gap ≤ 5 days). Yahoo may silently coarsen a long range to weekly/monthly
+// bars — such a payload would wreck the 200-day / 10-month averages, so it is rejected.
+function isDailyHistory(h) {
+  const ts = h?.timestamps || [];
+  if (ts.length < 3) return false;
+  const g = [];
+  for (let i = 1; i < ts.length; i++) g.push(ts[i] - ts[i - 1]);
+  g.sort((a, b) => a - b);
+  return g[Math.floor(g.length / 2)] <= 5 * DAY;
+}
+// Daily history for a Yahoo symbol: the longest range first (`max`), then shorter fallbacks. Every
+// failure is logged; returns null when nothing usable arrived (the caller carries the old history).
+async function fetchDailyHistory(sym, label, get = fetchJSON, minCloses = 200) {
+  const enc = encodeURIComponent(sym);
+  for (const [host, range] of [['query1', 'max'], ['query2', 'max'], ['query1', '10y'], ['query2', '10y'], ['query1', '5y']]) {
     try {
-      const h = parseGoldHistory(await get(`https://${host}.finance.yahoo.com/v8/finance/chart/GC%3DF?range=${range}&interval=1d`));
-      if (h && h.closes.length >= 200) return h;
-      console.warn(`gold history ${host}/${range}: only ${h ? h.closes.length : 0} closes`);
-    } catch (e) { console.warn(`gold history ${host}/${range}: ${e.message}`); }
+      const h = parseGoldHistory(await get(`https://${host}.finance.yahoo.com/v8/finance/chart/${enc}?range=${range}&interval=1d`));
+      if (h && h.closes.length >= minCloses && isDailyHistory(h)) {
+        console.log(`${label} history ${host}/${range}: OK ${h.closes.length} closes ${isoDay(h.timestamps[0])} → ${isoDay(h.timestamps[h.timestamps.length - 1])}`);
+        return h;
+      }
+      console.warn(`${label} history ${host}/${range}: ${!h ? 'no result' : h.closes.length < minCloses ? `only ${h.closes.length} closes` : 'not daily bars'}`);
+    } catch (e) { console.warn(`${label} history ${host}/${range}: ${e.message}`); }
   }
   return null;
+}
+async function fetchGoldHistory(get = fetchJSON) {
+  return fetchDailyHistory('GC=F', 'gold', get);
+}
+
+// ── Bitcoin price HISTORY — daily BTC-USD closes since Yahoo's start (Sep 2014), for the radar's
+// bitcoin model (spot-bitcoin ETFs such as IBIT hold bitcoin 1:1 minus a small fee, and IBIT's own
+// history only starts in Jan 2024 — far too short for cycle signals). Stored ADDITIVELY as
+//   crypto: { BTC: { closes: [usd], timestamps: [sec], sym: 'BTC-USD', fetched: <ms of last good fetch> } }
+// Same rules as gold: merged by UTC day with the previous snapshot (fresh wins), a failed fetch
+// carries the previous history forward unchanged (≈ 4.5k closes ≈ 90 KB).
+const CRYPTO_HIST_YEARS = 30;
+function buildCrypto(prevCrypto, freshBtc, nowMs = Date.now()) {
+  const prev = prevCrypto?.BTC;
+  const h = mergeDailyHistory(prev, freshBtc, CRYPTO_HIST_YEARS, nowMs / 1000);
+  if (!h.closes.length) return null;
+  return { ...(prevCrypto || {}),
+           BTC: { closes: h.closes, timestamps: h.timestamps, sym: 'BTC-USD', fetched: freshBtc ? nowMs : (prev?.fetched || 0) } };
+}
+async function fetchCryptoHistory(get = fetchJSON) {
+  return fetchDailyHistory('BTC-USD', 'bitcoin', get, 400);
 }
 let gold = (await fetchGold()) || prevSnap?.gold || null;
 const goldHist = await fetchGoldHistory();
@@ -565,6 +610,16 @@ if (gold) {
   else console.warn('Gold history: unavailable (no previous history to carry)');
 }
 console.log(gold ? `Gold: ${gold.sarGram} SAR/gram (${gold.usdOz} USD/oz via ${gold.sym})` : 'Gold: unavailable this run');
+
+// Bitcoin history (radar's bitcoin model for IBIT & other spot-bitcoin ETFs). Never fatal.
+let crypto = prevSnap?.crypto || null;
+try {
+  const btcHist = await fetchCryptoHistory();
+  crypto = buildCrypto(prevSnap?.crypto, btcHist);
+  const b = crypto?.BTC;
+  if (b) console.log(`Bitcoin history: ${b.closes.length} daily closes ${isoDay(b.timestamps[0])} → ${isoDay(b.timestamps[b.timestamps.length - 1])} (last ${b.closes[b.closes.length - 1]} USD)${btcHist ? '' : ' — fetch failed, previous history carried forward'}`);
+  else console.warn('Bitcoin history: unavailable (fetch failed and no previous history to carry)');
+} catch (e) { console.warn(`Bitcoin history: ${e.message} — previous block carried forward`); }
 
 // Fill quote gaps from spark closes (price = last close, change = vs previous).
 // Record the LAST ACTUAL TRADE time per derived quote: Yahoo keeps serving old spark
@@ -670,7 +725,7 @@ try { events = await fetchEvents(tickers, prevSnap?.events); }
 catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}) };
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 writeFileSync(join(ROOT, 'data', 'market_snapshot.json'), JSON.stringify(snapshot));
 console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB)`);
