@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (362 assertions + imports tests/backtest.test.mjs 77 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 133 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -172,7 +172,7 @@ Files: engine/backtest/panel in TASI_Dashboard.html (`_btStockAt`, `_btRun`, `_b
 Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_pv3StockOppFallback`,
 `_pv3RadarRank`, `_pv3RadarRefresh` (event `tasi:backtest`); gold history `gold.closes/timestamps/histSym` (data job).
 
-### PHASE 2 plan (owner request 2026-12-02) — IN PROGRESS, save/commit at every step
+### PHASE 2 (owner request 2026-12-02) — DONE v20261202c (decisions pending with owner)
 Owner asked: (1) backtest the GOLD and BITCOIN radar scores; (2) is the criteria weighting good? (3) are the
 criteria evaluations right? (4) ideas to raise CAGR — only stocks ≥ 80? sell when no longer viable?
 Evidence so far (data/backtest.json): current weights 30/20/35/15/0 OOS +2.3% (3m excess, top fifth) > equal +2.0%
@@ -192,6 +192,18 @@ Work split (2 worktree agents):
   (2008–26), IC 0.16 — NO timing evidence; BTC timing +22.7% vs hold +41.5% (2019–26), IC 0.52 (weak, <2 cycles);
   graded exposure (score/100) ≈ same-exposure buy&hold. Suggestion: treat "Hold" as keep-holding (not cash);
   gold value half kept score < 60 through the 2024–26 rally.
+  B DONE (merged 977cbbf): STRATEGY LAB `res.lab` (`_btSimulate`, `_btHoldPick`, `_btBlendOrder`, `_btMomCombinedOrder`,
+  `_btLabRun`, `_btSelfChecks` → server job refuses to publish on failure). Bugs fixed: dividend-yield LOOK-AHEAD in
+  `_btStockAt` (events used only if an ex-date ≤ t exists), Retal 4322 split-day dividend (`_btFixSplitDivs`, backtest/
+  radar only). Self-checks: brute-force IC 0 diff, dividends 0 diff, look-ahead 184,965 values 0 diff. Results (43
+  rebal., halves split 2024-12-31): Top-10 8.8%/yr (H1 19.4, H2 0.2); score ≥80 −10.6% (cash 25/43 months) → NO;
+  Top-5 2.2%, Top-20 2.9% → worse; hold-while-viable (≥60) 8.7% with 72% less turnover → practical; momentum
+  filter 9.2%, Technical→momentum 10.5% (H1-driven, hindsight); weights: KEEP 30/20/35/15 (OOS +2.3% best).
+  DCA question (owner): `_pv3DcaCompare(curve)` in radar gold/BTC line — gold: monthly 2.40× vs signal 2.23× (monthly
+  wins, 28% of 5-yr windows for signal); BTC: signal 2.70× vs monthly 2.63× (small; tilted beats monthly in 96% of
+  3-yr windows). Deployed v20261202c. Guide v1.9.
+  NEXT (owner decision): adopt hold-while-viable as a portfolio rule? swap Technical→momentum (keep 20%)? re-check
+  after 6–12 more months of weekly backtests.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";

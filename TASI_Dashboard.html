@@ -17,7 +17,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261202b'; // bump this string on every deploy that matters
+  var V='20261202c'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -453,7 +453,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261202b · Opportunity Radar: gold and IBIT now have their own models instead of the stock-style one. Gold: 10-month trend rule, 12-month momentum vs the 5.5% risk-free rate, today's price vs its 10-year average in today's money, and distance from the all-time high — judged against gold's own history since 2000. IBIT (and other spot-bitcoin ETFs): analysed through Bitcoin's own history since 2014 — Mayer Multiple (price ÷ 200-day average), price vs the 200-week average, drop from the all-time high, 12-month momentum and the 4-year halving cycle (low weight), with honest notes on Bitcoin's volatility and short history · v20261202a · Smarter scores from the backtest: a petrochemical/materials/energy company with fewer than 3 years of statements no longer gets “cheap” points for one year's P/E, ROE or margin (that year may be the top of the cycle — the time machine showed Sipchem ranked #1 in April 2023 on its record year, just before falling ~64%), and any P/E below 3 (one-off gain or data error) no longer counts as cheap. Backtest after the fix: Top-10 monthly +8.1%/yr (was +3.7%), BUY-rated +3.2%/yr (was +0.3%). New backtest line “Top-10, Main Market only” (+7.4%/yr) shows the edge doesn't rely on thinly traded Nomu stocks · v20261201d · New 🧪 Backtest & Time Machine (header button): see what the dashboard would have said at any month since Apr 2023 — using only the prices and financial statements public at that time — and what following it returned (Top-10 monthly +3.7%/yr after costs vs −5.3%/yr for the average stock and +0.5%/yr for TASI incl. dividends); which criteria actually predicted returns; suggested weights tested on unseen data; export to share. Re-runs automatically every week. New 🎯 Opportunity Radar in your portfolio: each holding (stocks, gold, ETFs, funds) gets a buy-timing score, zone, upside estimate and reasons, with evidence from what happened after similar past readings, plus “best buy-timing right now” and “next SAR” suggestions (computed on your device only). Gold now has 10 years of price history (from the next data update). 2020.SR correctly named SABIC Agri-Nutrients (petrochemicals)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261202c · Backtest answers your questions: 🧪 new Strategy lab compares buying rules — buying only stocks scoring 80+ failed (no stock qualified for months, lost money); top-5 and top-20 were worse than top-10; “sell only when a stock stops being viable” earned about the same as monthly top-10 with ~70% less trading; momentum ideas look promising but unproven. Your score weights held up best on unseen data. Two backtest data bugs fixed (a dividend look-ahead and an unadjusted split-day dividend) and every run now self-checks its maths. New gold & bitcoin timing backtest: the gold score did not time gold (buy-and-hold won); for bitcoin the score ranked future returns well but sitting in cash missed rallies. The radar's gold/bitcoin rows now also show monthly buying vs waiting for signals — for gold, monthly buying won · v20261202b · Opportunity Radar: gold and IBIT now have their own models instead of the stock-style one. Gold: 10-month trend rule, 12-month momentum vs the 5.5% risk-free rate, today's price vs its 10-year average in today's money, and distance from the all-time high — judged against gold's own history since 2000. IBIT (and other spot-bitcoin ETFs): analysed through Bitcoin's own history since 2014 — Mayer Multiple (price ÷ 200-day average), price vs the 200-week average, drop from the all-time high, 12-month momentum and the 4-year halving cycle (low weight), with honest notes on Bitcoin's volatility and short history · v20261202a · Smarter scores from the backtest: a petrochemical/materials/energy company with fewer than 3 years of statements no longer gets “cheap” points for one year's P/E, ROE or margin (that year may be the top of the cycle — the time machine showed Sipchem ranked #1 in April 2023 on its record year, just before falling ~64%), and any P/E below 3 (one-off gain or data error) no longer counts as cheap. Backtest after the fix: Top-10 monthly +8.1%/yr (was +3.7%), BUY-rated +3.2%/yr (was +0.3%). New backtest line “Top-10, Main Market only” (+7.4%/yr) shows the edge doesn't rely on thinly traded Nomu stocks</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4025,6 +4025,33 @@ function _pv3RadarItems() {
 
 // One evidence line from the gold / bitcoin model backtest (🧪 panel) for a gold or spot-bitcoin
 // holding scored by its own model; '' when the backtest results don't include it.
+// Regular monthly buying vs buying at the radar's signals, on the asset backtest's month-end
+// series (curve.score[i] decided at month-end, traded at curve.price[i]; final value at the
+// last price). Same money in every strategy: 1 unit a month; money not yet invested waits in
+// cash at 0%. Owner question 2026-12-02: "is it better to buy at the suggested time or pay
+// monthly?" Returns { dca, signal, tilted } as value ÷ money in (and IRR), or null.
+//   dca     — invest every month          signal — save, invest everything when score ≥ 60
+//   tilted  — invest min(savings, score ÷ 50) each month (score 75 → 1.5×, 25 → 0.5×)
+function _pv3DcaCompare(curve) {
+  const P = curve && curve.price, S = curve && curve.score;
+  if (!Array.isArray(P) || !Array.isArray(S) || S.length < 24 || P.length < S.length + 1) return null;
+  const run = mode => {
+    let units = 0, pot = 0; const cf = [];
+    for (let i = 0; i < S.length; i++) {
+      pot += 1; cf.push(-1);
+      const s = S[i], p = P[i]; if (!(p > 0)) continue;
+      const amt = mode === 'dca' ? pot : mode === 'signal' ? (s >= 60 ? pot : 0) : Math.min(pot, Math.max(0, (s || 0) / 50));
+      units += amt / p; pot -= amt;
+    }
+    const final = units * P[S.length] + pot;
+    cf.push(final);
+    let lo = -0.99, hi = 1;
+    const npv = r => cf.reduce((acc, x, k) => acc + x / Math.pow(1 + r, k), 0);
+    for (let k = 0; k < 120; k++) { const m = (lo + hi) / 2; if (npv(m) > 0) lo = m; else hi = m; }
+    return { mult: final / S.length, irr: Math.pow(1 + (lo + hi) / 2, 12) - 1 };
+  };
+  return { dca: run('dca'), signal: run('signal'), tilted: run('tilted'), months: S.length };
+}
 function _pv3AssetBtLine(res, styleT) {
   const A = window._btResults && window._btResults.assets;
   const k = res && !res.modelFallback ? (res.model === 'gold' ? 'gold' : res.model === 'bitcoin' ? 'btc' : null) : null;
@@ -4034,7 +4061,10 @@ function _pv3AssetBtLine(res, styleT) {
   const p = x => _atPct(x, 1), dd = x => '−' + Math.round(x * 100) + '%';
   const v = a.verdict || {}, col = { good: 'var(--green)', mixed: 'var(--amb)', risk: 'var(--blue)', none: 'var(--red)' }[v.tone] || 'var(--tx2)';
   const fee = k === 'btc' && a.etf ? ` (bitcoin itself; ${escapeHTML(a.etf.ticker)} ≈ ${(a.etf.fee * 100).toFixed(2)}%/yr less)` : '';
-  return `<div style="${styleT || ''};color:var(--tx2);margin-top:6px;padding:6px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2);overflow-wrap:anywhere">🧪 Timing-rule backtest ${escapeHTML(String(a.from).slice(0, 4))}–${escapeHTML(String(a.to).slice(0, 4))}${fee}: buying at score ≥ ${a.params?.threshold || 60}, cash otherwise → <b>${p(Tm.cagr)}/yr</b> vs buy-and-hold <b>${p(H.cagr)}/yr</b>, max drawdown ${dd(Tm.maxDD)} vs ${dd(H.maxDD)} (invested ${Math.round((Tm.invested || 0) * 100)}% of months).${v.short ? ` Verdict: <span style="color:${col}">${escapeHTML(v.short)}</span>.` : ''} <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Details</a></div>`;
+  return `<div style="${styleT || ''};color:var(--tx2);margin-top:6px;padding:6px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2);overflow-wrap:anywhere">🧪 Timing-rule backtest ${escapeHTML(String(a.from).slice(0, 4))}–${escapeHTML(String(a.to).slice(0, 4))}${fee}: buying at score ≥ ${a.params?.threshold || 60}, cash otherwise → <b>${p(Tm.cagr)}/yr</b> vs buy-and-hold <b>${p(H.cagr)}/yr</b>, max drawdown ${dd(Tm.maxDD)} vs ${dd(H.maxDD)} (invested ${Math.round((Tm.invested || 0) * 100)}% of months).${v.short ? ` Verdict: <span style="color:${col}">${escapeHTML(v.short)}</span>.` : ''} ${(() => { const D = _pv3DcaCompare(a.curve); if (!D) return '';
+    const best = [['monthly buying', D.dca], ['buying only at signals', D.signal], ['buying more when the score is high', D.tilted]].sort((x, y) => y[1].mult - x[1].mult)[0];
+    const m = x => x.mult.toFixed(2) + '×';
+    return `<br>💵 <b>Monthly buying vs waiting for signals</b> (same money, ${D.months} months): every month ${m(D.dca)} the money in (${p(D.dca.irr)}/yr) · only at score ≥ 60 ${m(D.signal)} (${p(D.signal.irr)}/yr) · more when the score is high ${m(D.tilted)} (${p(D.tilted.irr)}/yr). Best here: <b>${best[0]}</b>${Math.abs(D.signal.mult - D.dca.mult) / D.dca.mult < 0.05 ? ' — but the gap is small' : ''}.`; })()} <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Details</a></div>`;
 }
 
 function _pv3RadarHTML() {
