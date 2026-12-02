@@ -1159,6 +1159,8 @@ const pioStock = (over = {}) => ({
 await import('./backtest.test.mjs');
 // gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
 await import('./asset_backtest.test.mjs');
+// screener table: ⚙ Columns preference parsing + Momentum / Rank columns (own file; sets exitCode on failure)
+await import('./table_cols.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
