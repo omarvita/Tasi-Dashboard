@@ -17937,6 +17937,39 @@ function _btCleanCloses(closes, timestamps, splits, isNomu) {
   if (changed) out.c = c;
   return out;
 }
+// Dividend listed on a split / bonus-issue day WITHOUT the split adjustment (Yahoo quirk found by
+// the lab's dividend self-check: 4322.SR 2023-05-03, SAR 2.40 next to a 10-for-1 split while every
+// other Retal dividend is ~0.16 and the price did not drop — a fake 25 % "yield" = +30 % total
+// return). Repaired only when all hold: a split of ratio r ≥ 1.5 listed within 3 days of the
+// ex-date, the amount ≥ 10 % of the cum-dividend close (last close before the ex-date, ≤ 15 days
+// earlier) and amount ÷ r < 10 % → amount ÷ r. Genuine split-day dividends (Tadawul AGMs often
+// approve both) have normal 1–3 % yields and are untouched.
+// Returns { divs (the input array when nothing changed), fixes [{ type: 'div-split', d, from, to }] }.
+function _btFixSplitDivs(divs, splits, closes, timestamps) {
+  const out = { divs, fixes: [] };
+  if (!Array.isArray(divs) || !divs.length || !Array.isArray(splits) || !splits.length || !Array.isArray(closes) || !Array.isArray(timestamps) || closes.length !== timestamps.length) return out;
+  const day = t => Math.floor(_btMs(Number(t)) / _BT_DAY);
+  const days = timestamps.map(day);
+  let res = null;
+  divs.forEach((e, q) => {
+    const k = day(e && e[0]), a = Number(e && e[1]);
+    if (!(a > 0) || !Number.isFinite(k)) return;
+    const sp = splits.find(s => Number(s[1]) > 0 && Number(s[2]) > 0 && Math.abs(day(s[0]) - k) <= 3 && Number(s[1]) / Number(s[2]) >= 1.5);
+    if (!sp) return;
+    const r = Number(sp[1]) / Number(sp[2]);
+    let lo = 0, hi = days.length - 1, j = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (days[m] < k) { j = m; lo = m + 1; } else hi = m - 1; }
+    if (j < 0 || k - days[j] > 15 || !(closes[j] > 0)) return;
+    const P = closes[j];
+    if (a / P >= 0.10 && a / r / P < 0.10) {
+      if (!res) res = divs.slice();
+      res[q] = [e[0], a / r];
+      out.fixes.push({ type: 'div-split', d: new Date(k * _BT_DAY).toISOString().slice(0, 10), from: a, to: Math.round(a / r * 1e6) / 1e6 });
+    }
+  });
+  if (res) out.divs = res;
+  return out;
+}
 // Total-return closes (dividends reinvested, _totalReturnCloses) with each corporate-action step of
 // _btCleanCloses neutralized (every earlier value × the step ratio → a zero return across it).
 // Only steps at index < closes.length apply (a truncated point-in-time series).
@@ -17959,8 +17992,8 @@ function _btCleanFor(d) {
   if (hit && hit.ver === ver && hit.ts === d.timestamps) return hit;
   const splits = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
   const cl = _btCleanCloses(c, d.timestamps, splits, d.isNomu);
-  const divs = typeof _divsFor === 'function' ? _divsFor(d.ticker) : [];
-  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes, tr: _btTRSeries(cl.c, d.timestamps, divs, cl.steps) };
+  const dv = _btFixSplitDivs(typeof _divsFor === 'function' ? _divsFor(d.ticker) : [], splits, cl.c, d.timestamps);
+  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), tr: _btTRSeries(cl.c, d.timestamps, dv.divs, cl.steps) };
   _btCleanMemo.set(c, res);
   return res;
 }
@@ -18455,14 +18488,14 @@ function _btLabVerdict(v, b) {
   else if (c1 > 0 || c2 > 0) { tag = 'one'; head = `better in only one half (${pt(d1)} / ${pt(d2)} pts a year)`; }
   else if (c1 < 0 || c2 < 0) { tag = 'worse'; head = `${c1 < 0 && c2 < 0 ? 'worse in both halves' : 'worse in one half, similar in the other'} (${pt(d1)} / ${pt(d2)} pts a year)`; }
   else head = `similar return to Top-10 in both halves (${pt(d1)} / ${pt(d2)} pts a year)`;
-  if (b && v.turnover != null && b.turnover > 0) {
+  if (b && v.turnover != null && b.turnover > 0 && !(v.cashMonths * 2 > P)) {
     const r = v.turnover / b.turnover;
     if (r <= 0.7) notes.push(`${Math.round((1 - r) * 100)}% less trading`);
     else if (r >= 1.3) notes.push(`${Math.round((r - 1) * 100)}% more trading`);
   }
   if (b && v.maxDD != null && b.maxDD != null && Math.abs(v.maxDD - b.maxDD) >= 0.05)
     notes.push(`worst fall ${v.maxDD > b.maxDD ? 'deeper' : 'shallower'} (−${(v.maxDD * 100).toFixed(0)}% vs −${(b.maxDD * 100).toFixed(0)}%)`);
-  if (v.tVsBase != null && tag !== 'similar' && Math.abs(v.tVsBase) < 2) notes.push(`monthly difference t = ${v.tVsBase.toFixed(1)}: could easily be luck`);
+  if (v.tVsBase != null && tag !== 'similar' && Math.abs(v.tVsBase) < 2) notes.push(`the gap is within luck (monthly t = ${v.tVsBase.toFixed(1)})`);
   if (v.hindsight) notes.push(`hindsight: ${v.why || 'idea found in this same data'} — expect less in future`);
   return { tag, text: head + (notes.length ? '; ' + notes.join('; ') : '') + '.' };
 }
@@ -18525,9 +18558,9 @@ async function _btRunInner(opts, onProgress) {
     if (!Array.isArray(c) || !Array.isArray(t) || c.length < 60 || t.length !== c.length) continue;
     const raw = d.rawTwelveData || {};
     const splits = (_corpEv[d.ticker] && _corpEv[d.ticker].s) || null;
-    const divs = _divsFor(d.ticker);
     const cl = _btCleanCloses(c, t, splits, d.isNomu);
-    if (cl.fixes.length) dataFixes.push({ tk: d.ticker, fixes: cl.fixes });
+    const dv = _btFixSplitDivs(_divsFor(d.ticker), splits, cl.c, t), divs = dv.divs;
+    if (cl.fixes.length || dv.fixes.length) dataFixes.push({ tk: d.ticker, fixes: cl.fixes.concat(dv.fixes) });
     const dd = { ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
                  closes: cl.c, timestamps: t, price: d.price, mktCap: d.mktCap,
                  rawTwelveData: { annual: raw.annual, quarterly: raw.quarterly } };
@@ -18748,7 +18781,7 @@ async function _btRunInner(opts, onProgress) {
     `Costs: ${(o.costPerSide * 100).toFixed(3)}% per side on traded value for the strategies (no slippage or market impact modelled; thinly traded small caps would cost more). Benchmarks carry no costs.`,
     `TASI benchmark = index level + a ${(_BT_TASI_DIV * 100).toFixed(1)}%/yr dividend proxy; ${tasiRecon.filter(Boolean).length} of ${P} periods touch days where the index level was rebuilt from its constituents (Yahoo stopped serving TASI history, mid-July → late Nov 2026).`,
     '12-month results overlap (consecutive start months share 11 months), so they are far less independent than their count suggests; t-stats are adjusted roughly by ÷√horizon.',
-    `Price-data repairs (listed in dataFixes): ${dataFixes.length} stocks had Yahoo glitches — single-day bad ticks replaced, ${dataFixes.filter(x => x.fixes.some(f => f.type === 'split')).length} share consolidation/split(s) Yahoo had not applied to the prices, and over-limit jumps from rights issues or capital changes counted as a zero return (not a loss or a gain).`,
+    `Price-data repairs (listed in dataFixes): ${dataFixes.length} stocks had Yahoo glitches — single-day bad ticks replaced, ${dataFixes.filter(x => x.fixes.some(f => f.type === 'split')).length} share consolidation/split(s) Yahoo had not applied to the prices, ${dataFixes.filter(x => x.fixes.some(f => f.type === 'div-split')).length} dividend(s) listed on a split day without the split adjustment (divided by the split ratio), and over-limit jumps from rights issues or capital changes counted as a zero return (not a loss or a gain).`,
     'Past performance does not guarantee future results. This is research, not investment advice.',
   ];
   const res = {
@@ -18798,6 +18831,7 @@ function _btLabRun(X) {
     { id: 'top5',  group: 'size', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
     { id: 'top10', group: 'size', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
     { id: 'top20', group: 'size', label: 'Top-20 by Combined', pick: rec => top(rec.ranked, 20) },
+    { id: 'thr65', group: 'threshold', label: 'Every stock with score ≥ 65 (all BUY signals)', pick: rec => rec.ranked.filter(r => r.c >= 65).map(r => r.k) },
     { id: 'thr70', group: 'threshold', label: 'Every stock with score ≥ 70', pick: rec => rec.ranked.filter(r => r.c >= 70).map(r => r.k) },
     { id: 'thr75', group: 'threshold', label: 'Every stock with score ≥ 75', pick: rec => rec.ranked.filter(r => r.c >= 75).map(r => r.k) },
     { id: 'thr80', group: 'threshold', label: 'Every stock with score ≥ 80', pick: rec => rec.ranked.filter(r => r.c >= 80).map(r => r.k) },
@@ -19364,7 +19398,7 @@ function _btPanelHTML(res) {
   const fx = res.dataFixes || [];
   h += `<div class="bt-sec">Caveats — read before trusting any number</div>
     <div class="bt-box"><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${(res.caveats || []).map(c => `<li>${escapeHTML(c)}</li>`).join('')}</ul>
-    ${fx.length ? `<details style="margin-top:6px"><summary>Price-data repairs (${fx.length} stocks)</summary><div class="bt-small" style="margin-top:4px">${fx.map(x => `${escapeHTML(x.tk)}: ${x.fixes.map(f => escapeHTML(f.type === 'split' ? `consolidation/split ×${(+f.r).toFixed(3)} applied before ${f.d}` : f.type === 'bad-tick' ? `bad tick ${f.from}${f.to !== f.from ? '→' + f.to : ''} replaced` : `jump ×${f.f} on ${f.d} counted as 0% return`)).join('; ')}`).join('<br>')}</div></details>` : ''}
+    ${fx.length ? `<details style="margin-top:6px"><summary>Price-data repairs (${fx.length} stocks)</summary><div class="bt-small" style="margin-top:4px">${fx.map(x => `${escapeHTML(x.tk)}: ${x.fixes.map(f => escapeHTML(f.type === 'split' ? `consolidation/split ×${(+f.r).toFixed(3)} applied before ${f.d}` : f.type === 'bad-tick' ? `bad tick ${f.from}${f.to !== f.from ? '→' + f.to : ''} replaced` : f.type === 'div-split' ? `dividend ${f.from} on ${f.d} not split-adjusted → ${f.to}` : `jump ×${f.f} on ${f.d} counted as 0% return`)).join('; ')}`).join('<br>')}</div></details>` : ''}
     </div>
     ${_btRunControlsHTML(res)}
     ${_btHowHTML()}`;
