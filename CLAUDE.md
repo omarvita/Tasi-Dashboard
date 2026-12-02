@@ -172,6 +172,21 @@ Files: engine/backtest/panel in TASI_Dashboard.html (`_btStockAt`, `_btRun`, `_b
 Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_pv3StockOppFallback`,
 `_pv3RadarRank`, `_pv3RadarRefresh` (event `tasi:backtest`); gold history `gold.closes/timestamps/histSym` (data job).
 
+### PHASE 2 plan (owner request 2026-12-02) — IN PROGRESS, save/commit at every step
+Owner asked: (1) backtest the GOLD and BITCOIN radar scores; (2) is the criteria weighting good? (3) are the
+criteria evaluations right? (4) ideas to raise CAGR — only stocks ≥ 80? sell when no longer viable?
+Evidence so far (data/backtest.json): current weights 30/20/35/15/0 OOS +2.3% (3m excess, top fifth) > equal +2.0%
+> best-in-sample 100% PEG +1.6% → keep weights; Technical (20%) IC ≈ 0 (none); 12-1 momentum strongest (3m IC
+0.131, t 3.1) but NOT in the score; low-vol 12m IC 0.142; pullback-from-52w-high works in REVERSE.
+Work split (2 worktree agents):
+ A) asset-model backtest: month-end point-in-time scores of `_goldTiming`/`_btcTiming` → timing strategy (hold when
+    score ≥ 60 else cash) vs buy-and-hold, zone forward-return table, time-series IC; panel section + backtest.json
+    field `assets` (public data) + radar evidence line.
+ B) stock STRATEGY LAB in `_btRunInner` (`res.lab`, additive): top-5/10/20, thresholds ≥70/75/80, hold-until-
+    not-viable (keep while rank ≤ 25 & score ≥ 60), momentum filter (12-1 > 0), combined+momentum blend,
+    "Technical → momentum" weights variant; each with first-half / second-half CAGR (OOS honesty); independent IC
+    verification; panel "Strategy lab" section. Live scoring defaults NOT changed until owner agrees.
+
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
   monthly-interval request + query2 retry; `fetchDividendSchedule` returns null on failure), XIRR
