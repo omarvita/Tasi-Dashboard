@@ -84,15 +84,16 @@ const jobCtx = vm.createContext({ console });
     }
     throw new Error(`unbalanced braces extracting ${name}`);
   };
-  for (const re of [/^const DAY = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m, /^const GOLD_HIST_YEARS = [^;\n]+;/m]) {
+  for (const re of [/^const DAY = [^;\n]+;/m, /^const isoDay = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m, /^const GOLD_HIST_YEARS = [^;\n]+;/m, /^const CRYPTO_HIST_YEARS = [^;\n]+;/m]) {
     const m = jobSrc.match(re); if (!m) throw new Error(`${re} not found in fetch_market_data.mjs`);
     vm.runInContext(m[0], jobCtx);
   }
-  for (const fn of ['parseChartEvents', 'mergeEventsCarry', 'unionByDay', 'parseGoldHistory', 'mergeGoldHistory']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
-  // fetchGoldHistory is async with an injectable fetcher — extract it with its `async` keyword.
-  vm.runInContext('async ' + extractFrom(jobSrc, 'fetchGoldHistory'), jobCtx);
+  for (const fn of ['parseChartEvents', 'mergeEventsCarry', 'unionByDay', 'parseGoldHistory', 'mergeDailyHistory', 'mergeGoldHistory', 'isDailyHistory', 'buildCrypto']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
+  // The history fetchers are async with an injectable fetcher — extract them with their `async` keyword.
+  for (const fn of ['fetchDailyHistory', 'fetchGoldHistory', 'fetchCryptoHistory']) vm.runInContext('async ' + extractFrom(jobSrc, fn), jobCtx);
 }
-const { parseChartEvents, mergeEventsCarry, parseGoldHistory, mergeGoldHistory, fetchGoldHistory } = jobCtx;
+const { parseChartEvents, mergeEventsCarry, parseGoldHistory, mergeGoldHistory, fetchGoldHistory,
+        isDailyHistory, buildCrypto, fetchCryptoHistory } = jobCtx;
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 // `const` declarations aren't exposed on the context object — re-export the table by
 // reference so tests can read its (mutating) values.
@@ -563,12 +564,12 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   const h = parseGoldHistory(mk([3, 2, 1, 0], [2000.123, null, 2010.5, 2020]));
   eq(h, { timestamps: [now - 3 * D, now - D, now], closes: [2000.12, 2010.5, 2020] }, 'gold: parse drops null closes, rounds to cents');
   eq(parseGoldHistory({ chart: { result: null, error: { code: 'Not Found' } } }), null, 'gold: no result → null');
-  // merge: previous history kept, fresh wins on the same UTC day, >10.5y trimmed
-  const prev = { sarGram: 1, timestamps: [now - 4000 * D, now - 10 * D, now - D], closes: [1000, 1900, 1999] };
+  // merge: previous history kept, fresh wins on the same UTC day, >30y trimmed (long history since 2000 kept)
+  const prev = { sarGram: 1, timestamps: [now - 11000 * D, now - 9000 * D, now - 10 * D, now - D], closes: [300, 1000, 1900, 1999] };
   const fresh = { timestamps: [now - D + 3600, now], closes: [2001, 2020] };
   const m = mergeGoldHistory(prev, fresh, now);
-  eq(m.closes, [1900, 2001, 2020], 'gold: union by day — same day fresh wins, older-than-10.5y dropped, prior history carried');
-  eq(mergeGoldHistory(prev, null, now).closes, [1900, 1999], 'gold: failed fetch → previous history carried forward');
+  eq(m.closes, [1000, 1900, 2001, 2020], 'gold: union by day — same day fresh wins, ~25-year-old close kept, older-than-30y dropped');
+  eq(mergeGoldHistory(prev, null, now).closes, [1000, 1900, 1999], 'gold: failed fetch → previous history carried forward');
   eq(mergeGoldHistory(null, fresh, now).closes, [2001, 2020], 'gold: first run with no previous history');
   eq(mergeGoldHistory({ sarGram: 1 }, null, now).closes, [], 'gold: old snapshot without history + failed fetch → empty (no crash)');
   // fetchGoldHistory against a mock fetcher: first host 404s, second answers with 300 closes
@@ -577,8 +578,41 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   const mock = async url => { calls.push(url); if (calls.length === 1) { const e = new Error('HTTP 404'); e.permanent = true; throw e; } return mk(days, days.map(d => 1500 + d)); };
   const fh = await fetchGoldHistory(mock);
   eq(fh && fh.closes.length, 300, 'gold: fetchGoldHistory falls back to the next host and returns the history');
-  eq(calls[0].includes('GC%3DF') && calls[0].includes('range=10y') && calls[0].includes('interval=1d'), true, 'gold: requests GC=F 10y daily');
+  eq(calls[0].includes('GC%3DF') && calls[0].includes('range=max') && calls[0].includes('interval=1d'), true, 'gold: requests the longest GC=F daily history first (range=max)');
   eq(await fetchGoldHistory(async () => mk([1, 0], [1, 2])), null, 'gold: a payload with < 200 closes everywhere → null (carry previous)');
+  // a long range silently coarsened to monthly bars is rejected → next attempt
+  const monthly = Array.from({ length: 300 }, (_, i) => (299 - i) * 30);
+  eq(isDailyHistory({ timestamps: monthly.map(d => now - d * D) }), false, 'job: monthly bars are not a daily history');
+  eq(isDailyHistory({ timestamps: days.map(d => now - d * D) }), true, 'job: daily bars detected');
+  const calls2 = [];
+  const mock2 = async url => { calls2.push(url); return calls2.length === 1 ? mk(monthly, monthly.map(d => 900 + d)) : mk(days, days.map(d => 1500 + d)); };
+  const fh2 = await fetchGoldHistory(mock2);
+  eq([calls2.length, fh2 && fh2.closes.length], [2, 300], 'gold: coarsened (monthly) payload rejected, next host used');
+  eq(await fetchGoldHistory(async () => { throw new Error('HTTP 500'); }), null, 'gold: every attempt failing → null (caller carries the old history)');
+}
+
+// ════════ data job: bitcoin price history (BTC-USD, daily since 2014) — mocks only ════════
+{
+  const D = 86400, now = Date.UTC(2026, 11, 1, 12) / 1000;
+  const mk = (days, closes) => ({ chart: { result: [{ meta: {}, timestamp: days.map(d => now - d * D), indicators: { quote: [{ close: closes }] } }] } });
+  const days = Array.from({ length: 4400 }, (_, i) => 4399 - i);
+  const calls = [];
+  const mock = async url => { calls.push(url); return mk(days, days.map(d => d % 7 === 0 ? null : 400 + (4400 - d) * 20)); };
+  const h = await fetchCryptoHistory(mock);
+  eq(calls.length === 1 && calls[0].includes('BTC-USD') && calls[0].includes('range=max') && calls[0].includes('interval=1d'), true, 'btc: requests BTC-USD range=max daily');
+  eq(h.closes.length, 4400 - days.filter(d => d % 7 === 0).length, 'btc: null closes dropped');
+  const short = [];
+  const fhS = await fetchCryptoHistory(async url => { short.push(url); return mk(days.slice(-150), days.slice(-150).map(d => 60000 + d)); });
+  eq([fhS, short.length], [null, 5], 'btc: < 400 closes on every attempt → null after trying all 5 range/host combinations');
+  // buildCrypto: merge by day with the previous snapshot; carry forward on failure; additive shape
+  const prev = { BTC: { closes: [100, 200, 300], timestamps: [now - 3 * D, now - 2 * D, now - D], sym: 'BTC-USD', fetched: 111 } };
+  const fresh = { timestamps: [now - D + 7200, now], closes: [310, 320] };
+  const b1 = buildCrypto(prev, fresh, now * 1000);
+  eq([b1.BTC.closes, b1.BTC.sym, b1.BTC.fetched], [[100, 200, 310, 320], 'BTC-USD', now * 1000], 'btc: union by day (fresh wins same day), fetched = now');
+  const b2 = buildCrypto(prev, null, now * 1000);
+  eq([b2.BTC.closes, b2.BTC.fetched], [[100, 200, 300], 111], 'btc: failed fetch → previous history and its fetch time carried forward');
+  eq(buildCrypto(null, null, now * 1000), null, 'btc: no previous history and a failed fetch → no crypto block (field omitted)');
+  eq(buildCrypto(undefined, fresh, now * 1000).BTC.closes, [310, 320], 'btc: first run');
 }
 
 // ════════ Spacing: YoY / TTM never assume "N rows back = 1 year" ════════
