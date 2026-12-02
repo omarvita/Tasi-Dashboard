@@ -58,6 +58,16 @@ function validate(r) {
   for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) if (r?.curves?.[k]?.length !== n) errs.push(`curve ${k} length mismatch`);
   if (!r?.factorIC?.keys?.length) errs.push('no factor ICs');
   if (!r?.timeMachine?.dates?.length) errs.push('empty time machine');
+  // Strategy lab (additive) + the engine's self-checks: a failed check means the evaluation itself
+  // is wrong (look-ahead, dividends missing from returns, IC arithmetic) — never publish that.
+  const L = r?.lab;
+  if (!L) errs.push('no strategy lab');
+  else if (L.error) errs.push(`strategy lab failed: ${L.error}`);
+  else {
+    if (!(L.variants?.length >= 10) || L.variants.some(v => !fin(v.cagr) || !fin(v.maxDD))) errs.push('strategy lab: missing variants or non-finite stats');
+    const C = L.checks || {};
+    for (const k of ['ic', 'dividends', 'lookahead', 'combined']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] || null).slice(0, 300)}`);
+  }
   return errs;
 }
 
@@ -90,7 +100,8 @@ try {
   log('snapshots applied:', JSON.stringify(info));
   const json = await page.evaluate(async () => {
     let last = -1;
-    const r = await _btRun({ env: 'headless' }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
+    // auditDates: the look-ahead self-check re-scores EVERY rebalance date (the browser run does 6)
+    const r = await _btRun({ env: 'headless', auditDates: 999 }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
     return JSON.stringify(r);
   });
   const res = JSON.parse(json);
@@ -102,6 +113,11 @@ try {
     const s = res.strategies, pc = x => x == null ? '—' : (x * 100).toFixed(1) + '%';
     log(`✓ wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB) · ${res.period.start} → ${res.period.end} · ${res.period.rebalances} rebalances · run ${(res.runtimeMs / 1000).toFixed(1)} s`);
     for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) log(`  ${s[k].label.padEnd(48)} CAGR ${pc(s[k].cagr).padStart(7)} · cum ${pc(s[k].cum).padStart(7)} · maxDD ${pc(s[k].maxDD).padStart(6)} · hit vs EW ${pc(s[k].hitEW)}`);
+    const L = res.lab, V = Object.fromEntries(L.variants.map(v => [v.id, v]));
+    log(`  Strategy lab (ranked by 2nd-half CAGR; halves ${L.h1Range.join('→')} | ${L.h2Range.join('→')}):`);
+    for (const id of L.order) { const v = V[id]; log(`    ${(v.label + (v.hindsight ? ' [H]' : '')).slice(0, 58).padEnd(58)} CAGR ${pc(v.cagr).padStart(7)} · DD ${pc(v.maxDD).padStart(6)} · 1st ${pc(v.h1?.cagr).padStart(7)} · 2nd ${pc(v.h2?.cagr).padStart(7)} · turn ${pc(v.turnover).padStart(6)} · held ${String(v.avgHoldings).padStart(5)} · cash ${v.cashMonths}`); }
+    const C = L.checks;
+    log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · Combined ${C.combined.mismatches} mismatches`);
     if (json.length > 1.5 * 1024 * 1024) log('⚠ result larger than 1.5 MB');
   }
 } catch (e) {

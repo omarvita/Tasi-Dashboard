@@ -18811,7 +18811,8 @@ async function _btRunInner(opts, onProgress) {
 //   { version 1, split, h1Range, h2Range, h1Periods, h2Periods, base 'top10', order [ids by 2nd-half
 //     CAGR], variants [{ id, label, group size|threshold|hold|momentum|weights|main, hindsight, why,
 //     cagr, cum, maxDD, vol, hitEW, turnover, avgHoldings, minHoldings, cashMonths, periods,
-//     h1 {cagr,cum,periods,years}, h2 {…}, tVsBase, beatsBaseBoth, beatsEWBoth, tag, verdict, curve }],
+//     h1 {cagr,cum,periods,years}, h2 {…}, tVsBase, beatsBaseBoth, beatsEWBoth, tag, verdict,
+//     curve (growth of 1 at each of `dates`) }], dates [P + 1 period boundaries],
 //     refs { ew, tasi: { label, cagr, cum, maxDD, h1, h2 } }, objective { nIS, nOOS, rows [{ id, label,
 //     is, oos }] } (the weight search's yardstick for weight ideas), checks (see _btSelfChecks), notes [] }
 function _btLabRun(X) {
@@ -18906,7 +18907,7 @@ function _btLabRun(X) {
   const end = iso(days[days.length - 1]);
   return {
     version: 1, base: 'top10', split: iso(recs[s].day), h1Range: [iso(recs[0].day), iso(recs[s].day)], h2Range: [iso(recs[s].day), end],
-    h1Periods: s, h2Periods: P - s, order, variants: V,
+    h1Periods: s, h2Periods: P - s, dates: days.map(iso), order, variants: V,
     refs: { ew: ref('Average stock (equal-weight)', ewRets), tasi: ref('TASI + 3.5%/yr dividends', tasiRets) },
     objective,
     notes: [
@@ -19374,6 +19375,8 @@ function _btPanelHTML(res) {
       : `It did <b>not</b> beat your current weights on the later, unseen months (${_btP(W.best.oos)} vs ${_btP(W.current.oos)}) — most likely luck in the first half. Keep your current weights.`} Nothing is applied automatically — change weights in ⚙ Settings if you decide to.</div></div>
     <details><summary>Next 4 best in-sample weight sets</summary><div class="bt-scroll"><table class="bt-t"><tbody>${(W.top || []).slice(1).map((x, i) => wRow('#' + (i + 2), x, false)).join('')}</tbody></table></div></details>`;
   }
+  // (5b) strategy lab
+  h += _btLabHTML(res);
   // (6) time machine
   const TM = (res.timeMachine && res.timeMachine.dates) || [];
   if (TM.length) {
@@ -19432,6 +19435,113 @@ function _btTimeMachineHTML(res, i) {
   <div class="bt-small" style="margin-top:4px">— = the window reaches beyond today's data. Returns include dividends.</div>`;
 }
 
+// ── Strategy lab section (res.lab, see _btLabRun) ──────────────────────────────────────────
+Object.assign(TIPS, {
+  bt_lab:    'The same point-in-time scores, month-end dates, total returns and 0.155% costs as the strategies above — only the rule for what to buy and when to sell changes. Each rule is one continuous run; its return is also shown separately for the first and second half of the period.',
+  bt_half:   'Compound yearly return within each half of the backtest. The split date is where the weight search\'s out-of-sample part begins. A real edge should show up in BOTH halves; the table is ranked by the second half because those later months are the closest thing to an unseen test.',
+  bt_cashm:  'Months in which the rule held no stock at all (no stock met the condition), so the money sat in cash earning nothing.',
+  bt_held:   'Average number of stocks held per month (months in cash count as 0).',
+  bt_hind:   'Hindsight: this idea was suggested by the same data it is tested on (for example 12-1 momentum looked strongest in the factor table above, or a rule was picked because it did best). Its numbers flatter it — expect less in future.',
+  bt_checks: 'Automatic checks of the backtest\'s own arithmetic on the real data, re-done by independent routes every time it runs.',
+});
+function _btLabHTML(res) {
+  const L = res && res.lab;
+  if (!L) return '';
+  if (L.error) return `<div class="bt-sec" ${T('bt_lab')}>Strategy lab</div><div class="bt-note" style="color:var(--amb)">⚠ The strategy lab could not run: ${escapeHTML(L.error)}</div>`;
+  if (!Array.isArray(L.variants) || !L.variants.length) return '';
+  const V = Object.fromEntries(L.variants.map(v => [v.id, v]));
+  const base = V[L.base] || V.top10;
+  const pc0 = x => typeof x === 'number' && Number.isFinite(x) ? (x > 0 ? '+' : '') + (x * 100).toFixed(0) + '%' : '—';
+  const dd = x => typeof x === 'number' && Number.isFinite(x) ? '−' + (x * 100).toFixed(0) + '%' : '—';
+  const cell = x => `<td style="color:${_btCol(x)}">${_btP(x)}</td>`;
+  const hChip = `<span class="bt-chip" style="color:var(--amb);border-color:var(--amb)" ${T('bt_hind')}>H</span>`;
+  const short = v => v ? `${_btP(v.cagr)}/yr (${_btP(v.h1 && v.h1.cagr)} then ${_btP(v.h2 && v.h2.cagr)})` : '—';
+  let h = `<div class="bt-sec" ${T('bt_lab')}>Strategy lab — other buying &amp; selling rules</div>
+    <div class="bt-note">Same scores, dates, dividends and costs — only the rule changes. Ranked by the <b>second half</b> (${escapeHTML((L.h2Range || []).join(' → '))}, ${L.h2Periods} months): a rule that only shines in the first half (${escapeHTML((L.h1Range || []).join(' → '))}) is probably luck.</div>`;
+  // (a) plain answers to the owner's questions
+  const ans = [];
+  const sayV = (q, id) => { const v = V[id]; if (v && v.verdict) ans.push(`<li><b>${q}</b> ${escapeHTML(v.label)}: ${short(v)} vs Top-10 ${short(base)} — ${escapeHTML(v.verdict)}</li>`); };
+  sayV('Only stocks scoring ≥ 80?', 'thr80');
+  sayV('Sell only when a stock is no longer viable?', 'hold60');
+  sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
+  sayV('Add 12-1 momentum?', 'techMom');
+  const both = L.variants.filter(v => v.tag === 'both');
+  const bothTxt = both.length
+    ? `Beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves: ${both.map(v => escapeHTML(v.label) + (v.hindsight ? ' (hindsight)' : '')).join('; ')}.`
+    : 'No rule beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves — the current Top-10 monthly rule is as good as anything tried here.';
+  h += `<div class="bt-box"><div class="bt-note" style="margin:0 0 4px">${bothTxt}</div><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ans.join('')}</ul></div>`;
+  // (b) table
+  const ids = (L.order || L.variants.map(v => v.id)).filter(id => V[id]);
+  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${escapeHTML(v.label)}${v.hindsight ? ' ' + hChip : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td>${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td>${v.cashMonths || 0}</td></tr>`;
+  const ref = r => r ? `<tr class="bt-bench"><td>${escapeHTML(r.label)}</td>${cell(r.cagr)}<td>${dd(r.maxDD)}</td>${cell(r.h1 && r.h1.cagr)}${cell(r.h2 && r.h2.cagr)}<td>—</td><td>—</td><td>—</td></tr>` : '';
+  h += `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Rule</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_maxdd')}>Max DD</th><th ${T('bt_half')}>1st half</th><th ${T('bt_half')}>2nd half</th><th ${T('bt_turnover')}>Turn.</th><th ${T('bt_held')}>Held</th><th ${T('bt_cashm')}>Cash mo.</th></tr></thead><tbody>
+    ${ids.map(id => row(V[id])).join('')}${ref(L.refs && L.refs.ew)}${ref(L.refs && L.refs.tasi)}</tbody></table></div>
+    <div class="bt-small" style="margin-top:4px">Highlighted = Top-10 baseline · ${hChip} = idea suggested by this same data (hindsight) · CAGR over the whole period, after costs, dividends reinvested · Turn. = share of the portfolio replaced per month · cash earns 0%.</div>
+    <div style="position:relative;height:210px;margin-top:8px"><canvas id="bt-lab-curve"></canvas></div>
+    <div class="bt-small">Growth of 100 SAR · vertical line ▲ = start of the second half (${escapeHTML(L.split || '')}).</div>`;
+  // (c) verdict per idea
+  h += `<details style="margin-top:6px" open><summary>Verdict per rule (vs Top-10, first half / second half)</summary><ul style="margin:4px 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ids.filter(id => V[id] !== base).map(id => `<li><b>${escapeHTML(V[id].label)}:</b> ${escapeHTML(V[id].verdict || '')}</li>`).join('')}</ul></details>`;
+  // (d) weight ideas on the weight search's yardstick
+  const O = L.objective;
+  if (O && Array.isArray(O.rows) && O.rows.length) {
+    h += `<div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th ${T('bt_weights')}>Score-weight idea</th><th ${T('bt_is')}>1st half</th><th ${T('bt_oos')}>2nd half</th></tr></thead><tbody>
+      ${O.rows.map(x => `<tr${x.id === 'current' ? ' style="background:var(--adm)"' : ''}><td>${escapeHTML(x.label)}${x.id !== 'current' ? ' ' + hChip : ''}</td>${cell(x.is)}<td style="color:${_btCol(x.oos)}"><b>${_btP(x.oos)}</b></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="bt-small" style="margin-top:4px">Same yardstick as the weight search above: 3-month return of the top fifth by Combined minus the average stock, averaged over ${O.nIS} + ${O.nOOS} months.</div>`;
+  }
+  // (e) honesty
+  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0"><b>⚠ Overfitting warning.</b> ${L.variants.length} rules were tried on the same ~${(res.period && res.period.years || 0).toFixed(1)} years, so the best-looking one is partly luck — and rules marked ${hChip} were suggested by this very data. Prefer a rule that makes economic sense <b>and</b> beats the baseline in both halves; a gap whose monthly t is below ~2 could easily be chance. Nothing here changes the dashboard — it only reports.</div></div>`;
+  // (f) self-checks
+  const C = L.checks;
+  if (C) {
+    const mark = okv => okv ? '<span style="color:var(--green)">✓</span>' : '<span style="color:var(--amb)">⚠</span>';
+    const n = x => (x || 0).toLocaleString('en-US');
+    const lines = [];
+    if (C.ic) lines.push(`${mark(C.ic.ok)} <b>Signal quality (IC)</b>: ${n(C.ic.compared)} monthly values recomputed with an independent brute-force rank correlation — max difference ${C.ic.maxDiff}${C.ic.nullMismatch ? `, ${C.ic.nullMismatch} missing-value mismatches` : ''}.`);
+    if (C.dividends) {
+      const e = C.dividends.example;
+      lines.push(`${mark(C.dividends.ok)} <b>Dividends included</b>: in ${n(C.dividends.compared)} stock-months with an ex-dividend date, the engine's return equals a hand calculation from the closes and dividends (max difference ${C.dividends.maxDiff}).${e ? ` Biggest: ${escapeHTML(String(e.tk).replace(/\.SR$/, ''))} ${escapeHTML(e.from)} → ${escapeHTML(e.to)}: price ${_btP(e.priceRet)}, with the ${e.divs.map(x => (+x[1]).toFixed(2)).join(' + ')} SAR dividend ${_btP(e.engineRet)}.` : ''}`);
+    }
+    if (C.lookahead) {
+      const la = C.lookahead;
+      lines.push(`${mark(la.ok)} <b>No look-ahead</b>: ${la.dates.length} rebalance date(s) re-scored from data cut at that date (later prices, unpublished statements and later dividends removed): ${n(la.stocks)} stock-dates, ${n(la.fields)} values — ${la.mismatches ? `<b style="color:var(--amb)">${n(la.mismatches)} differences</b> (${escapeHTML(Object.entries(la.byField || {}).map(([k, v]) => k + ' ' + v).join(', '))})` : '0 differences'}.`);
+    }
+    if (C.combined) lines.push(`${mark(C.combined.ok)} <b>Score arithmetic</b>: the fast Combined used by the weight search and this lab equals the dashboard's own rule for ${n(C.combined.compared)} stock-months${C.combined.mismatches ? ` (${C.combined.mismatches} mismatches)` : ''}.`);
+    h += `<div class="bt-box" ${T('bt_checks')}><div class="bt-small" style="margin-bottom:4px">SELF-CHECKS OF THE EVALUATION</div><div class="bt-note" style="margin:0;line-height:1.7">${lines.join('<br>')}</div></div>`;
+  }
+  return h;
+}
+// Growth-of-100 chart for the lab: baseline, the best other rule in the second half, the
+// hold-until-not-viable rule, score ≥ 80 only, and the average stock.
+function _btDrawLabChart(res, st) {
+  const L = res && res.lab, cv = document.getElementById('bt-lab-curve');
+  if (!cv || !L || !Array.isArray(L.variants) || typeof Chart === 'undefined') return;
+  const V = Object.fromEntries(L.variants.map(v => [v.id, v]));
+  const bestAlt = (L.order || []).map(id => V[id]).find(v => v && v.id !== L.base);
+  const pick = [[V[L.base], '#00d4aa', 2.4], [bestAlt, '#60a5fa', 1.8], [V.hold60, '#a855f7', 1.8], [V.thr80, '#ef4444', 1.4]];
+  const seen = new Set(), datasets = [];
+  for (const [v, col, bw] of pick) {
+    if (!v || seen.has(v.id) || !Array.isArray(v.curve)) continue;
+    seen.add(v.id);
+    datasets.push({ label: v.label.replace(' (baseline)', '').replace('Every stock with ', ''), data: v.curve.map(x => x == null ? null : +(x * 100).toFixed(2)), borderColor: col, backgroundColor: col, borderWidth: bw, pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true });
+  }
+  const ewC = res.curves && res.curves.ew;
+  if (Array.isArray(ewC) && ewC.length === (L.dates || []).length) datasets.push({ label: 'Average stock', data: ewC.map(x => x == null ? null : +(x * 100).toFixed(2)), borderColor: '#f59e0b', backgroundColor: '#f59e0b', borderWidth: 1.4, borderDash: [4, 3], pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true });
+  const splitIdx = (L.dates || []).indexOf(L.split), nD = (L.dates || []).length, step = Math.max(1, Math.ceil(nD / 6));
+  _btCharts.lab = new Chart(cv, {
+    type: 'line',
+    data: { labels: L.dates, datasets },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { color: st.tick, font: { size: 9 }, boxWidth: 10, padding: 6 } },
+        tooltip: { callbacks: { title: it => it.length ? String(it[0].label) + (it[0].dataIndex >= splitIdx && splitIdx >= 0 ? ' · 2nd half' : ' · 1st half') : '', label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : c.parsed.y.toFixed(1)}` } } },
+      // every date is a tick (so the split date gets its own grid line) but only ~6 are labelled
+      scales: { x: { ticks: { color: st.tick, font: { size: 8 }, autoSkip: false, maxRotation: 0,
+                       callback: function (v, i) { const l = this.getLabelForValue(v) || ''; return i === splitIdx ? '▲' + l.slice(0, 7) : (i % step === 0 && Math.abs(i - splitIdx) > 2 ? l.slice(0, 7) : ''); } },
+                     grid: { drawTicks: false, color: c => (c.index === splitIdx ? (st.light ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.4)') : 'transparent') } },
+                y: { ticks: { color: st.tick, font: { size: 8 } }, grid: { color: st.grid }, title: { display: true, text: 'value of 100 SAR', color: st.tick, font: { size: 8 } } } } },
+  });
+}
+
 function _btDrawCharts(res) {
   if (!res || !document.getElementById('bt-curve')) return;
   if (typeof Chart === 'undefined') { if ((_btDrawCharts._n = (_btDrawCharts._n || 0) + 1) <= 50) setTimeout(() => _btDrawCharts(window._btResults), 200); return; }
@@ -19460,6 +19570,7 @@ function _btDrawCharts(res) {
                   y: { ticks: { color: tick, font: { size: 8 } }, grid: { color: grid }, title: { display: true, text: 'value of 100 SAR', color: tick, font: { size: 8 } } } } },
     });
   }
+  _btDrawLabChart(res, { tick, grid, light });
   const qv = document.getElementById('bt-quint');
   const Q = res.quintiles || [];
   if (qv && Q.length) {
@@ -19527,6 +19638,24 @@ function _btCSV(res) {
     row(['set', ...W.keys, 'inSample', 'outOfSample']);
     const wr = (n, x) => x && row([n, ...W.keys.map(k => x.w[k]), x.is, x.oos]);
     wr('current', W.current); wr('bestInSample', W.best); wr('equal', W.equal); (W.top || []).forEach((x, i) => wr('top' + (i + 1), x));
+  }
+  const LB = res.lab;
+  if (LB && Array.isArray(LB.variants)) {
+    const byId = Object.fromEntries(LB.variants.map(v => [v.id, v]));
+    L.push(''); row([`[Strategy lab — ranked by second-half CAGR; first half ${(LB.h1Range || []).join('..')}, second half ${(LB.h2Range || []).join('..')}; baseline ${LB.base}]`]);
+    row(['rank', 'id', 'rule', 'hindsight', 'cagr', 'total', 'maxDD', 'volatility', 'cagrFirstHalf', 'cagrSecondHalf', 'turnover', 'avgHoldings', 'minHoldings', 'cashMonths', 'hitVsAvgStock', 'tVsBaseline', 'beatsBaselineBothHalves', 'beatsAvgStockBothHalves', 'verdictTag', 'verdict']);
+    (LB.order || []).forEach((id, i) => { const v = byId[id]; if (v) row([i + 1, v.id, v.label, v.hindsight ? (v.why || 'yes') : '', v.cagr, v.cum, v.maxDD, v.vol, v.h1 && v.h1.cagr, v.h2 && v.h2.cagr, v.turnover, v.avgHoldings, v.minHoldings, v.cashMonths, v.hitEW, v.tVsBase, v.beatsBaseBoth, v.beatsEWBoth, v.tag, v.verdict]); });
+    for (const k of ['ew', 'tasi']) { const r = LB.refs && LB.refs[k]; if (r) row(['', k, r.label, '', r.cagr, r.cum, r.maxDD, '', r.h1 && r.h1.cagr, r.h2 && r.h2.cagr]); }
+    if (LB.objective) { row(['[Score-weight ideas — top-fifth 3-month excess over the average stock]']); row(['idea', 'firstHalf', 'secondHalf']); for (const x of LB.objective.rows || []) row([x.label, x.is, x.oos]); }
+    const C = LB.checks;
+    if (C) {
+      row(['[Self-checks of the evaluation]']); row(['check', 'ok', 'compared', 'maxDifference', 'mismatches', 'detail']);
+      if (C.ic) row(['IC recomputed by brute force', C.ic.ok, C.ic.compared, C.ic.maxDiff, C.ic.nullMismatch, `published means within ${C.ic.publishedMeanMaxDiff}`]);
+      if (C.dividends) { const e = C.dividends.example; row(['forward returns include dividends', C.dividends.ok, C.dividends.compared, C.dividends.maxDiff, '', e ? `${e.tk} ${e.from}..${e.to}: price ${e.priceRet}, cash dividend ${e.cashRet}, reinvested ${e.exactRet}, engine ${e.engineRet}` : '']); }
+      if (C.lookahead) row(['no look-ahead (re-scored from data cut at t)', C.lookahead.ok, C.lookahead.fields, '', C.lookahead.mismatches, `${C.lookahead.stocks} stock-dates on ${(C.lookahead.dates || []).length} dates`]);
+      if (C.combined) row(['fast Combined = live rule', C.combined.ok, C.combined.compared, '', C.combined.mismatches, '']);
+    }
+    for (const n of LB.notes || []) row([n]);
   }
   L.push(''); row(['[Time machine — top 20 by Combined score at each rebalance date]']);
   row(['date', 'rank', 'ticker', 'name', 'combined', 'signal', 'fvUpside', 'pe', 'priceThen', 'ret3m', 'ret12m', 'retToDate', 'avgStock3m', 'avgStock12m', 'avgStockToDate', 'tasi3m', 'tasi12m', 'tasiToDate']);
