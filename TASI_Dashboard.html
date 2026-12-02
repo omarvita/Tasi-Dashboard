@@ -2824,8 +2824,9 @@ function _portV3ZakatHTML() {
 // (plus the screener's scores for TASI stocks). Computed in the browser only — holdings never
 // leave the device. Documented for the owner in docs/guide.html §12 "Opportunity Radar".
 //
-// _assetTiming(series, opts) — buy-timing score for any price series (gold SAR/g, an ETF, a
-// fund's NAV observations, a stock's total-return closes). Returns
+// _assetTiming(series, opts) — buy-timing score for any price series (an ETF, a fund's NAV
+// observations, a stock's total-return closes; gold and bitcoin ETFs have their own models
+// further below and use this engine only as a labelled fallback). Returns
 //   { score 0–100 | null, zone, upside, upsideBasis, reasons[], evidence, components[], … }
 // VALUE (0–100, "cheap vs its own history") = 65% z-score part + 35% drawdown part:
 //   z-score part  = 50 − 25·z (clamped 0..100); z = (ln price − mean ln price over the last
@@ -3295,14 +3296,17 @@ function _goldTiming(series, opts) {
   if (opts.rf == null) opts.rf = 0.055;
   const raw = _atNormSeries(series), n = raw.t.length;
   const spanY = n > 1 ? (raw.t[n - 1] - raw.t[0]) / _AT_YR : 0;
-  if (spanY < 8) {
+  const generic = why => {
     const r = _assetTiming(raw, { key: opts.key ? opts.key + ':generic' : null, kind: 'gold', now: opts.now });
+    return { ...r, model: 'generic', modelFallback: true, modelTag: 'General price-timing engine (fallback)', reasons: [why, ...(r.reasons || [])] };
+  };
+  if (spanY < 8) {
     const yrs = spanY >= 1 ? spanY.toFixed(1) + ' years' : Math.round(spanY * 12) + ' months';
-    return { ...r, model: 'generic', modelFallback: true, modelTag: 'General price-timing engine (fallback)',
-             reasons: [`Gold model needs at least 8 years of gold prices; the market data holds ${yrs} so far — the general price-timing engine is used meanwhile (the long history arrives with the next data update)`, ...(r.reasons || [])] };
+    return generic(`Gold model needs at least 8 years of gold prices; the market data holds ${yrs} so far — the general price-timing engine is used meanwhile (the long history arrives with the next data update)`);
   }
   if (!opts.realYears) opts.realYears = spanY >= 13 ? 10 : Math.max(5, Math.floor(spanY - 3));
-  return _atCachedRun('gold', raw, opts, _goldCompute);
+  const res = _atCachedRun('gold', raw, opts, _goldCompute);
+  return res.score == null ? generic(`Gold model unavailable today (${String(res.reasons[0] || '').replace(/\.$/, '')}) — the general price-timing engine is used instead`) : res;
 }
 function _goldCompute(raw, opts) {
   const rf = opts.rf, W = opts.realYears, unit = opts.unit || '';
@@ -3424,8 +3428,7 @@ function _btcTiming(btcSeries, opts) {
   const raw = _atNormSeries(btcSeries || {}), n = raw.t.length;
   const spanY = n > 1 ? (raw.t[n - 1] - raw.t[0]) / _AT_YR : 0;
   const who = opts.ticker ? String(opts.ticker) : 'this holding';
-  if (spanY < 4.5) {
-    const why = n ? `only ${spanY.toFixed(1)} years of bitcoin prices are in the market data (the model needs 4.5+)` : 'bitcoin\'s long price history is not in the market data yet (it arrives with the next data update)';
+  const generic = why => {
     const fb = opts.fallback ? _atNormSeries(opts.fallback) : null;
     if (fb && fb.t.length) {
       const r = _assetTiming(fb, { key: opts.fallbackKey || null, kind: 'etf', now: opts.now });
@@ -3434,8 +3437,10 @@ function _btcTiming(btcSeries, opts) {
     }
     return { score: null, zone: null, upside: null, upsideBasis: '', evidence: null, components: [], insufficient: true, kind: 'crypto', model: 'generic',
              reasons: [`Bitcoin model unavailable: ${why}, and there is no price history for ${who} either.`] };
-  }
-  return _atCachedRun('btc', raw, opts, _btcCompute);
+  };
+  if (spanY < 4.5) return generic(n ? `only ${spanY.toFixed(1)} years of bitcoin prices are in the market data (the model needs 4.5+)` : 'bitcoin\'s long price history is not in the market data yet (it arrives with the next data update)');
+  const res = _atCachedRun('btc', raw, opts, _btcCompute);
+  return res.score == null ? generic(String(res.reasons[0] || 'no signals today').replace(/\.$/, '').replace(/^./, c => c.toLowerCase())) : res;
 }
 function _btcCompute(raw, opts) {
   const rf = opts.rf, fee = opts.fee || 0, tk = opts.ticker ? String(opts.ticker) : '';
