@@ -507,8 +507,8 @@ const DAY = 864e5;
   const pw = G('_parseScoreWeights');
   eq(pw('{"fundamental":30,"technical":0,"buffett":35,"peg":20,"dcf":15}'), { fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }, 'weights stored before momentum existed → momentum 0, the rest kept');
   // DEFAULT-WEIGHTS MIGRATION (2026-12-02): nothing stored → the new Recommended default; anything stored is kept as is
-  eq(pw(null), { fundamental: 30, technical: 0, buffett: 0, peg: 30, dcf: 20, momentum: 20 }, 'nothing stored → the Recommended default 30/0/0/30/20/20');
-  eq(G('_DEFAULT_SCORE_WEIGHTS'), { fundamental: 30, technical: 0, buffett: 0, peg: 30, dcf: 20, momentum: 20 }, 'default constant = Recommended (backtest)');
+  eq(pw(null), { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 }, 'nothing stored → the Recommended default 25/0/10/25/15/25');
+  eq(G('_DEFAULT_SCORE_WEIGHTS'), { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 }, 'default constant = Recommended (backtest)');
   eq(G('_CLASSIC_SCORE_WEIGHTS'), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'Classic preset = the defaults before 2026-12-02');
   eq(pw('{"fundamental":30,"technical":20,"buffett":35,"peg":15,"dcf":0,"momentum":0}'), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'stored OLD default weights are NOT silently switched to the new default');
   eq(pw('{"fundamental":30,"technical":0,"buffett":35,"peg":20,"dcf":15}'), { fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }, 'stored custom weights (owner\'s old 30/0/35/20/15) kept untouched');
