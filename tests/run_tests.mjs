@@ -1161,6 +1161,8 @@ await import('./backtest.test.mjs');
 await import('./asset_backtest.test.mjs');
 // screener table: ⚙ Columns preference parsing + Momentum / Rank columns (own file; sets exitCode on failure)
 await import('./table_cols.test.mjs');
+// 💼 Portfolio / 🧪 Backtest panel tabs: stored-tab parsing, ARIA markup, every pane / deep link is a real tab
+await import('./panel_tabs.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
