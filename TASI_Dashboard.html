@@ -18488,6 +18488,11 @@ function _btLabVerdict(v, b) {
   else if (c1 > 0 || c2 > 0) { tag = 'one'; head = `better in only one half (${pt(d1)} / ${pt(d2)} pts a year)`; }
   else if (c1 < 0 || c2 < 0) { tag = 'worse'; head = `${c1 < 0 && c2 < 0 ? 'worse in both halves' : 'worse in one half, similar in the other'} (${pt(d1)} / ${pt(d2)} pts a year)`; }
   else head = `similar return to Top-10 in both halves (${pt(d1)} / ${pt(d2)} pts a year)`;
+  // lead with the whole-period difference (e.g. a hold rule: "about the same overall")
+  if (b && v.cagr != null && b.cagr != null) {
+    const dF = v.cagr - b.cagr;
+    head = (Math.abs(dF) < 0.01 ? `about the same return overall (${(v.cagr * 100).toFixed(1)}% vs ${(b.cagr * 100).toFixed(1)}% a year)` : `${pt(dF)} pts a year overall`) + '; ' + head;
+  }
   if (b && v.turnover != null && b.turnover > 0 && !(v.cashMonths * 2 > P)) {
     const r = v.turnover / b.turnover;
     if (r <= 0.7) notes.push(`${Math.round((1 - r) * 100)}% less trading`);
@@ -18809,7 +18814,7 @@ async function _btRunInner(opts, onProgress) {
 // from the factor table; the Main-Market versions were picked because they did best) — their
 // numbers flatter them. Live scoring is never changed here. Schema:
 //   { version 1, split, h1Range, h2Range, h1Periods, h2Periods, base 'top10', order [ids by 2nd-half
-//     CAGR], variants [{ id, label, group size|threshold|hold|momentum|weights|main, hindsight, why,
+//     CAGR], variants [{ id, label, short, group size|threshold|hold|momentum|weights|main, hindsight, why,
 //     cagr, cum, maxDD, vol, hitEW, turnover, avgHoldings, minHoldings, cashMonths, periods,
 //     h1 {cagr,cum,periods,years}, h2 {…}, tVsBase, beatsBaseBoth, beatsEWBoth, tag, verdict,
 //     curve (growth of 1 at each of `dates`) }], dates [P + 1 period boundaries],
@@ -18829,20 +18834,20 @@ function _btLabRun(X) {
   const mainOnly = rec => Object.assign({}, rec, { ranked: rec.ranked.filter(r => !isNomuK(r.k)) });
   const MOM_WHY = '12-1 momentum was the strongest signal in this backtest\'s own factor table';
   const defs = [
-    { id: 'top5',  group: 'size', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
-    { id: 'top10', group: 'size', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
-    { id: 'top20', group: 'size', label: 'Top-20 by Combined', pick: rec => top(rec.ranked, 20) },
-    { id: 'thr65', group: 'threshold', label: 'Every stock with score ≥ 65 (all BUY signals)', pick: rec => rec.ranked.filter(r => r.c >= 65).map(r => r.k) },
-    { id: 'thr70', group: 'threshold', label: 'Every stock with score ≥ 70', pick: rec => rec.ranked.filter(r => r.c >= 70).map(r => r.k) },
-    { id: 'thr75', group: 'threshold', label: 'Every stock with score ≥ 75', pick: rec => rec.ranked.filter(r => r.c >= 75).map(r => r.k) },
-    { id: 'thr80', group: 'threshold', label: 'Every stock with score ≥ 80', pick: rec => rec.ranked.filter(r => r.c >= 80).map(r => r.k) },
-    { id: 'hold60', group: 'hold', label: 'Top-10, hold while rank ≤ 25 & score ≥ 60', pick: (rec, w) => _btHoldPick(rec.ranked, w, 10, 25, 60) },
-    { id: 'hold65', group: 'hold', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65', pick: (rec, w) => _btHoldPick(rec.ranked, w, 10, 25, 65) },
-    { id: 'mom', group: 'momentum', hindsight: true, why: MOM_WHY, label: 'Top-10 among stocks with positive 12-1 momentum',
+    { id: 'top5',  group: 'size', short: 'Top-5', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
+    { id: 'top10', group: 'size', short: 'Top-10 (baseline)', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
+    { id: 'top20', group: 'size', short: 'Top-20', label: 'Top-20 by Combined', pick: rec => top(rec.ranked, 20) },
+    { id: 'thr65', group: 'threshold', short: 'Score ≥ 65 (all BUY)', label: 'Every stock with score ≥ 65 (all BUY signals)', pick: rec => rec.ranked.filter(r => r.c >= 65).map(r => r.k) },
+    { id: 'thr70', group: 'threshold', short: 'Score ≥ 70', label: 'Every stock with score ≥ 70', pick: rec => rec.ranked.filter(r => r.c >= 70).map(r => r.k) },
+    { id: 'thr75', group: 'threshold', short: 'Score ≥ 75', label: 'Every stock with score ≥ 75', pick: rec => rec.ranked.filter(r => r.c >= 75).map(r => r.k) },
+    { id: 'thr80', group: 'threshold', short: 'Score ≥ 80', label: 'Every stock with score ≥ 80', pick: rec => rec.ranked.filter(r => r.c >= 80).map(r => r.k) },
+    { id: 'hold60', group: 'hold', short: 'Hold while viable (≥ 60)', label: 'Top-10, hold while rank ≤ 25 & score ≥ 60', pick: (rec, w) => _btHoldPick(rec.ranked, w, 10, 25, 60) },
+    { id: 'hold65', group: 'hold', short: 'Hold while viable (≥ 65)', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65', pick: (rec, w) => _btHoldPick(rec.ranked, w, 10, 25, 65) },
+    { id: 'mom', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Top-10, momentum > 0', label: 'Top-10 among stocks with positive 12-1 momentum',
       pick: rec => top(rec.ranked.filter(r => r.f && r.f.mom12_1 > 0), 10) },
-    { id: 'blend', group: 'momentum', hindsight: true, why: MOM_WHY, label: 'Top-10 by Combined + momentum blend', pick: rec => top(_btBlendOrder(rec.ranked), 10) },
-    { id: 'techMom', group: 'weights', hindsight: true, why: MOM_WHY, label: 'Top-10, Technical → momentum in Combined', pick: rec => top(_btMomCombinedOrder(rec.ranked, curW), 10) },
-    { id: 'noTech', group: 'weights', hindsight: true, why: 'Technical\'s ~0 IC was found in this same data', label: 'Top-10, Technical weight → 0',
+    { id: 'blend', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Score + momentum blend', label: 'Top-10 by Combined + momentum blend', pick: rec => top(_btBlendOrder(rec.ranked), 10) },
+    { id: 'techMom', group: 'weights', hindsight: true, why: MOM_WHY, short: 'Technical → momentum', label: 'Top-10, Technical → momentum in Combined', pick: rec => top(_btMomCombinedOrder(rec.ranked, curW), 10) },
+    { id: 'noTech', group: 'weights', hindsight: true, why: 'Technical\'s ~0 IC was found in this same data', short: 'Technical weight 0', label: 'Top-10, Technical weight → 0',
       pick: rec => top(orderBy(rec.ranked, r => _btCombinedFast(r.comps, wNoTech)), 10) },
   ];
   const run = d => {
@@ -18853,7 +18858,7 @@ function _btLabRun(X) {
     for (let i = 0; i < nComplete; i++) if (Number.isFinite(sres.rets[i]) && Number.isFinite(ewRets[i])) { hn++; if (sres.rets[i] > ewRets[i]) hw++; }
     const inv = sres.holds.filter(x => x > 0);
     const c = [1]; for (const r of sres.rets) c.push(c[c.length - 1] * (1 + (Number.isFinite(r) ? r : 0)));
-    return { id: d.id, label: d.label, group: d.group, hindsight: !!d.hindsight, why: d.why || null,
+    return { id: d.id, label: d.label, short: d.short || d.label, group: d.group, hindsight: !!d.hindsight, why: d.why || null,
       cagr: r4(st.cagr), cum: r4(st.cum), maxDD: r4(st.maxDD), vol: r4(st.vol), hitEW: hn ? r4(hw / hn) : null,
       turnover: r4(avg(sres.turns)), avgHoldings: r4(avg(sres.holds)), minHoldings: inv.length ? Math.min(...inv) : 0,
       cashMonths: sres.cashP, periods: P, h1: half(hv.h1), h2: half(hv.h2), curve: c.map(r4), _rets: sres.rets };
@@ -18864,7 +18869,8 @@ function _btLabRun(X) {
   for (const b of best2) {
     const d = defs.find(x => x.id === b.id);
     V.push(run({ id: d.id + 'Main', group: 'main', main: true, hindsight: true, pick: d.pick,
-                 why: 'picked because this rule did best in the second half', label: d.label.replace(' (baseline)', '') + ' — Main Market only' }));
+                 why: 'picked because this rule did best in the second half', short: d.short.replace(' (baseline)', '') + ' · Main Mkt',
+                 label: d.label.replace(' (baseline)', '') + ' — Main Market only' }));
   }
   const ewH = _btHalfStats(ewRets, days, s), base = V.find(v => v.id === 'top10');
   for (const v of V) {
@@ -19455,32 +19461,34 @@ function _btLabHTML(res) {
   const dd = x => typeof x === 'number' && Number.isFinite(x) ? '−' + (x * 100).toFixed(0) + '%' : '—';
   const cell = x => `<td style="color:${_btCol(x)}">${_btP(x)}</td>`;
   const hChip = `<span class="bt-chip" style="color:var(--amb);border-color:var(--amb)" ${T('bt_hind')}>H</span>`;
-  const short = v => v ? `${_btP(v.cagr)}/yr (${_btP(v.h1 && v.h1.cagr)} then ${_btP(v.h2 && v.h2.cagr)})` : '—';
+  const yr = v => v ? `${_btP(v.cagr)}/yr` : '—';
+  const nm = v => escapeHTML(v.short || v.label);
   let h = `<div class="bt-sec" ${T('bt_lab')}>Strategy lab — other buying &amp; selling rules</div>
     <div class="bt-note">Same scores, dates, dividends and costs — only the rule changes. Ranked by the <b>second half</b> (${escapeHTML((L.h2Range || []).join(' → '))}, ${L.h2Periods} months): a rule that only shines in the first half (${escapeHTML((L.h1Range || []).join(' → '))}) is probably luck.</div>`;
   // (a) plain answers to the owner's questions
   const ans = [];
-  const sayV = (q, id) => { const v = V[id]; if (v && v.verdict) ans.push(`<li><b>${q}</b> ${escapeHTML(v.label)}: ${short(v)} vs Top-10 ${short(base)} — ${escapeHTML(v.verdict)}</li>`); };
-  sayV('Only stocks scoring ≥ 80?', 'thr80');
-  sayV('Sell only when a stock is no longer viable?', 'hold60');
+  const sayV = (q, id, extra) => { const v = V[id]; if (v && v.verdict) ans.push(`<li><b>${q}</b> ${nm(v)}: ${yr(v)} — ${escapeHTML(v.verdict)}${extra || ''}</li>`); };
+  const also = list => { const s = list.map(id => V[id]).filter(Boolean).map(v => `${nm(v)} ${yr(v)}`); return s.length ? ` <span style="color:var(--tx3)">(${s.join(' · ')})</span>` : ''; };
+  sayV('Only stocks scoring ≥ 80?', 'thr80', also(['thr75', 'thr70', 'thr65']));
+  sayV('Sell only when a stock is no longer viable?', 'hold60', also(['hold65']));
   sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
-  sayV('Add 12-1 momentum?', 'techMom');
+  sayV('Add 12-1 momentum?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
   const bothTxt = both.length
-    ? `Beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves: ${both.map(v => escapeHTML(v.label) + (v.hindsight ? ' (hindsight)' : '')).join('; ')}.`
+    ? `Beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves: ${both.map(v => nm(v) + (v.hindsight ? ' (hindsight)' : '')).join('; ')}.`
     : 'No rule beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves — the current Top-10 monthly rule is as good as anything tried here.';
-  h += `<div class="bt-box"><div class="bt-note" style="margin:0 0 4px">${bothTxt}</div><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ans.join('')}</ul></div>`;
+  h += `<div class="bt-box"><div class="bt-note" style="margin:0 0 4px"><b>Baseline</b> — Top-10 by Combined, monthly: ${yr(base)} (1st half ${_btP(base && base.h1 && base.h1.cagr)}, 2nd half ${_btP(base && base.h2 && base.h2.cagr)}). ${bothTxt}</div><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ans.join('')}</ul></div>`;
   // (b) table
   const ids = (L.order || L.variants.map(v => v.id)).filter(id => V[id]);
-  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${escapeHTML(v.label)}${v.hindsight ? ' ' + hChip : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td>${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td>${v.cashMonths || 0}</td></tr>`;
+  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${nm(v)}${v.hindsight ? ' ' + hChip : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td>${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td>${v.cashMonths || 0}</td></tr>`;
   const ref = r => r ? `<tr class="bt-bench"><td>${escapeHTML(r.label)}</td>${cell(r.cagr)}<td>${dd(r.maxDD)}</td>${cell(r.h1 && r.h1.cagr)}${cell(r.h2 && r.h2.cagr)}<td>—</td><td>—</td><td>—</td></tr>` : '';
-  h += `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Rule</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_maxdd')}>Max DD</th><th ${T('bt_half')}>1st half</th><th ${T('bt_half')}>2nd half</th><th ${T('bt_turnover')}>Turn.</th><th ${T('bt_held')}>Held</th><th ${T('bt_cashm')}>Cash mo.</th></tr></thead><tbody>
+  h += `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Rule</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_maxdd')}>Max DD</th><th ${T('bt_half')}>1st half</th><th ${T('bt_half')}>2nd half</th><th ${T('bt_turnover')}>Turn.</th><th ${T('bt_held')}>Held</th><th ${T('bt_cashm')}>Cash</th></tr></thead><tbody>
     ${ids.map(id => row(V[id])).join('')}${ref(L.refs && L.refs.ew)}${ref(L.refs && L.refs.tasi)}</tbody></table></div>
-    <div class="bt-small" style="margin-top:4px">Highlighted = Top-10 baseline · ${hChip} = idea suggested by this same data (hindsight) · CAGR over the whole period, after costs, dividends reinvested · Turn. = share of the portfolio replaced per month · cash earns 0%.</div>
+    <div class="bt-small" style="margin-top:4px">Highlighted = Top-10 baseline · ${hChip} = idea suggested by this same data (hindsight) · CAGR over the whole period, after costs, dividends reinvested · Turn. = share of the portfolio replaced per month · Cash = months with no stock (cash earns 0%) · "Hold while viable" = keep a Top-10 pick while it stays in the top 25 with a score ≥ 60 (or 65).</div>
     <div style="position:relative;height:210px;margin-top:8px"><canvas id="bt-lab-curve"></canvas></div>
     <div class="bt-small">Growth of 100 SAR · vertical line ▲ = start of the second half (${escapeHTML(L.split || '')}).</div>`;
-  // (c) verdict per idea
-  h += `<details style="margin-top:6px" open><summary>Verdict per rule (vs Top-10, first half / second half)</summary><ul style="margin:4px 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ids.filter(id => V[id] !== base).map(id => `<li><b>${escapeHTML(V[id].label)}:</b> ${escapeHTML(V[id].verdict || '')}</li>`).join('')}</ul></details>`;
+  // (c) verdict per rule (collapsed — the answers above cover the owner's questions)
+  h += `<details style="margin-top:6px"><summary>Verdict for every rule (vs Top-10)</summary><ul style="margin:4px 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ids.filter(id => V[id] !== base).map(id => `<li><b>${escapeHTML(V[id].label)}:</b> ${escapeHTML(V[id].verdict || '')}</li>`).join('')}</ul></details>`;
   // (d) weight ideas on the weight search's yardstick
   const O = L.objective;
   if (O && Array.isArray(O.rows) && O.rows.length) {
@@ -19523,7 +19531,7 @@ function _btDrawLabChart(res, st) {
   for (const [v, col, bw] of pick) {
     if (!v || seen.has(v.id) || !Array.isArray(v.curve)) continue;
     seen.add(v.id);
-    datasets.push({ label: v.label.replace(' (baseline)', '').replace('Every stock with ', ''), data: v.curve.map(x => x == null ? null : +(x * 100).toFixed(2)), borderColor: col, backgroundColor: col, borderWidth: bw, pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true });
+    datasets.push({ label: (v.short || v.label), data: v.curve.map(x => x == null ? null : +(x * 100).toFixed(2)), borderColor: col, backgroundColor: col, borderWidth: bw, pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true });
   }
   const ewC = res.curves && res.curves.ew;
   if (Array.isArray(ewC) && ewC.length === (L.dates || []).length) datasets.push({ label: 'Average stock', data: ewC.map(x => x == null ? null : +(x * 100).toFixed(2)), borderColor: '#f59e0b', backgroundColor: '#f59e0b', borderWidth: 1.4, borderDash: [4, 3], pointRadius: 0, pointHitRadius: 6, tension: 0.15, spanGaps: true });
@@ -19536,7 +19544,7 @@ function _btDrawLabChart(res, st) {
         tooltip: { callbacks: { title: it => it.length ? String(it[0].label) + (it[0].dataIndex >= splitIdx && splitIdx >= 0 ? ' · 2nd half' : ' · 1st half') : '', label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : c.parsed.y.toFixed(1)}` } } },
       // every date is a tick (so the split date gets its own grid line) but only ~6 are labelled
       scales: { x: { ticks: { color: st.tick, font: { size: 8 }, autoSkip: false, maxRotation: 0,
-                       callback: function (v, i) { const l = this.getLabelForValue(v) || ''; return i === splitIdx ? '▲' + l.slice(0, 7) : (i % step === 0 && Math.abs(i - splitIdx) > 2 ? l.slice(0, 7) : ''); } },
+                       callback: function (v, i) { const l = this.getLabelForValue(v) || ''; return i === splitIdx ? '▲' + l.slice(0, 7) : (i % step === 0 && (splitIdx < 0 || Math.abs(i - splitIdx) >= step * 0.75) ? l.slice(0, 7) : ''); } },
                      grid: { drawTicks: false, color: c => (c.index === splitIdx ? (st.light ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.4)') : 'transparent') } },
                 y: { ticks: { color: st.tick, font: { size: 8 } }, grid: { color: st.grid }, title: { display: true, text: 'value of 100 SAR', color: st.tick, font: { size: 8 } } } } },
   });
