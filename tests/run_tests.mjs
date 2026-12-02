@@ -1075,6 +1075,10 @@ const pioStock = (over = {}) => ({
   const g6 = path([['2020-12-01', 1800], ['2026-11-30', 2600]], 0.006, 14, true);
   const r6 = _goldTiming(g6, { now: NOW(g6) });
   eq(r6.model === 'generic' && r6.modelFallback === true && r6.score != null && /Gold model needs at least 8 years/.test(r6.reasons[0]), true, 'gold: < 8 years of history (old snapshot) → generic engine, says so');
+  const tEnd = gB.t[gB.t.length - 1], keep = gB.t.map((t, i) => Math.abs(t - (tEnd - YR)) > 20 * DAY ? i : -1).filter(i => i >= 0);
+  const gHole = { t: keep.map(i => gB.t[i]), c: keep.map(i => gB.c[i]) };
+  const rHole = _goldTiming(gHole, { now: NOW(gB) });
+  eq(rHole.model === 'generic' && rHole.score != null && /Gold model unavailable today/.test(rHole.reasons[0]), true, 'gold: no price near the 12-month mark (data hole) → generic engine, says why');
   const rStale = _goldTiming(gB, { now: NOW(gB) + 40 * DAY });
   eq(/^Latest price is from/.test(rStale.reasons[0]) && rStale.stale === true, true, 'gold: stale history → the reasons say which date the signals describe');
 
