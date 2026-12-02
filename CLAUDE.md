@@ -316,3 +316,10 @@ Work split (2 worktree agents):
   evidence" (old generic box printed "undefined"). Owner's Settings weights are 30/0/35/20/15 (Tech 0, PEG 20, DCF 15):
   in-browser backtest Top-10 2.9%/yr (H1 10.7, H2 −3.5) vs default 8.8% (19.4/0.2); OOS weights test 1.6% vs 2.3%
   → recommended reset. Backtest panel warns when Settings weights ≠ results' `params.weights`. Guide v2.0.
+- 2026-12-02 PLAN (in progress): owner asked "how can I include momentum instead of technical?" + backtest should use HIS
+  weights. Build: new weight key `momentum` (12-1 momentum, cross-sectional percentile 0–100 = `d.momScore`, same
+  definition as `_oppFactors().mom12_1` on cleaned TR closes) in SCORE_WEIGHTS/WEIGHT_KEYS/WEIGHT_LABELS (default 0,
+  old stored weights without it = 0), calcCombined component, Settings slider + "Use momentum instead of Technical"
+  preset (tech 0, momentum 20), overview/score-breakdown display, radar "Made of"; backtest: per-date percentile among
+  clones (NO live universe inside `_btRunning`), comps + weight search + self-checks include momentum; panel auto
+  re-runs in the browser with the user's Settings weights when they differ from the server results (cached).
