@@ -343,3 +343,11 @@ Work split (2 worktree agents):
   30/0/35/15/0/20 Top-10 9.9% (H1 27.9 / H2 −3.8); owner 30/0/35/20/15/0 2.9%; default 8.8% (19.4/0.2). With the
   preset, hold-while-viable ≥60 18.3% (38.5/+2.9, DD 21%, turnover 7%), ≥65 20.8% (43.7/+3.8) — best in BOTH halves,
   but momentum chosen with hindsight → suggest paper-tracking before full adoption. Guide v2.2.
+- 2026-12-02 PLAN (in progress, 2 agents): owner's in-browser backtest (weights 30/0/0/30/20/20 Fund/Tech/Buff/PEG/DCF/Mom):
+  Top-10 9.3% (H1 17.8 / H2 +2.3, DD 10%), hold≥65 11.2% (20.0/+4.1, DD 11%), weight-search OOS 2.74% (best 2.78%).
+  Decision: NEW DEFAULT weights = 30/0/0/30/20/20 (most robust: + in both halves, lowest DD) + presets (Recommended,
+  Classic 30/20/35/15/0/0, Momentum-instead-of-Technical). Agent X: live rank (`d.liveRank`/`d.liveRankN`, same order
+  & ticker tie-break as backtest) on stock page/radar; portfolio "📋 Strategy" card = Top-10 hold-while-viable (keep
+  if rank ≤ 25 & score ≥ 65, else sell signal; buy candidates = best-ranked not held; risk dial → stage buying;
+  backtest evidence line); regenerate data/backtest.json with new defaults. Agent Y: screener Momentum column
+  (sortable) + rank column (uses d.liveRank) + "⚙ Columns" chooser persisted (localStorage `tasi_table_cols`).
