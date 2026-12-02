@@ -18978,10 +18978,12 @@ function _btBlendOrder(ranked) {
     .sort((a, b) => (b.s - a.s) || (a.i - b.i)).map(x => x.r);
 }
 // Rows re-ranked by the fast Combined (_btCombinedFast) under weight array w (WEIGHT_KEYS order) on
-// their component vectors r.comps. Ties keep the original order. Returns a new array.
-function _btOrderByWeights(ranked, w) {
-  return ranked.map((r, i) => ({ r, i, v: _btCombinedFast(r.comps || [], w) }))
-    .sort((a, b) => (b.v - a.v) || (a.i - b.i)).map(x => x.r);
+// their component vectors r.comps. Ties (common: scores are whole numbers) are broken by keyOf(row)
+// when given — the lab passes the ticker, the main ranking's own tie-break, so a weight variant picks
+// exactly the stocks a run with those weights would — else by the original order. Returns a new array.
+function _btOrderByWeights(ranked, w, keyOf) {
+  return ranked.map((r, i) => ({ r, i, v: _btCombinedFast(r.comps || [], w), key: keyOf ? keyOf(r) : null }))
+    .sort((a, b) => (b.v - a.v) || (keyOf ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : 0) || (a.i - b.i)).map(x => x.r);
 }
 // The strategy lab's momentum-weight idea for the run's weights curW (array, WEIGHT_KEYS order):
 //   curW without momentum → the Settings preset "Use momentum instead of Technical"
@@ -19006,7 +19008,7 @@ function _btLabMomW(curW) {
 }
 // Lab ranking for that idea: Combined recomputed with _btLabMomW(w).w on each row's components
 // (the momentum column is the engine's per-date percentile — the same one the live score uses).
-function _btMomCombinedOrder(ranked, w) { return _btOrderByWeights(ranked, _btLabMomW(w).w); }
+function _btMomCombinedOrder(ranked, w, keyOf) { return _btOrderByWeights(ranked, _btLabMomW(w).w, keyOf); }
 // Growth stats of the periods before index s and from s on (one continuous run split at a date —
 // the first half's holdings carry into the second, costs included). days: period boundaries
 // (length rets.length + 1, day numbers). → { h1, h2 } each { cum, cagr, periods, years } or null.
@@ -19414,13 +19416,13 @@ function _btLabRun(X) {
   if (X.splitISO) { const i = recs.findIndex(r => iso(r.day) >= X.splitISO); if (i > 0) s = i; }
   const half = h => h ? { cagr: r4(h.cagr), cum: r4(h.cum), periods: h.periods, years: r4(h.years) } : null;
   const top = (rows, n) => rows.slice(0, n).map(r => r.k);
-  const orderBy = (rows, val) => rows.map((r, i) => ({ r, i, v: val(r) })).sort((a, b) => (b.v - a.v) || (a.i - b.i)).map(x => x.r);
   const wNoTech = curW.slice(); wNoTech[1] = 0;
   const mainOnly = rec => Object.assign({}, rec, { ranked: rec.ranked.filter(r => !isNomuK(r.k)) });
   const MOM_WHY = '12-1 momentum was the strongest signal in this backtest\'s own factor table';
   // Momentum-weight idea (Settings preset, or — when the run's weights already use momentum — the
   // same weights without it). The momentum column of comps is the engine's per-date percentile.
   const MW = _btLabMomW(curW);
+  const tkOf = r => (tk ? tk[r.k] : r.k);   // the main ranking's tie-break (ticker) for weight variants
   const defs = [
     { id: 'top5',  group: 'size', short: 'Top-5', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
     { id: 'top10', group: 'size', short: 'Top-10 (baseline)', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
@@ -19434,9 +19436,9 @@ function _btLabRun(X) {
     { id: 'mom', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Top-10, momentum > 0', label: 'Top-10 among stocks with positive 12-1 momentum',
       pick: rec => top(rec.ranked.filter(r => r.f && r.f.mom12_1 > 0), 10) },
     { id: 'blend', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Score + momentum blend', label: 'Top-10 by Combined + momentum blend', pick: rec => top(_btBlendOrder(rec.ranked), 10) },
-    { id: 'techMom', group: 'weights', hindsight: MW.mode !== 'undo', why: MW.mode !== 'undo' ? MOM_WHY : null, short: MW.short, label: MW.label, pick: rec => top(_btMomCombinedOrder(rec.ranked, curW), 10) },
+    { id: 'techMom', group: 'weights', hindsight: MW.mode !== 'undo', why: MW.mode !== 'undo' ? MOM_WHY : null, short: MW.short, label: MW.label, pick: rec => top(_btMomCombinedOrder(rec.ranked, curW, tkOf), 10) },
     { id: 'noTech', group: 'weights', hindsight: true, why: 'Technical\'s ~0 IC was found in this same data', short: 'Technical weight 0', label: 'Top-10, Technical weight → 0',
-      pick: rec => top(orderBy(rec.ranked, r => _btCombinedFast(r.comps, wNoTech)), 10) },
+      pick: rec => top(_btOrderByWeights(rec.ranked, wNoTech, tkOf), 10) },
   ];
   const run = d => {
     const sres = _btSimulate(P, i => (d.main ? mainOnly(recs[i]) : recs[i]), pret, d.pick, 1, costPerSide);
