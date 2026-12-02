@@ -364,3 +364,11 @@ Work split (2 worktree agents):
   with radar rows; `_pv3MarketDial` shared. BUG FIXED: `buildDCF` now rescores Combined after background fair values
   (`_dcfRescore`; 187/246 scores were stale with DCF weight 20%). OPEN: DCF upside not refreshed on live quote;
   lab row "Technical weight → 0" redundant now; rank universe includes 9653.SR (no statements). Deployed v20261202f.
+- 2026-12-02 (v20261202g, IN PROGRESS): owner: TASI-filter numbering faulty + "find a better distribution" + tabs.
+  (1) Screener # under a market filter now = rank WITHIN that market (`d.liveRankMkt`/`liveRankMktN`, contiguous 1..N),
+  sort ties by ticker (271d207). (2) Weight-family search (scratchpad wsearch.cjs, 66 sets): robustness = min half CAGR
+  over Top-10 + hold≥65/≥60 (all & Main). 17 sets ≥3% in both halves; NEW DEFAULT = their centre 25/0/10/25/15/25
+  (Top-10 17.0% (33.3/+4.3, DD 8.8), hold≥65 18.0% (34.0/+5.6, DD 9.9), hold≥60 16.4%, Main hold≥65 14.6% (+6.0 H2),
+  OOS 3.0). Owner's 25/0/15/25/15/20 #6 (Top-10 H2 −2.9); rev.1 30/0/0/30/20/20 #26; Classic #51. Not the #1 set
+  (selection luck). data/backtest.json regenerated (db792e6). (3) Tabs agent (worktree) for portfolio + backtest panels.
+
