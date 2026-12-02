@@ -310,3 +310,9 @@ Work split (2 worktree agents):
   reject non-daily bars (`isDailyHistory`), merge by day, carry forward. `_atNormSeries` ms/sec threshold fixed.
   Yahoo `range=max` returns MONTHLY bars → only 10y daily arrives; `backfillDaily`/`withBackfill` fetch older daily
   data ONCE via period1/period2 ≤5-year windows back to GOLD_HIST_START (2000-09) / BTC_HIST_START (2014-09-17).
+- 2026-12-02 (v20261202d): owner saw radar "Accumulate 70" vs dashboard HOLD 63 for 4340 → `_stockOpportunity` now = the
+  dashboard Combined score + signal zones (≥75 strong, 65–74 accumulate=BUY, 45–64 hold, <45 avoid=SELL); factors only
+  as reasons/warnings (momentum, Piotroski trap, FV ≤ −15%); evidence {kind:'stockBucket'} rendered as "📊 Backtest
+  evidence" (old generic box printed "undefined"). Owner's Settings weights are 30/0/35/20/15 (Tech 0, PEG 20, DCF 15):
+  in-browser backtest Top-10 2.9%/yr (H1 10.7, H2 −3.5) vs default 8.8% (19.4/0.2); OOS weights test 1.6% vs 2.3%
+  → recommended reset. Backtest panel warns when Settings weights ≠ results' `params.weights`. Guide v2.0.
