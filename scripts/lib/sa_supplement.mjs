@@ -1,0 +1,171 @@
+// Fill the quarters (and fields) Yahoo's timeseries lacks from StockAnalysis.com statement pages —
+// fetched DIRECTLY by the GitHub runner (no CORS proxies), parsed without executing site code
+// (sa_parse.mjs), and VERIFIED field-by-field against the periods both sources share before
+// anything is used. Yahoo values are never overwritten: StockAnalysis only adds missing periods
+// and fills null fields. Public company data only.
+//
+// Why: Yahoo's timeseries is weeks late for many Saudi companies (2026-12-01: Q3-2026 for only
+// 66/245 stocks). StockAnalysis (S&P Global data) had Q3 for every behind stock tested; Argaam,
+// Saudi Exchange and Mubasher block GitHub runners (202 bot page / 403).
+import { extractFinancialData } from './sa_parse.mjs';
+
+// dashboard field → candidate StockAnalysis keys, tried in order. The FIRST candidate that agrees
+// with Yahoo on the shared periods is used for this stock (banks/insurers/REITs have own keys).
+export const SA_MAP = {
+  is: {
+    revenue: ['revenue', 'revenueBank', 'revenueIns', 'revenueRE', 'revenueAsReported'],
+    gross_profit: ['gp'],
+    operating_income: ['opinc', 'opincIns', 'operatingIncomeRE', 'ebit'],
+    net_income: ['netinccmn', 'netinc'],
+    eps: ['epsBasic', 'epsdil'],
+    ebitda: ['ebitda'],
+    interest_expense: ['interestExpense', 'interestExpenseRE', 'netInterestExpenseRE'],
+  },
+  bs: {
+    total_assets: ['assets'],
+    total_liabilities: ['liabilities', 'liabilitiesBank', 'totalLiabilitiesIns', 'totalLiabilitiesRE'],
+    total_equity: ['totalCommonEquity', 'equity'],
+    cash_and_equivalents: ['cashneq'],
+    long_term_debt: ['debtnc', 'longTermDebtBank', 'longTermDebtRE'],
+    short_term_debt: ['currentPortDebt', 'debtc', 'currentPortLongTermDebtRE', 'shortTermDebtBank'],
+    current_assets: ['assetsc'],
+    current_liabilities: ['currentLiabilities'],
+    ordinary_shares_number: ['sharesOutTotalCommon'],
+  },
+  cf: {
+    operating_activities: ['ncfo'],
+    investing_activities: ['ncfi'],
+    financing_activities: ['ncff'],
+    capital_expenditure: ['capex'],
+    free_cash_flow: ['fcf'],
+    dividends_paid: ['commonDividendCF'],
+  },
+};
+// Yahoo reports InterestExpense as a positive number; StockAnalysis as negative.
+const ABS = new Set(['interest_expense']);
+const TOL = { eps: 0.06, ordinary_shares_number: 0.06 };   // per-share / share-count definitions vary slightly
+const DEF_TOL = 0.03;
+export const PAGES = { is: 'income-statement/', bs: 'balance-sheet/', cf: 'cash-flow-statement/' };
+
+const ym = d => String(d || '').slice(0, 7);
+const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+const numAt = (fd, key, j) => { const a = fd?.[key]; const v = Array.isArray(a) ? a[j] : null; return typeof v === 'number' && Number.isFinite(v) ? v : null; };
+
+// Compare one candidate key with Yahoo's field on shared periods.
+function compare(fd, key, yBy, field) {
+  let n = 0, bad = 0, worst = 0;
+  for (let j = 0; j < fd.datekey.length; j++) {
+    if (!isDate(fd.datekey[j])) continue;
+    const y = yBy.get(ym(fd.datekey[j])); if (!y) continue;
+    let a = numAt(fd, key, j); const b = y[field];
+    if (a == null || b == null) continue;
+    if (ABS.has(field)) a = Math.abs(a);
+    if (field === 'ordinary_shares_number' && Math.abs(b) < 1000) continue;   // garbage share count
+    n++;
+    if (Math.abs(b) < 1) { if (Math.abs(a) >= 1) bad++; continue; }
+    const dev = Math.abs(a - (ABS.has(field) ? Math.abs(b) : b)) / Math.abs(b);
+    worst = Math.max(worst, dev);
+    if (dev > (TOL[field] ?? DEF_TOL)) bad++;
+  }
+  return { n, bad, worst };
+}
+
+// Per field → { key, n, worst } for the first candidate that verifies, else { key:null, why }.
+// Verified = ≥ 1 period where both sources have a value, and EVERY such period within tolerance.
+// With no Yahoo rows at all (yArr empty) and `trustUnverified`, the first present candidate is used.
+export function chooseKeys(fd, yArr, kind, trustUnverified = false) {
+  const out = {};
+  if (!fd?.datekey?.length) return out;
+  const yBy = new Map((yArr || []).map(r => [ym(r.fiscal_date), r]));
+  for (const [field, cands] of Object.entries(SA_MAP[kind])) {
+    const present = cands.filter(k => Array.isArray(fd[k]) && fd[k].some(v => typeof v === 'number'));
+    if (!present.length) { out[field] = { key: null, why: 'absent' }; continue; }
+    if (!yArr?.length) { out[field] = trustUnverified ? { key: present[0], n: 0, worst: null, unverified: true } : { key: null, why: 'no Yahoo rows' }; continue; }
+    let best = null;
+    for (const k of present) {
+      const c = compare(fd, k, yBy, field);
+      if (c.n >= 1 && c.bad === 0) { best = { key: k, n: c.n, worst: c.worst }; break; }
+      if (!best || c.n > (best.n || 0)) best = { key: null, why: c.n ? `mismatch ${k} (${c.bad}/${c.n}, worst ${(c.worst * 100).toFixed(1)}%)` : 'no shared values', n: c.n };
+    }
+    out[field] = best.key ? best : { key: null, why: best.why };
+  }
+  return out;
+}
+
+// Rows (newest first) from the chosen keys, in the dashboard's row shape for this statement.
+export function rowsFromChosen(fd, chosen, kind) {
+  const fields = Object.keys(SA_MAP[kind]);
+  const rows = [];
+  for (let j = 0; j < (fd?.datekey?.length || 0); j++) {
+    const date = fd.datekey[j]; if (!isDate(date)) continue;
+    const r = { fiscal_date: date }; let any = false;
+    for (const f of fields) {
+      const k = chosen[f]?.key; let v = k ? numAt(fd, k, j) : null;
+      if (v != null && ABS.has(f)) v = Math.abs(v);
+      r[f] = v; if (v != null) any = true;
+    }
+    if (any) rows.push(r);
+  }
+  return rows.sort((a, b) => b.fiscal_date.localeCompare(a.fiscal_date));
+}
+
+// Merge SA rows into Yahoo rows: fill nulls in shared periods, add periods Yahoo lacks.
+// Yahoo's non-null values always win. Returns { rows, added:[dates], filled:n }.
+export function mergeInto(yArr, saArr, cap) {
+  if (!saArr?.length) return { rows: yArr || null, added: [], filled: 0 };
+  const by = new Map((yArr || []).map(r => [ym(r.fiscal_date), { ...r }]));
+  const added = []; let filled = 0;
+  for (const s of saArr) {
+    const k = ym(s.fiscal_date); const cur = by.get(k);
+    if (cur) {
+      for (const [f, v] of Object.entries(s)) if (f !== 'fiscal_date' && v != null && cur[f] == null) { cur[f] = v; filled++; }
+      continue;
+    }
+    // New period: same row shape as Yahoo's rows (all keys present, nulls where unknown).
+    const row = { fiscal_date: s.fiscal_date };
+    for (const f of Object.keys(yArr?.[0] || {})) if (f !== 'fiscal_date') row[f] = null;
+    for (const [f, v] of Object.entries(s)) if (f !== 'fiscal_date') row[f] = v;
+    by.set(k, row); added.push(s.fiscal_date);
+  }
+  const rows = [...by.values()].sort((a, b) => (b.fiscal_date || '').localeCompare(a.fiscal_date || '')).slice(0, cap);
+  const kept = new Set(rows.map(r => r.fiscal_date));
+  return { rows, added: added.filter(d => kept.has(d)), filled };
+}
+
+// Latest quarter whose results are due — mirrors the dashboard's latestExpectedQuarter()
+// (quarter end + 45-day grace).
+export function latestExpectedQuarter(now = Date.now()) {
+  const cutoff = now - 45 * 864e5; const y = new Date(now).getUTCFullYear();
+  for (let yr = y; yr >= y - 1; yr--) for (const md of ['12-31', '09-30', '06-30', '03-31']) {
+    const q = `${yr}-${md}`; if (Date.parse(q + 'T00:00:00Z') <= cutoff) return q;
+  }
+  return null;
+}
+// Mirrors isAnnualDataStale(): from April the previous fiscal year is expected.
+export function expectedFiscalYear(now = Date.now()) {
+  const d = new Date(now); return (d.getUTCMonth() + 1) >= 4 ? d.getUTCFullYear() - 1 : d.getUTCFullYear() - 2;
+}
+export function latestDate(entry) {
+  let best = null;
+  for (const k of ['is', 'bs', 'cf']) for (const r of entry?.[k] || []) if (isDate(r?.fiscal_date) && r.fiscal_date > (best || '')) best = r.fiscal_date;
+  return best;
+}
+// A missing quarter among the last 2 years of a quarterly filer (TTM sums need consecutive quarters).
+export function hasRecentGap(entry, now = Date.now()) {
+  const ds = [...new Set((entry?.is || []).map(r => r.fiscal_date).filter(isDate))].sort().reverse()
+    .filter(d => now - Date.parse(d) < 760 * 864e5);
+  if (ds.length < 3) return false;
+  const gaps = []; for (let i = 1; i < ds.length; i++) gaps.push((Date.parse(ds[i - 1]) - Date.parse(ds[i])) / 864e5);
+  const med = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+  return med < 120 && gaps.some(g => g > 100);   // quarterly filer with a hole
+}
+
+export async function fetchSaPages(code, period, getText) {
+  const out = {};
+  for (const [kind, path] of Object.entries(PAGES)) {
+    const url = `https://stockanalysis.com/quote/tadawul/${code}/financials/${path}${period === 'quarterly' ? '?p=quarterly' : ''}`;
+    const html = await getText(url);
+    out[kind] = html ? extractFinancialData(html) : null;
+  }
+  return out;
+}
