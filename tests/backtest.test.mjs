@@ -58,7 +58,9 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', 'buildDCF',
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
-  '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity'];
+  '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
+  '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
+  '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -277,6 +279,177 @@ const DAY = 864e5;
   const ev = G('_stockOpportunity')({ combined: 80, sector: 'Industrial' }, bt, uni);
   eq([ev.evidence.label, ev.evidence.fwd12Mean, ev.evidence.n], ['≥75', 0.12, 10], 'evidence = backtest stats of the stock\'s Combined-score band');
   eq(G('_oppPct')(5, [1, 5, 5, 9]), 0.5, 'percentile: mid-rank with ties');
+}
+
+// ════════ _btFixSplitDivs — dividend listed on a split day without the split adjustment ════════
+{
+  const ts = Array.from({ length: 10 }, (_, i) => (D('2023-04-30') + i * DAY) / 1000);
+  const cl = [9.4, 9.4, 9.78, 10.06, 9.6, 9.5, 9.6, 9.5, 9.6, 9.5];
+  const divs = [[ts[1], 0.16], [ts[3], 2.4], [ts[8], 0.16]];
+  const fx = G('_btFixSplitDivs')(divs, [[ts[3], 10, 1]], cl, ts);
+  eq(fx.divs.map(e => +e[1].toFixed(6)), [0.16, 0.24, 0.16], 'split-day dividend of 24.5% next to a 10-for-1 split → ÷ 10 (2.4 → 0.24); others untouched');
+  eq([fx.fixes.length, fx.fixes[0].type, fx.fixes[0].d], [1, 'div-split', '2023-05-03'], 'repair reported');
+  ok(divs[1][1] === 2.4, 'input dividend list not mutated');
+  const normal = [[ts[3], 0.3]];
+  eq(G('_btFixSplitDivs')(normal, [[ts[3], 3, 2]], cl, ts).divs === normal, true, 'genuine split-day dividend (3% yield) untouched (same array back)');
+  eq(G('_btFixSplitDivs')(divs, null, cl, ts).divs === divs, true, 'no split listed → nothing repaired (a big dividend alone is not "fixed")');
+  eq(G('_btFixSplitDivs')(divs, [[ts[3] + 9 * 86400, 10, 1]], cl, ts).fixes.length, 0, 'split more than 3 days from the ex-date → not linked');
+}
+
+// ════════ _btSimulate — the shared simulation (costs, turnover, cash, Map targets) ════════
+{
+  const sim = G('_btSimulate');
+  const R = { A: [0.1, 0, 0.05], B: [-0.1, 0.2, 0] };
+  const pret = (k, i) => R[k][i];
+  const s = sim(3, i => ({ i }), pret, () => ['A', 'B'], 1, 0.001);
+  const r2 = (1 - 0.001 * (0.5 - 0.5 / 1.1 + 0.6 / 1.1 - 0.5)) * 1.025 - 1;
+  eq(s.rets.map(x => +x.toFixed(10)), [-0.001, +(0.9999 * 1.1 - 1).toFixed(10), +r2.toFixed(10)], 'equal-weight monthly rebalance: returns after 0.1% per side on traded value (drift trades included)');
+  eq(s.turns.map(x => +x.toFixed(10)), [0.05, +((0.5 - 0.5 / 1.1 + 0.6 / 1.1 - 0.5) / 2).toFixed(10)], 'one-way turnover = ½ Σ|Δweight| per rebalance after the first');
+  eq([s.holds, s.cashP], [[2, 2, 2], 0], 'holdings per period, no cash periods');
+  // THRESHOLD: every stock with score ≥ 80, cash when none qualifies
+  const recs = [{ ranked: [{ k: 'A', c: 85 }, { k: 'B', c: 70 }] }, { ranked: [{ k: 'A', c: 70 }, { k: 'B', c: 60 }] }, { ranked: [{ k: 'A', c: 90 }, { k: 'B', c: 82 }] }];
+  const th = sim(3, i => recs[i], pret, rec => rec.ranked.filter(r => r.c >= 80).map(r => r.k), 1, 0.001);
+  eq([th.holds, th.cashP], [[1, 0, 2], 1], 'threshold ≥ 80: 1 stock, then CASH (none qualifies — counted as a cash month), then 2');
+  eq(+th.rets[1].toFixed(10), -0.001, 'cash month: only the cost of selling everything (cash earns 0)');
+  eq(+th.rets[2].toFixed(10), +((1 - 0.001) * (0.5 * 1.05 + 0.5) - 1).toFixed(10), 're-entry from cash pays the buying cost');
+  // Map targets: keep the drifted weights → no trading after the first month
+  const hold = sim(3, i => ({ i }), pret, (rec, w) => w.size ? new Map(w) : ['A', 'B'], 1, 0.001);
+  eq(hold.turns, [0, 0], 'Map target = current drifted weights → zero turnover');
+  eq(+((1 + hold.rets[0]) * (1 + hold.rets[1]) * (1 + hold.rets[2])).toFixed(10), +((1 - 0.001) * (0.5 * 1.1 * 1 * 1.05 + 0.5 * 0.9 * 1.2 * 1)).toFixed(10), 'buy-and-hold growth = Σ weight × each stock\'s compounded return');
+}
+
+// ════════ _btHoldPick — "hold until no longer viable" ════════
+{
+  const ranked = Array.from({ length: 30 }, (_, i) => ({ k: i, c: 90 - i }));
+  const w = new Map([[2, 0.15], [12, 0.1], [24, 0.1], [26, 0.1], [99, 0.05]]);   // + 0.5 cash
+  const t = G('_btHoldPick')(ranked, w, 10, 25, 60);
+  eq([...t.keys()].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 12, 24], 'keeps viable holdings (rank ≤ 25, score ≥ 60), sells rank 27 and a stock no longer scored, refills with the best-ranked non-held');
+  eq([t.get(2), t.get(12), t.get(24)], [0.15, 0.1, 0.1], 'kept holdings stay at their drifted weights (no trimming)');
+  eq(+t.get(0).toFixed(12), +(0.65 / 7).toFixed(12), 'freed weight (sales + cash = 65%) split equally among the 7 new buys');
+  const t2 = G('_btHoldPick')(ranked, w, 10, 25, 67);
+  ok(!t2.has(24) && t2.has(12), 'score rule: rank 25 with score 66 is sold when the floor is 67; rank 13 (score 78) kept');
+  const full = new Map(Array.from({ length: 10 }, (_, i) => [i + 3, 0.1]));
+  const t3 = G('_btHoldPick')(ranked, full, 10, 25, 60);
+  eq([...t3.entries()].sort((a, b) => a[0] - b[0]), [...full.entries()], 'all 10 still viable → portfolio unchanged (no trades)');
+  eq([...G('_btHoldPick')(ranked, new Map(), 10, 25, 60).keys()], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'first month: buys the top 10');
+}
+
+// ════════ percentile ranks, blend and momentum-in-Combined orders ════════
+{
+  eq(G('_btPctRanks')([3, 1, 2, 2, null]), [0.875, 0.125, 0.5, 0.5, null], 'mid-rank percentiles: (below + ½ equal) ÷ n, ties shared, null kept');
+  const rows = [{ k: 0, c: 80, f: { mom12_1: -0.2 } }, { k: 1, c: 70, f: { mom12_1: 0.5 } }, { k: 2, c: 60, f: { mom12_1: 0.1 } }, { k: 3, c: 50, f: { mom12_1: null } }];
+  eq(G('_btBlendOrder')(rows).map(r => r.k), [1, 0, 2, 3], 'blend = average of Combined and momentum percentiles (missing momentum = 0.5)');
+  ok(rows.map(r => r.k).join() === '0,1,2,3', 'blend does not reorder its input');
+  const W = [0.3, 0.2, 0.35, 0.15, 0];
+  const mr = [{ k: 'A', c: 70, comps: [60, 90, 60, 60, null], f: { mom12_1: -0.1 } }, { k: 'B', c: 58, comps: [60, 10, 60, 60, null], f: { mom12_1: 0.3 } }, { k: 'C', c: 56, comps: [60, 0, 60, 60, null], f: { mom12_1: null } }];
+  eq(G('_btCombinedFast')([60, 90, 60, 60, null], W), 66, 'fixture: A leads on the Technical-based Combined');
+  eq(G('_btMomCombinedOrder')(mr, W).map(r => r.k), ['B', 'C', 'A'], 'Technical → momentum: B (best momentum, score 100×0.75) first, C (no momentum → 50) next, A (worst momentum) last');
+}
+
+// ════════ halves, t-stat, verdicts ════════
+{
+  const hs = G('_btHalfStats')([0.1, 0.1, -0.5, 0.2], [0, 365.25, 730.5, 1095.75, 1461], 2);
+  eq([+hs.h1.cum.toFixed(10), +hs.h1.cagr.toFixed(10), hs.h1.periods, hs.h1.years], [0.21, 0.1, 2, 2], 'first half: periods before the split');
+  eq([+hs.h2.cum.toFixed(10), +hs.h2.cagr.toFixed(10)], [-0.4, +(Math.sqrt(0.6) - 1).toFixed(10)], 'second half: from the split on, own CAGR');
+  eq(G('_btHalfStats')([0.1], [0, 30], 0).h1, null, 'empty half → null');
+  eq(+G('_btDiffT')([0.02, 0.03, 0.01, 0.02], [0, 0, 0, 0], 4).toFixed(6), +(0.02 / Math.sqrt(0.0002 / 3) * 2).toFixed(6), 't of the mean monthly difference');
+  const V = G('_btLabVerdict');
+  const base = { id: 'top10', h1: { cagr: 0.1 }, h2: { cagr: 0.05 }, turnover: 0.4, maxDD: 0.15, periods: 40 };
+  const mk = o => Object.assign({ id: 'x', h1: { cagr: 0.1 }, h2: { cagr: 0.05 }, turnover: 0.4, maxDD: 0.15, periods: 40, cashMonths: 0, avgHoldings: 10 }, o);
+  eq(V(mk({ h1: { cagr: 0.13 }, h2: { cagr: 0.07 } }), base).tag, 'both', 'better by > 1 pt in both halves → holds in both');
+  eq(V(mk({ h1: { cagr: 0.15 }, h2: { cagr: 0.0 } }), base).tag, 'mixed', 'better in one half, worse in the other → mixed');
+  eq(V(mk({ h1: { cagr: 0.105 }, h2: { cagr: 0.055 } }), base).tag, 'similar', 'within 1 pt a year in both halves → similar');
+  eq(V(mk({ h1: { cagr: 0.13 }, h2: { cagr: 0.052 } }), base).tag, 'one', 'better in one half, similar in the other → one');
+  eq(V(base, base).tag, 'base', 'the baseline itself');
+  ok(/too few stocks qualify — in cash 25 of 40 months/.test(V(mk({ cashMonths: 25 }), base).text), 'cash most months → "too few stocks" verdict');
+  ok(/75% less trading/.test(V(mk({ turnover: 0.1 }), base).text), 'turnover cut reported');
+  ok(/hindsight: found here/.test(V(mk({ hindsight: true, why: 'found here' }), base).text), 'hindsight variants say so');
+}
+
+// ════════ IC engine vs an independent brute-force Spearman ════════
+{
+  // Test-local brute force (written separately from the page's code): rank = 1 + #smaller + (#equal − 1)/2
+  const rankBF = a => a.map(v => 1 + a.filter(u => u < v).length + (a.filter(u => u === v).length - 1) / 2);
+  const pearson = (x, y) => { const n = x.length, mx = x.reduce((a, b) => a + b) / n, my = y.reduce((a, b) => a + b) / n;
+    let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sxx * syy); };
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const recs = [], fr = new Map();
+  for (let j = 0; j < 6; j++) {
+    const ranked = [];
+    const n = j === 4 ? 12 : 40;    // one date with too few stocks (< minN 20) → null
+    for (let q = 0; q < n; q++) {
+      const k = j * 100 + q;
+      ranked.push({ k, f: { x: rnd() < 0.15 ? null : Math.round(rnd() * 10) / 2 } });     // coarse → many ties
+      for (const h of [1, 3]) fr.set(k + '|' + h, rnd() < 0.1 ? null : Math.round((rnd() - 0.5) * 20) / 100);
+    }
+    recs.push({ j, ranked });
+  }
+  const fwd = (k, j, h) => fr.get(k + '|' + h);
+  let maxd = 0, nulls = 0, cmp = 0;
+  for (const h of [1, 3]) {
+    const ser = G('_btICSeries')(recs, fwd, 'x', h, 20);
+    recs.forEach((rec, i) => {
+      const x = [], y = [];
+      for (const r of rec.ranked) { const a = r.f.x, b = fwd(r.k, rec.j, h); if (a != null && b != null) { x.push(a); y.push(b); } }
+      const bf = x.length >= 20 ? pearson(rankBF(x), rankBF(y)) : null;
+      if ((bf == null) !== (ser[i] == null)) nulls++; else if (bf != null) { cmp++; maxd = Math.max(maxd, Math.abs(bf - ser[i])); }
+    });
+  }
+  eq([cmp, nulls], [10, 0], 'IC series: 5 dates × 2 horizons compared; the thin date is null in both');
+  ok(maxd < 1e-12, `engine monthly ICs = brute-force Spearman with average ranks for ties (max diff ${maxd.toExponential(1)})`);
+  let md2 = 0;
+  for (let t = 0; t < 50; t++) {
+    const x = Array.from({ length: 25 }, () => Math.round(rnd() * 6)), y = Array.from({ length: 25 }, () => Math.round(rnd() * 4));
+    md2 = Math.max(md2, Math.abs(G('_spearman')(x, y) - G('_btSpearmanBrute')(x, y)), Math.abs(G('_btSpearmanBrute')(x, y) - pearson(rankBF(x), rankBF(y))));
+  }
+  ok(md2 < 1e-12, '_spearman ≡ the page\'s brute-force self-check ≡ the test\'s brute force on 50 tie-heavy samples');
+}
+
+// ════════ NO LOOK-AHEAD in the factor vector (mom12_1, lowVol, drawdown52, Piotroski, scores) ════════
+{
+  const days = []; for (let t = D('2022-01-02T07:00:00Z'); t <= D('2024-12-30T07:00:00Z'); t += DAY) { const wd = new Date(t).getUTCDay(); if (wd !== 5 && wd !== 6) days.push(t / 1000); }
+  const tCut = D('2024-02-15T23:59:59Z'), iCut = days.findIndex(s => s * 1000 > tCut) - 1;
+  const base = days.map((_, i) => 20 + 3 * Math.sin(i / 25) + i * 0.01);
+  const crash = base.map((v, i) => i > iCut ? v * 0.3 : v);    // the future: a −70 % crash
+  const yr = (y, ni, rev, cfo, ltd, ca, cl) => ({ is: { fiscal_date: `${y}-12-31`, revenue: rev, gross_profit: rev * 0.4, net_income: ni, operating_income: ni * 1.4, ebitda: ni * 2 },
+    bs: { fiscal_date: `${y}-12-31`, total_assets: 2000, total_liabilities: 900, total_equity: 1100, long_term_debt: ltd, short_term_debt: 10, cash_and_equivalents: 100, current_assets: ca, current_liabilities: cl, ordinary_shares_number: 100 },
+    cf: { fiscal_date: `${y}-12-31`, operating_activities: cfo, capital_expenditure: -50, free_cash_flow: cfo - 50, dividends_paid: -20 } });
+  const y21 = yr(2021, 90, 900, 120, 300, 500, 400), y22 = yr(2022, 120, 1000, 160, 250, 600, 400), y23 = yr(2023, -200, 700, -50, 600, 300, 500);   // FY2023 (future) is a disaster
+  const stock = (closes, years) => ({ ticker: 'LA.SR', name: 'LA', sector: 'Industrial', isReit: false, closes, timestamps: days, price: closes[closes.length - 1], mktCap: closes[closes.length - 1] * 100,
+    rawTwelveData: { annual: { is: years.map(y => y.is), bs: years.map(y => y.bs), cf: years.map(y => y.cf) } } });
+  // "today's" price is identical for both so the share-count proxy (mktCap ÷ price) is the same
+  const full = stock(crash, [y23, y22, y21]), cut = Object.assign(stock(base.slice(0, iCut + 1), [y22, y21]), { timestamps: days.slice(0, iCut + 1), price: full.price, mktCap: full.mktCap });
+  const ctx = { divs: [[D('2023-06-01T07:00:00Z') / 1000, 0.5], [D('2024-06-01T07:00:00Z') / 1000, 0.5]], splits: null, sfTl: null };
+  const ctxCut = { divs: [ctx.divs[0]], splits: null, sfTl: null };
+  const fF = G('_oppFactors')(G('_btStockAt')(full, tCut, ctx)), fC = G('_oppFactors')(G('_btStockAt')(cut, tCut, ctxCut));
+  ok(fF.mom12_1 != null && fF.lowVol != null && fF.drawdown52 != null && fF.piotroski != null, 'fixture: momentum, low-vol, pullback and Piotroski all computed');
+  eq(fF, fC, 'NO LOOK-AHEAD: every factor at t (12-1 momentum, low volatility, pullback, Piotroski, scores, fair value) is identical whether or not the later crash, the unpublished FY2023 and the later dividend are in the data');
+}
+
+// ════════ _btLabRun — variants on synthetic data ════════
+{
+  // 14 months, 30 stocks; stock k returns 1% × (k mod 5) − 1% a month; Combined = 100 − 2k (stock 0 best)
+  const P = 14, recs = [];
+  for (let i = 0; i < P; i++) recs.push({ j: i, day: 19000 + i * 30, rows: [], ranked: Array.from({ length: 30 }, (_, k) => ({ k, c: 100 - 2 * k, f: { mom12_1: (k % 7) / 10 - 0.2 }, comps: [100 - 2 * k, 50, 100 - 2 * k, 50, null] })) });
+  const pret = (k, i) => 0.01 * (k % 5) - 0.01;
+  const days = recs.map(r => r.day).concat([19000 + P * 30]);
+  const ew = recs.map((r, i) => r.ranked.reduce((a, x) => a + pret(x.k, i), 0) / 30);
+  const L = G('_btLabRun')({ recs, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, ewRets: ew, tasiRets: ew.map(() => 0), costPerSide: 0.00155,
+    curW: [0.3, 0.2, 0.35, 0.15, 0], isNomuK: k => k >= 25, iso: d => new Date(d * DAY).toISOString().slice(0, 10), tk: Array.from({ length: 30 }, (_, k) => 'S' + k), splitISO: null, minN: 20 });
+  const byId = Object.fromEntries(L.variants.map(v => [v.id, v]));
+  const direct = G('_btSimulate')(P, i => recs[i], pret, rec => rec.ranked.slice(0, 10).map(r => r.k), 1, 0.00155);
+  const dirCagr = G('_btSeriesStats')(direct.rets, (days[P] - days[0]) / 365.25, P).cagr;
+  eq(byId.top10.cagr, Math.round(dirCagr * 1e4) / 1e4, 'lab Top-10 = the shared simulation (same machinery as the main strategies)');
+  eq([L.h1Periods, L.h2Periods, L.split], [7, 7, new Date(recs[7].day * DAY).toISOString().slice(0, 10)], 'no weight search → split at the middle rebalance');
+  eq([byId.thr80.cashMonths, byId.thr80.avgHoldings], [0, 11], 'score ≥ 80: 11 stocks (100 … 80) every month');
+  eq(byId.hold60.turnover, 0, 'hold-until-not-viable with unchanged rankings: zero trading after the first month');
+  ok(byId.top10.turnover > 0, 'monthly equal-weight Top-10 trades back to equal weights');
+  eq(L.order.length, L.variants.length, 'every variant ranked');
+  ok(L.order.every((id, i) => i === 0 || (byId[L.order[i - 1]].h2.cagr ?? -9) >= (byId[id].h2.cagr ?? -9)), 'ranked by second-half CAGR');
+  eq(L.variants.filter(v => v.group === 'main').length, 2, 'Main-Market versions of the two best second-half variants added');
+  ok(L.variants.filter(v => v.group === 'main').every(v => v.hindsight), '… and marked as hindsight picks');
+  ok(byId.mom.hindsight && byId.blend.hindsight && byId.techMom.hindsight && !byId.hold60.hindsight && !byId.thr80.hindsight, 'momentum ideas marked hindsight; owner\'s ideas (thresholds, hold) are not');
+  eq(L.objective, null, 'no forward returns supplied → no weight yardstick');
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
