@@ -773,7 +773,7 @@ const DAY = 864e5;
   const E1 = ev(R2, hold1, null, tk => uni.find(d => d.ticker === tk));
   eq(E1.keep.map(s => s.id), ['a'], 'keep: the rank-3 stock with a high score');
   eq(E1.sell.map(s => [s.id, s.fails.map(f => f.k)]), [['b', ['rank']], ['d', ['rank', 'score']]], 'sell signals in rank order, each saying WHICH condition failed');
-  eq(lab(E1.byId.get('b'), null), `⚠ Sell signal — rank 31 > 25`, 'label: out of the top 25 (score still fine)');
+  eq(lab(E1.byId.get('b'), null), `⚠ Sell signal — rank 31 > 25 (score ${rOf(at(31)).c} is still a Buy; the rule keeps only the top 25)`, 'label: out of the top 25 — and says the score itself is still a Buy');
   eq(lab(E1.byId.get('a'), null), '✅ Keep · rank #3', 'label: keep with rank');
   eq(lab(E1.byId.get('d'), null), `⚠ Sell signal — rank 40 > 25 & score ${rOf(at(40)).c} < 65`, 'label: both conditions joined');
   eq([E1.outside.map(o => o.id), E1.noScore.map(o => [o.id, o.why])], [['g', 'f'], [['x', 'not in the screener']]], 'gold / fund outside the stock strategy; unknown ticker → no score');
