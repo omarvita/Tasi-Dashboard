@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (299 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (356 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -269,7 +269,9 @@ Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_
   today: none (all 39 cyclicals have ≥3 yrs). Backtest: Top-10 3.7→8.1%/yr, BUY 0.3→3.2%, Q5−Q1 4.0→5.2 pts, OOS
   unchanged. New strategy `top10main` (no Nomu 9xxx; note ranked rows' `k` is an INDEX into `bases`) 7.4%/yr.
   Owner's export also showed Adeer (9634, Nomu, ~1.2k shares/day) often #1 — real numbers, illiquid.
-  NEXT: gold + bitcoin-specific radar models (first agent attempt lost when the container restarted) —
-  gold: 10-month MA trend, 12m momentum, real price vs 10y real avg, drawdown; GC=F range=max history.
-  Bitcoin (IBIT etc.): BTC-USD range=max history in snapshot `crypto.BTC`, Mayer multiple, 200-week MA,
-  drawdown from ATH, halving phase, 12m momentum, evidence from BTC history.
+- 2026-12-02 (v20261202b): radar GOLD model `_goldTiming` (10-month MA rule 30%, 12m momentum vs SAUDI_RF 20%, real
+  price vs 10y real avg at 2.5%/yr 35%, drawdown 15%; below 10-month avg caps at 59) and BITCOIN model `_btcTiming`
+  for spot-BTC ETFs (`_isSpotBitcoinETF`; Mayer multiple percentile 25%, vs 200-week MA 25%, drawdown 25%, 12m mom
+  15%, halving phase 10% ≤ ±2.5 pts; Mayer ≥ 2.4 caps at 24), evidence from own history, upside capped (gold +25%,
+  BTC +50%, minus ETF fee). Data job: gold GC=F `range=max` (≤30y), new snapshot `crypto.BTC` (BTC-USD max), both
+  reject non-daily bars (`isDailyHistory`), merge by day, carry forward. `_atNormSeries` ms/sec threshold fixed.
