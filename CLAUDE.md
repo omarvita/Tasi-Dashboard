@@ -323,3 +323,8 @@ Work split (2 worktree agents):
   preset (tech 0, momentum 20), overview/score-breakdown display, radar "Made of"; backtest: per-date percentile among
   clones (NO live universe inside `_btRunning`), comps + weight search + self-checks include momentum; panel auto
   re-runs in the browser with the user's Settings weights when they differ from the server results (cached).
+  + MARKET-TIMING overlay test (owner Q, read-only, 43 rebal., cash 3%): Top-10 8.8% baseline; TASI>200d −0.9%; TASI 12m
+  trend>0 6.4% (maxDD 7.3%); breadth br200≥50% 4.2% (maxDD 8.4%, only rule + in both halves, invested 13/43); P/E
+  expanding pct≤70% 5.8%; BUY-all improves with trend (1.8→5.0%). Verdict: risk dial (stage buying), not on/off switch.
+  `_buildMktValHistory` overall/trend are FULL-series percentiles → do NOT use for timing (look-ahead). Asked the
+  momentum agent to add these overlays to the lab (weekly re-test).
