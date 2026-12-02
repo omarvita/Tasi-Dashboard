@@ -576,6 +576,38 @@ async function fetchDailyHistory(sym, label, get = fetchJSON, minCloses = 200) {
   }
   return null;
 }
+// Yahoo coarsens `range=max` to MONTHLY bars (seen 2026-12-02: gold "not daily", BTC 147 closes), so
+// only the last 10 years arrive daily. Older daily history is BACKFILLED once with explicit
+// period1/period2 windows (≤ 5 years each, walking back from the earliest close we have to
+// `targetStartSec`); each window must itself be daily bars. The merged history is carried in the
+// snapshot, so once the backfill has succeeded it is never requested again.
+async function backfillDaily(sym, label, earliestSec, targetStartSec, get = fetchJSON) {
+  const enc = encodeURIComponent(sym);
+  let acc = null, end = Math.floor(earliestSec);
+  for (let k = 0; k < 8 && end > targetStartSec + 30 * DAY; k++) {
+    const start = Math.max(Math.floor(targetStartSec), Math.floor(end - 5 * 365.25 * DAY));
+    try {
+      const h = parseGoldHistory(await get(`https://query1.finance.yahoo.com/v8/finance/chart/${enc}?period1=${start}&period2=${end}&interval=1d`));
+      if (!h || h.closes.length < 50 || !isDailyHistory(h)) {
+        console.warn(`${label} backfill ${isoDay(start)}→${isoDay(end)}: ${!h ? 'no result' : h.closes.length < 50 ? `only ${h.closes.length} closes` : 'not daily bars'} — stopping`);
+        break;
+      }
+      acc = unionByDay(acc, h);
+      console.log(`${label} backfill ${isoDay(start)}→${isoDay(end)}: OK ${h.closes.length} daily closes`);
+    } catch (e) { console.warn(`${label} backfill ${isoDay(start)}→${isoDay(end)}: ${e.message} — stopping`); break; }
+    end = start;
+  }
+  return acc && acc.closes.length ? acc : null;
+}
+// Backfill a merged history {timestamps, closes} back to targetStartSec when it starts later.
+async function withBackfill(h, sym, label, targetStartSec, keepYears, get = fetchJSON) {
+  if (!h?.timestamps?.length || h.timestamps[0] <= targetStartSec + 60 * DAY) return h;
+  const old = await backfillDaily(sym, label, h.timestamps[0], targetStartSec, get);
+  return old ? mergeDailyHistory(old, h, keepYears) : h;
+}
+const GOLD_HIST_START = Date.UTC(2000, 8, 1) / 1000;     // GC=F daily data on Yahoo starts Aug/Sep 2000
+const BTC_HIST_START  = Date.UTC(2014, 8, 17) / 1000;    // BTC-USD on Yahoo starts 2014-09-17
+
 async function fetchGoldHistory(get = fetchJSON) {
   return fetchDailyHistory('GC=F', 'gold', get);
 }
@@ -604,7 +636,8 @@ if (!gold && goldHist) {   // quote failed but history arrived — price from it
   gold = { sarGram: r2(usdOz / G_PER_OZT * USDSAR), usdOz, change: prev > 0 ? r2((usdOz - prev) / prev * 100) : null, sym: 'GC=F', ts: Date.now() };
 }
 if (gold) {
-  const h = mergeGoldHistory(prevSnap?.gold, goldHist);
+  let h = mergeGoldHistory(prevSnap?.gold, goldHist);
+  try { h = await withBackfill(h, 'GC=F', 'gold', GOLD_HIST_START, GOLD_HIST_YEARS); } catch (e) { console.warn(`gold backfill: ${e.message}`); }
   if (h.closes.length) gold = { ...gold, closes: h.closes, timestamps: h.timestamps, histSym: 'GC=F' };
   if (h.closes.length) console.log(`Gold history: ${h.closes.length} daily closes ${isoDay(h.timestamps[0])} → ${isoDay(h.timestamps[h.timestamps.length - 1])}${goldHist ? '' : ' (fetch failed — previous history carried forward)'}`);
   else console.warn('Gold history: unavailable (no previous history to carry)');
@@ -616,6 +649,10 @@ let crypto = prevSnap?.crypto || null;
 try {
   const btcHist = await fetchCryptoHistory();
   crypto = buildCrypto(prevSnap?.crypto, btcHist);
+  if (crypto?.BTC) {
+    const bf = await withBackfill(crypto.BTC, 'BTC-USD', 'bitcoin', BTC_HIST_START, CRYPTO_HIST_YEARS);
+    if (bf !== crypto.BTC) crypto = { ...crypto, BTC: { ...crypto.BTC, closes: bf.closes, timestamps: bf.timestamps } };
+  }
   const b = crypto?.BTC;
   if (b) console.log(`Bitcoin history: ${b.closes.length} daily closes ${isoDay(b.timestamps[0])} → ${isoDay(b.timestamps[b.timestamps.length - 1])} (last ${b.closes[b.closes.length - 1]} USD)${btcHist ? '' : ' — fetch failed, previous history carried forward'}`);
   else console.warn('Bitcoin history: unavailable (fetch failed and no previous history to carry)');

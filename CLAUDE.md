@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (356 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (362 assertions + imports tests/backtest.test.mjs, 77) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -275,3 +275,5 @@ Radar: `_assetTiming`/`_atStates`/`_atScore`/`_atEvidence`, `_pv3FundTiming`, `_
   15%, halving phase 10% ≤ ±2.5 pts; Mayer ≥ 2.4 caps at 24), evidence from own history, upside capped (gold +25%,
   BTC +50%, minus ETF fee). Data job: gold GC=F `range=max` (≤30y), new snapshot `crypto.BTC` (BTC-USD max), both
   reject non-daily bars (`isDailyHistory`), merge by day, carry forward. `_atNormSeries` ms/sec threshold fixed.
+  Yahoo `range=max` returns MONTHLY bars → only 10y daily arrives; `backfillDaily`/`withBackfill` fetch older daily
+  data ONCE via period1/period2 ≤5-year windows back to GOLD_HIST_START (2000-09) / BTC_HIST_START (2014-09-17).

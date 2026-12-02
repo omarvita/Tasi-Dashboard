@@ -89,16 +89,16 @@ const jobCtx = vm.createContext({ console });
     }
     throw new Error(`unbalanced braces extracting ${name}`);
   };
-  for (const re of [/^const DAY = [^;\n]+;/m, /^const isoDay = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m, /^const GOLD_HIST_YEARS = [^;\n]+;/m, /^const CRYPTO_HIST_YEARS = [^;\n]+;/m]) {
+  for (const re of [/^const DAY = [^;\n]+;/m, /^const isoDay = [^;\n]+;/m, /^const EV_KEEP_YEARS = [^;\n]+;/m, /^const GOLD_HIST_YEARS = [^;\n]+;/m, /^const CRYPTO_HIST_YEARS = [^;\n]+;/m, /^const GOLD_HIST_START = [^;\n]+;/m, /^const BTC_HIST_START  = [^;\n]+;/m]) {
     const m = jobSrc.match(re); if (!m) throw new Error(`${re} not found in fetch_market_data.mjs`);
     vm.runInContext(m[0], jobCtx);
   }
   for (const fn of ['parseChartEvents', 'mergeEventsCarry', 'unionByDay', 'parseGoldHistory', 'mergeDailyHistory', 'mergeGoldHistory', 'isDailyHistory', 'buildCrypto']) vm.runInContext(extractFrom(jobSrc, fn), jobCtx);
   // The history fetchers are async with an injectable fetcher — extract them with their `async` keyword.
-  for (const fn of ['fetchDailyHistory', 'fetchGoldHistory', 'fetchCryptoHistory']) vm.runInContext('async ' + extractFrom(jobSrc, fn), jobCtx);
+  for (const fn of ['fetchDailyHistory', 'fetchGoldHistory', 'fetchCryptoHistory', 'backfillDaily', 'withBackfill']) vm.runInContext('async ' + extractFrom(jobSrc, fn), jobCtx);
 }
 const { parseChartEvents, mergeEventsCarry, parseGoldHistory, mergeGoldHistory, fetchGoldHistory,
-        isDailyHistory, buildCrypto, fetchCryptoHistory } = jobCtx;
+        isDailyHistory, buildCrypto, fetchCryptoHistory, backfillDaily, withBackfill } = jobCtx;
 vm.runInContext('let SAUDI_GDP_SAR = gdpAt(Date.now());', ctx);
 // `const` declarations aren't exposed on the context object — re-export the table by
 // reference so tests can read its (mutating) values.
@@ -1157,6 +1157,33 @@ const pioStock = (over = {}) => ({
 
 // ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
 await import('./backtest.test.mjs');
+
+// ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
+{
+  const DAYs = 86400, mkS = (ts, cl) => ({ chart: { result: [{ timestamp: ts, indicators: { quote: [{ close: cl }] } }] } });
+  const now = Math.floor(Date.UTC(2026, 11, 2) / 1000);
+  const recent = { timestamps: [], closes: [] };
+  for (let t = now - 10 * 365 * DAYs; t <= now; t += DAYs) { recent.timestamps.push(t); recent.closes.push(1000 + (t % 97)); }
+  const urls = [];
+  const mock = async url => {
+    urls.push(url);
+    const p1 = +url.match(/period1=(\d+)/)[1], p2 = +url.match(/period2=(\d+)/)[1];
+    const ts = [], cl = []; for (let t = p1; t < p2; t += DAYs) { ts.push(t); cl.push(500 + (t % 89)); }
+    return mkS(ts, cl);
+  };
+  const target = Math.floor(Date.UTC(2000, 8, 1) / 1000);
+  const bf = await withBackfill(recent, 'GC=F', 'gold', target, 30, mock);
+  eq(bf.timestamps[0] <= target + 2 * DAYs && bf.timestamps[bf.timestamps.length - 1] === recent.timestamps[recent.timestamps.length - 1], true, 'backfill: gold history extended daily back to Sep 2000, recent data kept');
+  eq(urls.every(u => /period1=\d+&period2=\d+&interval=1d/.test(u)) && urls.length <= 4, true, `backfill: explicit ≤5-year daily windows (${urls.length} requests)`);
+  eq(isDailyHistory(bf), true, 'backfill: merged history is daily');
+  const again = []; const bf2 = await withBackfill(bf, 'GC=F', 'gold', target, 30, async u => { again.push(u); return null; });
+  eq([again.length, bf2 === bf], [0, true], 'backfill: once history reaches the target nothing is requested again');
+  const monthly = async url => { const p1 = +url.match(/period1=(\d+)/)[1], p2 = +url.match(/period2=(\d+)/)[1]; const ts = [], cl = []; for (let t = p1; t < p2; t += 30 * DAYs) { ts.push(t); cl.push(1); } return mkS(ts, cl); };
+  const bf3 = await withBackfill(recent, 'GC=F', 'gold', target, 30, monthly);
+  eq(bf3, recent, 'backfill: a coarse (monthly) reply is rejected — history unchanged');
+  const bf4 = await withBackfill(recent, 'GC=F', 'gold', target, 30, async () => { throw new Error('HTTP 429'); });
+  eq(bf4, recent, 'backfill: a failing request leaves the history unchanged (never fatal)');
+}
 
 // ── result ──
 console.log(`\n${passed} passed, ${failed} failed`);
