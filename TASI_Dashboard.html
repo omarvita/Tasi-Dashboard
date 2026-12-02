@@ -19710,6 +19710,13 @@ function _btPanelHTML(res) {
     const wk = W.keys || WEIGHT_KEYS;
     const wRow = (name, x, hl) => `<tr${hl ? ' style="background:var(--adm)"' : ''}><td>${name}</td>${wk.map(k => `<td>${Math.round((x.w?.[k] || 0) * 100)}%</td>`).join('')}<td style="color:${_btCol(x.is)}">${_btP(x.is)}</td><td style="color:${_btCol(x.oos)}"><b>${_btP(x.oos)}</b></td></tr>`;
     const better = W.best.oos != null && W.current.oos != null && W.best.oos > W.current.oos;
+    // The weekly server run uses the DEFAULT weights; warn when this device's Settings differ, so the
+    // owner never reads results for weights he is not using (owner 2026-12-02 had changed his weights
+    // to Tech 0 / PEG 20 / DCF 15 — tested much worse: Top-10 2.9%/yr vs 8.8%).
+    const myW = (typeof normalizeScoreWeights === 'function' && normalizeScoreWeights()) || null;
+    const runW = res.params && res.params.weights;
+    const diffW = myW && runW && WEIGHT_KEYS.some(k => Math.abs((myW[k] || 0) - (runW[k] || 0)) > 0.005);
+    if (diffW) h += `<div class="bt-note" style="border:1px solid var(--amb);border-radius:6px;padding:7px 9px;color:var(--tx)">⚠ <b>These results use weights ${WEIGHT_KEYS.map(k => Math.round((runW[k] || 0) * 100)).join('/')}</b> (${WEIGHT_KEYS.map(k => escapeHTML(WEIGHT_LABELS[k] || k)).join('/')}), but your Settings use <b>${WEIGHT_KEYS.map(k => Math.round((myW[k] || 0) * 100)).join('/')}</b>. Tap <b>↻ Re-run in this browser</b> at the top to backtest your own weights, or reset them in ⚙ Settings.</div>`;
     h += `<div class="bt-sec" ${T('bt_weights')}>Suggested score weights (automatic search)</div>
     <div class="bt-scroll"><table class="bt-t"><thead><tr><th>Weights</th>${wk.map(k => `<th>${escapeHTML(WEIGHT_LABELS[k] || k)}</th>`).join('')}<th ${T('bt_is')}>In-sample</th><th ${T('bt_oos')}>Out-of-sample</th></tr></thead><tbody>
       ${wRow('Your current', W.current, false)}${wRow('Best in-sample', W.best, true)}${W.equal ? wRow('Equal', W.equal, false) : ''}
