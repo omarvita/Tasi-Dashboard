@@ -66,7 +66,7 @@ function validate(r) {
   else {
     if (!(L.variants?.length >= 10) || L.variants.some(v => !fin(v.cagr) || !fin(v.maxDD))) errs.push('strategy lab: missing variants or non-finite stats');
     const C = L.checks || {};
-    for (const k of ['ic', 'dividends', 'lookahead', 'combined']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] || null).slice(0, 300)}`);
+    for (const k of ['ic', 'dividends', 'lookahead', 'combined', 'momentum']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] || null).slice(0, 300)}`);
   }
   return errs;
 }
@@ -137,7 +137,15 @@ try {
     log(`  Strategy lab (ranked by 2nd-half CAGR; halves ${L.h1Range.join('→')} | ${L.h2Range.join('→')}):`);
     for (const id of L.order) { const v = V[id]; log(`    ${(v.label + (v.hindsight ? ' [H]' : '')).slice(0, 58).padEnd(58)} CAGR ${pc(v.cagr).padStart(7)} · DD ${pc(v.maxDD).padStart(6)} · 1st ${pc(v.h1?.cagr).padStart(7)} · 2nd ${pc(v.h2?.cagr).padStart(7)} · turn ${pc(v.turnover).padStart(6)} · held ${String(v.avgHoldings).padStart(5)} · cash ${v.cashMonths}`); }
     const C = L.checks;
-    log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · Combined ${C.combined.mismatches} mismatches`);
+    log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · Combined ${C.combined.mismatches} mismatches · momentum ${C.momentum.withMomentum} scores, ${C.momentum.mismatches} mismatches`);
+    const W = res.weights;
+    if (W) log(`  Weights ${JSON.stringify(res.params.weights)} · search ${W.combos} sets in ${(W.searchMs / 1000).toFixed(1)} s · current IS ${pc(W.current.is)} OOS ${pc(W.current.oos)} · best ${JSON.stringify(W.best.w)} IS ${pc(W.best.is)} OOS ${pc(W.best.oos)}`);
+    const MO = res.marketOverlay;
+    if (MO && Array.isArray(MO.rows)) {
+      log(`  Market filters (cash 3%; halves ${MO.h1Range.join('→')} | ${MO.h2Range.join('→')}):`);
+      for (const x of MO.rows.filter(r => r.cash === 0.03)) log(`    ${(x.base + ' · ' + x.rule).padEnd(22)} CAGR ${pc(x.cagr).padStart(7)} · DD ${pc(x.maxDD).padStart(6)} · 1st ${pc(x.h1?.cagr).padStart(7)} · 2nd ${pc(x.h2?.cagr).padStart(7)} · in ${x.investedMonths}/${x.periods} · switches ${x.switches} · cash0 ${pc(MO.rows.find(r => r.base === x.base && r.rule === x.rule && r.cash === 0)?.cagr)}`);
+      log(`  Market verdict: ${MO.verdict?.text}`);
+    } else if (MO && MO.error) log('⚠ market filters failed: ' + MO.error);
     for (const k of ['gold', 'btc']) {
       const a = res.assets?.[k]; if (!a) continue;
       const A = a.strategies;
