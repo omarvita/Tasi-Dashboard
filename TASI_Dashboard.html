@@ -3212,7 +3212,7 @@ function _atStaleNote(res, lastT, now, maxDays) {
 // Cached run of a model compute fn (same cache as _assetTiming).
 function _atCachedRun(prefix, raw, opts, fn) {
   const n0 = raw.t.length;
-  const key = opts.key && n0 ? [prefix, opts.key, n0, raw.t[0], raw.t[n0 - 1], raw.c[n0 - 1], raw.c[0], opts.rf, opts.realYears || '', opts.fee || ''].join('|') : null;
+  const key = opts.key && n0 ? [prefix, opts.key, n0, raw.t[0], raw.t[n0 - 1], raw.c[n0 - 1], raw.c[0], opts.rf, opts.realYears || '', opts.fee || '', opts.ticker || '', opts.unit || ''].join('|') : null;
   let res = key ? _atCache.get(key) : null;
   if (!res) { res = fn(raw, opts); if (key) { if (_atCache.size > 80) _atCache.clear(); _atCache.set(key, res); } }
   return _atStaleNote(res, raw.t[n0 - 1], opts.now || Date.now(), 10);
@@ -3325,18 +3325,19 @@ function _goldCompute(raw, opts) {
     upsideBasis = `median 12-month gold return after similar past readings (${ev.n.toLocaleString()} days, ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'})${ev.fwd12Median > _GOLD_UP_CAP ? `, capped at +${_GOLD_UP_CAP * 100}%` : ''}`;
   }
   const fmt = v => unit ? `${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2)} ${unit}` : '';
-  const athD = new Date(st.athT).toISOString().slice(0, 7), rfTxt = (rf * 100).toFixed(1) + '%';
+  const athD = new Date(st.athT).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }), rfTxt = (rf * 100).toFixed(1) + '%';
+  const absPct = x => Math.abs(x * 100).toFixed(0) + '%';
   const R = [];
   R.push({ w: Math.abs(sc.sT - 50) * 0.30 + (sc.down ? 25 : 0), txt: sc.down
     ? `Below its 10-month average (${_atPct(st.dev10, 1)}) — the classic trend rule for commodities says wait; capped at Hold until gold closes back above it`
     : st.dev10 >= 0.01 ? `Uptrend: ${_atPct(st.dev10, 1)} above its 10-month average — the classic trend rule says gold is in favour`
     : `Right at its 10-month average (${_atPct(st.dev10, 1)}) — no clear trend either way` });
   R.push({ w: Math.abs(sc.sR - 50) * 0.35, txt: st.real >= 0.15
-    ? `Expensive in real terms: ${_atPct(st.real)} above its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''} — over many years gold has tended to drift back toward that level`
-    : st.real <= -0.15 ? `Cheap in real terms: ${_atPct(st.real).replace('−', '')} below its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''}`
+    ? `Expensive in real terms: ${absPct(st.real)} above its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''} — over many years gold has tended to drift back toward that level`
+    : st.real <= -0.15 ? `Cheap in real terms: ${absPct(st.real)} below its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''}`
     : `Close to its ${W}-year average price in today's money (${_atPct(st.real)})` });
   R.push({ w: Math.abs(sc.sM - 50) * 0.20, txt: `12-month change ${_atPct(st.r12)} vs ${rfTxt} risk-free — ${st.r12 > rf ? 'positive momentum (beating cash)' : 'weak momentum (not beating cash)'}` });
-  R.push({ w: Math.abs(sc.sD - 50) * 0.15, txt: st.dd > -0.02 ? `At or near its all-time high (${athD})` : `${_atPct(st.dd).replace('−', '')} below its all-time high (${athD})` });
+  R.push({ w: Math.abs(sc.sD - 50) * 0.15, txt: st.dd > -0.02 ? `At or near its all-time high (${athD})` : `${absPct(st.dd)} below its all-time high (${athD}${unit ? `, ${fmt(st.ath)}` : ''})` });
   if (evCap) R.push({ w: 40, txt: `Gold's own history: after similar readings it was lower 12 months later more often than not (${Math.round(ev.hitRate * 100)}% positive) — capped at Hold` });
   const reasons = R.sort((a, b) => b.w - a.w).map(x => x.txt);
   reasons.push(`Gold pays no income — holding it costs the ≈ ${rfTxt} Saudi risk-free rate a year. Its job is diversification (it often holds up when stocks fall), so it is timed on trend and real value, not on yield`);
@@ -3677,6 +3678,7 @@ function _pv3RadarItems() {
   const { rows, totalMV } = _portV3ComputeRows();
   const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
   const usdsar = portfolioV3?.fx?.USDSAR || 3.75;
+  const rf = typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055;
   const none = (kind, msg) => ({ score: null, zone: null, insufficient: true, kind, upside: null, upsideBasis: '', evidence: null, components: [], reasons: [msg] });
   let market; const getMarket = () => (market !== undefined ? market : (market = _pv3MarketProxy()));
   const out = [];
@@ -3704,11 +3706,19 @@ function _pv3RadarItems() {
           }
         }
       } else if (a.unit === 'gram') {
+        // Gold model (trend + real value) on gold's own long history, in SAR/gram
         kind = 'gold';
         const g = snap?.gold;
         res = g?.closes?.length && g?.timestamps?.length === g.closes.length
-          ? _assetTiming({ t: g.timestamps, c: g.closes.map(v => v * usdsar / 31.1034768) }, { key: 'gold', kind })
+          ? _goldTiming({ t: g.timestamps, c: g.closes.map(v => v * usdsar / 31.1034768) }, { key: 'gold', rf, unit: 'SAR/g' })
           : none(kind, 'Gold price history is not in the market data yet — it arrives with the next data update.');
+      } else if (_isSpotBitcoinETF(a.ticker, a.name)) {
+        // Bitcoin model on bitcoin's own history (IBIT etc. hold BTC 1:1); the ETF's own prices only as a fallback
+        kind = 'crypto';
+        const b = snap?.crypto?.BTC, e = a.ticker ? snap?.external?.[a.ticker] : null;
+        res = _btcTiming(b?.closes?.length && b?.timestamps?.length === b.closes.length ? { t: b.timestamps, c: b.closes } : null,
+          { key: 'btc', ticker: a.ticker || '', name: a.name, rf,
+            fallback: e?.closes?.length && e?.timestamps?.length === e.closes.length ? { t: e.timestamps, c: e.closes } : null, fallbackKey: 'ext:' + (a.ticker || '') });
       } else if (a.ticker && snap?.external?.[a.ticker]?.closes?.length) {
         kind = a.type === 'yahoo' ? 'etf' : 'fund';
         const e = snap.external[a.ticker];
@@ -3739,7 +3749,10 @@ function _pv3RadarHTML() {
   const pctTxt = x => x == null || !isFinite(x) ? '—' : _atPct(x, Math.abs(x) < 0.1 ? 1 : 0);
   const nm = it => (it.kind === 'stock' ? (it.a.ticker || '').replace('.SR', '') + ' · ' : '') + it.name;
   const zl = res => (_AT_ZONES[res.zone] || {});
-  const BADGE = { stock: ['STOCK', '#5b9bd5', '#1a2a4a'], gold: ['GOLD', '#ffd700', '#2a2000'], etf: ['ETF', '#f5a623', '#2a1a0a'], fund: ['FUND', '#a78bfa', '#1a0a2a'] };
+  const BADGE = { stock: ['STOCK', '#5b9bd5', '#1a2a4a'], gold: ['GOLD', '#ffd700', '#2a2000'], etf: ['ETF', '#f5a623', '#2a1a0a'], fund: ['FUND', '#a78bfa', '#1a0a2a'], crypto: ['BTC', '#f7931a', '#2a1600'] };
+  // Asset-class model tag (gold / bitcoin have their own rules — not the stock-style engine)
+  const MODEL = { gold: ['🥇', '#ffd700'], bitcoin: ['₿', '#f7931a'] };
+  const mTag = res => { if (!res.modelTag) return null; const m = MODEL[res.model]; return { icon: m ? m[0] : '⚙', col: m && !res.modelFallback ? m[1] : 'var(--tx3)' }; };
   const badge = k => { const b = BADGE[k] || BADGE.fund; return `<span style="font-size:8px;padding:1px 4px;background:${b[2]};color:${b[1]};border-radius:3px;font-family:var(--mono);font-weight:600;flex-shrink:0">${b[0]}</span>`; };
   const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid ${col};color:${col};white-space:nowrap">${txt}</span>`;
   const chip = res => res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
@@ -3779,19 +3792,22 @@ function _pv3RadarHTML() {
     const ev = res.evidence;
     const bar = (lbl, s, col) => s && s.hitRate != null ? `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="${T};color:var(--tx3);width:62px;flex-shrink:0">${lbl}</span><div style="flex:1;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;min-width:0"><div style="height:100%;width:${(s.hitRate * 100).toFixed(0)}%;background:${col}"></div></div><span style="${T};width:84px;flex-shrink:0;text-align:right">${(s.hitRate * 100).toFixed(0)}% up · ${pctTxt(s.fwd12Median)}</span></div>` : '';
     const evHtml = ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
-        <div style="${T};color:var(--tx2);font-weight:600">📜 Evidence from its own history <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
+        <div style="${T};color:var(--tx2);font-weight:600">📜 ${escapeHTML(ev.title || 'Evidence from its own history')} <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
         <div style="${T};color:var(--tx2);margin-top:2px">${ev.n ? `On <b>${ev.n.toLocaleString()}</b> ${escapeHTML(ev.label)}, the next 12 months returned a median <b>${pctTxt(ev.fwd12Median)}</b> (mean ${pctTxt(ev.fwd12Mean)}), positive <b>${Math.round(ev.hitRate * 100)}%</b> of the time; 1 in 4 times worse than ${pctTxt(ev.p25)}. ≈ ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'} of data${ev.nIndep < 3 ? ' — <span style="color:var(--amb)">thin evidence</span>' : ''}.` : `No past days with a similar score whose following 12 months are known yet.`}
-        ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}</div>
+        ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}
+        ${ev.note ? `<br><span style="color:var(--tx3)">${escapeHTML(ev.note)}</span>` : ''}</div>
         ${bar('Similar', ev.n ? ev : null, zl(res).col || 'var(--acc)')}${bar('All days', ev.base, 'var(--tx3)')}
       </div>` : '';
+    const mt = mTag(res);
     const body = `<div style="padding:4px 2px 8px">
+        ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
         ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>` : ''}
         ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
         ${comp ? `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:44%"><col style="width:26%"><col style="width:30%"></colgroup>
           <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
           <tbody>${comp}</tbody></table>` : ''}
         ${evHtml}
-        ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Prices as of ${escapeHTML(res.asOf)}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
+        ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">${res.model === 'bitcoin' ? 'Bitcoin prices' : res.model === 'gold' ? 'Gold prices' : 'Prices'} as of ${escapeHTML(res.asOf)}${res.histFrom ? ` · daily history since ${escapeHTML(res.histFrom)}` : ''}${res.model === 'gold' ? ' · COMEX front-month futures (≈ spot), in SAR/g' : ''}${res.cleaned ? ` · ${res.cleaned} isolated bad price tick${res.cleaned === 1 ? '' : 's'} ignored` : ''}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
         <button onclick="_portV3AssetDetail(${_jsArg(it.id)})" style="margin-top:6px;font-family:var(--mono);font-size:9px;padding:3px 9px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Open holding ›</button>
       </div>`;
     return `<details data-rid="${escapeHTML(it.id)}" style="border-top:1px solid var(--b1)">
@@ -3801,6 +3817,7 @@ function _pv3RadarHTML() {
           <span style="font-family:var(--mono);font-size:10px;color:var(--tx);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(nm(it))}</span>
           ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
+        ${mt ? `<div style="${T};margin-top:2px;color:${mt.col};overflow-wrap:anywhere">${mt.icon} ${escapeHTML(res.modelTag)}${res.model === 'bitcoin' && it.a.ticker ? ` <span style="color:var(--tx3)">· ${escapeHTML(String(it.a.ticker))} analysed through bitcoin's own history</span>` : ''}</div>` : ''}
         ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
   }).join('');
@@ -3813,7 +3830,7 @@ function _pv3RadarHTML() {
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere">${head}</div>
     ${nextLine ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--tx);line-height:1.55;margin-top:4px;overflow-wrap:anywhere">${nextLine}</div>` : ''}
     <div style="margin-top:8px">${rowsHtml}</div>
-    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from each holding's own past prices (and the screener's scores for stocks) — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from past prices — each holding's own, bitcoin's for bitcoin ETFs — plus the screener's scores for stocks; gold and bitcoin have their own asset-class models — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
   </div>`;
 }
 
