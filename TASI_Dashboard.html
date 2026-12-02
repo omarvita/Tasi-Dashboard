@@ -74,7 +74,21 @@ select{background:var(--bg2);border:1px solid var(--b2);border-radius:5px;color:
 .pt{height:3px;background:var(--b2);border-radius:2px;overflow:hidden}
 .pf{height:3px;background:var(--acc);border-radius:2px;transition:width .3s;width:0%}
 /* TABLE */
-.tw{background:var(--bg2);border:1px solid var(--b1);border-radius:9px;overflow:hidden}
+/* overflow-x:auto (was hidden): on narrow desktop/tablet windows the right-hand columns used
+   to be clipped off; now they scroll. Rounded corners still clip. */
+.tw{background:var(--bg2);border:1px solid var(--b1);border-radius:9px;overflow-x:auto}
+/* Momentum column: the 12-1 return under the score bar; ★ marks the column as important */
+.mo-raw{font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:1px;line-height:1.2}
+.mo-star{color:var(--acc);font-size:8px;margin-left:1px;vertical-align:1px}
+/* ⚙ Columns chooser (screener table) */
+.cols-panel{background:var(--bg2);border:1px solid var(--b2);border-radius:7px;padding:9px 11px;margin-bottom:8px;font-family:var(--mono)}
+.cols-head{font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.cols-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 10px}
+.cols-item{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--tx2);padding:4px 2px;min-height:30px;cursor:pointer;user-select:none}
+.cols-item input{accent-color:var(--acc);width:15px;height:15px;flex-shrink:0;cursor:pointer}
+.cols-btns{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
+.cols-note{font-size:9px;color:var(--tx3);line-height:1.5;margin-top:6px}
+.cols-mobnote{display:none}
 table{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
 thead{background:var(--bg3)}
 th{font-family:var(--mono);font-size:9px;font-weight:500;color:var(--tx3);text-align:left;padding:7px 8px;border-bottom:1px solid var(--b1);text-transform:uppercase;letter-spacing:.04em;cursor:pointer;white-space:nowrap;user-select:none}
@@ -286,12 +300,14 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   /* ── CARD LAYOUT (compact mode, default on phones) ──
      The desktop table can't fit 9 columns on a 360px screen, so each row
      renders as a card via CSS grid: ticker+name left, price/chg right,
-     ★/⊕ on the edge, and a labelled PEG · SCORE · FAIR VAL stats line below.
-     No HTML change: tds are repositioned by nth-child (hidden cols keep their
-     display:none, so positions are stable). ⊞ All Columns still shows the
-     classic table with horizontal scroll. */
+     ★/⊕ on the edge, and a labelled PEG · SCORE · MOMENTUM · FAIR VAL stats
+     line below. No HTML change: tds are placed by their column CLASS (col-*),
+     not by position, so adding a column never shifts the card. Stats-line cells
+     are auto-placed in row 3, so a stat hidden with ⚙ Columns leaves no hole.
+     ⊞ All Columns still shows the classic table with horizontal scroll. */
   .col-co,.col-pe,.col-eg,.col-fu,.col-te,.col-bu,.col-vw,.col-sig { display:none !important; }
   .mob-sig { display:inline-block !important; font-size:8px; padding:1px 4px; margin-left:5px; vertical-align:1px; }
+  .cols-mobnote { display:block; }
   table { table-layout:auto; }
   td { padding:7px 2px !important; vertical-align:middle !important; }
   th { padding:6px 2px !important; font-size:8px; vertical-align:middle !important; }
@@ -301,7 +317,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   body:not(.mob-full) .tw > table thead { display:none; }
   body:not(.mob-full) tr.data-row {
     display:grid;
-    grid-template-columns: minmax(0,1.15fr) minmax(0,0.85fr) minmax(0,1.1fr) 30px;
+    grid-template-columns: repeat(3,minmax(0,1fr)) minmax(0,1.5fr) 30px;
     grid-template-rows: auto auto auto;
     column-gap:8px; row-gap:4px;
     align-items:center;
@@ -309,31 +325,40 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     padding:9px 11px 8px; margin-bottom:7px;
   }
   body:not(.mob-full) tr.data-row td { display:block; padding:0 !important; border:none !important; min-width:0 !important; }
-  body:not(.mob-full) tr.data-row td:nth-child(1)  { display:none !important; }      /* rank */
-  body:not(.mob-full) tr.data-row td:nth-child(2)  { grid-area:1/1/3/3; }            /* ticker + name */
-  body:not(.mob-full) tr.data-row td:nth-child(4)  { grid-area:1/3/2/4; text-align:right; white-space:nowrap; } /* price */
-  body:not(.mob-full) tr.data-row td:nth-child(15) { grid-area:1/4/2/5; text-align:center; } /* ★ */
-  body:not(.mob-full) tr.data-row td:nth-child(5)  { grid-area:2/3/3/4; text-align:right; font-size:10px; } /* chg% */
-  body:not(.mob-full) tr.data-row td:nth-child(16) { grid-area:2/4/3/5; text-align:center; } /* ⊕ */
-  body:not(.mob-full) tr.data-row td:nth-child(8)  { grid-area:3/1/4/2; }             /* PEG */
-  body:not(.mob-full) tr.data-row td:nth-child(12) { grid-area:3/2/4/3; }             /* score */
-  body:not(.mob-full) tr.data-row td:nth-child(14) { grid-area:3/3/4/5; }             /* fair val */
+  body:not(.mob-full) tr.data-row td.col-rk  { display:none !important; }            /* rank → "#N" chip by the ticker */
+  body:not(.mob-full) tr.data-row td.col-tk  { grid-area:1/1/3/4; }                  /* ticker + name */
+  body:not(.mob-full) tr.data-row td.col-px  { grid-area:1/4/2/5; text-align:right; white-space:nowrap; } /* price */
+  body:not(.mob-full) tr.data-row td.col-st  { grid-area:1/5/2/6; text-align:center; } /* ★ */
+  body:not(.mob-full) tr.data-row td.col-chg { grid-area:2/4/3/5; text-align:right; font-size:10px; } /* chg% */
+  body:not(.mob-full) tr.data-row td.col-cp  { grid-area:2/5/3/6; text-align:center; } /* ⊕ */
+  body:not(.mob-full) tr.data-row td.col-peg { grid-row:3; order:1; }                /* PEG */
+  body:not(.mob-full) tr.data-row td.col-sc  { grid-row:3; order:2; }                /* score */
+  body:not(.mob-full) tr.data-row td.col-mo  { grid-row:3; order:3; }                /* momentum */
+  body:not(.mob-full) tr.data-row td.col-tr  { grid-row:3; order:4; grid-column:span 2; } /* fair val */
   /* Stats line: small uppercase label above each value */
-  body:not(.mob-full) tr.data-row td:nth-child(8)::before,
-  body:not(.mob-full) tr.data-row td:nth-child(12)::before,
-  body:not(.mob-full) tr.data-row td:nth-child(14)::before {
+  body:not(.mob-full) tr.data-row td.col-peg::before,
+  body:not(.mob-full) tr.data-row td.col-sc::before,
+  body:not(.mob-full) tr.data-row td.col-mo::before,
+  body:not(.mob-full) tr.data-row td.col-tr::before {
     display:block; font-family:var(--mono); font-size:8px; color:var(--tx3);
     letter-spacing:.08em; margin-bottom:1px;
   }
-  body:not(.mob-full) tr.data-row td:nth-child(8)::before  { content:'PEG'; }
-  body:not(.mob-full) tr.data-row td:nth-child(12)::before { content:'SCORE'; }
-  body:not(.mob-full) tr.data-row td:nth-child(14)::before { content:'FAIR VAL'; }
-  body:not(.mob-full) tr.data-row td:nth-child(8) span { font-size:11px !important; }
+  body:not(.mob-full) tr.data-row td.col-peg::before { content:'PEG'; }
+  body:not(.mob-full) tr.data-row td.col-sc::before  { content:'SCORE'; }
+  body:not(.mob-full) tr.data-row td.col-mo::before  { content:'MOMENTUM'; color:var(--acc); }
+  body:not(.mob-full) tr.data-row td.col-tr::before  { content:'FAIR VAL'; }
+  body:not(.mob-full) tr.data-row td.col-peg span { font-size:11px !important; }
+  /* Momentum: score and 12-1 return on one line */
+  body:not(.mob-full) tr.data-row td.col-mo .bw { display:inline-flex; vertical-align:baseline; }
+  body:not(.mob-full) tr.data-row td.col-mo .mo-raw { display:inline; margin-left:4px; font-size:9px; }
+  body:not(.mob-full) tr.data-row td.col-mo .mo-rl { display:none; }
+  /* Rank chip next to the ticker (the # column itself is hidden in cards) */
+  body:not(.mob-full) .mob-rk { display:inline-block !important; font-family:var(--mono); font-size:9px; font-weight:500; color:var(--tx3); margin-left:5px; vertical-align:1px; }
   /* Fair Val cell: stack its value/upside divs inline on one line */
-  body:not(.mob-full) tr.data-row td:nth-child(14) div { display:inline-block !important; margin-right:5px; border:none !important; padding:0 !important; vertical-align:baseline; }
-  body:not(.mob-full) tr.data-row td:nth-child(14) div[style*="font-size:10px"] { font-size:11px !important; font-weight:700 !important; }
-  body:not(.mob-full) tr.data-row td:nth-child(14) div[style*="font-size:8px"]  { font-size:9px !important; }
-  body:not(.mob-full) tr.data-row td:nth-child(14) div[style*="font-size:7.5px"] { display:none !important; } /* analyst microline — too dense for cards */
+  body:not(.mob-full) tr.data-row td.col-tr div { display:inline-block !important; margin-right:5px; border:none !important; padding:0 !important; vertical-align:baseline; }
+  body:not(.mob-full) tr.data-row td.col-tr div[style*="font-size:10px"] { font-size:11px !important; font-weight:700 !important; }
+  body:not(.mob-full) tr.data-row td.col-tr div[style*="font-size:8px"]  { font-size:9px !important; }
+  body:not(.mob-full) tr.data-row td.col-tr div[style*="font-size:7.5px"] { display:none !important; } /* analyst microline — too dense for cards */
   /* LIVE/SNAP/CACHE provenance badges: summary lives in the header; EST stays
      because it warns the row is hardcoded estimates */
   body:not(.mob-full) #tbody .b-live, body:not(.mob-full) #tbody .b-snap,
@@ -373,8 +398,8 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   body.mob-full .mob-company { display:block !important; max-width:60px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:7px; }
   body.mob-full .col-sig { display:table-cell !important; }
   body.mob-full .mob-sig { display:none !important; }
-  body.mob-full .tw > table th:nth-child(1), body.mob-full .tw > table td:nth-child(1) { position:sticky; left:0; background:var(--bg2); z-index:2; width:20px !important; }
-  body.mob-full .tw > table th:nth-child(2), body.mob-full .tw > table td:nth-child(2) { position:sticky; left:20px; background:var(--bg2); z-index:2; }
+  body.mob-full .tw > table th.col-rk, body.mob-full .tw > table td.col-rk { position:sticky; left:0; background:var(--bg2); z-index:2; width:20px !important; }
+  body.mob-full .tw > table th.col-tk, body.mob-full .tw > table td.col-tk { position:sticky; left:20px; background:var(--bg2); z-index:2; }
   /* ── MODAL: true bottom sheet on mobile ── */
   /* The overlay (.mo) must align-end so the modal panel sits at the bottom of the screen.
      z-index:300 keeps the modal above the bottom nav bar (z-index:200). */
@@ -597,6 +622,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <div class="sw"><span class="si">⌕</span><input type="text" id="search" placeholder="Search ticker or name..." oninput="debouncedSearch()"></div>
     <select id="ss" onchange="doSort()">
       <option value="combined">Sort: Combined Score</option>
+      <option value="momScore">Sort: Momentum (12-1) ★</option>
       <option value="buffett">Sort: Buffett</option>
       <option value="fundamental">Sort: Fundamental</option>
       <option value="technical">Sort: Technical</option>
@@ -617,31 +643,34 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
       <option value="Watch">Watch</option>
     </select>
     <button class="rbtn" id="wl-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleWatchlistFilter()" title="Show only watchlisted stocks">☆ Watchlist</button>
-    <button class="rbtn mob-only" id="mob-cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleMobCols()" title="Show every desktop column — P/E, PEG, Fundamental, Technical, Buffett, Fair Value, watchlist ★, compare ⊕ — with horizontal scroll">⊞ All Columns</button>
+    <button class="rbtn mob-only" id="mob-cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleMobCols()" title="Show every desktop column — P/E, PEG, Fundamental, Technical, Buffett, Momentum, Fair Value, watchlist ★, compare ⊕ — with horizontal scroll (hide any with ⚙ Columns)">⊞ All Columns</button>
+    <button class="rbtn" id="cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleColsPanel()" title="Choose which columns the table shows (saved on this device)" aria-expanded="false" aria-controls="cols-panel">⚙ Columns</button>
   </div>
+  <div class="cols-panel" id="cols-panel" style="display:none"></div>
 
   <div class="tw">
-    <table>
+    <table id="scr-tbl">
       <thead><tr>
-        <th style="width:26px">#</th>
-        <th style="width:58px">Ticker</th>
-        <th class="col-co" style="width:145px">Company</th>
-        <th style="width:60px;cursor:pointer" onclick="sk('price')" title="Sort by price" data-sk="price">SAR <span class="tha">↕</span></th>
-        <th style="width:50px;cursor:pointer" onclick="sk('change')" title="Sort by daily change" data-sk="change">Chg% <span class="tha">↕</span></th>
+        <th class="col-rk" style="width:36px;cursor:pointer" onclick="sk('liveRank')" title="Rank by Combined score among all stocks (1 = best). Click to sort." data-sk="liveRank"># <span class="tha">↕</span></th>
+        <th class="col-tk" style="width:58px">Ticker</th>
+        <th class="col-co" style="width:130px">Company</th>
+        <th class="col-px" style="width:76px;cursor:pointer" onclick="sk('price')" title="Sort by price" data-sk="price">SAR <span class="tha">↕</span></th>
+        <th class="col-chg" style="width:50px;cursor:pointer" onclick="sk('change')" title="Sort by daily change" data-sk="change">Chg% <span class="tha">↕</span></th>
         <th class="col-pe" style="width:46px;cursor:pointer" onclick="sk('pe')" title="P/E Ratio" data-sk="pe">P/E <span class="tha">↕</span></th>
         <th class="col-eg" style="width:52px;cursor:pointer" onclick="sk('eg')" title="Earnings Growth" data-sk="eg">EG% <span class="tha">↕</span></th>
         <th class="col-peg" style="width:46px;cursor:pointer" onclick="sk('peg')" title="PEG Ratio — P/E÷EarningsGrowth" data-sk="peg">PEG <span class="tha">↕</span></th>
         <th class="col-fu" style="width:82px;cursor:pointer" onclick="sk('fundamental')" data-sk="fundamental">Fund. <span class="tha">↕</span></th>
         <th class="col-te" style="width:82px;cursor:pointer" onclick="sk('technical')" data-sk="technical">Tech. <span class="tha">↕</span></th>
         <th class="col-bu" style="width:82px;cursor:pointer" onclick="sk('buffett')" data-sk="buffett">Buffett <span class="tha">↕</span></th>
-        <th style="width:82px;cursor:pointer" onclick="sk('combined')" data-sk="combined">Score <span class="tha">↓</span></th>
+        <th class="col-mo" style="width:78px;cursor:pointer" onclick="sk('momScore')" data-sk="momScore">Mom<span class="mo-star">★</span> <span class="tha">↕</span></th>
+        <th class="col-sc" style="width:82px;cursor:pointer" onclick="sk('combined')" data-sk="combined">Score <span class="tha">↓</span></th>
         <th class="col-sig" style="width:48px">Signal</th>
         <th class="col-tr" style="width:66px;cursor:pointer" onclick="sk('dcfUpside')" title="DCF Fair Value vs current price" data-sk="dcfUpside">Fair Val <span class="tha">↕</span></th>
         <th class="col-st" style="width:32px">★</th>
         <th class="col-cp" style="width:32px">⊕</th>
         <th class="col-vw" style="width:40px">Info</th>
       </tr></thead>
-      <tbody id="tbody"><tr><td colspan="17" class="ls"><span class="spin"></span> Loading scores...</td></tr></tbody>
+      <tbody id="tbody"><tr><td colspan="19" class="ls"><span class="spin"></span> Loading scores...</td></tr></tbody>
     </table>
     <div class="pager">
       <span id="pi">—</span>
@@ -8580,6 +8609,7 @@ const TIPS = {
   momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 0.',
   momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the default weights with Technical’s 20% on Momentum (30/0/35/15/0/20). Reset to Default undoes it.',
   mom_score:      'Momentum score (0–100): the stock’s rank among all listed stocks by its total return from 12 months ago to 1 month ago (dividends reinvested, the last month skipped). 100 = rose the most, 50 = middle, 0 = fell the most. It counts in the Combined score only if Momentum has weight in Settings. The 12-1 figure under it is the return itself.',
+  mom_col:        'Momentum (12-1): how much the stock rose over the past 12 months, skipping the latest month, ranked against all stocks (100 = strongest). The backtest\'s strongest single signal — winners tended to keep winning for several months. The small figure is the 12-1 return itself (dividends included); — = less than a year of prices. Tap the header to sort.',
   signal:         'Buy/Hold/Sell recommendation derived from the Combined Score. Buy ≥ 65, Hold 45–64, Sell < 45. Quantitative model output — not financial advice.',
   atr:            'Average True Range (14-day) — measures daily price volatility. Calculated as the greatest of: current High−Low, |High−prev Close|, |Low−prev Close|. Higher ATR = wider daily swings. Use for stop-loss sizing: a stop 2×ATR below entry gives room for normal noise.',
   vol_ratio:      'Today\'s volume divided by the 3-month average daily volume. Above 1.5x = unusually high activity — potential breakout or institutional move. Below 0.5x = low conviction. Volume confirms price moves; price moving on low volume is suspect.',
@@ -11176,13 +11206,13 @@ function scheduleRender(){
   (window.requestAnimationFrame||setTimeout)(()=>{ _renderPending=false; doFilter(); });
 }
 // Columns where the natural "best first" default is ascending (low = good)
-const SORT_ASC_DEFAULT = new Set(['pe','peg','change']); // price omitted: screeners default to highest first
+const SORT_ASC_DEFAULT = new Set(['pe','peg','change','liveRank']); // price omitted: screeners default to highest first; rank 1 = best
 
 function sk(k){
   if(sortKey===k){ sortAsc=!sortAsc; }                        // same column → flip
   else{ sortKey=k; sortAsc=SORT_ASC_DEFAULT.has(k); }         // new column → use default
   document.getElementById("ss").value=k;
-  applySort(); curPage=1; renderTable();
+  applySort(); curPage=1; renderTable(); saveUIState();
 }
 function doSort(){
   const k=document.getElementById("ss").value;
@@ -11191,6 +11221,8 @@ function doSort(){
 }
 function applySort(){
   const dir = sortAsc ? 1 : -1;
+  // d.momScore is written by the live momentum universe — refresh it (memoized, cheap) before sorting on it
+  if(sortKey==='momScore'){ try{ _momUniverseLive(); }catch(e){} }
   filtData.sort((a,b)=>{
     // Unscored stocks always go to bottom regardless of direction
     const aU=a.noHardcodedData&&!a.priceLoaded&&a.combined==null;
@@ -11212,6 +11244,131 @@ function _updateSortHeaders(){
     else{ sp.textContent='↕'; th.style.color=''; }
   });
 }
+// ── ⚙ COLUMNS CHOOSER (screener table) ──
+// Every optional column's th/td carries class `col-<k>`. Hidden columns get one generated CSS rule
+// (#scr-tbl .col-<k>{display:none!important}) that beats both the desktop table and the phone
+// layouts (cards and ⊞ All Columns), so nothing in renderTable depends on the choice except that
+// the momentum pass is skipped while its column is hidden. Ticker and company are always shown.
+// Stored per device in localStorage `tasi_table_cols` = {v:1, hidden:[keys]} — only HIDDEN keys are
+// stored, so a column added in a later version starts visible; unknown keys are ignored.
+const TABLE_COLS = [
+  { k:'rk',  label:'# Rank (by Combined)',      card:'rank (#N by the ticker)' },
+  { k:'px',  label:'Price (SAR)',               card:'price' },
+  { k:'chg', label:'Daily change %',            card:'change' },
+  { k:'pe',  label:'P/E' },
+  { k:'eg',  label:'Earnings growth %' },
+  { k:'peg', label:'PEG',                       card:'PEG' },
+  { k:'fu',  label:'Fundamental score' },
+  { k:'te',  label:'Technical score' },
+  { k:'bu',  label:'Buffett score' },
+  { k:'mo',  label:'Momentum (12-1) ★',         card:'momentum' },
+  { k:'sc',  label:'Combined score',            card:'score' },
+  { k:'sig', label:'Signal (Buy/Hold/Watch)',   card:'signal chip' },
+  { k:'tr',  label:'Fair value / analyst target', card:'fair value' },
+  { k:'st',  label:'★ Watchlist star',          card:'★' },
+  { k:'cp',  label:'⊕ Compare',                 card:'⊕' },
+  { k:'vw',  label:'View button' },
+];
+const TABLE_COLS_KEY = 'tasi_table_cols';
+const TABLE_COLS_DEFAULT_HIDDEN = [];   // default: every column visible
+// Stored value (JSON string, parsed object or array) → array of HIDDEN column keys: only keys in
+// `keys`, each once, in stored order. Junk / unreadable / missing → [] (all visible). Also accepts a
+// bare array of keys. Keys not in `keys` (removed or renamed columns, 'tk'/'co') are ignored.
+function _parseTableCols(raw, keys) {
+  let o = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch (e) { o = null; } }
+  const list = Array.isArray(o) ? o : (o && typeof o === 'object' && Array.isArray(o.hidden)) ? o.hidden : [];
+  const valid = new Set(Array.isArray(keys) ? keys : []), out = [];
+  for (const k of list) if (typeof k === 'string' && valid.has(k) && !out.includes(k)) out.push(k);
+  return out;
+}
+// Hidden keys → the CSS that hides them. The ID selector + !important outranks every layout rule
+// (incl. ⊞ All Columns' display:table-cell!important). Signal also hides the card's signal chip;
+// Rank also hides the card's "#N" chip and lets the sticky ticker take the left edge.
+function _tableColsCss(hidden) {
+  const sel = [];
+  for (const k of hidden || []) {
+    if (!/^[a-z]+$/.test(k)) continue;
+    sel.push(`#scr-tbl .col-${k}`);
+    if (k === 'sig') sel.push('#scr-tbl .mob-sig-b');
+    if (k === 'rk') sel.push('#scr-tbl .mob-rk');
+  }
+  let css = sel.length ? sel.join(',') + '{display:none!important}' : '';
+  if ((hidden || []).includes('rk')) css += 'body.mob-full #scr-tbl .col-tk{left:0!important}';
+  return css;
+}
+let _tblHidden = new Set(_parseTableCols((() => { try { return localStorage.getItem(TABLE_COLS_KEY); } catch (e) { return null; } })(), TABLE_COLS.map(c => c.k)));
+function _colsSave() {
+  try { localStorage.setItem(TABLE_COLS_KEY, JSON.stringify({ v: 1, hidden: [..._tblHidden] })); } catch (e) {}
+}
+function _colsApply() {
+  let st = document.getElementById('tbl-cols-style');
+  if (!st) { st = document.createElement('style'); st.id = 'tbl-cols-style'; document.head.appendChild(st); }
+  st.textContent = _tableColsCss([..._tblHidden]);
+  const b = document.getElementById('cols-btn');
+  if (b) {
+    const n = _tblHidden.size, open = document.getElementById('cols-panel')?.style.display !== 'none';
+    b.textContent = n ? `⚙ Columns · ${n} hidden` : '⚙ Columns';
+    b.style.color = (n || open) ? 'var(--acc)' : 'var(--tx3)';
+    b.style.borderColor = (n || open) ? 'var(--acc)' : 'var(--b2)';
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  const th = document.querySelector('#scr-tbl th.col-mo');
+  if (th && TIPS.mom_col) th.dataset.tip = TIPS.mom_col;
+}
+function _colsRenderPanel() {
+  const p = document.getElementById('cols-panel');
+  if (!p) return;
+  const cardCols = TABLE_COLS.filter(c => c.card).map(c => c.card).join(', ');
+  p.innerHTML = `<div class="cols-head">Show columns <span style="text-transform:none;letter-spacing:0">· ticker &amp; company always shown · saved on this device</span></div>`
+    + `<div class="cols-grid">${TABLE_COLS.map(c => `<label class="cols-item"><input type="checkbox" data-col="${c.k}"${_tblHidden.has(c.k) ? '' : ' checked'} onchange="_colsToggle(this)">${escapeHTML(c.label)}</label>`).join('')}</div>`
+    + `<div class="cols-note cols-mobnote">Phone cards show ${escapeHTML(cardCols)}; the other columns appear under ⊞ All Columns.</div>`
+    + `<div class="cols-btns"><button class="pbtn" onclick="_colsShowAll()">Show all</button><button class="pbtn" onclick="_colsReset()" title="Back to the default columns">Reset</button><button class="pbtn" onclick="toggleColsPanel(false)" style="margin-left:auto">Done</button></div>`;
+}
+function toggleColsPanel(force) {
+  const p = document.getElementById('cols-panel');
+  if (!p) return;
+  const open = typeof force === 'boolean' ? force : p.style.display === 'none';
+  if (open) _colsRenderPanel();
+  p.style.display = open ? '' : 'none';
+  _colsApply();
+}
+function _colsToggle(el) {
+  const k = el && el.dataset ? el.dataset.col : null;
+  if (!TABLE_COLS.some(c => c.k === k)) return;
+  if (el.checked) _tblHidden.delete(k); else _tblHidden.add(k);
+  _colsSave(); _colsApply();
+  if (k === 'mo' && el.checked) _colsRerenderMo();
+}
+// Momentum cells are only built while the column is visible → rebuild the page when it reappears.
+function _colsRerenderMo() { if (Array.isArray(filtData) && filtData.length) { try { renderTable(); } catch (e) {} } }
+function _colsShowAll() {
+  const wasMo = _tblHidden.has('mo');
+  _tblHidden.clear(); _colsSave(); _colsApply(); _colsRenderPanel();
+  if (wasMo) _colsRerenderMo();
+}
+function _colsReset() {
+  const wasMo = _tblHidden.has('mo');
+  _tblHidden = new Set(TABLE_COLS_DEFAULT_HIDDEN);
+  try { localStorage.removeItem(TABLE_COLS_KEY); } catch (e) {}
+  _colsApply(); _colsRenderPanel();
+  if (wasMo && !_tblHidden.has('mo')) _colsRerenderMo();
+}
+try { _colsApply(); } catch (e) {}
+// ticker → raw 12-1 momentum of one live-universe object (_momUniverseLive returns the SAME object
+// until a raw momentum changes, so this map is built once per change, not per render or per row).
+const _momRawMapCache = new WeakMap();
+function _momRawMap(u) {
+  if (!u || typeof u !== 'object') return null;
+  let m = _momRawMapCache.get(u);
+  if (!m) {
+    m = new Map();
+    if (Array.isArray(u.tks) && Array.isArray(u.raws)) u.tks.forEach((t, i) => { if (t) m.set(t, u.raws[i]); });
+    _momRawMapCache.set(u, m);
+  }
+  return m;
+}
+
 function prevPage(){if(curPage>1){curPage--;renderTable();}}
 function nextPage(){if(curPage*PG<filtData.length){curPage++;renderTable();}}
 
@@ -11219,9 +11376,35 @@ function renderTable(){
   const start=(curPage-1)*PG;
   const page=filtData.slice(start,start+PG);
   const tb=document.getElementById("tbody");
-  if(!page.length){tb.innerHTML=`<tr><td colspan="17" class="ls">No results.</td></tr>`;updatePager();return;}
+  if(!page.length){tb.innerHTML=`<tr><td colspan="19" class="ls">No results.</td></tr>`;updatePager();return;}
+  // Momentum column: ONE memoized pass over the live universe per render (skipped while the column
+  // is hidden); each visible row then only looks its score up and reads its own 12-1 return.
+  const _showMo = !_tblHidden.has('mo');
+  let _mu = null, _muRaw = null;
+  if(_showMo){ try{ _mu=_momUniverseLive(); _muRaw=_mu?_momRawMap(_mu):null; }catch(e){ _mu=null; _muRaw=null; } }
   tb.innerHTML=page.map((d,i)=>{
     const sig=getSig(d.combined,d.buffett);
+    let ms=null, mRaw=null;
+    if(_showMo){
+      const v=_mu?_mu.byTk.get(d.ticker):d.momScore;
+      ms=(typeof v==='number'&&Number.isFinite(v))?v:null;
+      if(ms!=null){
+        const r=_muRaw?_muRaw.get(d.ticker):undefined;
+        if(typeof r==='number'&&Number.isFinite(r)) mRaw=r;
+        else if(r===undefined){ try{ mRaw=_momRawFor(d); }catch(e){ mRaw=null; } }
+      }
+    }
+    const mRawTxt = mRaw!=null ? (mRaw>=0?'+':'')+(mRaw*100).toFixed(0)+'%' : '';
+    const moCell = !_showMo ? '' : ms!=null
+      ? `${bar(ms)}<div class="mo-raw">${mRaw!=null?`<span class="mo-rl">12-1 </span>${mRawTxt}`:''}</div>`
+      : `<span class="nav">—</span>`;
+    const moTip = ms!=null
+      ? `Momentum 12-1: ${ms}/100 (rank vs all stocks)${mRaw!=null?` · return ${mRaw>=0?'+':''}${(mRaw*100).toFixed(1)}% from 12 months ago to 1 month ago`:''}`
+      : 'No momentum score — less than a year of prices';
+    // Live rank by Combined (d.liveRank / d.liveRankN, set by the scoring pass) — "—" until it exists
+    const rk=(typeof d.liveRank==='number'&&d.liveRank>0)?Math.round(d.liveRank):null;
+    const rkN=(typeof d.liveRankN==='number'&&d.liveRankN>0)?Math.round(d.liveRankN):null;
+    const rkTip=rk!=null?`Rank #${rk}${rkN!=null?' of '+rkN:''} by Combined score (1 = best)`:'Not ranked yet (no Combined score)';
     const hasPx=d.price!=null;
     const cc=hasPx&&d.change!=null?(d.change>=0?"pos":"neg"):"nav";
     const cs=hasPx&&d.change!=null?((d.change>=0?"+":"")+d.change.toFixed(2)+"%"):"—";
@@ -11246,18 +11429,19 @@ function renderTable(){
       ? `<span title="Q results expected by ${_ei.dueFmt} (${_ei.daysUntilQEnd > 0 ? 'quarter ends ' + _ei.qEndFmt : 'reporting window open'})" style="display:inline-block;font-family:var(--mono);font-size:7px;background:#1c1400;color:#fbbf24;border:1px solid #78350f;border-radius:3px;padding:0 3px;margin-left:3px;vertical-align:middle;cursor:help">📅 ${_ei.dueFmt}</span>`
       : '';
     return`<tr class="data-row" onclick="openModal(${start+i})" onmouseenter="gdPrefetch(${start+i})"${d._delisted?` style="opacity:.45" title="Possibly delisted/suspended — no quote from Yahoo Finance for 35+ days"`:''}>
-      <td class="rk">${start+i+1}</td>
-      <td class="tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}<span class="mob-sig badge ${sig.cls}" style="display:none">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?`<span class="mob-sig" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
+      <td class="rk col-rk" title="${rkTip}">${rk!=null?rk:'<span class="nav">—</span>'}</td>
+      <td class="tk col-tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}${rk!=null?`<span class="mob-rk" style="display:none" title="${rkTip}">#${rk}</span>`:''}<span class="mob-sig mob-sig-b badge ${sig.cls}" style="display:none">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?`<span class="mob-sig mob-sig-b" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
       <td class="col-co" title="${escapeHTML(d.name)}" style="color:var(--tx)">${escapeHTML(getStockName(d))}${earningsBadge}${unscored?'':_valueTrapChip(d)}</td>
-      <td style="min-width:52px"><span class="pv">${hasPx?d.price.toFixed(2):'—'}</span>${lv}</td>
-      <td class="${cc}" style="min-width:44px">${cs}</td>
+      <td class="col-px" style="min-width:52px"><span class="pv">${hasPx?d.price.toFixed(2):'—'}</span>${lv}</td>
+      <td class="${cc} col-chg" style="min-width:44px">${cs}</td>
       <td class="col-pe"><span style="font-family:var(--mono);font-size:10px;color:var(--tx)">${d.pe!=null?d.pe.toFixed(1):'<span class="nav">—</span>'}</span></td>
       <td class="col-eg">${egStr}</td>
       <td class="col-peg">${pegStr}</td>
       <td class="col-fu">${unscored?'<span class="nav">—</span>':bar(d.fundamental??50)}</td>
       <td class="col-te">${bar(d.technical)}</td>
       <td class="col-bu">${unscored?'<span class="nav">—</span>':bar(d.buffett??50)}</td>
-      <td style="min-width:60px">${unscored?'<span class="nav" style="font-size:11px">Unscored</span>':bar(d.combined??50)}</td>
+      <td class="col-mo" title="${moTip}">${moCell}</td>
+      <td class="col-sc" style="min-width:60px">${unscored?'<span class="nav" style="font-size:11px">Unscored</span>':bar(d.combined??50)}</td>
       <td class="col-sig" style="min-width:40px"><span class="badge ${sig.cls}">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?_fvConflictChip(d):''}</td>
       <td class="col-tr">${(()=>{
         const hasAt = d.analystTarget > 0 && d.price > 0;
@@ -11471,7 +11655,7 @@ function saveUIState(){
   }catch(e){}
 }
 
-const VALID_SORT_KEYS = new Set(['combined','fundamental','technical','buffett','pegScore','pe','peg','dy','roe','npm','rg','eg','price','change','mktCap','dcfUpside']);
+const VALID_SORT_KEYS = new Set(['combined','fundamental','technical','buffett','pegScore','pe','peg','dy','roe','npm','rg','eg','price','change','mktCap','dcfUpside','momScore','liveRank']);
 function restoreUIState(){
   try{
     const raw=localStorage.getItem('TASI_ui_state');
@@ -20927,9 +21111,13 @@ window.addEventListener("pagehide",()=>{ _gdFlushAllPending(); });
 // ═══════════════════════════════════════
 // EXPORT / IMPORT CACHE AS JSON FILE
 // ═══════════════════════════════════════
+// One CSV field: quoted (RFC 4180) when it holds a comma, quote or line break — a company name with a
+// comma used to shift every later column of its row.
+function _csvCell(v){ const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportCSV(){
   const rows = allData.map(d=>{
     const sig = getSig(d.combined,d.buffett);
+    let mRaw = null; try { mRaw = _momRawFor(d); } catch(e) {}
     return [
       d.ticker,d.name,d.sector,d.isReit?'REIT':'Equity',
       d.price??'',d.change??'',d.pe??'',d.pb??'',
@@ -20943,10 +21131,12 @@ function exportCSV(){
       d.fundamental,d.technical,d.buffett,d.combined,
       sig.label,d.criteria?.hasMoat?'Yes':'No',
       new Date().toISOString().slice(0,10),
-      (()=>{ try{ const s=_momScoreOf(d); return s!=null?s:''; }catch(e){ return ''; } })()
-    ].join(',');
+      (()=>{ try{ const s=_momScoreOf(d); return s!=null?s:''; }catch(e){ return ''; } })(),
+      mRaw!=null?(mRaw*100).toFixed(2)+'%':'',
+      (typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:''
+    ].map(_csvCell).join(',');
   });
-  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date,Momentum 12-1';
+  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date,Momentum 12-1,Momentum 12-1 return,Rank';
   const nl='\n';downloadBlob(hdr+nl+rows.join(nl),'text/csv',`TASI_${new Date().toISOString().slice(0,10)}.csv`);
   showToast('CSV exported — '+allData.length+' stocks');
 }
@@ -20961,7 +21151,9 @@ function exportJSONFlat(){
     fundamental:d.fundamental,technical:d.technical,buffett:d.buffett,
     combined:d.combined,signal:getSig(d.combined,d.buffett).label,
     criteria:d.criteria,price_history:d.closes,data_date:new Date().toISOString().slice(0,10),
-    momentum_12_1:(()=>{ try{ return _momScoreOf(d); }catch(e){ return null; } })()
+    momentum_12_1:(()=>{ try{ return _momScoreOf(d); }catch(e){ return null; } })(),
+    momentum_12_1_return:(()=>{ try{ return _momRawFor(d); }catch(e){ return null; } })(),
+    rank:(typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:null
   }));
   downloadBlob(JSON.stringify(data,null,2),'application/json',`TASI_${new Date().toISOString().slice(0,10)}.json`);
   showToast('JSON exported — '+allData.length+' stocks');
@@ -21167,7 +21359,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       buildSectors(); setSector("All");
     }catch(e2){}
     const tb=document.getElementById("tbody");
-    if(tb)tb.innerHTML='<tr><td colspan="17" class="ls" style="color:var(--amb)">⚠ Partial load. Scores may be limited. Error: '+escapeHTML(String(e.message||e))+'</td></tr>';
+    if(tb)tb.innerHTML='<tr><td colspan="19" class="ls" style="color:var(--amb)">⚠ Partial load. Scores may be limited. Error: '+escapeHTML(String(e.message||e))+'</td></tr>';
   }
 
   // Step 2: Open DB async in background, then check cache, then fetch prices
