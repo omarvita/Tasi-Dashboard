@@ -1157,6 +1157,8 @@ const pioStock = (over = {}) => ({
 
 // ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
 await import('./backtest.test.mjs');
+// gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
+await import('./asset_backtest.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
