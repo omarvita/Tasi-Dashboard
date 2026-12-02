@@ -17,7 +17,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261202d'; // bump this string on every deploy that matters
+  var V='20261202e'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -453,7 +453,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261202d · One recommendation everywhere: the portfolio's Opportunity Radar now uses each stock's own Combined score and signal from the stock page (Strong buy 75+, Buy 65–74, Hold 45–64, Sell under 45), so they can no longer disagree (e.g. Al Rajhi REIT); the radar explains what the score is made of and adds trend, F-score and fair-value warnings plus a clear backtest-evidence box (the old box showed ‘undefined’). The Backtest panel now warns when your Settings weights differ from the weights the results use — and your current weights (no Technical, PEG 20%, Fair value 15%) tested much worse than the defaults (Top-10 +2.9%/yr vs +8.8%), so consider ⚙ Settings → reset weights · v20261202c · Backtest answers your questions: 🧪 new Strategy lab compares buying rules — buying only stocks scoring 80+ failed (no stock qualified for months, lost money); top-5 and top-20 were worse than top-10; “sell only when a stock stops being viable” earned about the same as monthly top-10 with ~70% less trading; momentum ideas look promising but unproven. Your score weights held up best on unseen data. Two backtest data bugs fixed (a dividend look-ahead and an unadjusted split-day dividend) and every run now self-checks its maths. New gold & bitcoin timing backtest: the gold score did not time gold (buy-and-hold won); for bitcoin the score ranked future returns well but sitting in cash missed rallies. The radar's gold/bitcoin rows now also show monthly buying vs waiting for signals — for gold, monthly buying won · v20261202b · Opportunity Radar: gold and IBIT now have their own models instead of the stock-style one. Gold: 10-month trend rule, 12-month momentum vs the 5.5% risk-free rate, today's price vs its 10-year average in today's money, and distance from the all-time high — judged against gold's own history since 2000. IBIT (and other spot-bitcoin ETFs): analysed through Bitcoin's own history since 2014 — Mayer Multiple (price ÷ 200-day average), price vs the 200-week average, drop from the all-time high, 12-month momentum and the 4-year halving cycle (low weight), with honest notes on Bitcoin's volatility and short history</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261202e · Momentum can now be part of your score: new “Momentum (12-1)” weight in ⚙ Settings (how much a stock rose over the past year, skipping the last month) and a one-tap “Use momentum instead of Technical” button; the stock page shows it in the score. The Backtest now re-runs automatically on your phone with YOUR weights and compares them with the default. New “market filters” in the Strategy lab test the market-evaluation section (TASI trend, breadth, valuation, a rebuilt Valuation Score and Trend Gauge — all without hindsight): they cut the worst drop roughly in half but did not raise the top-10 return. Your portfolio radar now shows a ⚖ Market risk dial: when market breadth and the TASI trend are weak, add new money in stages · v20261202d · One recommendation everywhere: the portfolio's Opportunity Radar now uses each stock's own Combined score and signal from the stock page (Strong buy 75+, Buy 65–74, Hold 45–64, Sell under 45), so they can no longer disagree (e.g. Al Rajhi REIT); the radar explains what the score is made of and adds trend, F-score and fair-value warnings plus a clear backtest-evidence box (the old box showed ‘undefined’). The Backtest panel now warns when your Settings weights differ from the weights the results use — and your current weights (no Technical, PEG 20%, Fair value 15%) tested much worse than the defaults (Top-10 +2.9%/yr vs +8.8%), so consider ⚙ Settings → reset weights · v20261202c · Backtest answers your questions: 🧪 new Strategy lab compares buying rules — buying only stocks scoring 80+ failed (no stock qualified for months, lost money); top-5 and top-20 were worse than top-10; “sell only when a stock stops being viable” earned about the same as monthly top-10 with ~70% less trading; momentum ideas look promising but unproven. Your score weights held up best on unseen data. Two backtest data bugs fixed (a dividend look-ahead and an unadjusted split-day dividend) and every run now self-checks its maths. New gold & bitcoin timing backtest: the gold score did not time gold (buy-and-hold won); for bitcoin the score ranked future returns well but sitting in cash missed rallies. The radar's gold/bitcoin rows now also show monthly buying vs waiting for signals — for gold, monthly buying won</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4096,6 +4096,28 @@ function _pv3RadarHTML() {
     const cf = rk.cash[0];
     head = `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
   }
+  // ── Market risk dial (owner 2026-12-02): the backtest found market filters did NOT raise Top-10 returns as an
+  // on/off switch, but weak breadth (few stocks above their 200-day average) was followed by weak 12-month returns
+  // (rank corr ≈ +0.6) and halving exposure when breadth AND the TASI 12-month trend were both negative cut the
+  // worst drop roughly in half. So: a "how fast to buy" note, not a sell signal. Same indicator helpers as the lab.
+  try {
+    const series = (typeof allData !== 'undefined' ? allData : []).filter(d => d && !d.delisted && (d.closes || []).length >= 200 && (d.timestamps || []).length === d.closes.length)
+      .map(d => { const cl = typeof _btCleanFor === 'function' ? _btCleanFor(d) : null; return { c: (cl && cl.c) || d.closes, ts: d.timestamps }; });
+    const now = Date.now();
+    const br = typeof _btBreadth200At === 'function' ? _btBreadth200At(series, now) : null;
+    const tr = (typeof _btTasiTrendAt === 'function' && typeof tasiIndex !== 'undefined' && tasiIndex.closes?.length) ? _btTasiTrendAt(tasiIndex.timestamps, tasiIndex.closes, now) : null;
+    if (br || tr) {
+      const weakB = br && br.v < 0.5, weakT = tr && tr.r < 0;
+      const bTxt = br ? `${Math.round(br.v * 100)}% of stocks above their 200-day average` : 'breadth n/a';
+      const tTxt = tr ? `TASI ${tr.r >= 0 ? '+' : ''}${(tr.r * 100).toFixed(0)}% over 12 months` : 'TASI trend n/a';
+      const dial = weakB && weakT
+        ? `<span style="color:var(--amb)">⚖ Market risk dial: <b>weak</b></span> — ${bTxt}, ${tTxt}. In the backtest a weak market was followed by a soft year and half-sized buying halved the worst drop, so <b>add new money in stages</b> (e.g. half now, the rest over the coming months). Not a sell signal — the stock picks held up better than the market.`
+        : weakB || weakT
+        ? `<span style="color:var(--tx2)">⚖ Market risk dial: <b>mixed</b></span> — ${bTxt}, ${tTxt}. Normal buying; consider staging larger amounts.`
+        : `<span style="color:var(--green)">⚖ Market risk dial: <b>supportive</b></span> — ${bTxt}, ${tTxt}.`;
+      head += `<br><span style="color:var(--tx3)">${dial} <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Evidence</a></span>`;
+    }
+  } catch (e) {}
   // Cheap vs their own history but still falling (falling-knife cap) — worth watching, not buying yet
   const watch = rk.ordered.filter(it => it.res.knife && it.res.value >= 70);
   if (watch.length) head += `<br><span style="color:var(--tx2)">👀 Watch: <b>${watch.map(it => escapeHTML(nm(it)) + (it.res.proxy ? ' <span style="font-weight:400;color:var(--tx3)">(via the Saudi market)</span>' : '')).join(', ')}</b> — cheap vs ${watch.length === 1 ? 'its' : 'their'} own history but still falling; the score rises once the price stabilises.</span>`;

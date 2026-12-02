@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 133 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 218 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -333,3 +333,13 @@ Work split (2 worktree agents):
   Top-10 overlays: graded (val+trend)/2 → 6.4%, maxDD 8.7% (vs 8.8%/15.1%); nothing beat always-invested on return.
   Verdict to owner: pick stocks with the score; use market section for HOW MUCH/FAST to buy (stage buying when breadth
   & trend weak). TODO after merge: radar/portfolio "market risk dial" note (breadth/trend weak → buy in stages).
+- 2026-12-02 (v20261202e): MOMENTUM weight (agent, merged): `_mom12_1`/`_momPctScores`/`_momScoreOf` (live universe;
+  per-date clone percentile in backtest, guarded), `momentum` key default 0 (`_parseScoreWeights`), Settings slider +
+  `applyMomentumPreset` (Technical's weight → Momentum; Tech already 0 → 30/0/35/15/0/20), stock page card/formula/
+  breakdown, grid search 6 keys (3,003), `_btCheckMomentum` self-check, lab tie-break by ticker (fixed 7.1 vs 8.8
+  mismatch). Panel auto-runs with the user's Settings weights (`_btMaybeAutoRun`, cache ≤4 runs) + "Your vs Default"
+  toggle. `res.marketOverlay` (`_btMarketOverlay`, `_btMktExpandingScores`, `_btTasiTrendAt`, `_btBreadth200At`).
+  Radar headline ⚖ Market risk dial (breadth200 + TASI 12m; weak → stage buying). Results (43 rebal.): momentum preset
+  30/0/35/15/0/20 Top-10 9.9% (H1 27.9 / H2 −3.8); owner 30/0/35/20/15/0 2.9%; default 8.8% (19.4/0.2). With the
+  preset, hold-while-viable ≥60 18.3% (38.5/+2.9, DD 21%, turnover 7%), ≥65 20.8% (43.7/+3.8) — best in BOTH halves,
+  but momentum chosen with hindsight → suggest paper-tracking before full adoption. Guide v2.2.
