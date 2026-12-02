@@ -328,3 +328,8 @@ Work split (2 worktree agents):
   expanding pct≤70% 5.8%; BUY-all improves with trend (1.8→5.0%). Verdict: risk dial (stage buying), not on/off switch.
   `_buildMktValHistory` overall/trend are FULL-series percentiles → do NOT use for timing (look-ahead). Asked the
   momentum agent to add these overlays to the lab (weekly re-test).
+  + FULL market-section test (expanding percentiles): valuation fields (pe/pb/ps/dy/erp, rebuilt Valuation Score) slightly
+  NEGATIVE vs next 3–12m (−0.05…−0.25); CAPE +0.49@12m (n14); br200 +0.63@12m (n32), rebuilt Trend +0.42, hl52 +0.38.
+  Top-10 overlays: graded (val+trend)/2 → 6.4%, maxDD 8.7% (vs 8.8%/15.1%); nothing beat always-invested on return.
+  Verdict to owner: pick stocks with the score; use market section for HOW MUCH/FAST to buy (stage buying when breadth
+  & trend weak). TODO after merge: radar/portfolio "market risk dial" note (breadth/trend weak → buy in stages).
