@@ -1163,6 +1163,8 @@ await import('./asset_backtest.test.mjs');
 await import('./table_cols.test.mjs');
 // 💼 Portfolio / 🧪 Backtest panel tabs: stored-tab parsing, ARIA markup, every pane / deep link is a real tab
 await import('./panel_tabs.test.mjs');
+// server statements supplement (StockAnalysis): literal parser, per-field verification vs Yahoo, merge, due-quarter rules
+await import('./statements_supplement.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

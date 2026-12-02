@@ -2,17 +2,25 @@ name: Probe statement sources (temporary)
 on:
   push:
     branches: [claude/fix-financial-statements-retrieval-dFB8s]
-    paths: ['scripts/probe_statements.mjs', '.github/workflows/probe-statements.yml']
+    paths: ['scripts/probe_statements.mjs', '.github/workflows/probe-statements.yml', 'scripts/lib/**', 'scripts/fetch_statements.mjs']
 permissions:
   contents: read
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Probe
+      - name: Fetch statements (Yahoo + StockAnalysis supplement) — NOT committed
+        run: node scripts/fetch_statements.mjs
+      - name: Compare with committed snapshot
         run: node scripts/probe_statements.mjs
+      - name: Install Playwright (pinned) + Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: End-to-end — backtest on the new snapshot (validates + self-checks)
+        run: node scripts/run_backtest.mjs
