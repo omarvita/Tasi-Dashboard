@@ -6690,6 +6690,22 @@ function _applyDriveValuations() {
   return n;
 }
 
+// A LIVE stock's fair value just changed: with Fair value carrying weight (the Recommended default
+// gives it 20%) its Combined score must follow — otherwise the screener, the live rank and the 📋
+// Strategy card would rank on a Combined computed before the fair value existed (found 2026-12-02:
+// 187 of 246 stocks stale ~20 s after load), while the backtest scores fair value first
+// (_btFairValue). No-op for backtest clones, unscored stocks or when Fair value has no weight.
+// Returns true when the score changed (callers re-sort via scheduleRender / doFilter).
+function _dcfRescore(d) {
+  if (_btRunning || !d || d._bt || d.combined == null) return false;
+  if (!((SCORE_WEIGHTS && SCORE_WEIGHTS.dcf) > 0)) return false;
+  if (d.noHardcodedData && !d.priceLoaded) return false;
+  let c; try { c = calcCombined(d); } catch (e) { return false; }
+  if (c === d.combined) return false;
+  d.combined = c;
+  return true;
+}
+
 // Compute DCF valuations from in-memory data for all stocks that still have no dcfPS.
 // Works without Google Drive: uses rawTwelveData.annual when available, falls back to
 // the NI-based FCF estimate (d.ni) for stocks with no statement cache.
@@ -6711,7 +6727,8 @@ async function _applyDCFFromMemory() {
   if (n) {
     if (window._fd) { const _m = new Map(allData.map(d=>[d.ticker,d])); window._fd = window._fd.map(d=>_m.get(d.ticker)||d); }
     console.log(`[Fair Value] Computed ${n} DCF valuations from memory (no-Drive path)`);
-    try { renderTable(); } catch(e) {}
+    // Combined scores changed with the fair values (_dcfRescore inside buildDCF) → re-sort + re-rank
+    try { scheduleRender(); } catch(e) {}
   }
   return n;
 }
@@ -13607,6 +13624,7 @@ async function buildDCF(d, _opts={}) {
       d.dcfPS = r.dcfPS;
       d.dcfUpside = d.price > 0 ? (r.dcfPS - d.price) / d.price : r.dcfUpside;
       d.dcfMethod = r.dcfMethod;
+      _dcfRescore(d);   // Fair value has weight (Recommended 20%) → Combined changes with it
       // Fall through to rebuild HTML from annualData — dcfPS is already set above
     }
     // Also populate annual statements from Drive if not in memory/localStorage
@@ -14070,10 +14088,12 @@ async function buildDCF(d, _opts={}) {
     : ((isBanking || isReitDCF) && ddmPS ? 'DDM' : 'FCF-DCF');
   if (primaryPS != null) {
     d.dcfPS = primaryPS; d.dcfUpside = primaryUpside; d.dcfMethod = primaryMethod;
+    const _rescored = _dcfRescore(d);   // live stock: refresh Combined (a clone's Combined is set by _btFairValue)
     if (!_bt) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod }, dcfUpdated: Date.now() });
-    // Keep the main table in sync — the cell renders d.dcfPS which just changed.
-    // Skip when called in bulk (noHtml) — caller does a single renderTable at the end.
-    if (!noHtml) requestAnimationFrame(() => { try { renderTable(); } catch(e){} });
+    // Keep the main table in sync — the cell renders d.dcfPS which just changed (and, if the
+    // Combined score moved with it, re-sort + re-rank). Skip when called in bulk (noHtml) — the
+    // caller refreshes once at the end.
+    if (!noHtml) requestAnimationFrame(() => { try { if (_rescored) scheduleRender(); else renderTable(); } catch(e){} });
   }
   if (noHtml) return '';
 
