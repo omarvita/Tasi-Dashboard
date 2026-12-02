@@ -61,15 +61,20 @@ for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'sco
   vm.runInContext(extractFunction(fn), ctx);
 }
 // Opportunity Radar (portfolio buy-timing) — consts first, then the pure functions.
-for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\};/m, /^const _atCache = [^;\n]+;/m, /^const _RADAR_TIE = [^;\n]+;/m]) {
+for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\};/m, /^const _atCache = [^;\n]+;/m, /^const _RADAR_TIE = [^;\n]+;/m,
+                  /^const _GOLD_INFL = [^;\n]+;/m, /^const _BTC_HALVINGS = [^;\n]+;/m, /^const _BTC_HALVING_GAP_D = [^;\n]+;/m, /^const _BTC_ETF = \{[\s\S]*?\};/m]) {
   const m = html.match(re); if (!m) throw new Error(`${re} not found in TASI_Dashboard.html`);
   vm.runInContext(m[0], ctx);
 }
 for (const fn of ['dcfUpsideToScore', '_atZone', '_atClamp', '_atPct', '_atNormSeries', '_atCadence', '_atMonthly', '_atStates', '_atScore', '_atStats',
-                  '_atEvidence', '_assetTiming', '_atCompute', '_pv3FundTiming', '_pv3StockOppFallback', '_pv3RadarRank']) {
+                  '_atEvidence', '_assetTiming', '_atCompute', '_pv3FundTiming', '_pv3StockOppFallback', '_pv3RadarRank',
+                  // non-equity models (gold, bitcoin)
+                  '_isSpotBitcoinETF', '_btcEtfFee', '_atDespike', '_atStaleNote', '_atCachedRun', '_btcHalvingInfo', '_btcPhase',
+                  '_goldStates', '_goldScore', '_goldTiming', '_goldCompute', '_btcStates', '_btcScore', '_btcTiming', '_btcCompute']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
-const { _atZone, _atNormSeries, _atStates, _atScore, _atEvidence, _assetTiming, _pv3FundTiming, _pv3StockOppFallback, _pv3RadarRank } = ctx;
+const { _atZone, _atNormSeries, _atStates, _atScore, _atEvidence, _assetTiming, _pv3FundTiming, _pv3StockOppFallback, _pv3RadarRank,
+        _isSpotBitcoinETF, _btcEtfFee, _atDespike, _btcHalvingInfo, _btcPhase, _goldStates, _goldScore, _goldTiming, _btcStates, _btcScore, _btcTiming } = ctx;
 // Data-job helpers (scripts/fetch_market_data.mjs) — same brace-matched extraction from the script.
 const jobSrc = readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8');
 const jobCtx = vm.createContext({ console });
@@ -1007,6 +1012,143 @@ const pioStock = (over = {}) => ({
   eq(_pv3RadarRank([it('P', 74, { res: { proxy: true } }), it('G', 50, {})]).best.id, 'P', 'radar: proxy can be best only when nothing else is in a buy zone');
   const rk2 = _pv3RadarRank([it('A', 55, {}), it('C', 50, { res: { cashLike: true } })]);
   eq([rk2.anyBuy, rk2.next, rk2.cash[0].id], [false, null, 'C'], 'radar: nothing in a buy zone → no pick, cash-like fund offered as parking');
+}
+
+// ════════ Opportunity Radar: GOLD and BITCOIN models (synthetic series only) ════════
+{
+  const DAY = 864e5, YR = 365.25 * DAY;
+  const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  // Path through dated key points [[iso, price], …], log-linear in between, multiplicative noise.
+  // weekdays = true → trading days only (gold); false → every calendar day (bitcoin trades 7/7).
+  const path = (pts, noise, seed, weekdays) => {
+    const r = rng(seed), t = [], c = [];
+    for (let k = 1; k < pts.length; k++) {
+      const a = Date.parse(pts[k - 1][0] + 'T12:00:00Z'), b = Date.parse(pts[k][0] + 'T12:00:00Z'), p0 = pts[k - 1][1], p1 = pts[k][1];
+      for (let x = a; x < b + (k === pts.length - 1 ? 1 : 0); x += DAY) {
+        if (weekdays && [0, 6].includes(new Date(x).getUTCDay())) continue;
+        t.push(x); c.push(p0 * Math.pow(p1 / p0, (x - a) / (b - a)) * (1 + (r() - 0.5) * 2 * noise));
+      }
+    }
+    return { t, c };
+  };
+  const at = (s, iso) => s.t.findIndex(x => x >= Date.parse(iso + 'T00:00:00Z'));
+  const NOW = s => s.t[s.t.length - 1] + DAY;
+
+  // ── GOLD 1) a long real-terms rally far above its average, then the trend breaks → low score
+  const gA = path([['2000-01-03', 1000], ['2011-12-30', 1010], ['2014-06-30', 2200], ['2014-12-31', 1800]], 0.006, 11, true);
+  const rA = _goldTiming(gA, { rf: 0.055, now: NOW(gA) });
+  eq(rA.model === 'gold' && rA.kind === 'gold' && rA.modelTag === 'Gold model' && rA.realYears === 10, true, 'gold: ≥ 13 years of daily prices → gold model with the 10-year real average');
+  eq(rA.score < 40 && ['expensive', 'avoid'].includes(rA.zone), true, `gold: rally far above its real average + broken trend → expensive/avoid (score ${rA.score})`);
+  eq(rA.knife === true && rA.components.some(c => c.label === 'Trend guard' && /max 59/.test(c.effect)), true, 'gold: below its 10-month average → trend guard active');
+  eq(rA.reasons.some(x => /Below its 10-month average/.test(x)) && rA.reasons.some(x => /Expensive in real terms/.test(x)), true, 'gold: reasons name the broken trend and the real-terms stretch');
+  eq(rA.reasons.some(x => /pays no income/.test(x) && /5\.5%/.test(x) && /diversif/.test(x)), true, 'gold: reasons explain its role (no yield, opportunity cost = Saudi risk-free rate, diversifier)');
+  // ── GOLD 2) long sideways real decline (nominal drift down), trend turning up → clearly higher
+  const gB = path([['2000-01-03', 1000], ['2004-01-02', 1800], ['2013-06-28', 1300], ['2013-10-31', 1430]], 0.006, 12, true);
+  const rB = _goldTiming(gB, { rf: 0.055, now: NOW(gB) });
+  eq(rB.score >= 60 && rB.score - rA.score >= 25 && !rB.knife, true, `gold: real-terms decline with the trend turning up → accumulate or better (score ${rB.score} vs ${rA.score})`);
+  eq(rB.reasons.some(x => /Uptrend/.test(x)) && rB.reasons.some(x => /Cheap in real terms|Close to its/.test(x)), true, 'gold: reasons name the uptrend and the real value');
+  // ── GOLD scoring arithmetic on a hand-made state (weights 30/20/35/15, guard at −1%)
+  const g0 = _goldScore({ dev10: 0.02, r12: 0.055 + 0.15, vol: 0.15, real: 0, dd: 0 }, 0.055);
+  eq([g0.sT, g0.sM, g0.sR, g0.sD, g0.score], [80, 100, 50, 30, Math.round(0.5 * (0.6 * 80 + 0.4 * 100) + 0.5 * (0.7 * 50 + 0.3 * 30))], 'gold: component mapping + ½ trend / ½ value blend');
+  const gDown = _goldScore({ dev10: -0.05, r12: 0.5, vol: 0.15, real: -0.4, dd: -0.45 }, 0.055);
+  eq([gDown.down, gDown.score], [true, 59], 'gold: clearly below the 10-month average → capped at 59 however cheap');
+  eq(_goldScore({ dev10: -0.005, r12: 0.5, vol: 0.15, real: -0.4, dd: -0.45 }, 0.055).down, false, 'gold: within 1% of the line → no trend guard (whipsaw band)');
+  eq(_goldScore({ dev10: 0.02, r12: 0, vol: 0.15, real: 0.6, dd: 0 }, 0.055).sR, 0, 'gold: 60% above its real average → real-value part 0');
+  // ── GOLD no look-ahead: a day's state is identical when every later price is removed
+  const gStF = _goldStates(gA, { realYears: 10 });
+  let sameG = true;
+  for (const i of [at(gA, '2010-03-01'), at(gA, '2012-06-01'), at(gA, '2014-07-15'), gA.t.length - 1]) {
+    const tr = { t: gA.t.slice(0, i + 1), c: gA.c.slice(0, i + 1) };
+    const st = _goldStates(tr, { realYears: 10 })[i];
+    if (!st || JSON.stringify(st) !== JSON.stringify(gStF[i])) sameG = false;
+  }
+  eq(sameG, true, 'gold: past states use only data up to that day (identical on truncated series)');
+  eq(gStF[at(gA, '2009-06-01')], null, 'gold: no state before the 10-year real-average window is full');
+  const evG = rA.evidence, scG = gStF.map(x => { const r = _goldScore(x, 0.055); return r ? r.score : null; });
+  const tLastG = gA.t[gA.t.length - 1];
+  eq(evG.base.n, gA.t.filter((t, i) => scG[i] != null && t + YR <= tLastG).length, 'gold: evidence only from days whose next 12 months are fully known');
+  eq(/gold's own history since 2000/.test(evG.title) && /gold-model score/.test(evG.label) && evG.base.nIndep >= 3 && evG.base.nIndep <= Math.ceil((tLastG - gA.t[0]) / YR), true, 'gold: evidence labelled as gold\'s own history, non-overlapping 12-month windows counted');
+  // ── GOLD history windows + fallback
+  const g10 = path([['2016-12-01', 1170], ['2026-11-30', 1500]], 0.006, 13, true);
+  const r10 = _goldTiming(g10, { now: NOW(g10) });
+  eq(r10.model === 'gold' && r10.realYears < 10 && r10.realYears >= 5 && r10.components.some(c => new RegExp(`${r10.realYears}-yr real avg`).test(c.label)), true, `gold: ~10 years of prices → shorter, labelled real-average window (${r10.realYears} years)`);
+  const g6 = path([['2020-12-01', 1800], ['2026-11-30', 2600]], 0.006, 14, true);
+  const r6 = _goldTiming(g6, { now: NOW(g6) });
+  eq(r6.model === 'generic' && r6.modelFallback === true && r6.score != null && /Gold model needs at least 8 years/.test(r6.reasons[0]), true, 'gold: < 8 years of history (old snapshot) → generic engine, says so');
+  const rStale = _goldTiming(gB, { now: NOW(gB) + 40 * DAY });
+  eq(/^Latest price is from/.test(rStale.reasons[0]) && rStale.stale === true, true, 'gold: stale history → the reasons say which date the signals describe');
+
+  // ── despike: isolated one-day spike removed, a real fall kept
+  const ds = _atDespike({ t: [1, 2, 3, 4, 5, 6], c: [100, 101, 160, 102, 80, 79] }, 0.12, 0.04);
+  eq([ds.c, ds.dropped], [[100, 101, 102, 80, 79], 1], 'despike: one-day spike that fully reverses is dropped; a lasting fall is kept');
+
+  // ── BITCOIN detection
+  eq(['IBIT', 'ibit', 'NASDAQ:IBIT', 'FBTC', 'BITB', 'ARKB', 'GBTC', 'HODL', 'BRRR', 'EZBC', 'BTCO', 'BTCW'].every(tk => _isSpotBitcoinETF(tk, '')), true, 'btc: spot-bitcoin ETF tickers detected (case/exchange prefix ignored)');
+  eq(_isSpotBitcoinETF('XYZ', 'iShares Bitcoin Trust ETF'), true, 'btc: a name containing "bitcoin" is detected');
+  eq([_isSpotBitcoinETF('BITO', 'ProShares Bitcoin Strategy ETF'), _isSpotBitcoinETF('BITX', '2x Bitcoin Strategy ETF'), _isSpotBitcoinETF('WGMI', 'Bitcoin Miners ETF'),
+      _isSpotBitcoinETF('QQQ', 'Invesco QQQ'), _isSpotBitcoinETF('2222.SR', 'Aramco'), _isSpotBitcoinETF('', '')], [false, false, false, false, false, false], 'btc: futures / leveraged / miners / unrelated tickers are NOT spot bitcoin');
+  eq([_btcEtfFee('IBIT'), _btcEtfFee('XYZ')], [0.0025, 0], 'btc: IBIT fee 0.25%/yr; unknown ticker no fee');
+  // ── BITCOIN halving phase
+  const h26 = _btcHalvingInfo(Date.parse('2026-12-02T00:00:00Z'));
+  eq([new Date(h26.last).toISOString().slice(0, 10), Math.round(h26.months), new Date(h26.next).toISOString().slice(0, 7), h26.nextEstimated], ['2024-04-20', 31, '2028-04', true], 'btc: Dec 2026 = 31 months after the Apr 2024 halving; next ≈ Apr 2028 (estimated)');
+  eq(new Date(_btcHalvingInfo(Date.parse('2019-01-01T00:00:00Z')).last).toISOString().slice(0, 10), '2016-07-09', 'btc: 2019 → last halving Jul 2016');
+  const h29 = _btcHalvingInfo(Date.parse('2029-01-01T00:00:00Z'));
+  eq([h29.estimated, new Date(h29.last).toISOString().slice(0, 7)], [true, '2028-04'], 'btc: beyond the listed halvings → estimated ~1,450 days later');
+  eq([_btcPhase(5).s, _btcPhase(15).s, _btcPhase(22).s, _btcPhase(29).s, _btcPhase(40).s, _btcPhase(null).s], [60, 25, 35, 75, 60, 50], 'btc: halving-phase context scores');
+
+  // ── BITCOIN 1) after a −80% bear market, Mayer < 1, near the 200-week average → strong buy zone
+  const bBear = path([['2014-09-17', 450], ['2015-01-14', 200], ['2016-06-15', 650], ['2017-12-17', 19000], ['2018-12-15', 3300], ['2019-04-15', 3600]], 0.02, 21, false);
+  const rBear = _btcTiming(bBear, { ticker: 'IBIT', rf: 0.055, now: NOW(bBear) });
+  const stBear = _btcStates(bBear)[bBear.t.length - 1];
+  eq(stBear.mm < 1 && stBear.r200w < 1.15 && stBear.dd <= -0.75, true, `btc: synthetic bear bottom — Mayer ${stBear.mm.toFixed(2)}, ×${stBear.r200w.toFixed(2)} its 200-week average, drawdown ${(stBear.dd * 100).toFixed(0)}%`);
+  eq(rBear.model === 'bitcoin' && rBear.kind === 'crypto' && rBear.zone === 'strong' && rBear.score >= 75, true, `btc: Mayer < 1 near the 200-week average after a −75%+ drawdown → strong buy zone (score ${rBear.score})`);
+  eq(/IBIT holds bitcoin 1:1/.test(rBear.modelNote) && /bitcoin's own price history/.test(rBear.modelNote), true, 'btc: IBIT is said to be analysed through bitcoin\'s own history');
+  eq(rBear.reasons.some(x => /Very volatile/.test(x) && /half/.test(x)), true, 'btc: reasons state the volatility and that it can halve');
+  eq(rBear.reasons.some(x => /halving/.test(x) && /Context only/.test(x)), true, 'btc: halving phase given as low-weight context');
+  // ── BITCOIN 2) parabolic run, Mayer > 2.4 → avoid
+  const bPara = path([['2014-01-02', 400], ['2018-10-01', 1500], ['2018-12-30', 6000]], 0.01, 22, false);
+  const rPara = _btcTiming(bPara, { ticker: 'IBIT', rf: 0.055, now: NOW(bPara) });
+  const stPara = _btcStates(bPara)[bPara.t.length - 1];
+  eq(stPara.mm >= 2.4 && rPara.hot === true && rPara.score <= 24 && rPara.zone === 'avoid', true, `btc: Mayer ${stPara.mm.toFixed(2)} ≥ 2.4 parabolic → avoid (score ${rPara.score})`);
+  eq(/Overheated/.test(rPara.reasons[0]), true, 'btc: overheating explained first');
+  // ── BITCOIN scoring arithmetic
+  const b0 = _btcScore({ mm: 1, mmPct: 0.3, r200w: 2, dd: -0.3, r12: 0.055, vol: 0.6, halvMonths: 29 }, 0.055);
+  eq([Math.round(b0.sMM), b0.s200, b0.sDD, b0.sMom, b0.sPh, b0.score], [70, 50, 50, 50, 75, Math.round(0.25 * 70 + 0.25 * 50 + 0.25 * 50 + 0.15 * 50 + 0.1 * 75)], 'btc: component mapping + weights 25/25/25/15/10');
+  eq(_btcScore({ mm: 1.5, mmPct: null, r200w: 1, dd: 0, r12: 0, vol: 0.6, halvMonths: 5 }, 0.055).sMM, Math.max(0, Math.min(100, 100 - 100 * Math.log(1.5 / 0.8) / Math.log(3))), 'btc: fixed Mayer lines when < 365 earlier readings');
+  eq(_btcScore({ mm: 1, mmPct: 0.5, r200w: 1, dd: 0, r12: 5, vol: 0.6, halvMonths: 5 }, 0.055).sMom, 75, 'btc: momentum capped at 75 (a parabolic run cannot buy many points)');
+  // ── BITCOIN no look-ahead (incl. the Mayer percentile, which only ranks against EARLIER days)
+  const stBF = _btcStates(bBear);
+  let sameB = true;
+  for (const i of [at(bBear, '2018-08-01'), at(bBear, '2018-12-15'), bBear.t.length - 1]) {
+    const st = _btcStates({ t: bBear.t.slice(0, i + 1), c: bBear.c.slice(0, i + 1) })[i];
+    if (!st || JSON.stringify(st) !== JSON.stringify(stBF[i])) sameB = false;
+  }
+  eq(sameB, true, 'btc: past states (Mayer percentile included) use only data up to that day');
+  eq(stBF[at(bBear, '2018-06-01')], null, 'btc: no state before 200 weeks of prices exist');
+  // Evidence + upside on a longer synthetic history (two full cycles after the 200-week window)
+  const bLong = path([['2014-09-17', 450], ['2015-01-14', 200], ['2016-06-15', 650], ['2017-12-17', 19000], ['2018-12-15', 3300], ['2019-06-26', 12000],
+                      ['2020-03-12', 5000], ['2021-11-08', 67000], ['2022-11-21', 16000], ['2024-03-14', 72000], ['2025-10-06', 124000], ['2026-11-30', 62000]], 0.02, 23, false);
+  const rL = _btcTiming(bLong, { ticker: 'IBIT', rf: 0.055, now: NOW(bLong) });
+  const scL = _btcStates(bLong).map(x => { const r = _btcScore(x, 0.055); return r ? r.score : null; });
+  const tLastB = bLong.t[bLong.t.length - 1];
+  eq(rL.evidence.base.n, bLong.t.filter((t, i) => scL[i] != null && t + YR <= tLastB).length, 'btc: evidence only from days whose next 12 months are fully known');
+  eq(/bitcoin's own history since 2014/.test(rL.evidence.title) && /Small sample/.test(rL.evidence.note), true, 'btc: evidence says it is bitcoin\'s own history and that the sample is small');
+  if (rL.upside != null) {
+    const raw = Math.min(rL.evidence.fwd12Median, 0.5);
+    eq(Math.abs(rL.upside - ((1 + raw) * (1 - 0.0025) - 1)) < 1e-12 && rL.upside <= 0.5, true, 'btc: upside = median of similar past readings, capped at +50%, minus the ETF fee');
+  } else eq(/not enough/.test(rL.upsideBasis), true, 'btc: no upside without enough similar readings');
+  // ── BITCOIN fallback when its long history is missing (old snapshot)
+  const ib = path([['2024-01-11', 26.6], ['2025-10-06', 70], ['2026-11-30', 34]], 0.02, 24, true);
+  const rFb = _btcTiming(null, { ticker: 'IBIT', fallback: ib, now: NOW(ib) });
+  eq(rFb.model === 'generic' && rFb.modelFallback === true && rFb.score != null && /Bitcoin model unavailable/.test(rFb.reasons[0]) && /IBIT's own short history/.test(rFb.reasons[0]), true, 'btc: no bitcoin history → generic engine on the ETF\'s own prices, says so');
+  const rNo = _btcTiming({ t: bBear.t.slice(-500), c: bBear.c.slice(-500) }, { ticker: 'IBIT', now: NOW(bBear) });
+  eq(rNo.score === null && /only 1\.4 years of bitcoin prices/.test(rNo.reasons[0]), true, 'btc: too-short bitcoin history and no ETF prices → no score, plain reason');
+
+  // ── non-equities rank on the same 0–100 scale as everything else
+  const items = [{ id: 'G', kind: 'gold', wPct: 10, target: null, res: rA }, { id: 'B', kind: 'crypto', wPct: 5, target: null, res: rBear },
+                 { id: 'S', kind: 'stock', wPct: 30, target: null, res: { score: 66, upside: 0.1 } }];
+  const rkN = _pv3RadarRank(items);
+  eq([rkN.ordered.map(x => x.id).join(''), rkN.best.id], ['BSG', 'B'], 'radar: gold / bitcoin models rank against stocks on the same scale');
 }
 
 // ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
