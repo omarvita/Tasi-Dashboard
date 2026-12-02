@@ -60,6 +60,23 @@ function validate(r) {
   if (!r?.timeMachine?.dates?.length) errs.push('empty time machine');
   return errs;
 }
+// Gold / bitcoin radar-model backtest (results.assets, additive): problems are WARNINGS — a missing
+// or odd asset section must never block the stock results (it is dropped instead).
+function checkAssets(r) {
+  const warn = [], fin = x => typeof x === 'number' && Number.isFinite(x);
+  if (!r?.assets) return ['no gold/bitcoin model backtest (snapshot without long gold / BTC histories?)'];
+  for (const k of ['gold', 'btc']) {
+    const a = r.assets[k];
+    if (!a) { warn.push(`assets.${k} missing`); continue; }
+    const bad = [];
+    if (!(a.months >= 24)) bad.push(`only ${a.months} months`);
+    for (const s of ['timing', 'graded', 'hold']) if (!fin(a.strategies?.[s]?.cagr) || !fin(a.strategies?.[s]?.maxDD)) bad.push(`${s} non-finite`);
+    if ((a.curve?.timing?.length || 0) !== (a.curve?.dates?.length || -1)) bad.push('curve length mismatch');
+    if (bad.length) { warn.push(`assets.${k} dropped: ${bad.join(', ')}`); delete r.assets[k]; }
+  }
+  if (!r.assets.gold && !r.assets.btc) delete r.assets;
+  return warn;
+}
 
 const srv = await serve();
 log(`serving ${ROOT} on http://127.0.0.1:${PORT}`);
@@ -88,13 +105,16 @@ try {
     withStmts: allData.filter(d => d.rawTwelveData && d.rawTwelveData.annual).length, market: new Date(window._snapGenerated).toISOString(),
     statements: new Date(_stmtSnapGenerated).toISOString(), events: Object.keys(_corpEv).length }));
   log('snapshots applied:', JSON.stringify(info));
-  const json = await page.evaluate(async () => {
+  let json = await page.evaluate(async () => {
     let last = -1;
     const r = await _btRun({ env: 'headless' }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
     return JSON.stringify(r);
   });
   const res = JSON.parse(json);
   const errs = validate(res);
+  const aWarn = checkAssets(res);
+  for (const w of aWarn) log('⚠ ' + w);
+  if (aWarn.some(w => /dropped/.test(w))) json = JSON.stringify(res);
   if (pageErrors.length) log(`page errors during the run (${pageErrors.length}):`, pageErrors.slice(0, 5).join(' | '));
   if (errs.length) { console.error('✗ Backtest result rejected:\n  - ' + errs.join('\n  - ')); code = 1; }
   else {
@@ -102,6 +122,11 @@ try {
     const s = res.strategies, pc = x => x == null ? '—' : (x * 100).toFixed(1) + '%';
     log(`✓ wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB) · ${res.period.start} → ${res.period.end} · ${res.period.rebalances} rebalances · run ${(res.runtimeMs / 1000).toFixed(1)} s`);
     for (const k of ['top10', 'top10q', 'buy', 'ew', 'tasi']) log(`  ${s[k].label.padEnd(48)} CAGR ${pc(s[k].cagr).padStart(7)} · cum ${pc(s[k].cum).padStart(7)} · maxDD ${pc(s[k].maxDD).padStart(6)} · hit vs EW ${pc(s[k].hitEW)}`);
+    for (const k of ['gold', 'btc']) {
+      const a = res.assets?.[k]; if (!a) continue;
+      const A = a.strategies;
+      log(`  ${a.label} model ${a.from} → ${a.to} (${a.months} months): timing ${pc(A.timing.cagr)}/yr DD ${pc(A.timing.maxDD)} in ${pc(A.timing.invested)} · graded ${pc(A.graded.cagr)} · hold ${pc(A.hold.cagr)} DD ${pc(A.hold.maxDD)} · IC12 ${a.ic?.h12?.rho} · ${a.verdict?.tone}`);
+    }
     if (json.length > 1.5 * 1024 * 1024) log('⚠ result larger than 1.5 MB');
   }
 } catch (e) {
