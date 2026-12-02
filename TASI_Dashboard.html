@@ -5584,11 +5584,39 @@ function renderWeightsUI() {
         style="flex:1;min-width:0;accent-color:var(--acc)">
       <span id="wv-${k}" style="font-family:var(--mono);font-size:10px;color:var(--acc);width:34px;text-align:right">${W[k]||0}%</span>
     </div>`).join('') + `
-    <div style="margin:2px 0 4px">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 4px">
+      <button class="sp-btn sp-btn-sec" id="ws-pre-recommended" onclick="applyWeightPreset('recommended')" ${T('weights_rec')}>★ Recommended (backtest)</button>
+      <button class="sp-btn sp-btn-sec" id="ws-pre-classic" onclick="applyWeightPreset('classic')" ${T('weights_classic')}>Classic</button>
       <button class="sp-btn sp-btn-sec" id="ws-mom-preset" onclick="applyMomentumPreset()" ${T('momentum_preset')}>⇄ Use momentum instead of Technical</button>
-      <div id="ws-mom-preset-note" style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:3px;line-height:1.5"></div>
-    </div>`;
+    </div>
+    <div id="ws-rec-hint" style="font-family:var(--mono);font-size:8px;line-height:1.5;margin-top:3px;overflow-wrap:anywhere"></div>
+    <div id="ws-mom-preset-note" style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:3px;line-height:1.5"></div>`;
   updateWeightTotal();
+}
+
+// Weight set → whole-percent signature after normalizing, WEIGHT_KEYS order ('30/0/0/30/20/20'); the
+// same format as the backtest's _btWKey(normalizeScoreWeights()). All zero → null.
+function _weightsPctKey(w) {
+  const v = WEIGHT_KEYS.map(k => Math.max(0, Number(w && w[k]) || 0)), t = v.reduce((a, b) => a + b, 0);
+  return t > 0 ? v.map(x => Math.round(x / t * 100)).join('/') : null;
+}
+// Settings hint (owner 2026-12-02): stored weights are never overwritten by a new default, but when the
+// SAVED weights differ from Recommended, say so in one line (with the server backtest's numbers for
+// Recommended when the weekly results use them). '' when they match.
+function _weightsRecHint() {
+  const mine = _weightsPctKey(SCORE_WEIGHTS), rec = _weightsPctKey(_DEFAULT_SCORE_WEIGHTS);
+  if (!mine || mine === rec) return '';
+  let ev = '';
+  try {
+    const R = typeof _btRepoRes !== 'undefined' ? _btRepoRes : null;
+    if (R && R.params && _weightsPctKey(R.params.weights) === rec) {
+      const p = x => x == null ? '—' : (x >= 0 ? '+' : '') + (x * 100).toFixed(1) + '%';
+      const V = id => (R.lab && Array.isArray(R.lab.variants) ? R.lab.variants.find(v => v.id === id) : null);
+      const t = V('top10'), h = V('hold65');
+      if (t && t.h1 && t.h2) ev = ` Backtest of Recommended: Top-10 ${p(t.cagr)}/yr (1st half ${p(t.h1.cagr)} · 2nd ${p(t.h2.cagr)})${h && h.h1 && h.h2 ? `, hold while viable ${p(h.cagr)}/yr (${p(h.h1.cagr)} · ${p(h.h2.cagr)})` : ''}.`;
+    }
+  } catch (e) {}
+  return `<span style="color:var(--amb)">ⓘ Your saved weights ${mine} differ from the Recommended ${rec}</span> <span style="color:var(--tx3)">(${WEIGHT_KEYS.map(k => WEIGHT_LABELS[k] || k).join('/')}). They are kept — tap ★ Recommended to switch.${ev}</span>`;
 }
 
 // Slider values on screen (unsaved edits included) as a weight object.
@@ -5608,10 +5636,20 @@ function updateWeightTotal() {
     const fmt = w => WEIGHT_KEYS.map(k => Math.round(w[k] || 0)).join('/');
     btn.disabled = p.mode === 'none';
     btn.style.opacity = p.mode === 'none' ? '0.55' : '';
-    note.textContent = p.mode === 'move' ? `One tap: Technical's ${cur.technical}% moves to Momentum and the weights are applied.`
-      : p.mode === 'default' ? `Technical is already 0%, so one tap loads the default weights with Technical's 20% on Momentum: ${fmt(p.w)} (Fund/Tech/Buffett/PEG/Fair value/Momentum) and applies them.`
-      : 'Momentum already replaces Technical in these weights.';
+    note.textContent = p.mode === 'move' ? `⇄: Technical's ${cur.technical}% moves to Momentum and the weights are applied.`
+      : p.mode === 'default' ? `⇄: Technical is already 0%, so one tap loads the Classic weights with Technical's 20% on Momentum: ${fmt(p.w)} (Fund/Tech/Buffett/PEG/Fair value/Momentum) and applies them.`
+      : '⇄: Momentum already replaces Technical in these weights.';
   }
+  // Mark the preset the sliders on screen equal (✓) and show the Recommended hint for the SAVED weights
+  const onScreen = _weightsPctKey(_weightsFromSliders());
+  for (const [id, w, txt] of [['ws-pre-recommended', _DEFAULT_SCORE_WEIGHTS, '★ Recommended (backtest)'], ['ws-pre-classic', _CLASSIC_SCORE_WEIGHTS, 'Classic']]) {
+    const b = document.getElementById(id); if (!b) continue;
+    const on = !!onScreen && onScreen === _weightsPctKey(w);
+    b.textContent = (on ? '✓ ' : '') + txt;
+    b.style.borderColor = on ? 'var(--acc)' : '';
+  }
+  const hint = document.getElementById('ws-rec-hint');
+  if (hint) hint.innerHTML = _weightsRecHint();
 }
 
 function saveScoreWeights() {
@@ -5620,27 +5658,45 @@ function saveScoreWeights() {
   allData.forEach(d => { d.combined = calcCombined(d); });
   doFilter();
   try { _btOnWeightsChanged(); } catch (e) {}
+  updateWeightTotal();
   document.getElementById('td-log').innerHTML = '<span style="color:var(--green)">✓ Weights saved and scores recalculated.</span>';
 }
 
-// One-tap preset "Use momentum instead of Technical" (see _momPresetWeights): sets the sliders and
-// applies them. Reset to Default undoes it.
-function applyMomentumPreset() {
-  const cur = _weightsFromSliders(), p = _momPresetWeights(cur);
-  if (p.mode === 'none') return;
+// Put a weight object on the sliders (whole percents, 0–70 like the sliders) without saving.
+function _setWeightSliders(w) {
   for (const k of WEIGHT_KEYS) {
-    const v = Math.max(0, Math.min(70, Math.round(p.w[k] || 0)));
+    const v = Math.max(0, Math.min(70, Math.round((w && w[k]) || 0)));
     const el = document.getElementById('ws-' + k), lb = document.getElementById('wv-' + k);
     if (el) el.value = v;
     if (lb) lb.textContent = v + '%';
   }
   updateWeightTotal();
+}
+
+// Presets: 'recommended' (= the default, from the backtest) or 'classic' (the defaults before
+// 2026-12-02). Sets the sliders, then applies + saves them like ✓ Apply Weights.
+function applyWeightPreset(name) {
+  const w = name === 'classic' ? _CLASSIC_SCORE_WEIGHTS : _DEFAULT_SCORE_WEIGHTS;
+  _setWeightSliders(w);
+  saveScoreWeights();
+  const log = document.getElementById('td-log');
+  if (log) log.innerHTML = `<span style="color:var(--green)">✓ ${name === 'classic' ? 'Classic' : 'Recommended (backtest)'} weights ${_weightsPctKey(SCORE_WEIGHTS)} (Fund/Tech/Buffett/PEG/Fair value/Momentum) saved and scores recalculated.</span>`;
+}
+
+// One-tap preset "Use momentum instead of Technical" (see _momPresetWeights): sets the sliders and
+// applies them.
+function applyMomentumPreset() {
+  const cur = _weightsFromSliders(), p = _momPresetWeights(cur);
+  if (p.mode === 'none') return;
+  _setWeightSliders(p.w);
   saveScoreWeights();
   const fmt = WEIGHT_KEYS.map(k => Math.round(SCORE_WEIGHTS[k] || 0)).join('/');
   const log = document.getElementById('td-log');
-  if (log) log.innerHTML = `<span style="color:var(--green)">✓ Momentum now replaces Technical — weights ${fmt} (Fund/Tech/Buffett/PEG/Fair value/Momentum) saved and scores recalculated. “Reset to Default” undoes it.</span>`;
+  if (log) log.innerHTML = `<span style="color:var(--green)">✓ Momentum now replaces Technical — weights ${fmt} (Fund/Tech/Buffett/PEG/Fair value/Momentum) saved and scores recalculated. “Reset to Default” goes back to the Recommended default.</span>`;
 }
 
+// Reset to Default = forget the saved weights: this device follows the dashboard default (currently
+// Recommended 30/0/0/30/20/20) from now on.
 function resetScoreWeights() {
   SCORE_WEIGHTS = Object.assign({}, _DEFAULT_SCORE_WEIGHTS);
   try { localStorage.removeItem('tasi_score_weights'); } catch (e) {}
@@ -5648,7 +5704,7 @@ function resetScoreWeights() {
   doFilter();
   renderWeightsUI();
   try { _btOnWeightsChanged(); } catch (e) {}
-  document.getElementById('td-log').innerHTML = '<span style="color:var(--tx3)">Weights reset to defaults.</span>';
+  document.getElementById('td-log').innerHTML = `<span style="color:var(--tx3)">Weights reset to the default (Recommended ${_weightsPctKey(_DEFAULT_SCORE_WEIGHTS)}).</span>`;
 }
 
 function saveFMPKey() {
@@ -8460,7 +8516,13 @@ let _btRunning = false;
 // backtest's component vectors (comps) and weight arrays follow WEIGHT_KEYS.
 const WEIGHT_KEYS   = ['fundamental','technical','buffett','peg','dcf','momentum'];
 const WEIGHT_LABELS = {fundamental:'Fund',technical:'Tech',buffett:'Buffett',peg:'PEG',dcf:'DCF',momentum:'Momentum'};
-const _DEFAULT_SCORE_WEIGHTS = {fundamental:30,technical:20,buffett:35,peg:15,dcf:0,momentum:0};
+// DEFAULT = "Recommended (backtest)" since 2026-12-02: Fundamental 30 / Technical 0 / Buffett 0 / PEG 30 /
+// Fair value 20 / Momentum 20 — the only weight set positive in BOTH halves of the backtest for Top-10
+// and for hold-while-viable (rank ≤ 25 & score ≥ 65), with the smallest worst fall (guide §19). It is
+// what a fresh profile (and the weekly server backtest) uses; weights a user SAVED are never overwritten
+// (Settings shows a one-line hint when they differ). Classic = the defaults before 2026-12-02.
+const _DEFAULT_SCORE_WEIGHTS = {fundamental:30,technical:0,buffett:0,peg:30,dcf:20,momentum:20};
+const _CLASSIC_SCORE_WEIGHTS = {fundamental:30,technical:20,buffett:35,peg:15,dcf:0,momentum:0};
 // Stored weights (JSON string or null) → a full weight object: every WEIGHT_KEYS entry present,
 // missing / invalid / negative values → 0; nothing stored (or unreadable) → the defaults.
 function _parseScoreWeights(str) {
@@ -8576,9 +8638,11 @@ const TIPS = {
   fundamental:    'Composite score (0–100) measuring valuation, profitability, growth, and balance sheet strength. D/E thresholds are widened for regulated/capital-intensive sectors, and ROE, margins and P/E (normalized earnings) for commodity-cyclical sectors are scored on a multi-year through-cycle average. Leverage is one factor blending D/E with net debt/EBITDA and interest cover. A Piotroski F-score value-trap guard claws back points from cheap-looking stocks whose fundamentals are deteriorating (strong F-scores earn +4). Higher = stronger financial fundamentals.',
   technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits (blended with net debt/EBITDA and interest cover), and through-cycle ROE/margins/P/E for cyclical (petrochem, materials, energy) names.',
-  combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and — if you give it weight in Settings — Momentum (12-1) scores. The overall ranking signal used to sort the dashboard.',
-  momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 0.',
-  momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the default weights with Technical’s 20% on Momentum (30/0/35/15/0/20). Reset to Default undoes it.',
+  combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and Momentum (12-1) scores, with the weights in ⚙ Settings (default = Recommended: 30/0/0/30/20/20). The overall ranking signal used to sort the dashboard; the live rank (#1 = best) orders all scored stocks by it, ties by ticker — exactly as the backtest does.',
+  momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 20% (Recommended weights).',
+  momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the Classic weights with Technical’s 20% on Momentum (30/0/35/15/0/20).',
+  weights_rec:    'Recommended (backtest) = the default: Fundamental 30 · Technical 0 · Buffett 0 · PEG 30 · Fair value 20 · Momentum 20. In the backtest (Apr 2023 – today, point-in-time data) it was the only weight set that made money in BOTH halves for the Top-10 and for “hold while viable” (rank ≤ 25 & score ≥ 65), with the smallest worst fall. It was chosen after seeing this same data, so expect less in future.',
+  weights_classic:'Classic = the defaults before 2 Dec 2026: Fundamental 30 · Technical 20 · Buffett 35 · PEG 15 · Fair value 0 · Momentum 0.',
   mom_score:      'Momentum score (0–100): the stock’s rank among all listed stocks by its total return from 12 months ago to 1 month ago (dividends reinvested, the last month skipped). 100 = rose the most, 50 = middle, 0 = fell the most. It counts in the Combined score only if Momentum has weight in Settings. The 12-1 figure under it is the return itself.',
   signal:         'Buy/Hold/Sell recommendation derived from the Combined Score. Buy ≥ 65, Hold 45–64, Sell < 45. Quantitative model output — not financial advice.',
   atr:            'Average True Range (14-day) — measures daily price volatility. Calculated as the greatest of: current High−Low, |High−prev Close|, |Low−prev Close|. Higher ATR = wider daily swings. Use for stop-loss sizing: a stop 2×ATR below entry gives room for normal noise.',
@@ -18756,16 +18820,17 @@ function _momScoreOf(d) {
 }
 // "Use momentum instead of Technical" — the Settings preset and the strategy lab's matching variant.
 // w: a weight object (any scale: Settings percents or fractions). Technical's weight moves onto
-// Momentum. When Technical is already 0 and Momentum too (nothing to move), the DEFAULT weights with
-// Technical's share on Momentum (30/0/35/15/0/20), scaled to w's total. Already using momentum with
-// Technical 0 → unchanged. Returns { w (new object), mode: 'move' | 'default' | 'none' }.
+// Momentum. When Technical is already 0 and Momentum too (nothing to move), the CLASSIC weights (the
+// defaults before 2026-12-02) with Technical's share on Momentum (30/0/35/15/0/20), scaled to w's total
+// (mode keeps its old name 'default'). Already using momentum with Technical 0 (e.g. the Recommended
+// default 30/0/0/30/20/20) → unchanged. Returns { w (new object), mode: 'move' | 'default' | 'none' }.
 function _momPresetWeights(w) {
   const o = {}; for (const k of WEIGHT_KEYS) o[k] = Math.max(0, Number(w && w[k]) || 0);
   if (o.technical > 0) { o.momentum += o.technical; o.technical = 0; return { w: o, mode: 'move' }; }
   if (o.momentum > 0) return { w: o, mode: 'none' };
-  const tot = WEIGHT_KEYS.reduce((s, k) => s + o[k], 0) || WEIGHT_KEYS.reduce((s, k) => s + (_DEFAULT_SCORE_WEIGHTS[k] || 0), 0);
-  const dTot = WEIGHT_KEYS.reduce((s, k) => s + (_DEFAULT_SCORE_WEIGHTS[k] || 0), 0);
-  const D = {}; for (const k of WEIGHT_KEYS) D[k] = (_DEFAULT_SCORE_WEIGHTS[k] || 0) * tot / dTot;
+  const tot = WEIGHT_KEYS.reduce((s, k) => s + o[k], 0) || WEIGHT_KEYS.reduce((s, k) => s + (_CLASSIC_SCORE_WEIGHTS[k] || 0), 0);
+  const dTot = WEIGHT_KEYS.reduce((s, k) => s + (_CLASSIC_SCORE_WEIGHTS[k] || 0), 0);
+  const D = {}; for (const k of WEIGHT_KEYS) D[k] = (_CLASSIC_SCORE_WEIGHTS[k] || 0) * tot / dTot;
   D.momentum += D.technical; D.technical = 0;
   return { w: D, mode: 'default' };
 }
@@ -19010,7 +19075,7 @@ function _btOrderByWeights(ranked, w, keyOf) {
 // The strategy lab's momentum-weight idea for the run's weights curW (array, WEIGHT_KEYS order):
 //   curW without momentum → the Settings preset "Use momentum instead of Technical"
 //     (_momPresetWeights): mode 'move' (Technical's weight → Momentum) or 'default' (Technical was
-//     already 0: the default weights with Technical's 20% on Momentum);
+//     already 0: the Classic weights with Technical's 20% on Momentum);
 //   curW already weighting momentum → mode 'undo': Momentum's weight moved back to Technical, i.e.
 //     what the same weights would have done WITHOUT momentum.
 // → { w (array, sum 1), mode, short, label }.
@@ -19025,7 +19090,7 @@ function _btLabMomW(curW) {
   const p = _momPresetWeights(Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, w[i]])));
   const a = norm(WEIGHT_KEYS.map(k => p.w[k] || 0));
   return p.mode === 'default'
-    ? { w: a, mode: 'default', short: 'Default weights, Technical → momentum', label: 'Top-10, default weights with Technical → momentum (your Technical is 0)' }
+    ? { w: a, mode: 'default', short: 'Classic weights, Technical → momentum', label: 'Top-10, Classic weights with Technical → momentum (your Technical is 0)' }
     : { w: a, mode: 'move', short: 'Technical → momentum', label: 'Top-10, Technical → momentum in Combined' };
 }
 // Lab ranking for that idea: Combined recomputed with _btLabMomW(w).w on each row's components
@@ -19146,7 +19211,7 @@ async function _btRunInner(opts, onProgress) {
   const ymOf = day => { const x = new Date(day * _BT_DAY); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
   const mean = a => { const v = a.filter(Number.isFinite); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
   const median = a => { const v = a.filter(Number.isFinite); return v.length ? _median(v) : null; };
-  const nWobj = normalizeScoreWeights() || { fundamental: 0.3, technical: 0.2, buffett: 0.35, peg: 0.15, dcf: 0, momentum: 0 };
+  const nWobj = normalizeScoreWeights() || (() => { const t = WEIGHT_KEYS.reduce((s, k) => s + (_DEFAULT_SCORE_WEIGHTS[k] || 0), 0); return Object.fromEntries(WEIGHT_KEYS.map(k => [k, (_DEFAULT_SCORE_WEIGHTS[k] || 0) / t])); })();
   const curW = WEIGHT_KEYS.map(k => nWobj[k] || 0);   // the weights this run scores with (= the device's Settings)
   prog(0.01, 'Preparing universe…');
 
@@ -19512,7 +19577,7 @@ function _btLabRun(X) {
     if (S.length >= 6) {
       const nIS = X.nIS != null && X.nIS < S.length ? X.nIS : Math.floor(S.length / 2), n = S.length;
       const ev = (samp, w) => ({ is: r4(_btTopQExcess(samp, w, 0, nIS)), oos: r4(_btTopQExcess(samp, w, nIS, n)) });
-      const momLabel = { move: 'Technical replaced by 12-1 momentum', default: 'Default weights with Technical → 12-1 momentum', undo: 'Same weights WITHOUT momentum (Momentum → Technical)' }[MW.mode];
+      const momLabel = { move: 'Technical replaced by 12-1 momentum', default: 'Classic weights with Technical → 12-1 momentum', undo: 'Same weights WITHOUT momentum (Momentum → Technical)' }[MW.mode];
       objective = { nIS, nOOS: n - nIS, rows: [
         Object.assign({ id: 'current', label: 'Weights of this run' }, ev(S, curW)),
         Object.assign({ id: 'noTech', label: 'Technical weight → 0 (rest kept)' }, ev(S, wNoTech)),
@@ -20491,7 +20556,7 @@ function _btLabHTML(res) {
   sayV('Sell only when a stock is no longer viable?', 'hold60', also(['hold65']));
   sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
   if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
-  else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (default weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
+  else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (Classic weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
   const bothTxt = both.length
     ? `Beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves: ${both.map(v => nm(v) + (v.hindsight ? ' (hindsight)' : '')).join('; ')}.`
@@ -21258,7 +21323,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
     <!-- Combined Score Weights -->
     <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Combined Score Weights</div>
     <div class="sp-desc" style="margin-bottom:10px">
-      Adjust how each criteria contributes to the Combined Score. Set to 0 to exclude. Include Fair Value to factor in upside. Momentum (12-1) ranks stocks by their past-year rise (skipping the last month) — the strongest single signal in the backtest; off (0) by default. Weights auto-normalize to 100%. After changing them, the 🧪 Backtest re-runs with your weights in this browser.
+      Adjust how each criteria contributes to the Combined Score. Set to 0 to exclude. Include Fair Value to factor in upside. Momentum (12-1) ranks stocks by their past-year rise (skipping the last month) — the strongest single signal in the backtest. Default = ★ Recommended (backtest): Fundamental 30 · PEG 30 · Fair value 20 · Momentum 20 (Technical and Buffett 0); Classic = the old default 30/20/35/15/0/0. Weights you saved are kept until you change them. Weights auto-normalize to 100%. After changing them, the 🧪 Backtest re-runs with your weights in this browser.
     </div>
     <div id="score-weights-ui"></div>
     <div style="font-family:var(--mono);font-size:9px;margin:6px 0 10px" id="weights-total-lbl"></div>
