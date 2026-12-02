@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 218 + tests/asset_backtest.test.mjs 60) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 218 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -351,3 +351,7 @@ Work split (2 worktree agents):
   if rank ≤ 25 & score ≥ 65, else sell signal; buy candidates = best-ranked not held; risk dial → stage buying;
   backtest evidence line); regenerate data/backtest.json with new defaults. Agent Y: screener Momentum column
   (sortable) + rank column (uses d.liveRank) + "⚙ Columns" chooser persisted (localStorage `tasi_table_cols`).
+  Agent Y DONE (merged 1919de3): screener "Mom★" column (`d.momScore` + 12-1 return), "#" column shows `d.liveRank`,
+  "⚙ Columns" chooser (`_parseTableCols`, localStorage `tasi_table_cols` {v:1,hidden:[]}, not synced to Drive),
+  phone cards place cells by column class, CSV quoting fix + Momentum/Rank fields; tests/table_cols.test.mjs (80).
+  TODO at deploy: `.fnote` under the table still lists old 30/20/35/15 weights.
