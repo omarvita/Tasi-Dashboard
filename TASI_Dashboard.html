@@ -2824,8 +2824,9 @@ function _portV3ZakatHTML() {
 // (plus the screener's scores for TASI stocks). Computed in the browser only — holdings never
 // leave the device. Documented for the owner in docs/guide.html §12 "Opportunity Radar".
 //
-// _assetTiming(series, opts) — buy-timing score for any price series (gold SAR/g, an ETF, a
-// fund's NAV observations, a stock's total-return closes). Returns
+// _assetTiming(series, opts) — buy-timing score for any price series (an ETF, a fund's NAV
+// observations, a stock's total-return closes; gold and bitcoin ETFs have their own models
+// further below and use this engine only as a labelled fallback). Returns
 //   { score 0–100 | null, zone, upside, upsideBasis, reasons[], evidence, components[], … }
 // VALUE (0–100, "cheap vs its own history") = 65% z-score part + 35% drawdown part:
 //   z-score part  = 50 − 25·z (clamped 0..100); z = (ln price − mean ln price over the last
@@ -2872,7 +2873,8 @@ function _atNormSeries(s) {
   for (let i = 0; i < Math.min(T.length, C.length); i++) {
     let t = Number(T[i]); const c = Number(C[i]);
     if (!(t > 0) || !(c > 0) || !isFinite(c)) continue;
-    if (t < 1e12) t *= 1000;
+    if (t < 1e11) t *= 1000;      // seconds (< 1e11 until year 5138); ms are > 1e11 after 1973 — gold history reaches back to 2000
+
     byDay.set(Math.floor(t / 864e5), [t, c]);
   }
   const rows = [...byDay.values()].sort((a, b) => a[0] - b[0]);
@@ -3122,6 +3124,395 @@ function _atCompute(raw, opts) {
            knife: sc.knife, evCap, kind: opts.kind };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// NON-EQUITY MODELS — gold and bitcoin are not businesses: no earnings, no dividends, no book
+// value, so "cheap vs its own 3-year average" (the generic engine above) is the wrong yardstick.
+// Each gets its own rules, the same 0–100 scale and zones (75/60/40/25), the same result shape
+// as _assetTiming, and evidence from its OWN long history (the same no-look-ahead _atEvidence).
+// Documented for the owner in docs/guide.html → Opportunity Radar → "Gold and bitcoin".
+//
+// GOLD (_goldTiming; daily GC=F history since 2000, SAR/gram) — trend-driven over months,
+// mean-reverting over many years in REAL terms. Score = ½ TREND + ½ VALUE:
+//   TREND = 60% 10-month trend rule + 40% 12-month momentum
+//     10-month rule: price vs the average of the last 10 month-end closes (this month = today's
+//       price) — ≤ −1% scores 20, ≥ +1% scores 80, linear in between (the ±1% band damps whipsaws);
+//     12-month time-series momentum: (12-month return − Saudi risk-free rate) ÷ gold's yearly
+//       volatility (3 years, floor 8%) → 50 + 50·x, clamped 0..100 (gold pays no income, so cash
+//       at SAUDI_RF is the hurdle).
+//   VALUE = 70% real stretch + 30% drawdown
+//     real stretch = today's price ÷ its average REAL price over the last 10 years − 1, with every
+//       past price restated in today's money at a fixed 2.5%/yr USD inflation (≈ US CPI since
+//       2000; SAR is pegged) → 50 − 50·ln(1+stretch)/ln(1.6): at the average 50, +60% above 0,
+//       37.5% below 100. (10 years needs ≥ 13 years of history; shorter histories use the longest
+//       whole-year window that still leaves 3 years to test it on, minimum 5 — labelled.)
+//     drawdown from the all-time high (of the stored history) → 30 at the high, 100 at −40%.
+//   TREND GUARD: clearly below its 10-month average (≤ −1%) → capped at 59 (Hold) — the trend
+//     rule says wait, however cheap ("Watch" line when the value half is ≥ 70).
+//   Weights overall: trend rule 30% · momentum 20% · real stretch 35% · drawdown 15%.
+// BITCOIN (_btcTiming; daily BTC-USD since 2014 — spot ETFs such as IBIT hold bitcoin 1:1 minus a
+// small fee, and their own history is too short). Weights: Mayer 25% · 200-week 25% · drawdown 25%
+// · momentum 15% · halving phase 10%.
+//   Mayer Multiple = price ÷ its 200-day average, scored by its PERCENTILE among all earlier days
+//     (data ≤ that day): 100 × (1 − share of days at or below today's value). (Fixed lines are
+//     context: < 1.0 historically cheap, > 2.4 overheated.) Fewer than 365 earlier readings →
+//     fixed mapping 100 at ≤ 0.8 … 0 at 2.4 (log scale).
+//   200-week average (1,400-day average of daily closes; the historical cycle floor):
+//     100 − 50·log2(price ÷ average) → ≤ 1× 100, 2× 50, 4× 0.
+//   drawdown from the all-time high → 20 at the high, +1 point per 1% below, 100 at −80%
+//     (past cycle lows: −75% to −85%).
+//   12-month momentum: 50 + 25·(12-month return − risk-free) ÷ volatility, clamped 25..75
+//     (deliberately narrow: a parabolic run should not buy many points).
+//   halving phase (CONTEXT, from only 3–4 cycles — ±2.5 points at most vs neutral): months since
+//     the last halving → <11 early 60 · 11–19 past peak window 25 · 19–25 post-peak 35 ·
+//     25–34 past bottom window 75 · 34+ pre-halving 60.
+//   OVERHEATING GUARD: Mayer ≥ 2.4 → capped at 24 (Avoid).
+// BOTH: evidence guard as in the generic engine (≥ 60 similar days over ≥ 3 separate years with a
+// negative median 12-month return and < 45% positive → max 59; evidence only lowers). UPSIDE = the
+// median 12-month return after similar past readings (≥ 20 days over ≥ 2 separate years), capped
+// at +25% (gold) / +50% (bitcoin; for an ETF minus its yearly fee). Histories too short for the
+// model (gold < 8 years, bitcoin < 4.5 years — an old snapshot) → the generic engine, saying so.
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+const _GOLD_INFL = 0.025, _GOLD_UP_CAP = 0.25, _BTC_UP_CAP = 0.50;
+const _BTC_HALVINGS = ['2012-11-28', '2016-07-09', '2020-05-11', '2024-04-20'];
+const _BTC_HALVING_GAP_D = 1450;   // ≈ 210,000 blocks; estimates halvings after the last listed one (next ≈ Apr 2028)
+const _BTC_ETF = { IBIT: 0.0025, FBTC: 0.0025, BITB: 0.0025, ARKB: 0.0025, GBTC: 0.015, HODL: 0.0025, BRRR: 0.0025,
+                   EZBC: 0.0025, BTCO: 0.0025, BTCW: 0.0025, BTC: 0.0025 };   // spot-bitcoin ETFs → yearly fee (≈)
+
+// Spot-bitcoin ETF (or a holding simply named "bitcoin")? Leveraged / futures / miners / income
+// products are NOT spot bitcoin and keep the generic engine.
+function _isSpotBitcoinETF(ticker, name) {
+  const tk = String(ticker || '').toUpperCase().trim().replace(/^[A-Z]+:/, '').replace(/\..*$/, '').replace(/-USD$/, '');
+  if (tk && Object.prototype.hasOwnProperty.call(_BTC_ETF, tk)) return true;
+  const nm = String(name || '');
+  return /bitcoin|بيتكوين/i.test(nm) && !/miner|mining|strateg|futures|\b[23]x\b|leverag|ultra|short|inverse|bear|option|income|covered|yield/i.test(nm);
+}
+function _btcEtfFee(ticker) {
+  const tk = String(ticker || '').toUpperCase().trim().replace(/^[A-Z]+:/, '').replace(/\..*$/, '').replace(/-USD$/, '');
+  return tk && Object.prototype.hasOwnProperty.call(_BTC_ETF, tk) ? _BTC_ETF[tk] : 0;
+}
+
+// Drop isolated bad ticks: a close more than `jump` away from BOTH neighbours in the same direction
+// while the neighbours agree within `agree` (a one-day spike that fully reverses — real gold never
+// does that). Without it one bad print would become the "all-time high" for ever.
+function _atDespike(s, jump, agree) {
+  const n = s.t.length, keep = new Array(n).fill(true);
+  for (let i = 1; i < n - 1; i++) {
+    const a = s.c[i - 1], b = s.c[i], c = s.c[i + 1], ra = b / a - 1, rc = b / c - 1;
+    if (Math.abs(c / a - 1) <= agree && Math.abs(ra) > jump && Math.abs(rc) > jump && Math.sign(ra) === Math.sign(rc)) keep[i] = false;
+  }
+  const t = [], c = [];
+  for (let i = 0; i < n; i++) if (keep[i]) { t.push(s.t[i]); c.push(s.c[i]); }
+  return { t, c, dropped: n - t.length };
+}
+// "Latest price is from …" note when the series is stale (not cached — depends on today).
+function _atStaleNote(res, lastT, now, maxDays) {
+  if (lastT && res && res.score != null && now - lastT > maxDays * 864e5)
+    return { ...res, stale: true, reasons: [`Latest price is from ${new Date(lastT).toISOString().slice(0, 10)} — the signals describe that date`, ...res.reasons] };
+  return res;
+}
+// Cached run of a model compute fn (same cache as _assetTiming).
+function _atCachedRun(prefix, raw, opts, fn) {
+  const n0 = raw.t.length;
+  const key = opts.key && n0 ? [prefix, opts.key, n0, raw.t[0], raw.t[n0 - 1], raw.c[n0 - 1], raw.c[0], opts.rf, opts.realYears || '', opts.fee || '', opts.ticker || '', opts.unit || ''].join('|') : null;
+  let res = key ? _atCache.get(key) : null;
+  if (!res) { res = fn(raw, opts); if (key) { if (_atCache.size > 80) _atCache.clear(); _atCache.set(key, res); } }
+  return _atStaleNote(res, raw.t[n0 - 1], opts.now || Date.now(), 10);
+}
+// Months since the last halving at time t (ms) + the next one. Halvings after the listed ones are
+// estimated every _BTC_HALVING_GAP_D days (flagged `estimated`).
+function _btcHalvingInfo(t) {
+  const H = _BTC_HALVINGS.map(d => Date.parse(d + 'T00:00:00Z'));
+  if (!(t >= H[0])) return { last: null, next: H[0], months: null, estimated: false, nextEstimated: false };
+  let k = H.length - 1;
+  while (k > 0 && H[k] > t) k--;
+  let last = H[k], estimated = false;
+  if (k === H.length - 1) while (last + _BTC_HALVING_GAP_D * 864e5 <= t) { last += _BTC_HALVING_GAP_D * 864e5; estimated = true; }
+  const nextListed = k + 1 < H.length && !estimated;
+  const next = nextListed ? H[k + 1] : last + _BTC_HALVING_GAP_D * 864e5;
+  return { last, next, months: (t - last) / _AT_MO, estimated, nextEstimated: !nextListed };
+}
+function _btcPhase(months) {
+  if (months == null) return { k: 'n/a', s: 50, txt: 'before the first halving' };
+  if (months < 11) return { k: 'early', s: 60, txt: 'the first year after a halving — historically a strong year' };
+  if (months < 19) return { k: 'peak', s: 25, txt: 'the window where past cycles peaked (about 11–18 months after a halving)' };
+  if (months < 25) return { k: 'post', s: 35, txt: 'the stretch after past cycle peaks, when bear markets were under way' };
+  if (months < 34) return { k: 'bottom', s: 75, txt: 'the window where past cycles bottomed (about 26–30 months after a halving)' };
+  return { k: 'pre', s: 60, txt: 'the run-up to the next halving' };
+}
+
+// ── GOLD ──────────────────────────────────────────────────────────────────────────────────────
+// State on every trading day from data up to that day only (running sums; month-ends become known
+// on the first day of the next month). null until every signal exists.
+function _goldStates(s, opts) {
+  const n = s.t.length, out = new Array(n).fill(null), T = s.t, C = s.c;
+  if (n < 3) return out;
+  const W = (opts && opts.realYears) || 10, g = Math.log(1 + _GOLD_INFL), T0 = T[0];
+  const PR = new Float64Array(n + 1), PR2 = new Float64Array(n + 1), PQ = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const r = i ? Math.log(C[i] / C[i - 1]) : 0;
+    PR[i + 1] = PR[i] + r; PR2[i + 1] = PR2[i] + r * r;
+    PQ[i + 1] = PQ[i] + C[i] * Math.exp(-g * (T[i] - T0) / _AT_YR);   // price deflated to the first day's money
+  }
+  const mk = x => new Date(x).toISOString().slice(0, 7), me = [], PM = [0];   // completed month-end closes + prefix sums
+  let j3 = 0, jw = 0, k12 = 0, k3 = 0, ath = 0, athT = 0;
+  const tol = 10 * 864e5, at = (k, target) => (T[k] <= target && target - T[k] <= tol) ? C[k] : null;
+  for (let i = 0; i < n; i++) {
+    const t = T[i], p = C[i];
+    if (i && mk(T[i - 1]) !== mk(t)) { me.push(C[i - 1]); PM.push(PM[PM.length - 1] + C[i - 1]); }
+    if (p > ath) { ath = p; athT = t; }
+    while (T[j3] < t - 3 * _AT_YR) j3++;
+    while (T[jw] < t - W * _AT_YR) jw++;
+    while (k12 < i && T[k12 + 1] <= t - _AT_YR) k12++;
+    while (k3 < i && T[k3 + 1] <= t - 3 * _AT_MO) k3++;
+    if (me.length < 9 || t - T0 < W * _AT_YR - 7 * 864e5) continue;
+    const ma10 = (PM[PM.length - 1] - PM[PM.length - 10] + p) / 10;
+    const p12 = at(k12, t - _AT_YR), p3 = at(k3, t - 3 * _AT_MO);
+    const nr = i - j3, spanY = (t - T[j3]) / _AT_YR;
+    if (!p12 || nr < 200 || spanY < 0.5) continue;
+    const m = (PR[i + 1] - PR[j3 + 1]) / nr, v = (PR2[i + 1] - PR2[j3 + 1]) / nr - m * m;
+    const vol = Math.sqrt(Math.max(v, 0) * nr / spanY);
+    const realAvg = Math.exp(g * (t - T0) / _AT_YR) * (PQ[i + 1] - PQ[jw]) / (i - jw + 1);   // in today's money
+    out[i] = { i, t, p, ma10, dev10: p / ma10 - 1, r12: p / p12 - 1, r3m: p3 ? p / p3 - 1 : null, vol,
+               realAvg, real: p / realAvg - 1, ath, athT, dd: p / ath - 1 };
+  }
+  return out;
+}
+function _goldScore(st, rf) {
+  if (!st) return null;
+  const sig = Math.max(st.vol || 0, 0.08);
+  const sT = _atClamp(50 + 3000 * st.dev10, 20, 80);
+  const mEx = (st.r12 - rf) / sig;
+  const sM = _atClamp(50 + 50 * mEx, 0, 100);
+  const sR = _atClamp(50 - 50 * Math.log(1 + st.real) / Math.log(1.6), 0, 100);
+  const sD = _atClamp(30 + 175 * -st.dd, 30, 100);
+  const trend = 0.6 * sT + 0.4 * sM, value = 0.7 * sR + 0.3 * sD;
+  const down = st.dev10 <= -0.01;
+  let score = 0.5 * trend + 0.5 * value;
+  if (down) score = Math.min(score, 59);
+  return { score: Math.round(score), sT, sM, sR, sD, trend, value, down, sig, mEx };
+}
+function _goldTiming(series, opts) {
+  opts = { ...(opts || {}) };
+  if (opts.rf == null) opts.rf = 0.055;
+  const raw = _atNormSeries(series), n = raw.t.length;
+  const spanY = n > 1 ? (raw.t[n - 1] - raw.t[0]) / _AT_YR : 0;
+  const generic = why => {
+    const r = _assetTiming(raw, { key: opts.key ? opts.key + ':generic' : null, kind: 'gold', now: opts.now });
+    return { ...r, model: 'generic', modelFallback: true, modelTag: 'General price-timing engine (fallback)', reasons: [why, ...(r.reasons || [])] };
+  };
+  if (spanY < 8) {
+    const yrs = spanY >= 1 ? spanY.toFixed(1) + ' years' : Math.round(spanY * 12) + ' months';
+    return generic(`Gold model needs at least 8 years of gold prices; the market data holds ${yrs} so far — the general price-timing engine is used meanwhile (the long history arrives with the next data update)`);
+  }
+  if (!opts.realYears) opts.realYears = spanY >= 13 ? 10 : Math.max(5, Math.floor(spanY - 3));
+  const res = _atCachedRun('gold', raw, opts, _goldCompute);
+  return res.score == null ? generic(`Gold model unavailable today (${String(res.reasons[0] || '').replace(/\.$/, '')}) — the general price-timing engine is used instead`) : res;
+}
+function _goldCompute(raw, opts) {
+  const rf = opts.rf, W = opts.realYears, unit = opts.unit || '';
+  const s = _atDespike(raw, 0.12, 0.04), n = s.t.length;
+  const fail = msg => ({ score: null, zone: null, upside: null, upsideBasis: '', reasons: [msg], evidence: null, components: [], insufficient: true, kind: 'gold', model: 'gold', modelTag: 'Gold model' });
+  const states = _goldStates(s, { realYears: W }), st = states[n - 1];
+  if (!st) return fail('Not enough gold price history for the gold model\'s signals yet.');
+  const sc = _goldScore(st, rf);
+  const scores = states.map(x => { const r = _goldScore(x, rf); return r ? r.score : null; });
+  const ev0 = _atEvidence(s, scores, sc.score, 'daily');
+  const from = new Date(s.t[0]).toISOString().slice(0, 4);
+  const ev = ev0 ? { ...ev0, label: `past days with a similar gold-model score (${ev0.band[0]}–${ev0.band[1]})`,
+                     title: `Evidence from gold's own history since ${from}`,
+                     note: `Each past day scored with the same rules from prices known on that day (the ${W}-year real average needs ${W} years first, so scored days start ${new Date(s.t[0] + W * _AT_YR).toISOString().slice(0, 4)}).` } : null;
+  let score = sc.score, evCap = false;
+  if (ev && ev.n >= 60 && ev.nIndep >= 3 && ev.fwd12Median < 0 && ev.hitRate < 0.45 && score > 59) { score = 59; evCap = true; }
+  let upside = null, upsideBasis = 'not enough similar past readings for an estimate';
+  if (ev && ev.n >= 20 && ev.nIndep >= 2 && ev.fwd12Median != null) {
+    upside = Math.min(ev.fwd12Median, _GOLD_UP_CAP);
+    upsideBasis = `median 12-month gold return after similar past readings (${ev.n.toLocaleString()} days, ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'})${ev.fwd12Median > _GOLD_UP_CAP ? `, capped at +${_GOLD_UP_CAP * 100}%` : ''}`;
+  }
+  const fmt = v => unit ? `${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2)} ${unit}` : '';
+  const athD = new Date(st.athT).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }), rfTxt = (rf * 100).toFixed(1) + '%';
+  const absPct = x => Math.abs(x * 100).toFixed(0) + '%';
+  const R = [];
+  R.push({ w: Math.abs(sc.sT - 50) * 0.30 + (sc.down ? 25 : 0), txt: sc.down
+    ? `Below its 10-month average (${_atPct(st.dev10, 1)}) — the classic trend rule for commodities says wait; capped at Hold until gold closes back above it`
+    : st.dev10 >= 0.01 ? `Uptrend: ${_atPct(st.dev10, 1)} above its 10-month average — the classic trend rule says gold is in favour`
+    : `Right at its 10-month average (${_atPct(st.dev10, 1)}) — no clear trend either way` });
+  R.push({ w: Math.abs(sc.sR - 50) * 0.35, txt: st.real >= 0.15
+    ? `Expensive in real terms: ${absPct(st.real)} above its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''} — over many years gold has tended to drift back toward that level`
+    : st.real <= -0.15 ? `Cheap in real terms: ${absPct(st.real)} below its ${W}-year average price in today's money${unit ? ` (≈ ${fmt(st.realAvg)})` : ''}`
+    : `Close to its ${W}-year average price in today's money (${_atPct(st.real)})` });
+  R.push({ w: Math.abs(sc.sM - 50) * 0.20, txt: `12-month change ${_atPct(st.r12)} vs ${rfTxt} risk-free — ${st.r12 > rf ? 'positive momentum (beating cash)' : 'weak momentum (not beating cash)'}` });
+  R.push({ w: Math.abs(sc.sD - 50) * 0.15, txt: st.dd > -0.02 ? `At or near its all-time high (${athD})` : `${absPct(st.dd)} below its all-time high (${athD}${unit ? `, ${fmt(st.ath)}` : ''})` });
+  if (evCap) R.push({ w: 40, txt: `Gold's own history: after similar readings it was lower 12 months later more often than not (${Math.round(ev.hitRate * 100)}% positive) — capped at Hold` });
+  const reasons = R.sort((a, b) => b.w - a.w).map(x => x.txt);
+  reasons.push(`Gold pays no income — holding it costs the ≈ ${rfTxt} Saudi risk-free rate a year. Its job is diversification (it often holds up when stocks fall), so it is timed on trend and real value, not on yield`);
+  const half = (x, w) => `${Math.round(x)}/100 · ${w}`;
+  const components = [
+    { label: '10-month trend rule', value: `${_atPct(st.dev10, 1)} vs avg`, effect: half(sc.sT, '30%'),
+      note: `Price vs the average of the last 10 month-end closes (this month counts at today's price${unit ? `; average ≈ ${fmt(st.ma10)}` : ''}). Above = uptrend, below = downtrend — the classic timing rule for commodities. −1% or lower scores 20, +1% or higher 80, linear in between.` },
+    { label: '12-month momentum', value: `${_atPct(st.r12, 1)} · rf ${rfTxt}`, effect: half(sc.sM, '20%'),
+      note: `Time-series momentum: the 12-month return minus the ${rfTxt} Saudi risk-free rate (gold pays no income), in units of gold's yearly volatility (${(sc.sig * 100).toFixed(0)}%). +1 volatility scores 100, 0 scores 50, −1 scores 0.` },
+    { label: `Real price vs ${W}-yr real avg`, value: _atPct(st.real), effect: half(sc.sR, '35%'),
+      note: `Inflation-adjusted at a fixed ${(_GOLD_INFL * 100).toFixed(1)}%/yr (≈ US inflation since 2000; SAR is pegged to USD): every price of the last ${W} years restated in today's money, then averaged${unit ? ` (≈ ${fmt(st.realAvg)})` : ''}. At the average scores 50, +60% above scores 0, 37.5% below scores 100.${W < 10 ? ` A ${W}-year window is used because the stored history is still short (10 years needs ≥ 13 years of prices).` : ''}` },
+    { label: 'Drawdown from all-time high', value: _atPct(st.dd), effect: half(sc.sD, '15%'),
+      note: `Fall from the highest close in the stored history (${athD}${unit ? `, ${fmt(st.ath)}` : ''}). At the high scores 30; −40% or more scores 100.` },
+    { label: 'Trend half · value half', value: `${Math.round(sc.trend)} · ${Math.round(sc.value)}`, effect: 'score = average',
+      note: 'Trend half = 60% trend rule + 40% momentum. Value half = 70% real price + 30% drawdown. The score is their average.' },
+    { label: 'Trend guard', value: sc.down ? 'below 10-mo avg' : 'no', effect: sc.down ? 'max 59 (Hold)' : '—',
+      note: 'Clearly below its 10-month average (by 1% or more): the score cannot exceed 59 however cheap gold looks — the trend rule says wait for the turn.' },
+    { label: 'Volatility', value: `${(st.vol * 100).toFixed(0)}%/yr`, effect: 'scales momentum', note: 'Annualized volatility of daily gold prices over the last 3 years.' },
+  ];
+  if (evCap) components.push({ label: 'Evidence guard', value: 'active', effect: 'max 59', note: 'Similar past readings (≥ 60 days over ≥ 3 separate years) were followed by a negative median 12-month return and under 45% positive outcomes.' });
+  components.push({ label: 'Gold-model score', value: `${score}/100`, effect: (_AT_ZONES[_atZone(score)] || {}).label || '', note: 'Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid.' });
+  return { score, zone: _atZone(score), upside, upsideBasis, reasons, evidence: ev, components, kind: 'gold', model: 'gold',
+           modelTag: 'Gold model', modelNote: `Analysed as gold, not as a stock: trend (10-month rule, 12-month momentum) + real value (vs its ${W}-year inflation-adjusted average, drawdown from its high), tested on gold's own daily prices since ${from}.`,
+           value: Math.round(sc.value), knife: sc.down, r3m: st.r3m, asOf: new Date(s.t[n - 1]).toISOString().slice(0, 10), price: st.p,
+           cadence: 'daily', n, vol: st.vol, evCap, realYears: W, histFrom: new Date(s.t[0]).toISOString().slice(0, 10), cleaned: s.dropped };
+}
+
+// ── BITCOIN ───────────────────────────────────────────────────────────────────────────────────
+function _btcStates(s) {
+  const n = s.t.length, out = new Array(n).fill(null), T = s.t, C = s.c;
+  if (n < 3) return out;
+  const PC = new Float64Array(n + 1), PR = new Float64Array(n + 1), PR2 = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const r = i ? Math.log(C[i] / C[i - 1]) : 0;
+    PC[i + 1] = PC[i] + C[i]; PR[i + 1] = PR[i] + r; PR2[i + 1] = PR2[i] + r * r;
+  }
+  const W200 = 1400 * 864e5, tol = 10 * 864e5, at = (k, target) => (T[k] <= target && target - T[k] <= tol) ? C[k] : null;
+  const mms = [];   // sorted Mayer Multiples seen so far (percentile vs bitcoin's own past)
+  let jw = 0, j3 = 0, k12 = 0, k3 = 0, ath = 0, athT = 0;
+  for (let i = 0; i < n; i++) {
+    const t = T[i], p = C[i];
+    if (p > ath) { ath = p; athT = t; }
+    while (T[jw] < t - W200) jw++;
+    while (T[j3] < t - 3 * _AT_YR) j3++;
+    while (k12 < i && T[k12 + 1] <= t - _AT_YR) k12++;
+    while (k3 < i && T[k3 + 1] <= t - 3 * _AT_MO) k3++;
+    if (i + 1 < 200) continue;
+    const ma200 = (PC[i + 1] - PC[i - 199]) / 200, mm = p / ma200;
+    let lo = 0, hi = mms.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (mms[mid] <= mm) lo = mid + 1; else hi = mid; }
+    mms.splice(lo, 0, mm);
+    const mmN = mms.length, mmPct = mmN >= 365 ? (lo + 1) / mmN : null;    // share of days ≤ today's (today included)
+    if (t - T[0] < W200 - 7 * 864e5) continue;
+    const ma200w = (PC[i + 1] - PC[jw]) / (i - jw + 1);
+    const p12 = at(k12, t - _AT_YR), p3 = at(k3, t - 3 * _AT_MO);
+    const nr = i - j3, spanY = (t - T[j3]) / _AT_YR;
+    if (!p12 || nr < 200 || spanY < 0.5) continue;
+    const m = (PR[i + 1] - PR[j3 + 1]) / nr, v = (PR2[i + 1] - PR2[j3 + 1]) / nr - m * m;
+    const hv = _btcHalvingInfo(t);
+    out[i] = { i, t, p, ma200, mm, mmPct, mmN, ma200w, r200w: p / ma200w, ath, athT, dd: p / ath - 1,
+               r12: p / p12 - 1, r3m: p3 ? p / p3 - 1 : null, vol: Math.sqrt(Math.max(v, 0) * nr / spanY), halvMonths: hv.months };
+  }
+  return out;
+}
+function _btcScore(st, rf) {
+  if (!st) return null;
+  const sMM = st.mmPct != null ? 100 * (1 - st.mmPct) : _atClamp(100 - 100 * Math.log(st.mm / 0.8) / Math.log(3), 0, 100);
+  const s200 = _atClamp(100 - 50 * Math.log2(st.r200w), 0, 100);
+  const sDD = _atClamp(20 + 100 * -st.dd, 20, 100);
+  const sig = Math.max(st.vol || 0, 0.2);
+  const sMom = _atClamp(50 + 25 * (st.r12 - rf) / sig, 25, 75);
+  const ph = _btcPhase(st.halvMonths);
+  let score = 0.25 * sMM + 0.25 * s200 + 0.25 * sDD + 0.15 * sMom + 0.10 * ph.s;
+  const hot = st.mm >= 2.4;
+  if (hot) score = Math.min(score, 24);
+  return { score: Math.round(score), sMM, s200, sDD, sMom, sPh: ph.s, ph, hot, sig };
+}
+// btcSeries: BTC-USD daily (snapshot crypto.BTC). opts: { ticker, name, fee, rf, key, now,
+// fallback: the ETF's own price series (used with the generic engine when bitcoin's history is missing) }.
+function _btcTiming(btcSeries, opts) {
+  opts = { ...(opts || {}) };
+  if (opts.rf == null) opts.rf = 0.055;
+  if (opts.fee == null) opts.fee = _btcEtfFee(opts.ticker);
+  const raw = _atNormSeries(btcSeries || {}), n = raw.t.length;
+  const spanY = n > 1 ? (raw.t[n - 1] - raw.t[0]) / _AT_YR : 0;
+  const who = opts.ticker ? String(opts.ticker) : 'this holding';
+  const generic = why => {
+    const fb = opts.fallback ? _atNormSeries(opts.fallback) : null;
+    if (fb && fb.t.length) {
+      const r = _assetTiming(fb, { key: opts.fallbackKey || null, kind: 'etf', now: opts.now });
+      return { ...r, model: 'generic', modelFallback: true, modelTag: 'General price-timing engine (fallback)',
+               reasons: [`Bitcoin model unavailable: ${why} — using the general price-timing engine on ${who}'s own short history meanwhile`, ...(r.reasons || [])] };
+    }
+    return { score: null, zone: null, upside: null, upsideBasis: '', evidence: null, components: [], insufficient: true, kind: 'crypto', model: 'generic',
+             reasons: [`Bitcoin model unavailable: ${why}, and there is no price history for ${who} either.`] };
+  };
+  if (spanY < 4.5) return generic(n ? `only ${spanY.toFixed(1)} years of bitcoin prices are in the market data (the model needs 4.5+)` : 'bitcoin\'s long price history is not in the market data yet (it arrives with the next data update)');
+  const res = _atCachedRun('btc', raw, opts, _btcCompute);
+  return res.score == null ? generic(String(res.reasons[0] || 'no signals today').replace(/\.$/, '').replace(/^./, c => c.toLowerCase())) : res;
+}
+function _btcCompute(raw, opts) {
+  const rf = opts.rf, fee = opts.fee || 0, tk = opts.ticker ? String(opts.ticker) : '';
+  const s = _atDespike(raw, 0.30, 0.08), n = s.t.length;
+  const fail = msg => ({ score: null, zone: null, upside: null, upsideBasis: '', reasons: [msg], evidence: null, components: [], insufficient: true, kind: 'crypto', model: 'bitcoin', modelTag: 'Bitcoin model' });
+  const states = _btcStates(s), st = states[n - 1];
+  if (!st) return fail('Not enough bitcoin price history for the bitcoin model\'s signals yet.');
+  const sc = _btcScore(st, rf);
+  const scores = states.map(x => { const r = _btcScore(x, rf); return r ? r.score : null; });
+  const ev0 = _atEvidence(s, scores, sc.score, 'daily');
+  const from = new Date(s.t[0]).toISOString().slice(0, 4);
+  const firstScored = states.find(x => x);
+  const evYrs = firstScored ? Math.max(0, (s.t[n - 1] - _AT_YR - firstScored.t) / _AT_YR) : 0;   // scored days with a known next 12 months
+  const ev = ev0 ? { ...ev0, label: `past days with a similar bitcoin-model score (${ev0.band[0]}–${ev0.band[1]})`,
+                     title: `Evidence from bitcoin's own history since ${from}`,
+                     note: `Small sample: scored days start ${firstScored ? new Date(firstScored.t).toISOString().slice(0, 7) : '—'} (the 200-week average needs ~4 years of prices first), so only about ${evYrs.toFixed(1)} years — roughly ${(evYrs / 4).toFixed(1)} four-year halving cycles — have a known next 12 months. Each past cycle's gains were smaller than the one before. Treat it as a rough guide.` } : null;
+  let score = sc.score, evCap = false;
+  if (ev && ev.n >= 60 && ev.nIndep >= 3 && ev.fwd12Median < 0 && ev.hitRate < 0.45 && score > 59) { score = 59; evCap = true; }
+  let upside = null, upsideBasis = 'not enough similar past readings for an estimate';
+  if (ev && ev.n >= 20 && ev.nIndep >= 2 && ev.fwd12Median != null) {
+    const capped = ev.fwd12Median > _BTC_UP_CAP;
+    upside = (1 + Math.min(ev.fwd12Median, _BTC_UP_CAP)) * (1 - fee) - 1;
+    upsideBasis = `median 12-month bitcoin return after similar past readings (${ev.n.toLocaleString()} days, ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'})${capped ? `, capped at +${_BTC_UP_CAP * 100}%` : ''}${fee ? `, minus ${tk || 'the ETF'}'s ≈ ${(fee * 100).toFixed(2)}%/yr fee` : ''}`;
+  }
+  const usd = v => '$' + Math.round(v).toLocaleString('en-US');
+  const hv = _btcHalvingInfo(st.t), ym = x => new Date(x).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const athD = ym(st.athT), rfTxt = (rf * 100).toFixed(1) + '%', mmTxt = st.mm.toFixed(2);
+  const pctTxt = st.mmPct != null ? `lower than ${Math.round((1 - st.mmPct) * 100)}% of the ${st.mmN.toLocaleString()} days since ${from}` : '';
+  const R = [];
+  R.push({ w: Math.abs(sc.sMM - 50) * 0.25 + (sc.hot ? 40 : 0), txt: sc.hot
+    ? `Overheated: Mayer Multiple ${mmTxt} (price ÷ 200-day average) — at or above 2.4, where past bubbles peaked; capped at Avoid`
+    : `Mayer Multiple ${mmTxt} (price ÷ 200-day average)${pctTxt ? ` — ${pctTxt}` : ''}${st.mm < 1 ? '; below 1.0 has historically been a cheap zone' : st.mm > 1.8 ? '; well above its usual range' : ''}` });
+  R.push({ w: Math.abs(sc.s200 - 50) * 0.25, txt: st.r200w <= 1.15
+    ? `Near its 200-week average (×${st.r200w.toFixed(2)}, ≈ ${usd(st.ma200w)}) — the level where past bear markets bottomed`
+    : `${st.r200w.toFixed(1)}× its 200-week average (≈ ${usd(st.ma200w)}) — ${st.r200w >= 3 ? 'far above' : 'above'} the historical cycle floor` });
+  R.push({ w: Math.abs(sc.sDD - 50) * 0.25, txt: st.dd > -0.05 ? `At or near its all-time high (${usd(st.ath)}, ${athD})`
+    : `${_atPct(st.dd).replace('−', '')} below its all-time high (${usd(st.ath)}, ${athD}) — past cycle lows were 75–85% below the previous peak` });
+  R.push({ w: Math.abs(sc.sMom - 50) * 0.15, txt: `12-month change ${_atPct(st.r12)} — ${st.r12 > rf ? 'positive momentum' : 'negative momentum'} (vs ${rfTxt} risk-free)` });
+  const ph = sc.ph, mo = hv.months != null ? Math.round(hv.months) : null;
+  R.push({ w: Math.abs(sc.sPh - 50) * 0.10, txt: mo != null
+    ? `${mo} months since the ${ym(hv.last)}${hv.estimated ? ' (estimated)' : ''} halving — ${ph.txt}; next halving ≈ ${ym(hv.next)}. Context only (based on just 3–4 past cycles, 10% weight)`
+    : 'Halving cycle: not applicable' });
+  if (evCap) R.push({ w: 40, txt: `Bitcoin's own history: after similar readings it was lower 12 months later more often than not (${Math.round(ev.hitRate * 100)}% positive) — capped at Hold` });
+  const reasons = R.sort((a, b) => b.w - a.w).map(x => x.txt);
+  reasons.push(`${st.r3m != null && st.r3m <= -0.25 ? `Still falling fast (${_atPct(st.r3m)} in 3 months). ` : ''}Very volatile (≈ ${(st.vol * 100).toFixed(0)}%/yr): bitcoin has repeatedly lost half or more of its value within months — size the position so that would be bearable, and consider buying in stages`);
+  const part = (x, w) => `${Math.round(x)}/100 · ${w}`;
+  const components = [
+    { label: 'Mayer Multiple', value: `${mmTxt}${st.mmPct != null ? ` · pct ${Math.round(st.mmPct * 100)}` : ''}`, effect: part(sc.sMM, '25%'),
+      note: `Price ÷ its 200-day average (${usd(st.ma200)}). Scored by where today's value sits among all earlier days since ${from} (lower = cheaper): 100 × (1 − share of days at or below it). Fixed lines for context: below 1.0 historically cheap, 2.4 or more overheated (score capped at 24).` },
+    { label: 'Price vs 200-week avg', value: `×${st.r200w.toFixed(2)}`, effect: part(sc.s200, '25%'),
+      note: `Average of the last 1,400 daily closes (≈ 200 weeks, ${usd(st.ma200w)}) — the long-term floor past bear markets bottomed near. At or below it scores 100, 2× scores 50, 4× scores 0 (log scale).` },
+    { label: 'Drawdown from all-time high', value: _atPct(st.dd), effect: part(sc.sDD, '25%'),
+      note: `Fall from the highest close (${usd(st.ath)}, ${athD}). At the high scores 20, +1 point per 1% lower, 100 at −80%. Past cycle lows: about −85% (2015), −84% (2018), −77% (2022).` },
+    { label: '12-month momentum', value: _atPct(st.r12, 1), effect: part(sc.sMom, '15%'),
+      note: `12-month return minus the ${rfTxt} risk-free rate, in units of bitcoin's yearly volatility (${(sc.sig * 100).toFixed(0)}%): 50 + 25 × that, kept within 25–75 so a parabolic run cannot buy many points.` },
+    { label: 'Halving cycle', value: mo != null ? `${mo} mo · ${ym(hv.last)}` : '—', effect: part(sc.sPh, '10%'),
+      note: 'Months since the last halving (supply growth cut in half every ~4 years: Nov 2012, Jul 2016, May 2020, Apr 2024). <11 months 60 · 11–19 (past peaks) 25 · 19–25 (post-peak) 35 · 25–34 (past bottoms) 75 · 34+ 60. Context only: drawn from the same 3–4 cycles it is tested on.' },
+    { label: 'Overheating guard', value: sc.hot ? 'Mayer ≥ 2.4' : 'no', effect: sc.hot ? 'max 24 (Avoid)' : '—',
+      note: 'A Mayer Multiple of 2.4 or more has marked bubble tops; the score cannot exceed 24 while it lasts.' },
+    { label: 'Volatility', value: `${(st.vol * 100).toFixed(0)}%/yr`, effect: 'scales momentum',
+      note: 'Annualized volatility of daily bitcoin prices over the last 3 years. A 60%/yr asset can halve in a bad year.' },
+  ];
+  if (evCap) components.push({ label: 'Evidence guard', value: 'active', effect: 'max 59', note: 'Similar past readings (≥ 60 days over ≥ 3 separate years) were followed by a negative median 12-month return and under 45% positive outcomes.' });
+  components.push({ label: 'Bitcoin-model score', value: `${score}/100`, effect: (_AT_ZONES[_atZone(score)] || {}).label || '', note: 'Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid.' });
+  return { score, zone: _atZone(score), upside, upsideBasis, reasons, evidence: ev, components, kind: 'crypto', model: 'bitcoin',
+           modelTag: 'Bitcoin model',
+           modelNote: tk ? `${tk} holds bitcoin 1:1 (minus a ≈ ${(fee * 100).toFixed(2)}%/yr fee), so it is analysed through bitcoin's own price history since ${from} — ${tk}'s own prices start only in 2024, far too short for cycle signals.`
+                         : `Analysed through bitcoin's own price history since ${from}.`,
+           value: null, knife: false, r3m: st.r3m, asOf: new Date(s.t[n - 1]).toISOString().slice(0, 10), price: st.p,
+           cadence: 'daily', n, vol: st.vol, evCap, hot: sc.hot, histFrom: new Date(s.t[0]).toISOString().slice(0, 10), cleaned: s.dropped };
+}
+
 // ── Funds: timing from the fund's OWN NAV observations (_pv3PriceObs + current NAV) ──
 // Order of checks: (1) NAV volatility < 2%/yr → CASH-LIKE (steady accrual, timing irrelevant);
 // (2) < 5%/yr → LOW-VOLATILITY income fund (NAV mostly drifts up; a "vs its average" signal would
@@ -3292,6 +3683,7 @@ function _pv3RadarItems() {
   const { rows, totalMV } = _portV3ComputeRows();
   const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
   const usdsar = portfolioV3?.fx?.USDSAR || 3.75;
+  const rf = typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055;
   const none = (kind, msg) => ({ score: null, zone: null, insufficient: true, kind, upside: null, upsideBasis: '', evidence: null, components: [], reasons: [msg] });
   let market; const getMarket = () => (market !== undefined ? market : (market = _pv3MarketProxy()));
   const out = [];
@@ -3319,11 +3711,19 @@ function _pv3RadarItems() {
           }
         }
       } else if (a.unit === 'gram') {
+        // Gold model (trend + real value) on gold's own long history, in SAR/gram
         kind = 'gold';
         const g = snap?.gold;
         res = g?.closes?.length && g?.timestamps?.length === g.closes.length
-          ? _assetTiming({ t: g.timestamps, c: g.closes.map(v => v * usdsar / 31.1034768) }, { key: 'gold', kind })
+          ? _goldTiming({ t: g.timestamps, c: g.closes.map(v => v * usdsar / 31.1034768) }, { key: 'gold', rf, unit: 'SAR/g' })
           : none(kind, 'Gold price history is not in the market data yet — it arrives with the next data update.');
+      } else if (_isSpotBitcoinETF(a.ticker, a.name)) {
+        // Bitcoin model on bitcoin's own history (IBIT etc. hold BTC 1:1); the ETF's own prices only as a fallback
+        kind = 'crypto';
+        const b = snap?.crypto?.BTC, e = a.ticker ? snap?.external?.[a.ticker] : null;
+        res = _btcTiming(b?.closes?.length && b?.timestamps?.length === b.closes.length ? { t: b.timestamps, c: b.closes } : null,
+          { key: 'btc', ticker: a.ticker || '', name: a.name, rf,
+            fallback: e?.closes?.length && e?.timestamps?.length === e.closes.length ? { t: e.timestamps, c: e.closes } : null, fallbackKey: 'ext:' + (a.ticker || '') });
       } else if (a.ticker && snap?.external?.[a.ticker]?.closes?.length) {
         kind = a.type === 'yahoo' ? 'etf' : 'fund';
         const e = snap.external[a.ticker];
@@ -3354,7 +3754,10 @@ function _pv3RadarHTML() {
   const pctTxt = x => x == null || !isFinite(x) ? '—' : _atPct(x, Math.abs(x) < 0.1 ? 1 : 0);
   const nm = it => (it.kind === 'stock' ? (it.a.ticker || '').replace('.SR', '') + ' · ' : '') + it.name;
   const zl = res => (_AT_ZONES[res.zone] || {});
-  const BADGE = { stock: ['STOCK', '#5b9bd5', '#1a2a4a'], gold: ['GOLD', '#ffd700', '#2a2000'], etf: ['ETF', '#f5a623', '#2a1a0a'], fund: ['FUND', '#a78bfa', '#1a0a2a'] };
+  const BADGE = { stock: ['STOCK', '#5b9bd5', '#1a2a4a'], gold: ['GOLD', '#ffd700', '#2a2000'], etf: ['ETF', '#f5a623', '#2a1a0a'], fund: ['FUND', '#a78bfa', '#1a0a2a'], crypto: ['BTC', '#f7931a', '#2a1600'] };
+  // Asset-class model tag (gold / bitcoin have their own rules — not the stock-style engine)
+  const MODEL = { gold: ['🥇', '#ffd700'], bitcoin: ['₿', '#f7931a'] };
+  const mTag = res => { if (!res.modelTag) return null; const m = MODEL[res.model]; return { icon: m ? m[0] : '⚙', col: m && !res.modelFallback ? m[1] : 'var(--tx3)' }; };
   const badge = k => { const b = BADGE[k] || BADGE.fund; return `<span style="font-size:8px;padding:1px 4px;background:${b[2]};color:${b[1]};border-radius:3px;font-family:var(--mono);font-weight:600;flex-shrink:0">${b[0]}</span>`; };
   const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid ${col};color:${col};white-space:nowrap">${txt}</span>`;
   const chip = res => res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
@@ -3394,19 +3797,22 @@ function _pv3RadarHTML() {
     const ev = res.evidence;
     const bar = (lbl, s, col) => s && s.hitRate != null ? `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="${T};color:var(--tx3);width:62px;flex-shrink:0">${lbl}</span><div style="flex:1;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;min-width:0"><div style="height:100%;width:${(s.hitRate * 100).toFixed(0)}%;background:${col}"></div></div><span style="${T};width:84px;flex-shrink:0;text-align:right">${(s.hitRate * 100).toFixed(0)}% up · ${pctTxt(s.fwd12Median)}</span></div>` : '';
     const evHtml = ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
-        <div style="${T};color:var(--tx2);font-weight:600">📜 Evidence from its own history <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
+        <div style="${T};color:var(--tx2);font-weight:600">📜 ${escapeHTML(ev.title || 'Evidence from its own history')} <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
         <div style="${T};color:var(--tx2);margin-top:2px">${ev.n ? `On <b>${ev.n.toLocaleString()}</b> ${escapeHTML(ev.label)}, the next 12 months returned a median <b>${pctTxt(ev.fwd12Median)}</b> (mean ${pctTxt(ev.fwd12Mean)}), positive <b>${Math.round(ev.hitRate * 100)}%</b> of the time; 1 in 4 times worse than ${pctTxt(ev.p25)}. ≈ ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'} of data${ev.nIndep < 3 ? ' — <span style="color:var(--amb)">thin evidence</span>' : ''}.` : `No past days with a similar score whose following 12 months are known yet.`}
-        ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}</div>
+        ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}
+        ${ev.note ? `<br><span style="color:var(--tx3)">${escapeHTML(ev.note)}</span>` : ''}</div>
         ${bar('Similar', ev.n ? ev : null, zl(res).col || 'var(--acc)')}${bar('All days', ev.base, 'var(--tx3)')}
       </div>` : '';
+    const mt = mTag(res);
     const body = `<div style="padding:4px 2px 8px">
+        ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
         ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>` : ''}
         ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
         ${comp ? `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:44%"><col style="width:26%"><col style="width:30%"></colgroup>
           <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
           <tbody>${comp}</tbody></table>` : ''}
         ${evHtml}
-        ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Prices as of ${escapeHTML(res.asOf)}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
+        ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">${res.model === 'bitcoin' ? 'Bitcoin prices' : res.model === 'gold' ? 'Gold prices' : 'Prices'} as of ${escapeHTML(res.asOf)}${res.histFrom ? ` · daily history since ${escapeHTML(res.histFrom)}` : ''}${res.model === 'gold' ? ' · COMEX front-month futures (≈ spot), in SAR/g' : ''}${res.cleaned ? ` · ${res.cleaned} isolated bad price tick${res.cleaned === 1 ? '' : 's'} ignored` : ''}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
         <button onclick="_portV3AssetDetail(${_jsArg(it.id)})" style="margin-top:6px;font-family:var(--mono);font-size:9px;padding:3px 9px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Open holding ›</button>
       </div>`;
     return `<details data-rid="${escapeHTML(it.id)}" style="border-top:1px solid var(--b1)">
@@ -3416,6 +3822,7 @@ function _pv3RadarHTML() {
           <span style="font-family:var(--mono);font-size:10px;color:var(--tx);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(nm(it))}</span>
           ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
+        ${mt ? `<div style="${T};margin-top:2px;color:${mt.col};overflow-wrap:anywhere">${mt.icon} ${escapeHTML(res.modelTag)}${res.model === 'bitcoin' && it.a.ticker ? ` <span style="color:var(--tx3)">· ${escapeHTML(String(it.a.ticker))} analysed through bitcoin's own history</span>` : ''}</div>` : ''}
         ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
   }).join('');
@@ -3428,7 +3835,7 @@ function _pv3RadarHTML() {
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere">${head}</div>
     ${nextLine ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--tx);line-height:1.55;margin-top:4px;overflow-wrap:anywhere">${nextLine}</div>` : ''}
     <div style="margin-top:8px">${rowsHtml}</div>
-    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from each holding's own past prices (and the screener's scores for stocks) — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Zones: ≥75 strong buy · 60–75 accumulate · 40–60 hold · 25–40 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from past prices — each holding's own, bitcoin's for bitcoin ETFs — plus the screener's scores for stocks; gold and bitcoin have their own asset-class models — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
   </div>`;
 }
 
