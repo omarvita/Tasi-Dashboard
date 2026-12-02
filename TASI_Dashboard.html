@@ -558,7 +558,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <span style="margin-left:4px">Advancing: <span id="tasi-adv" style="color:var(--green)">—</span></span>
     <span>Declining: <span id="tasi-dec" style="color:var(--red)">—</span></span>
     <span id="tasi-mood">—</span>
-    <span id="fin-last-fetched" style="color:var(--tx3);font-size:9px" title="When financial statements were last bulk-retrieved"></span>
+    <span id="fin-last-fetched" style="color:var(--tx3);font-size:9px" title="When financial statements were last updated (the server updates them every day; or your last 📊 Retrieve All)"></span>
     <span style="margin-left:auto;color:var(--tx3)" id="tasi-time">—</span>
   </div>
   <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap">
@@ -15822,6 +15822,7 @@ async function loadRepoStatements() {
     if (!snap?.statements || !snap.generated) return 0;
     if (Date.now() - snap.generated > 45*24*36e5) return 0; // ignore >45-day-old statements
     _stmtSnapData = snap.statements; _stmtSnapGenerated = snap.generated;
+    _updateFinLastFetched(Math.max(snap.generated, +localStorage.getItem('tasi_fin_last_fetched') || 0));
     const idxMap = new Map(allData.map((d, i) => [d.ticker, i]));
     const nn = s => { let k = 0; for (const key of ['is','bs','cf']) for (const r of (s?.[key] || [])) for (const v of Object.values(r)) if (v != null) k++; return k; };
     let applied = 0;
@@ -15848,8 +15849,23 @@ async function loadRepoStatements() {
       doFilter(); updateMetrics(); updateMarketPEStats();
       console.log(`[Statements] Seeded ${applied} stocks from statements snapshot (${new Date(snap.generated).toISOString().slice(0,10)})`);
     }
+    _stmtAutoStatusRender();
     return applied;
   } catch(e) { console.warn('[Statements] snapshot load failed', e); return 0; }
+}
+
+// Settings line under the statement buttons: statements arrive automatically from the server job
+// (daily: Yahoo + StockAnalysis, cross-checked) — how fresh, and how many stocks have the latest due quarter.
+function _stmtAutoStatusRender() {
+  const el = document.getElementById('stmt-auto-status'); if (!el) return;
+  const lq = latestExpectedQuarter();
+  const st = (allData || []).filter(d => d?.ticker?.endsWith('.SR'));
+  const have = lq ? st.filter(d => (latestQuarterlyDate(d) || '') >= lq).length : 0;
+  const qLbl = lq ? `Q${Math.ceil(+lq.slice(5, 7) / 3)} ${lq.slice(0, 4)}` : '';
+  const when = _stmtSnapGenerated ? new Date(_stmtSnapGenerated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : null;
+  el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements every day (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
+    (lq ? ` <b>${have}</b> of ${st.length} stocks have the latest due quarter (${qLbl}); the rest have not published it yet or no source has it.` : '') +
+    ` Press 📊 only if you need a stock sooner.`;
 }
 
 // Proxied quotes travel through third-party CORS proxies that could rewrite bodies.
@@ -17347,6 +17363,7 @@ async function fetchAllFinancials(){
   const finFetchedAt = Date.now();
   localStorage.setItem('tasi_fin_last_fetched', finFetchedAt);
   _updateFinLastFetched(finFetchedAt);
+  _stmtAutoStatusRender();
   const stillMissing = stocks.filter(d => !(d.rawTwelveData?.annual || d.rawTwelveData?.quarterly)).length;
   tdLog(`✓ Done — fetched ${ok}/${stocks.length} outdated stocks${skippedCount ? `, ${skippedCount} already current` : ''}${stillMissing ? ` · ${stillMissing} still unavailable (no Yahoo Finance coverage)` : ''}. Saved to Drive.`, true);
   if (btn) { btn.disabled = false; btn.textContent = '📊 Retrieve All Financial Statements'; }
@@ -22052,6 +22069,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <button class="sp-btn" id="recalc-btn" onclick="recalculateAllFromCache()" title="Apply already-retrieved statement data to every stock and recompute all scores. Instant — no network calls. Use after Retrieve All Financial Statements to see updated scores in the table.">⟳ Recalculate All Scores</button>
       <button class="sp-btn sp-btn-sec" id="gd-load-stmts-btn" onclick="gdForceReloadStatements()" title="Re-download the financial statements file from Google Drive right now — bypasses the 'already loaded' cache guard. Use when Drive has newer data than what is shown (e.g. statements were saved from another device/session).">☁ Load Statements from Drive</button>
     </div>
+    <div id="stmt-auto-status" style="font-size:10px;color:var(--tx2);line-height:1.5;margin:0 0 8px"></div>
     <div class="sp-log" id="td-log">Status will appear here after actions.</div>
 
     <hr class="sp-divider">
