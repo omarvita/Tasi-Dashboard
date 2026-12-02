@@ -605,6 +605,13 @@
       .score-table td {
         padding: 7px 10px;
       }
+
+      /* long first-column labels ("Does a higher score lead to higher returns?") must wrap on a
+         phone, or the description column is squeezed to a sliver */
+      .score-table .metric {
+        white-space: normal;
+        min-width: 84px;
+      }
     }
 
     /* ── SCROLL INDICATOR ── */
@@ -2347,7 +2354,8 @@
         <li><strong>Financial statements</strong> only once they had been published: a quarterly result counts 45 days after the quarter ends, an annual result — and the Q4 figure, which comes out with it — 90 days after the year ends (the CMA filing deadlines).</li>
         <li><strong>The same scores as today</strong>: Fundamental, Technical (dividend-adjusted prices), Buffett, PEG, composite fair value and the Combined score with <em>your</em> weights; sector P/E medians are those of that date. P/E is market value ÷ trailing-12-month net income (the same as price ÷ EPS, but not distorted by later bonus issues).</li>
         <li><strong>Left out</strong> because they only exist for today: analyst targets and forward estimates, Yahoo's beta and quote ratios, and the built-in 2024–25 estimates table. These count as "no data" (neutral), exactly as the live dashboard treats missing data.</li>
-        <li><strong>Price glitches repaired</strong>: Tadawul limits daily moves to ±10% (NOMU ±30%), so a bigger jump in the data is a glitch or a corporate action. One-day bad prices are replaced, a share consolidation Yahoo forgot to apply is applied, and a rights-issue drop counts as a 0% return (shareholders received rights), never as a loss. Every repair is listed under the caveats.</li>
+        <li><strong>Price glitches repaired</strong>: Tadawul limits daily moves to ±10% (NOMU ±30%), so a bigger jump in the data is a glitch or a corporate action. One-day bad prices are replaced, a share consolidation Yahoo forgot to apply is applied, and a rights-issue drop counts as a 0% return (shareholders received rights), never as a loss. A dividend Yahoo lists on the same day as a share split but forgot to adjust for it (it shows up as a 10%+ "yield" that disappears after dividing by the split ratio) is divided by that ratio. Every repair is listed under the caveats.</li>
+        <li><strong>Dividend yield on a past date</strong> uses the dividends with an ex-date in the 12 months before that day. A stock with no dividend record up to that day (for example a recent listing) uses the dividends paid in its last published annual report instead — decided only from what was known on that day.</li>
       </ul>
       <p>The backtest starts in the first month when at least 60% of stocks had published earnings in the data — with statements from fiscal 2022, that is around April 2023.</p>
 
@@ -2361,13 +2369,43 @@
           <tr><td class="metric">Does a higher score lead to higher returns?</td><td>Stocks split into five groups (quintiles) by Combined score each month, with each group's average return over the next 3 and 12 months, and the same by score band (&lt;45 … ≥75). If the score works, returns rise from Q1 to Q5.</td></tr>
           <tr><td class="metric">Which signals actually predicted returns?</td><td>Each signal's <a href="#glossary">IC</a> at 1, 3 and 12 months, its t-statistic and a plain verdict: <em>Works</em> (average 3-month IC ≥ 0.03, t ≥ 2), <em>Weak</em>, <em>No evidence</em>, or <em>Works in reverse</em> (the opposite tilt paid).</td></tr>
           <tr><td class="metric">Suggested score weights</td><td>An automatic search over all 1,001 ways to split the Combined-score weights in 10% steps, judged on how much the top fifth of stocks beat the average over the next 3 months — fitted on the <em>first</em> half of the months, then checked on the second half it never saw (out-of-sample). Shown next to your current weights. Nothing is applied automatically.</td></tr>
+          <tr><td class="metric">Strategy lab</td><td>Other buying and selling rules tested on exactly the same scores — fewer or more stocks, only scores ≥ 70/75/80, hold until no longer viable, momentum — each with its return in the first and second half of the period, plus self-checks of the backtest's own arithmetic. See <a href="#strategy-lab">Strategy lab</a> below.</td></tr>
           <tr><td class="metric">Time machine</td><td>Pick a past month: the top 20 stocks as the dashboard would have ranked them that day (score, signal, fair-value upside, P/E, price) and what each returned after 3 months, 12 months and up to today, next to the average stock and TASI.</td></tr>
-          <tr><td class="metric">Export</td><td><strong>CSV</strong> (time machine, signal table, strategies, quintiles, weights) and the <strong>full results (JSON)</strong> — send these back to tune the scoring.</td></tr>
+          <tr><td class="metric">Export</td><td><strong>CSV</strong> (time machine, signal table, strategies, quintiles, weights, strategy lab and self-checks) and the <strong>full results (JSON)</strong> — send these back to tune the scoring.</td></tr>
         </tbody>
       </table>
 
       <h3>Signals tested</h3>
       <p>Besides the dashboard's scores (Combined, Fundamental, Technical, Buffett, PEG), the backtest measures: <strong>fair-value upside</strong> (composite model); <strong>cheap vs own history</strong> — today's P/E (P/B for banks and insurers) compared with the stock's own month-end readings since its data begins (1 = cheapest ever seen; needs 12 months); <strong>Piotroski F-score</strong>; <strong>pullback</strong> from the 52-week high; <strong>12-1 month momentum</strong> (return from 12 months ago to 1 month ago, dividends included); and <strong>low volatility</strong> (daily price swings over the past year). The portfolio's Opportunity Radar uses the same signals, weighted by what the backtest found once it has at least 12 months of evidence.</p>
+
+      <h3 id="strategy-lab">Strategy lab — other buying and selling rules</h3>
+      <p>The lab answers questions like <em>"should I only buy stocks above 80?"</em> or <em>"should I sell only when a stock is no longer good?"</em>. Every rule uses exactly the same point-in-time scores, month-end dates, dividends and 0.155% trading cost as the strategies above — only the rule for what to buy and when to sell changes. The baseline is <strong>Top-10 by Combined, rebalanced monthly</strong>.</p>
+      <table class="score-table">
+        <thead><tr><th>Rule</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td class="metric">Top-5 / Top-10 / Top-20</td><td>Buy the 5, 10 or 20 highest Combined scores each month, equal amounts.</td></tr>
+          <tr><td class="metric">Score ≥ 65 / 70 / 75 / 80</td><td>Buy <em>every</em> stock at or above the score, equal amounts; sit in cash when none qualifies. The table shows how many stocks were held on average and how many months were spent in cash — a high bar can leave you in cash most of the time.</td></tr>
+          <tr><td class="metric">Hold while viable (≥ 60 / ≥ 65)</td><td>Start with the Top-10. Each month keep a holding as long as it is still in the top 25 <em>and</em> scores at least 60 (or 65); sell only the ones that fall out and put the money equally into the best-ranked stocks you don't own, back to 10. Kept holdings are not trimmed back to equal size. This mainly cuts trading.</td></tr>
+          <tr><td class="metric">Top-10, momentum &gt; 0</td><td>Top-10 by Combined, but only among stocks whose 12-1 month momentum is positive.</td></tr>
+          <tr><td class="metric">Score + momentum blend</td><td>Rank by the average of a stock's Combined percentile and its 12-1 momentum percentile.</td></tr>
+          <tr><td class="metric">Technical → momentum</td><td>Recompute Combined with your weights, but with the Technical component replaced by a 0–100 momentum score (the stock's 12-1 momentum percentile). Stocks listed less than a year count as the middle (50).</td></tr>
+          <tr><td class="metric">Technical weight 0</td><td>Recompute Combined with your weights but Technical set to 0.</td></tr>
+          <tr><td class="metric">… Main Market only</td><td>The two rules with the best second half, repeated without Nomu (parallel-market) stocks.</td></tr>
+        </tbody>
+      </table>
+      <p><strong>How to read it.</strong> Each rule is one continuous run; its yearly return (CAGR) is shown for the whole period and separately for the <strong>first half</strong> and the <strong>second half</strong>, split on the date where the weight search's out-of-sample test begins. The table is ranked by the second half, because those later months are the closest thing to an unseen test. A rule is only convincing if it beats the baseline in <em>both</em> halves — the panel says so in plain words for every rule, with how much it changes trading and the worst fall. Rules marked <strong>H</strong> (hindsight) were suggested by this same data — momentum looked strongest in the signal table, and the Main-Market versions were picked because they did best — so their numbers flatter them. A small table also scores the two weight ideas (Technical → momentum, Technical → 0) on the weight search's own yardstick.</p>
+      <p>At the time of writing (December 2026, about 3½ years of data) no rule beat the Top-10 baseline in both halves; buying only stocks scoring ≥ 80 left the money in cash in more than half the months and lost money; holding while viable gave about the same return with roughly 70% less trading. The panel always shows the latest numbers.</p>
+
+      <div class="callout">
+        <div class="callout-title">Self-checks of the evaluation</div>
+        <p style="margin:6px 0 0">Every run re-checks its own arithmetic on the real data by an independent route, and the server job refuses to publish results that fail:</p>
+        <ul style="margin:6px 0 0 18px">
+          <li><strong>Signal quality (IC)</strong> — every monthly rank correlation recomputed with a brute-force method (pair-by-pair ranking, ties averaged) must match.</li>
+          <li><strong>Dividends included</strong> — for every stock-month with an ex-dividend date, the backtest's return must equal a hand calculation from the closing prices and the dividend (reinvested on the ex-date).</li>
+          <li><strong>No look-ahead</strong> — rebalance dates are scored again from data cut off at that date (later prices, not-yet-published statements and later dividends removed); every score and signal must come out identical. The server job does this for every month. This check found, and led to fixing, a case where a stock's <em>later</em> first dividend made it look like a non-payer on earlier dates.</li>
+          <li><strong>Score arithmetic</strong> — the fast Combined score used by the weight search and the lab must equal the dashboard's own rule for every stock-month.</li>
+        </ul>
+      </div>
 
       <div class="callout warn">
         <div class="callout-title">&#9888; Read the caveats before trusting any number</div>
