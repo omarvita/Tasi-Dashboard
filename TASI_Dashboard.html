@@ -9052,6 +9052,7 @@ const TIPS = {
   net_margin:     'Net Income as % of Revenue. Shows how much profit remains from each riyal of sales. Formula: Net Income ÷ Revenue.',
   eps:            'Earnings Per Share — Net Income ÷ Shares Outstanding. Rising EPS supports share price growth over time.',
   eps_growth:     'Year-over-year change in EPS. Sustained double-digit EPS growth is the hallmark of compounding businesses.',
+  growth3y:       'Average yearly (compound) growth over the last 3 fiscal years, from the annual statements: revenue and net income (EPS too when reported). INFORMATION ONLY — not part of any score: in the backtest (2023–2026) stocks with the fastest past 2-year growth did slightly WORSE afterwards, and 3-year growth cannot be tested reliably yet. “n/m” = a loss at either end, where a growth rate means nothing.',
   interest_cov:   'How many times Operating Profit covers interest payments. Formula: Operating Income ÷ Interest Expense. Below 3× signals financial stress.',
   interest_exp:   'Cash paid to debt holders. High interest expense relative to operating income increases default risk, especially in rising rate environments.',
   total_assets:   'Everything the company owns — cash, inventory, equipment, property, intangibles. Formula: Assets = Liabilities + Equity.',
@@ -12840,6 +12841,11 @@ function buildOverview(d){
     <div class="mi"><div class="mil" ${T('pb')}>P/B Ratio</div><div class="miv">${d.pb!=null?d.pb.toFixed(2):"—"}</div></div>
     <div class="mi"><div class="mil" ${T('peg')}>PEG Ratio</div><div class="miv" style="color:${peg!=null?(peg<1?"var(--green)":peg<2?"var(--amb)":"var(--red)"):"var(--tx3)"}">${peg!=null?peg.toFixed(2):"—"}</div></div>
     <div class="mi"><div class="mil" ${T('eps_growth')}>Earnings Growth</div><div class="miv ${d.eg!=null?(d.eg>=0?'pos':'neg'):''}">${d.eg!=null?(d.eg>=0?"+":"")+(d.eg*100).toFixed(1)+"%":"—"}</div></div>
+    ${(()=>{ // 3-year compound growth — information only, not scored (see TIPS.growth3y)
+      const g=_growth3y(d); if(!g) return '';
+      const f=v=>v==null?'<span style="color:var(--tx3)">n/m</span>':`<span class="${v>=0?'pos':'neg'}">${v>=0?'+':''}${(v*100).toFixed(1)}%</span>`;
+      return `<div class="mi"><div class="mil" ${T('growth3y')}>3-yr Growth <span style="font-size:8px;color:var(--tx3);text-transform:none">FY${g.from}→${g.to} · info</span></div><div class="miv" style="font-size:11px;line-height:1.35">Revenue ${f(g.rev)}/yr<br>Earnings ${f(g.ni)}/yr${g.eps!==undefined&&g.eps!=null?`<br><span style="font-size:9px;color:var(--tx3)">EPS ${f(g.eps)}/yr</span>`:''}</div></div>`;
+    })()}
     <div class="mi"><div class="mil" ${T('dy')}>Div. Yield</div><div class="miv">${d.dy!=null?(d.dy*100).toFixed(2)+"%":"—"}</div></div>
     ${(()=>{ // Dividend safety — payout coverage + consistency. REITs excluded (90%+ payout is mandated by CMA rules, so EPS-payout math mislabels them).
       if(!(d.dy>0)||!(d.price>0)||d.isReit) return '';
@@ -13404,6 +13410,21 @@ function mergeStatementYears(newStmt, oldStmt) {
       (b.fiscal_date || '').localeCompare(a.fiscal_date || ''));
   }
   return result;
+}
+
+// 3-year compound growth from annual statements (latest fiscal year vs the one 3 years earlier):
+// { from, to, rev, ni, eps } — each null when either end is ≤ 0 (a loss) or missing. Display only.
+function _growth3y(d) {
+  const rows = (d?.rawTwelveData?.annual?.is || []).filter(r => /^\d{4}-/.test(r?.fiscal_date || ''))
+    .sort((a, b) => b.fiscal_date.localeCompare(a.fiscal_date));
+  if (!rows.length) return null;
+  const y0 = +rows[0].fiscal_date.slice(0, 4), old = rows.find(r => +r.fiscal_date.slice(0, 4) === y0 - 3);
+  if (!old) return null;
+  const cg = (a, z) => (a > 0 && z > 0) ? Math.pow(a / z, 1 / 3) - 1 : null;
+  const v = (r, k) => { const x = r?.[k]; return typeof x === 'number' && Number.isFinite(x) ? x : (x != null && x !== '' && Number.isFinite(+x) ? +x : null); };
+  const out = { from: y0 - 3, to: y0, rev: cg(v(rows[0], 'revenue'), v(old, 'revenue')), ni: cg(v(rows[0], 'net_income'), v(old, 'net_income')) };
+  out.eps = (v(rows[0], 'eps') != null && v(old, 'eps') != null) ? cg(v(rows[0], 'eps'), v(old, 'eps')) : undefined;
+  return (out.rev == null && out.ni == null && out.eps == null && v(rows[0], 'revenue') == null) ? null : out;
 }
 
 // Beta vs the TASI index from the stock's OWN price history: non-overlapping 5-trading-day returns over
@@ -15878,6 +15899,7 @@ async function loadRepoStatements() {
       console.log(`[Statements] Seeded ${applied} stocks from statements snapshot (${new Date(snap.generated).toISOString().slice(0,10)})`);
     }
     _stmtAutoStatusRender();
+    _scheduleFairValues();
     return applied;
   } catch(e) { console.warn('[Statements] snapshot load failed', e); return 0; }
 }
@@ -16553,6 +16575,7 @@ async function refreshAll(forceRefresh=false){
       await Promise.race([gdLoadStatementsBulk(), new Promise(r=>setTimeout(r, 45000))]);
       const stmtCount = Object.keys(_stmtCache).length;
       const dcfN = _applyDriveValuations(); // populate Fair Value from cached DCF + live price
+      _scheduleFairValues();                 // …and compute the ones not cached (or cached under an older method)
       document.getElementById("pl").textContent = stmtCount > 0
         ? `✓ ${loaded} stocks · ${stmtCount} statements${dcfN?` · ${dcfN} fair values`:''} loaded from Drive`
         : `✓ ${loaded} stocks loaded — no statements found on Drive (use 📊 Retrieve All)`;
@@ -16695,6 +16718,47 @@ function computeSectorMedianPE() {
   const r = _sectorMedians(allData);
   sectorMedianPE = r.pe;
   sectorMedianNormPE = r.norm;
+  // Every stock's P/E points are scored RELATIVE to these medians, so when they move (statements or
+  // live prices arrive) EVERY stock is rescored — before, only the stock being touched was, so the table
+  // mixed scores computed against old/missing medians (2026-12-02: 176 of 246 stale) and opening a stock
+  // "changed" its score. Backtest clones set the medians themselves (_btScoreDate) — skipped.
+  if (typeof _btRunning !== 'undefined' && _btRunning) return;
+  const rd = o => Object.keys(o).sort().map(k => k + ':' + (+o[k]).toFixed(2)).join(',');
+  const sig = rd(r.pe) + '|' + rd(r.norm);
+  if (sig !== _secMedSig) { _secMedSig = sig; _scheduleRescoreAll(); }
+}
+var _secMedSig = null, _rescoreTimer = null;   // var: safe even if called before this line runs
+function _scheduleRescoreAll() {
+  if (_rescoreTimer) return;
+  _rescoreTimer = setTimeout(() => { _rescoreTimer = null; _rescoreAll(); }, 150);
+}
+// Rescore every live stock on the current medians and prices (fair-value upside follows the live price:
+// the fair value per share is price-independent). Re-sorts and re-ranks once if anything changed.
+function _rescoreAll() {
+  if (typeof _btRunning !== 'undefined' && _btRunning) return 0;
+  let changed = 0;
+  for (const d of allData || []) {
+    if (!d || d._bt) continue;
+    if (d.dcfPS > 0 && d.price > 0) d.dcfUpside = (d.dcfPS - d.price) / d.price;
+    const before = d.combined;
+    try { recomputeAllScores(d); } catch (e) { continue; }
+    if (d.combined !== before) changed++;
+  }
+  if (window._fd) { const _m = new Map(allData.map(x => [x.ticker, x])); window._fd = window._fd.map(x => _m.get(x.ticker) || x); }
+  if (changed) { try { scheduleRender(); } catch (e) {} }
+  return changed;
+}
+// Fair values for every stock that has none (cached results of an older method are not reused), as soon
+// as statements are in memory — not only after the slow live-price phase. Debounced; one run at a time.
+var _fvTimer = null, _fvRunning = false;
+function _scheduleFairValues(delay) {
+  if (_fvTimer) return;
+  _fvTimer = setTimeout(async () => {
+    _fvTimer = null;
+    if (_fvRunning) { _scheduleFairValues(500); return; }
+    _fvRunning = true;
+    try { await _applyDCFFromMemory(); } catch (e) {} finally { _fvRunning = false; }
+  }, delay == null ? 300 : delay);
 }
 // Sector P/E medians of a stock list → { pe: {sector: median TTM P/E}, norm: {cyclical sector:
 // median normalized P/E} }. Pure — the live table passes allData; the backtest passes its
