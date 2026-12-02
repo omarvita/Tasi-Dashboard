@@ -3681,8 +3681,15 @@ function _assetModelBacktest(series, kind, opts) {
     timing: run(Wt, { cost }), timingCash3: run(Wt, { cost, cash: cash2 }),
     graded: run(Wg, { cost }), gradedCash3: run(Wg, { cost, cash: cash2 }), hold: run(Wh, { cost }),
   };
+  // Same average exposure WITHOUT timing (constant share, rebalanced monthly, cash 0%): holding less
+  // of a volatile asset alone cuts drawdowns — only beating this shows skill in the timing itself.
+  const wT = R.timing.st.invested, wG = R.graded.st.invested;
+  R.mixTiming = run(sc.map(() => wT), { cost });
+  R.mixGraded = run(sc.map(() => wG), { cost });
   const LBL = { timing: `Timing rule (score ≥ ${thr} → in, else cash 0%)`, timingCash3: `Timing rule, cash at ${Math.round(cash2 * 100)}%/yr`,
-                graded: 'Graded (score/100 invested, cash 0%)', gradedCash3: `Graded, cash at ${Math.round(cash2 * 100)}%/yr`, hold: 'Buy and hold' };
+                graded: 'Graded (score/100 invested, cash 0%)', gradedCash3: `Graded, cash at ${Math.round(cash2 * 100)}%/yr`, hold: 'Buy and hold',
+                mixTiming: `Same exposure as the timing rule, no timing (${Math.round(wT * 100)}% always in)`,
+                mixGraded: `Same exposure as graded, no timing (${Math.round(wG * 100)}% always in)` };
   const rs = st => { const o = {}; for (const k of Object.keys(st)) o[k] = k === 'halves' ? st.halves.map(rs) : (typeof st[k] === 'number' ? r4(st[k]) : st[k]); return o; };
   const strategies = {};
   for (const k of Object.keys(R)) strategies[k] = { label: LBL[k], ...rs(R[k].st) };
@@ -3696,10 +3703,10 @@ function _assetModelBacktest(series, kind, opts) {
   const fwd = h => E.map((e, k) => k + h < K ? P.c[E[k + h]] / P.c[e] - 1 : null);
   const f3 = fwd(3), f12 = fwd(12);
   const zones = [];
-  for (const z of ['strong', 'accumulate', 'hold', 'expensive', 'avoid', 'all']) {
-    const idx = []; for (let k = 0; k < K; k++) if (z === 'all' || _atZone(sc[k]) === z) idx.push(k);
+  for (const z of ['strong', 'accumulate', 'hold', 'expensive', 'avoid', 'buy', 'all']) {
+    const idx = []; for (let k = 0; k < K; k++) if (z === 'all' || (z === 'buy' ? sc[k] >= thr : _atZone(sc[k]) === z)) idx.push(k);
     const a = _amFwdStats(idx, f3, 3), b = _amFwdStats(idx, f12, 12);
-    zones.push({ zone: z, label: z === 'all' ? 'All months' : _AT_ZONES[z].label, lo: z === 'all' ? null : _AT_ZONES[z].lo, months: idx.length,
+    zones.push({ zone: z, label: z === 'all' ? 'All months' : z === 'buy' ? `Buy zones (≥ ${thr})` : _AT_ZONES[z].label, lo: z === 'all' ? null : z === 'buy' ? thr : _AT_ZONES[z].lo, months: idx.length,
                  n3: a.n, mean3: r4(a.mean), med3: r4(a.med), pos3: r4(a.pos), nInd3: a.nInd,
                  n12: b.n, mean12: r4(b.mean), med12: r4(b.med), pos12: r4(b.pos), nInd12: b.nInd });
   }
@@ -3728,33 +3735,60 @@ function _assetModelBacktest(series, kind, opts) {
   out.verdict = _amVerdict(out);
   return out;
 }
-// Plain-language verdict from the numbers (fixed rules). → { tone 'good'|'risk'|'mixed'|'none', text }
+// Plain-language verdict from the numbers (fixed rules, ±0.5%/yr = "about the same").
+// → { tone 'good'|'mixed'|'risk'|'none', text (headline), lines [supporting sentences] }
+//   good  = timing ≥ buy-and-hold with a worst fall ≥ 5 points smaller (and not worse than the
+//           same exposure without timing) · mixed = beat buy-and-hold, drawdown not smaller ·
+//   risk  = less return, worst fall ≥ 10 points smaller AND at least as good as the same exposure
+//           without timing (a risk reducer) · none = anything else.
 function _amVerdict(r) {
-  const S = r.strategies || {}, T = S.timing, H = S.hold, nm = r.kind === 'gold' ? 'gold' : 'bitcoin';
-  if (!T || !H || T.cagr == null || H.cagr == null) return { tone: 'none', text: 'Not enough data for a verdict.' };
-  const p = (x, d) => (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d == null ? 1 : d) + '%';
-  const dd = x => '−' + (x * 100).toFixed(0) + '%';
+  const S = r.strategies || {}, T = S.timing, H = S.hold, M = S.mixTiming, G = S.graded, MG = S.mixGraded, nm = r.kind === 'gold' ? 'gold' : 'bitcoin';
+  if (!T || !H || T.cagr == null || H.cagr == null) return { tone: 'none', text: 'Not enough data for a verdict.', lines: [] };
+  const p = (x, d) => x == null ? '—' : (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d == null ? 1 : d) + '%';
+  const dd = x => x == null ? '—' : '−' + (x * 100).toFixed(0) + '%';
+  const pc = x => Math.round((x || 0) * 100) + '%';
   const dC = T.cagr - H.cagr, ddCut = H.maxDD - T.maxDD;
-  const hv = (T.halves || []).map((x, i) => x && H.halves && H.halves[i] && x.cagr != null && H.halves[i].cagr != null ? x.cagr - H.halves[i].cagr : null);
-  const both = hv.length === 2 && hv.every(x => x != null && x >= -0.005), none = hv.length === 2 && hv.every(x => x != null && x < -0.005);
+  const skill = M && M.cagr != null ? T.cagr - M.cagr : null;
+  const zb = (r.zones || []).find(z => z.zone === 'buy'), za = (r.zones || []).find(z => z.zone === 'all'), ic = r.ic && r.ic.h12;
+  const ranks = !!(ic && ic.rho > 0 && ic.tAdj >= 1 && zb && za && zb.n12 >= 6 && zb.med12 > za.med12);   // the score did sort later returns
   let tone, head;
-  if (dC >= -0.005 && ddCut >= 0.05) { tone = 'good'; head = `Timing rule ${dC >= 0.005 ? 'beat' : 'matched'} buy-and-hold (${p(T.cagr)}/yr vs ${p(H.cagr)}/yr) with smaller drawdowns (worst fall ${dd(T.maxDD)} vs ${dd(H.maxDD)})`; }
+  if (dC >= -0.005 && ddCut >= 0.05 && (skill == null || skill >= -0.005)) { tone = 'good'; head = `Timing rule ${dC >= 0.005 ? 'beat' : 'matched'} buy-and-hold (${p(T.cagr)}/yr vs ${p(H.cagr)}/yr) with smaller drawdowns (worst fall ${dd(T.maxDD)} vs ${dd(H.maxDD)})`; }
   else if (dC >= 0.005) { tone = 'mixed'; head = `Timing rule beat buy-and-hold (${p(T.cagr)}/yr vs ${p(H.cagr)}/yr) but without smaller drawdowns (worst fall ${dd(T.maxDD)} vs ${dd(H.maxDD)})`; }
-  else if (ddCut >= 0.10) { tone = 'risk'; head = `Timing rule earned less than holding ${nm} (${p(T.cagr)}/yr vs ${p(H.cagr)}/yr) but cut the worst fall from ${dd(H.maxDD)} to ${dd(T.maxDD)} — a risk reducer, not a return booster`; }
-  else { tone = 'none'; head = `No evidence the score times ${nm} better than holding it: ${p(T.cagr)}/yr vs ${p(H.cagr)}/yr, worst fall ${dd(T.maxDD)} vs ${dd(H.maxDD)}`; }
-  const halfTxt = hv.length === 2 && hv.every(x => x != null)
-    ? (both ? 'It held up in both halves of the period.' : none ? 'It lagged holding in both halves.' : `Only in the ${hv[0] >= -0.005 ? 'first' : 'second'} half did it keep up with holding — the result depends on one stretch, so it may be luck.`)
-    : '';
-  const ic = r.ic && r.ic.h12, icTxt = !ic || ic.rho == null ? '' :
-    ic.rho >= 0.1 && ic.tAdj >= 2 ? `Higher scores were followed by higher 12-month returns (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj.toFixed(1)}).`
-    : ic.rho > 0 && ic.tAdj >= 1 ? `Higher scores were followed by somewhat higher 12-month returns (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj.toFixed(1)} — weak).`
+  else if (ddCut >= 0.10 && (skill == null || skill >= -0.005)) { tone = 'risk'; head = `Timing rule earned less than holding ${nm} (${p(T.cagr)}/yr vs ${p(H.cagr)}/yr) but cut the worst fall from ${dd(H.maxDD)} to ${dd(T.maxDD)} — a risk reducer, not a return booster`; }
+  else {
+    tone = 'none';
+    const ddTxt = ddCut >= 0.05 ? `; its smaller worst fall (${dd(T.maxDD)} vs ${dd(H.maxDD)}) comes from holding less ${nm} (${pc(T.invested)} of the months), not from good timing` : ` (worst fall ${dd(T.maxDD)} vs ${dd(H.maxDD)})`;
+    head = ranks
+      ? `The timing rule did not beat holding ${nm}: ${p(T.cagr)}/yr vs ${p(H.cagr)}/yr${ddTxt}. The score did sort later returns (buy-zone months: median 12-month ${p(zb.med12, 0)} vs ${p(za.med12, 0)} for all months), but sitting in cash below ${r.params?.threshold || 60} missed too much of the gains made in the other months`
+      : `No evidence the score times ${nm} better than holding it: the timing rule earned ${p(T.cagr)}/yr vs ${p(H.cagr)}/yr for buy-and-hold${ddTxt}`;
+  }
+  const lines = [];
+  if (M && M.cagr != null) {
+    const sk = skill >= 0.005 ? `the timing decisions themselves added ${p(skill)}/yr` : skill <= -0.005 ? `the timing decisions themselves cost ${p(-skill).replace('+', '')}/yr` : 'the timing decisions made almost no difference';
+    lines.push(`Keeping the same average share in ${nm} (${pc(T.invested)}) all the time, with no timing, would have earned ${p(M.cagr)}/yr (worst fall ${dd(M.maxDD)}) — ${sk}.`);
+  }
+  if (G && G.cagr != null) lines.push(`Graded version (score ÷ 100 invested, ${pc(G.invested)} on average): ${p(G.cagr)}/yr, worst fall ${dd(G.maxDD)}${MG && MG.cagr != null ? ` — vs ${p(MG.cagr)}/yr, ${dd(MG.maxDD)} for the same exposure without timing` : ''}.`);
+  if (zb && za) lines.push(zb.n12 ? `The ${zb.months} month${zb.months === 1 ? '' : 's'} in the buy zones (score ≥ ${r.params?.threshold || 60}) were followed by a median 12-month return of ${p(zb.med12)} (positive ${pc(zb.pos12)} of the time, ${zb.nInd12} separate year${zb.nInd12 === 1 ? '' : 's'}) vs ${p(za.med12)} for all months.`
+    : `The score was in the buy zones (≥ ${r.params?.threshold || 60}) in ${zb.months} month${zb.months === 1 ? '' : 's'}${zb.months ? ', none with a completed next 12 months yet' : ''}.`);
+  const hv = (T.halves || []).map((x, i) => x && H.halves && H.halves[i] && x.cagr != null && H.halves[i].cagr != null ? x.cagr - H.halves[i].cagr : null);
+  if (hv.length === 2 && hv.every(x => x != null)) {
+    const h = r.halves || [], yr = i => h[i] ? `${String(h[i].from).slice(0, 4)}–${String(h[i].to).slice(0, 4)}` : (i ? 'second half' : 'first half');
+    const both = hv.every(x => x >= -0.005), none = hv.every(x => x < -0.005);
+    lines.push(both ? `It kept up with or beat holding in both halves (${yr(0)}: ${p(T.halves[0].cagr)} vs ${p(H.halves[0].cagr)}/yr; ${yr(1)}: ${p(T.halves[1].cagr)} vs ${p(H.halves[1].cagr)}/yr).`
+      : none ? `It lagged holding in both halves (${yr(0)}: ${p(T.halves[0].cagr)} vs ${p(H.halves[0].cagr)}/yr; ${yr(1)}: ${p(T.halves[1].cagr)} vs ${p(H.halves[1].cagr)}/yr).`
+      : `Only in ${hv[0] >= -0.005 ? yr(0) : yr(1)} did it keep up with holding (${yr(0)}: ${p(T.halves[0].cagr)} vs ${p(H.halves[0].cagr)}/yr; ${yr(1)}: ${p(T.halves[1].cagr)} vs ${p(H.halves[1].cagr)}/yr) — one stretch drives the result, so it may be luck.`);
+  }
+  if (ic && ic.rho != null) lines.push(ic.rho >= 0.1 && ic.tAdj >= 2 ? `Higher scores were followed by higher 12-month returns (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj.toFixed(1)}).`
+    : ic.rho > 0 && ic.tAdj >= 1 ? `Higher scores were followed by somewhat higher 12-month returns (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj.toFixed(1)} — weak evidence).`
     : ic.rho <= -0.1 && ic.tAdj <= -2 ? `Higher scores were followed by LOWER 12-month returns (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj.toFixed(1)}) — the score worked backwards.`
-    : `No reliable link between the score and the next 12 months' return (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj != null ? ic.tAdj.toFixed(1) : '—'}).`;
+    : `No reliable link between the score and the next 12 months' return (rank correlation ${ic.rho.toFixed(2)}, t ≈ ${ic.tAdj != null ? ic.tAdj.toFixed(1) : '—'} after allowing for overlapping windows).`);
   const c = r.cycles || {};
-  const sample = r.kind === 'btc'
-    ? `Small sample: ${(c.years || 0).toFixed(1)} years ≈ ${c.halvings} four-year cycles and ${c.declines} fall${c.declines === 1 ? '' : 's'} of 50%+ — treat it as a rough guide.`
-    : `${(c.years || 0).toFixed(0)} years with ${c.declines} fall${c.declines === 1 ? '' : 's'} of 20%+ — a handful of independent tests, so treat it as indicative.`;
-  return { tone, text: `${head}. ${halfTxt} ${icTxt} ${sample}`.replace(/\s+/g, ' ').trim() };
+  lines.push(r.kind === 'btc'
+    ? `Small sample: ${(c.years || 0).toFixed(1)} years ≈ ${c.halvings} four-year cycles, ${c.declines} fall${c.declines === 1 ? '' : 's'} of 50%+ and ${c.nInd12} non-overlapping 12-month windows — treat it as a rough guide.`
+    : `${(c.years || 0).toFixed(0)} years with ${c.declines} fall${c.declines === 1 ? '' : 's'} of 20%+ and ${c.nInd12} non-overlapping 12-month windows — only a handful of independent tests, so treat it as indicative.`);
+  const short = tone === 'good' ? 'the timing rule beat holding with smaller falls' : tone === 'mixed' ? 'the timing rule beat holding, with similar falls'
+    : tone === 'risk' ? 'a risk reducer, not a return booster' : ranks ? 'the score sorted later returns, but the in/out rule lagged holding' : `no evidence it times ${nm} better than holding`;
+  return { tone, text: head + '.', short, lines };
 }
 
 // ── Funds: timing from the fund's OWN NAV observations (_pv3PriceObs + current NAV) ──
@@ -18575,7 +18609,14 @@ function _btGridSearch(samples, currentW) {
 async function _btRun(opts, onProgress) {
   if (_btRun._busy) throw new Error('A backtest is already running');
   _btRun._busy = true;
-  try { const r = await _btRunInner(opts || {}, onProgress); window._btResults = r; try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} return r; }
+  try {
+    const r = await _btRunInner(opts || {}, onProgress);
+    // Gold / bitcoin radar-model backtest (public snapshot prices) → additive field `assets`
+    try { if (onProgress) onProgress(1, 'Gold & bitcoin timing models…'); } catch (e) {}
+    await new Promise(res => setTimeout(res, 0));
+    try { const a = _btAssetModels(); if (a) r.assets = a; } catch (e) { console.warn('[BT] gold/bitcoin model backtest', e); }
+    window._btResults = r; try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} return r;
+  }
   finally { _btRun._busy = false; }
 }
 async function _btRunInner(opts, onProgress) {
@@ -18989,6 +19030,17 @@ Object.assign(TIPS, {
   bt_fv:       'Fair-value upside as the dashboard\'s composite model would have computed it on that date from the statements published by then (sector-default beta, no analyst data).',
   bt_since:    'Total return from that date to the latest close in the data.',
   bt_cost:     'Costs: 0.155% of the traded value on every buy and every sell (brokerage + exchange + VAT, approximate). No slippage modelled.',
+  bt_am:        'Tests the Opportunity Radar\'s gold and bitcoin models on their own long price histories: at every month-end the radar\'s score is recomputed from the prices known that day only, exactly as the radar would have shown it, and strategies that follow it are compared with simply holding the asset.',
+  bt_am_timing: 'Timing rule: 100% in the asset while the month-end score is 60 or more (Accumulate or Strong buy), otherwise 100% cash earning 0%. Decided at the month-end close, traded at the next day\'s close, 0.25% cost per switch (the first buy included).',
+  bt_am_hold:   'Buy and hold: bought once at the start of the test (0.25% cost) and held to today.',
+  bt_am_graded: 'Graded: the share invested equals the score ÷ 100 (score 70 → 70% in, 30% cash), rebalanced every month (0.25% on the traded part).',
+  bt_am_mix:    'Same average exposure WITHOUT timing: a constant share in the asset (rebalanced monthly), equal to the timing rule\'s (or graded version\'s) average share invested. Holding less of a volatile asset always means smaller falls — the timing only shows skill if it beats this line.',
+  bt_am_dd:     'Maximum drawdown: the largest fall from a peak to a later low of the strategy\'s value, using DAILY prices (not just month-ends).',
+  bt_am_in:     'Share of the months the strategy was invested (graded and same-exposure lines: average share of the money in the asset).',
+  bt_am_half:   'The same strategy over the first and second half of the decision months. A rule that only works in one half is more likely luck.',
+  bt_am_zone:   'What happened after each month-end, grouped by the score zone on that day: average / median return over the next 3 and 12 months (from the next day\'s close) and how often it was positive. Consecutive months overlap, so the separate-years column counts 12-month windows that do not overlap.',
+  bt_am_ind:    'Number of non-overlapping 12-month windows in that zone — roughly the number of independent observations. Below ~5, the averages are anecdotes.',
+  bt_am_ic:     'Spearman rank correlation between the month-end score and the asset\'s return over the following 3 or 12 months (+1 = higher score always meant higher return). t is divided by √horizon because consecutive windows overlap; |t| of 2 or more is reasonably reliable.',
 });
 const _btCharts = {};
 let _btLoadState = { loaded: false, loading: false, repo: false, local: false, err: null };
@@ -19091,6 +19143,7 @@ function _btClose() {
 function _btRefreshPanel() {
   const el = document.getElementById('bt-body'); if (!el) return;
   for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
+  _btAssetsEnsure(window._btResults);   // older results: add the gold / bitcoin section once
   el.innerHTML = _btPanelHTML(window._btResults);
   _btDrawCharts(window._btResults);
 }
@@ -19201,6 +19254,8 @@ function _btPanelHTML(res) {
     </div>
     <div id="bt-tm">${_btTimeMachineHTML(res, def)}</div>`;
   }
+  // (6b) gold & bitcoin radar-model backtest
+  h += _btAssetSectionHTML(res);
   // (7) export
   h += `<div class="bt-sec">Export &amp; share</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -19294,6 +19349,7 @@ function _btDrawCharts(res) {
                   y: { ticks: { color: tick, font: { size: 8 }, callback: v => v + '%' }, grid: { color: grid } } } },
     });
   }
+  try { _btDrawAssetCharts(res); } catch (e) { console.warn('[BT] gold/bitcoin charts', e); }
 }
 
 async function _btRunInBrowser() {
@@ -19345,6 +19401,7 @@ function _btCSV(res) {
   L.push(''); row(['[Time machine — top 20 by Combined score at each rebalance date]']);
   row(['date', 'rank', 'ticker', 'name', 'combined', 'signal', 'fvUpside', 'pe', 'priceThen', 'ret3m', 'ret12m', 'retToDate', 'avgStock3m', 'avgStock12m', 'avgStockToDate', 'tasi3m', 'tasi12m', 'tasiToDate']);
   for (const x of (res.timeMachine && res.timeMachine.dates) || []) x.rows.forEach((r, i) => row([x.d, i + 1, ...r, x.bench.b3, x.bench.b12, x.bench.bNow, x.tasi.t3, x.tasi.t12, x.tasi.tNow]));
+  _btAssetCSV(res, row, L);   // gold & bitcoin timing models
   L.push(''); row(['[Caveats]']); for (const c of res.caveats || []) row([c]);
   return L.join('\n');
 }
@@ -19359,6 +19416,131 @@ function _btExportJSON() {
   const a = document.createElement('a'); a.href = url; a.download = `TASI_backtest_${res.period.end}.json`;
   document.body.appendChild(a); a.click();
   setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+}
+
+// ── Gold & bitcoin timing models (Opportunity Radar) — backtest section ─────────────────────
+// results.assets = { version, generated, source (snapshot ms), runtimeMs, gold?, btc? } where each
+// asset is _assetModelBacktest's result (see its header). Public prices only.
+function _btAssetModels() {
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const ok = x => x && Array.isArray(x.closes) && Array.isArray(x.timestamps) && x.closes.length === x.timestamps.length && x.closes.length > 300;
+  const g = snap && snap.gold, b = snap && snap.crypto && snap.crypto.BTC, t0 = Date.now(), out = { version: 1 };
+  try { if (ok(g)) out.gold = _assetModelBacktest({ t: g.timestamps, c: g.closes }, 'gold'); } catch (e) { console.warn('[BT] gold model backtest', e); }
+  try { if (ok(b)) out.btc = _assetModelBacktest({ t: b.timestamps, c: b.closes }, 'btc'); } catch (e) { console.warn('[BT] bitcoin model backtest', e); }
+  if (!out.gold && !out.btc) return null;
+  out.generated = Date.now(); out.source = (snap && snap.generated) || null; out.runtimeMs = Date.now() - t0;
+  return out;
+}
+// Older results (before this section existed): compute it once from the loaded snapshot.
+function _btAssetsEnsure(res) {
+  if (!res || res.assets || _btAssetsEnsure._busy || _btAssetsEnsure._tried === res) return;
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  if (!snap || !(snap.gold || (snap.crypto && snap.crypto.BTC))) return;
+  _btAssetsEnsure._busy = true; _btAssetsEnsure._tried = res;
+  setTimeout(() => {
+    try { const a = _btAssetModels(); if (a) res.assets = a; } catch (e) { console.warn('[BT] gold/bitcoin model backtest', e); }
+    _btAssetsEnsure._busy = false;
+    if (window._btResults === res && res.assets) { _btRefreshPanel(); try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} }
+  }, 60);
+}
+const _BT_AM_ORDER = [['gold', '🥇', '#ffd700'], ['btc', '₿', '#f7931a']];
+function _btAssetSectionHTML(res) {
+  const A = res && res.assets;
+  let h = `<div class="bt-sec" ${T('bt_am')}>Gold &amp; bitcoin timing models</div>`;
+  if (!A || (!A.gold && !A.btc)) {
+    const busy = _btAssetsEnsure._busy;
+    return h + `<div class="bt-note">${busy ? '<span class="spin"></span> Testing the Opportunity Radar\'s gold and bitcoin scores on their own price history…' : 'Not in these results yet — re-run the backtest below (needs the long gold / bitcoin histories in the market data).'}</div>`;
+  }
+  h += `<div class="bt-note">Would following the Opportunity Radar's gold and bitcoin scores have paid? At every month-end the radar's own model is re-run on the prices known that day (no look-ahead). <b>Timing rule</b>: hold the asset while the score is ≥ 60 (Accumulate / Strong buy), otherwise sit in cash; trade at the next day's close, 0.25% per switch. Compared with simply holding it.</div>`;
+  const toneCol = { good: 'var(--green)', mixed: 'var(--amb)', risk: 'var(--blue)', none: 'var(--red)' };
+  const p = x => _btP(x), dd = x => x == null ? '—' : '−' + _btP(x, 0, false);
+  for (const [k, icon, col] of _BT_AM_ORDER) {
+    const a = A[k]; if (!a) continue;
+    const S = a.strategies || {}, Tm = S.timing || {}, H = S.hold || {}, G = S.graded || {}, v = a.verdict || {};
+    const z = _AT_ZONES[a.now && a.now.zone] || {};
+    const hy = i => a.halves && a.halves[i] ? `${String(a.halves[i].from).slice(0, 7)}→${String(a.halves[i].to).slice(0, 7)}` : '';
+    h += `<div class="bt-box" style="border-left:3px solid ${col}">
+      <div style="font-family:var(--mono);font-size:11px;font-weight:600;color:var(--tx)">${icon} ${escapeHTML(a.label)} <span class="bt-small" style="font-weight:400">· ${escapeHTML(String(a.from).slice(0, 7))} → ${escapeHTML(String(a.to))} · ${a.months} monthly decisions · ${(a.years || 0).toFixed(1)} yrs</span></div>
+      <div class="bt-note" style="margin:6px 0 4px"><b style="color:${toneCol[v.tone] || 'var(--tx)'}">${escapeHTML(v.text || '')}</b></div>
+      <ul style="margin:0 0 6px 16px;padding:0;font-size:10px;color:var(--tx2);line-height:1.55">${(v.lines || []).map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>
+      <div class="bt-cards">
+        <div class="bt-card" ${T('bt_am_timing')}><div class="bt-cl">Timing rule</div><div class="bt-cv" style="color:${_btCol(Tm.cagr)}">${p(Tm.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">max DD ${dd(Tm.maxDD)} · in ${_btP(Tm.invested, 0, false)} of months · ${Tm.switches || 0} switches</div></div>
+        <div class="bt-card" ${T('bt_am_hold')}><div class="bt-cl">Buy and hold</div><div class="bt-cv" style="color:${_btCol(H.cagr)}">${p(H.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">max DD ${dd(H.maxDD)} · vol ${_btP(H.vol, 0, false)}</div></div>
+        <div class="bt-card" ${T('bt_am_graded')}><div class="bt-cl">Graded (score ÷ 100)</div><div class="bt-cv" style="color:${_btCol(G.cagr)}">${p(G.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">max DD ${dd(G.maxDD)} · avg ${_btP(G.invested, 0, false)} invested</div></div>
+        <div class="bt-card"><div class="bt-cl">Latest month-end score</div><div class="bt-cv" style="color:${z.col || 'var(--tx)'}">${a.now ? a.now.score : '—'}</div><div class="bt-cs">${escapeHTML(z.label || '')} · ${escapeHTML((a.now && a.now.date) || '')}</div></div>
+      </div>
+      <div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th>Strategy</th><th ${T('bt_cagr')}>CAGR</th><th class="bt-hide-m" ${T('bt_cum')}>Total</th><th ${T('bt_am_dd')}>Max DD</th><th class="bt-hide-m" ${T('bt_vol')}>Vol.</th><th ${T('bt_am_in')}>In</th><th class="bt-hide-m">Switches</th><th ${T('bt_am_half')}>${escapeHTML(hy(0)) || '1st half'}</th><th ${T('bt_am_half')}>${escapeHTML(hy(1)) || '2nd half'}</th></tr></thead><tbody>
+        ${['timing', 'timingCash3', 'graded', 'gradedCash3', 'mixTiming', 'mixGraded', 'hold'].filter(x => S[x]).map(x => { const s = S[x], h0 = (s.halves || [])[0] || {}, h1 = (s.halves || [])[1] || {};
+          return `<tr${x === 'hold' ? ' class="bt-bench"' : ''}><td${/^mix/.test(x) ? ` ${T('bt_am_mix')}` : ''}>${escapeHTML(s.label)}</td><td style="color:${_btCol(s.cagr)}">${p(s.cagr)}</td><td class="bt-hide-m">${p(s.cum)}</td><td>${dd(s.maxDD)}</td><td class="bt-hide-m">${_btP(s.vol, 0, false)}</td><td>${_btP(s.invested, 0, false)}</td><td class="bt-hide-m">${/^graded|^mix/.test(x) ? 'monthly' : s.switches}</td><td style="color:${_btCol(h0.cagr)}">${p(h0.cagr)}</td><td style="color:${_btCol(h1.cagr)}">${p(h1.cagr)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="bt-small" style="margin-top:3px">Half columns: CAGR of each half of the decision months (the second half starts with the position held at the split). "In" = share of months invested (graded / same-exposure: average share).${a.etf ? ` ${escapeHTML(a.etf.ticker)} ≈ bitcoin minus its ≈ ${(a.etf.fee * 100).toFixed(2)}%/yr fee: timing ${p(a.etf.timing)}/yr, graded ${p(a.etf.graded)}/yr, buy-and-hold ${p(a.etf.hold)}/yr.` : ''}</div>
+      <div style="position:relative;height:210px;margin-top:8px"><canvas id="bt-am-${k}"></canvas></div>
+      <div class="bt-small">Value of 100 (log scale). Timing line dashed = in cash that month.</div>
+      <div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th ${T('bt_am_zone')}>Score zone at month-end</th><th>Months</th><th>Avg 3 m</th><th class="bt-hide-m">Median 3 m</th><th class="bt-hide-m">3 m up</th><th class="bt-hide-m">Avg 12 m</th><th>Median 12 m</th><th>12 m up</th><th ${T('bt_am_ind')}>Separate yrs</th></tr></thead><tbody>
+        ${(a.zones || []).map(r => { const zc = (_AT_ZONES[r.zone] || {}).col; const agg = r.zone === 'buy' || r.zone === 'all';
+          return `<tr${agg ? ' class="bt-bench"' : ''}><td>${zc ? `<span style="color:${zc}">●</span> ` : ''}${escapeHTML(r.label)}</td><td>${r.months}</td><td style="color:${_btCol(r.mean3)}">${p(r.mean3)}</td><td class="bt-hide-m">${p(r.med3)}</td><td class="bt-hide-m">${_btP(r.pos3, 0, false)}</td><td class="bt-hide-m" style="color:${_btCol(r.mean12)}">${p(r.mean12)}</td><td style="color:${_btCol(r.med12)}">${p(r.med12)}</td><td>${_btP(r.pos12, 0, false)}</td><td>${r.n12 ? r.nInd12 : '—'}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="bt-small" style="margin-top:3px" ${T('bt_am_ic')}>Rank correlation of the score with the next 3 months' return: ${a.ic && a.ic.h3 && a.ic.h3.rho != null ? `${a.ic.h3.rho >= 0 ? '+' : ''}${a.ic.h3.rho.toFixed(2)} (t ≈ ${a.ic.h3.tAdj != null ? a.ic.h3.tAdj.toFixed(1) : '—'})` : '—'} · next 12 months: ${a.ic && a.ic.h12 && a.ic.h12.rho != null ? `${a.ic.h12.rho >= 0 ? '+' : ''}${a.ic.h12.rho.toFixed(2)} (t ≈ ${a.ic.h12.tAdj != null ? a.ic.h12.tAdj.toFixed(1) : '—'})` : '—'} · t adjusted for overlapping windows; |t| ≥ 2 = reliable.</div>
+      <div class="bt-small" style="margin-top:3px">${escapeHTML(a.source || '')} · history since ${escapeHTML(a.histFrom || '')} — the model needs ${k === 'gold' ? '8 years of prices before its first score' : '4.5 years (200-week average) before its first score'}${a.realYears && a.realYears[0] !== a.realYears[1] ? `; the real-price average used a ${a.realYears[0]}→${a.realYears[1]}-year window as the history grew (as the radar would have)` : ''}${a.evCapMonths ? ` · evidence guard active in ${a.evCapMonths} month${a.evCapMonths === 1 ? '' : 's'}` : ''}${a.gaps ? ` · ${a.gaps} month-end${a.gaps === 1 ? '' : 's'} without a model score skipped` : ''}.</div>
+    </div>`;
+  }
+  const g = A.gold, b = A.btc;
+  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0"><b>⚠ Read with care.</b></div><ul style="margin:4px 0 0 16px;padding:0;font-size:10px;color:var(--tx2);line-height:1.55">
+    <li>Few independent tests: ${g ? `gold ${(g.cycles.years || 0).toFixed(0)} years with ${g.cycles.declines} falls of 20%+` : ''}${g && b ? '; ' : ''}${b ? `bitcoin only ${(b.cycles.years || 0).toFixed(1)} years ≈ ${b.cycles.halvings} four-year cycles` : ''}. A rule can look good or bad on so few episodes by luck.</li>
+    <li>Cash earns 0% here (conservative). A second line assumes a flat 3%/yr; Saudi deposit rates were near 1% in 2010–2016 and ~5–6% in 2023–2025.</li>
+    <li>The models' rules and weights were set before this test was run (not fitted to it), but they were designed in 2026 knowing how gold and bitcoin behaved — some hindsight is unavoidable. The momentum hurdle uses today's ${((g || b).params.rf * 100).toFixed(1)}% risk-free rate for every past month.</li>
+    <li>Gold = COMEX front-month futures (GC=F), within ~0.5% of spot; SAR returns equal USD returns (peg). Bitcoin = BTC-USD; IBIT holds bitcoin 1:1 minus ≈ 0.25%/yr and only exists since 2024.</li>
+    <li>Max drawdown from daily prices; trades at the next day's close after the month-end signal; 0.25% per switch; no taxes, zakat or bid–ask slippage beyond that.</li>
+  </ul></div>`;
+  return h;
+}
+function _btDrawAssetCharts(res) {
+  const A = res && res.assets; if (!A || typeof Chart === 'undefined') return;
+  const light = document.body.classList.contains('light');
+  const tick = light ? '#555' : '#9aa', grid = light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
+  const fmtV = v => v >= 1000 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+  for (const [k] of _BT_AM_ORDER) {
+    const a = A[k], cv = document.getElementById('bt-am-' + k);
+    if (!a || !cv || !a.curve || !(a.curve.dates || []).length) continue;
+    const C = a.curve, pos = C.pos || [], sc = C.score || [];
+    const ds = (label, data, color, extra) => Object.assign({ label, data: (data || []).map(v => v == null ? null : +(v * 100).toFixed(2)), borderColor: color, backgroundColor: color, borderWidth: 1.8, pointRadius: 0, pointHitRadius: 6, tension: 0.1, spanGaps: true }, extra || {});
+    _btCharts['am_' + k] = new Chart(cv, {
+      type: 'line',
+      data: { labels: C.dates, datasets: [
+        ds('Timing rule', C.timing, '#00d4aa', { borderWidth: 2.4, segment: { borderDash: c => pos[c.p0DataIndex] ? undefined : [4, 3] } }),
+        ds('Graded', C.graded, '#60a5fa'),
+        ds('Buy and hold', C.hold, light ? '#64748b' : '#8a9ab5'),
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { color: tick, font: { size: 9 }, boxWidth: 10, padding: 6 } },
+          tooltip: { callbacks: {
+            title: it => { if (!it.length) return ''; const i = it[0].dataIndex, s = sc[i]; return `${it[0].label}${s != null ? ` · score ${s} (${(_AT_ZONES[_atZone(s)] || {}).short || ''}) → ${pos[i] ? 'in' : 'cash'}` : ' · latest'}`; },
+            label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : fmtV(c.parsed.y)} (${c.parsed.y >= 100 ? '+' : ''}${(c.parsed.y - 100).toFixed(0)}%)` } } },
+        scales: { x: { ticks: { color: tick, font: { size: 8 }, maxTicksLimit: 7, callback: function (v) { const l = this.getLabelForValue(v); return l ? l.slice(0, 4) : l; } }, grid: { display: false } },
+                  y: { type: 'logarithmic', ticks: { color: tick, font: { size: 8 }, callback: v => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return [1, 2, 5].some(x => Math.abs(m - x) < 1e-6) ? fmtV(v) : ''; } },
+                       grid: { color: grid }, title: { display: true, text: 'value of 100', color: tick, font: { size: 8 } } } } },
+    });
+  }
+}
+function _btAssetCSV(res, row, L) {
+  const A = res && res.assets; if (!A) return;
+  for (const [k] of _BT_AM_ORDER) {
+    const a = A[k]; if (!a) continue;
+    L.push(''); row([`[${a.label} timing model — radar score at each month-end (point-in-time), traded next day; ${a.from}..${a.to}; cost ${a.params.cost} per switch; cash 0% unless stated]`]);
+    row(['verdict', a.verdict && a.verdict.text]); for (const x of (a.verdict && a.verdict.lines) || []) row(['', x]);
+    row(['strategy', 'cagr', 'total', 'maxDD', 'volatility', 'invested', 'switches', 'turnoverPerYear', 'cagrFirstHalf', 'maxDDFirstHalf', 'cagrSecondHalf', 'maxDDSecondHalf']);
+    for (const [key, s] of Object.entries(a.strategies || {})) { const h = s.halves || []; row([s.label || key, s.cagr, s.cum, s.maxDD, s.vol, s.invested, s.switches, s.turnoverYr, h[0] && h[0].cagr, h[0] && h[0].maxDD, h[1] && h[1].cagr, h[1] && h[1].maxDD]); }
+    if (a.etf) row([`${a.etf.ticker} (fee ${a.etf.fee}/yr) cagr: timing / graded / hold`, a.etf.timing, a.etf.graded, a.etf.hold]);
+    row(['halves', ...(a.halves || []).map(x => `${x.from}..${x.to} (${x.months} months)`)]);
+    row(['zone', 'months', 'n3m', 'avg3m', 'median3m', 'up3m', 'separate3mWindows', 'n12m', 'avg12m', 'median12m', 'up12m', 'separate12mWindows']);
+    for (const z of a.zones || []) row([z.label, z.months, z.n3, z.mean3, z.med3, z.pos3, z.nInd3, z.n12, z.mean12, z.med12, z.pos12, z.nInd12]);
+    row(['rankIC', 'horizonMonths', 'spearman', 'n', 't', 'tAdjusted']);
+    for (const h of [3, 12]) { const s = a.ic && a.ic['h' + h]; if (s) row(['score vs next return', h, s.rho, s.n, s.t, s.tAdj]); }
+    row(['cycles', `years ${a.cycles.years}`, `declines >= ${a.cycles.threshold}: ${a.cycles.declines}`, `non-overlapping 12m windows: ${a.cycles.nInd12}`, a.cycles.halvings != null ? `halving cycles: ${a.cycles.halvings}` : '']);
+    const C = a.curve || {};
+    row(['monthEnd', 'tradeDate', 'score', 'zone', 'timingPosition', 'price', 'timingValue', 'gradedValue', 'holdValue']);
+    for (let i = 0; i < (C.dates || []).length; i++) row([C.decided[i] || '', C.dates[i], C.score[i], C.score[i] != null ? _atZone(C.score[i]) : '', C.pos[i], C.price[i], C.timing[i], C.graded[i], C.hold[i]]);
+  }
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('bt-modal')) _btClose(); });
 // Load the server results shortly after start (background, never blocks the table).
