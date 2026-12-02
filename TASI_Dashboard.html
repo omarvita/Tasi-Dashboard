@@ -145,6 +145,18 @@ tr.data-row:hover td{background:rgba(255,255,255,.025);cursor:pointer}
 .tab{font-family:var(--mono);font-size:10px;padding:7px 12px;cursor:pointer;color:var(--tx3);border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .12s;white-space:nowrap;flex-shrink:0}
 .tab:hover{color:var(--tx2)}
 .tab.active{color:var(--acc);border-bottom-color:var(--acc);background:var(--adm);border-radius:6px 6px 0 0}
+/* PANEL TABS (💼 Portfolio, 🧪 Backtest — _PTABS): <button role="tab"> in the modal header, so the
+   bar never scrolls away; it scrolls sideways when it doesn't fit. Own class names — switchTab()
+   clears .active on every .tab in the page. Phones show the short labels (.pt-s). */
+.ptabs{display:flex;gap:0;border-bottom:1px solid var(--b1);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scroll-behavior:smooth}
+.ptabs::-webkit-scrollbar{display:none}
+.ptab{font-family:var(--mono);font-size:10px;line-height:1.25;padding:8px 12px;cursor:pointer;color:var(--tx3);background:none;border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;margin-bottom:-1px;white-space:nowrap;flex-shrink:0;transition:color .12s,background .12s}
+.ptab:hover{color:var(--tx2)}
+.ptab[aria-selected="true"]{color:var(--acc);border-bottom-color:var(--acc);background:var(--adm)}
+.ptab:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.ptab .pt-s{display:none}
+.ppane[hidden]{display:none!important}
+.ppane-empty{font-family:var(--mono);font-size:10px;color:var(--tx3);line-height:1.6;padding:18px 4px;text-align:center}
 .mbody{overflow-y:auto;flex:1;padding:12px 16px}
 /* SCORE TRIO */
 .strio{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:10px}
@@ -410,6 +422,10 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   .mbody { padding:10px 10px calc(14px + env(safe-area-inset-bottom, 0px)) !important; }
   /* Tabs: keep existing touch-friendly target */
   .tab { font-size:10px; padding:9px 11px; }
+  /* Panel tabs: short labels + tighter sides so all six fit a 390px phone (the bar scrolls below that) */
+  .ptab { padding:10px 8px; }
+  .ptab .pt-f { display:none; }
+  .ptab .pt-s { display:inline; }
   /* ── SCORE CARDS: smaller number on narrow screens ── */
   .sval { font-size:16px !important; }
   /* ── SCORE BREAKDOWN: wrap 'why' reasoning to a second line ──
@@ -1841,7 +1857,7 @@ function _portV3CommitCSVImport(rows) {
 
 function _portV3Render() {
   const el = document.getElementById('portfolio-panel');
-  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _portV3DrawCharts(); _pv3RadarWatch(); }
+  if (el) { el.dataset.pv = 'v3'; el.innerHTML = renderPortfolioV3HTML(); _ptabSyncBar('pv3', !!portfolioV3?.assets); _portV3DrawCharts(); _pv3RadarWatch(); }
 }
 
 // Strip HTML-tag-looking substrings from every string value (deep). Keys — asset ids
@@ -7807,8 +7823,103 @@ function printReport(ticker) {
   setTimeout(()=>w.print(), 500);
 }
 
+// ── PANEL TABS — 💼 Portfolio and 🧪 Backtest (owner 2026-12-02: "organize the portfolio sections and
+// the backtest sections into tabs as it is getting crowded"). Pure re-organisation: every card is still
+// built by the same code and placed in exactly ONE pane. The bar (role=tablist of <button role=tab>) sits
+// in the modal HEADER, so it never scrolls away; the panes (role=tabpanel) are in the body and the
+// inactive ones are [hidden]. Panes are always rendered with the current tab already selected, so every
+// re-render (radar / strategy / Drive sync / live prices / backtest runs) keeps the tab. The last tab per
+// panel is remembered on this device (localStorage, never synced to Drive). Charts in a hidden pane are
+// created at zero size; Chart.js re-measures when the pane appears (ResizeObserver) and _ptabShow also
+// resizes them straight away.
+const _PTABS = {
+  pv3: { key: 'tasi_portfolio_tab', def: 'overview', modal: 'portfolio-modal', body: 'portfolio-panel', label: 'Portfolio sections',
+    charts: () => (typeof _portV3Charts !== 'undefined' ? _portV3Charts : null), cur: null,
+    tabs: [{ id: 'overview', label: 'Overview', short: 'Overview' }, { id: 'radar', label: 'Radar & Strategy', short: 'Radar' },
+           { id: 'holdings', label: 'Holdings', short: 'Holdings' }, { id: 'perf', label: 'Performance', short: 'Performance' },
+           { id: 'income', label: 'Income', short: 'Income' }, { id: 'tools', label: 'Tools', short: 'Tools' }] },
+  bt: { key: 'tasi_backtest_tab', def: 'summary', modal: 'bt-modal', body: 'bt-body', label: 'Backtest sections',
+    charts: () => (typeof _btCharts !== 'undefined' ? _btCharts : null), cur: null,
+    tabs: [{ id: 'summary', label: 'Summary', short: 'Summary' }, { id: 'lab', label: 'Strategy lab', short: 'Lab' },
+           { id: 'signals', label: 'Signals & weights', short: 'Signals' }, { id: 'assets', label: 'Gold & Bitcoin', short: 'Gold & BTC' },
+           { id: 'tm', label: 'Time machine', short: 'Time machine' }, { id: 'data', label: 'Data', short: 'Data' }] },
+};
+// A stored / requested tab id → a known id of that panel, else the default.
+function _ptabParse(raw, tabs, def) { return typeof raw === 'string' && tabs.some(t => t.id === raw) ? raw : def; }
+function _ptabCur(p) {
+  const P = _PTABS[p];
+  if (P.cur == null) { let raw = null; try { raw = localStorage.getItem(P.key); } catch (e) {} P.cur = _ptabParse(raw, P.tabs, P.def); }
+  return P.cur;
+}
+function _ptabSet(p, id) {
+  const P = _PTABS[p]; P.cur = _ptabParse(id, P.tabs, P.def);
+  try { localStorage.setItem(P.key, P.cur); } catch (e) {}
+  return P.cur;
+}
+function _ptabBarHTML(p) {
+  const P = _PTABS[p], cur = _ptabCur(p);
+  return `<div class="ptabs" id="${p}-tabs" role="tablist" aria-label="${escapeHTML(P.label)}" onkeydown="_ptabKey(event,${_jsArg(p)})">${P.tabs.map(t => {
+    const on = t.id === cur;
+    return `<button type="button" class="ptab" role="tab" id="${p}-tab-${t.id}" data-tab="${t.id}" aria-controls="${p}-pane-${t.id}" aria-selected="${on}" tabindex="${on ? 0 : -1}" onclick="_ptabShow(${_jsArg(p)},${_jsArg(t.id)})"><span class="pt-f">${escapeHTML(t.label)}</span><span class="pt-s">${escapeHTML(t.short || t.label)}</span></button>`;
+  }).join('')}</div>`;
+}
+// parts = { tabId: html } → one pane per tab, only the current one visible.
+function _ptabPanesHTML(p, parts) {
+  const P = _PTABS[p], cur = _ptabCur(p);
+  return P.tabs.map(t => `<div class="ppane" role="tabpanel" id="${p}-pane-${t.id}" aria-labelledby="${p}-tab-${t.id}"${t.id === cur ? '' : ' hidden'}>${parts[t.id] || ''}</div>`).join('');
+}
+// Put the bar in the modal header when the panel shows panes (show = true), remove it otherwise.
+function _ptabSyncBar(p, show) {
+  const P = _PTABS[p], modal = document.getElementById(P.modal); if (!modal) return;
+  let bar = document.getElementById(p + '-tabs');
+  if (!show) { if (bar) bar.remove(); return; }
+  if (!bar) { const head = modal.querySelector('.mhead'); if (!head) return; head.insertAdjacentHTML('beforeend', _ptabBarHTML(p)); bar = document.getElementById(p + '-tabs'); }
+  _ptabMark(p);
+}
+function _ptabMark(p) {
+  const cur = _ptabCur(p), bar = document.getElementById(p + '-tabs'); if (!bar) return;
+  bar.querySelectorAll('[role="tab"]').forEach(b => {
+    const on = b.dataset.tab === cur;
+    b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+    if (on) _ptabReveal(bar, b);
+  });
+}
+// Scroll the bar sideways (never the page) so the selected tab is fully visible.
+function _ptabReveal(bar, b) {
+  if (bar.scrollWidth <= bar.clientWidth + 1) return;
+  const br = bar.getBoundingClientRect(), r = b.getBoundingClientRect();
+  if (r.left < br.left || r.right > br.right) bar.scrollLeft += (r.left + r.width / 2) - (br.left + br.width / 2);
+}
+// Switch tab: remember it, show its pane, scroll the body to the top and size the pane's charts.
+function _ptabShow(p, id, opts) {
+  const P = _PTABS[p]; if (!P) return;
+  const cur = _ptabSet(p, id);
+  _ptabMark(p);
+  let pane = null;
+  for (const t of P.tabs) { const el = document.getElementById(p + '-pane-' + t.id); if (!el) continue; el.hidden = t.id !== cur; if (t.id === cur) pane = el; }
+  const body = document.getElementById(P.body);
+  if (body && !(opts && opts.keepScroll)) body.scrollTop = 0;
+  if (pane) _ptabResizeCharts(pane, P.charts());
+}
+function _ptabResizeCharts(pane, charts) {
+  if (typeof Chart === 'undefined' || !charts || !pane) return;
+  for (const ch of Object.values(charts)) { try { if (ch && ch.canvas && pane.contains(ch.canvas)) ch.resize(); } catch (e) {} }
+}
+// ← → Home End move between tabs (WAI-ARIA tabs pattern, automatic activation).
+function _ptabKey(ev, p) {
+  const P = _PTABS[p]; if (!P) return;
+  const ids = P.tabs.map(t => t.id); let i = ids.indexOf(_ptabCur(p));
+  if (ev.key === 'ArrowRight') i = (i + 1) % ids.length; else if (ev.key === 'ArrowLeft') i = (i - 1 + ids.length) % ids.length;
+  else if (ev.key === 'Home') i = 0; else if (ev.key === 'End') i = ids.length - 1; else return;
+  ev.preventDefault();
+  _ptabShow(p, ids[i]);
+  const b = document.getElementById(p + '-tab-' + ids[i]); if (b) { try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); } }
+}
+
 // ── PORTFOLIO PANEL (full screen) ──
-function showPortfolioPanel() {
+// tab (optional): open on that tab (_PTABS.pv3 ids); otherwise the last one used on this device.
+function showPortfolioPanel(tab) {
+  if (typeof tab === 'string') _ptabSet('pv3', tab);
   const existing = document.getElementById('portfolio-modal');
   if(existing) existing.remove();
   const useV3 = portfolioV3?.schema === 3 && portfolioV3?.assets;
@@ -7836,6 +7947,7 @@ function showPortfolioPanel() {
     </div>
   </div></div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  _ptabSyncBar('pv3', !!useV3);
   if (useV3) { _portV3DrawCharts(); _portV3RefreshLinkedFunds(); _pv3RadarWatch(); }
 }
 
@@ -7879,8 +7991,13 @@ function renderPortfolioV3HTML() {
   const best = ranked[0], worst = ranked[ranked.length-1];
   const fmtSAR = v => Math.abs(v)>=1e6?(v/1e6).toFixed(2)+'M':Math.round(v).toLocaleString();
 
-  // ── Summary cards ──
-  let html = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;margin-bottom:14px">
+  // ── Tabs (_PTABS.pv3): every card below is built as before and goes into exactly ONE pane ──
+  const P = { overview: '', radar: '', holdings: '', perf: '', income: '', tools: '' };
+  const cardsGrid = inner => inner.trim() ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;margin-bottom:14px">${inner}</div>` : '';
+  const paneLbl = t => `<div class="mil" style="margin:0 0 6px;letter-spacing:.06em">${t}</div>`;
+
+  // ── OVERVIEW: value & return summary cards ──
+  P.overview += cardsGrid(`
     <div class="mi"><div class="mil">Total Value</div><div class="miv" style="font-size:13px;font-weight:700">${totalMV>=1e6?(totalMV/1e6).toFixed(2)+'M':totalMV.toFixed(0)} SAR</div></div>
     <div class="mi"><div class="mil">Total Cost</div><div class="miv">${totalCost>=1e6?(totalCost/1e6).toFixed(2)+'M':totalCost.toFixed(0)} SAR</div></div>
     <div class="mi"><div class="mil">P&amp;L</div><div class="miv" style="color:${pnlC}">${totalPnL>=0?'+':''}${totalPnL.toFixed(0)} SAR<br><span style="font-size:9px">${totalPnL>=0?'+':''}${totalPnLPct.toFixed(1)}%</span></div></div>
@@ -7892,7 +8009,11 @@ function renderPortfolioV3HTML() {
     ${totalFees>0?`<div class="mi"><div class="mil" data-tip="Total brokerage fees recorded across all transactions.">Fees Paid</div><div class="miv" style="color:var(--tx2);font-size:12px">${fmtSAR(totalFees)}</div></div>`:''}
     ${dayChangeable>0?`<div class="mi"><div class="mil">Today (Live)</div><div class="miv" style="color:${totalDayChange>=0?'var(--green)':'var(--red)'}">${totalDayChange>=0?'+':''}${totalDayChange.toFixed(0)} SAR<br><span style="font-size:9px">${totalDayPct>=0?'+':''}${totalDayPct.toFixed(2)}%</span></div></div>`:''}
     ${best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(best.id)})"><div class="mil">Best Performer</div><div class="miv" style="font-size:11px;color:${best.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(best.a))}<br><span style="font-size:9px">${best.pnlPct>=0?'+':''}${best.pnlPct.toFixed(1)}%</span></div></div>`:''}
-    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}
+    ${worst&&worst!==best?`<div class="mi" style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(worst.id)})"><div class="mil">Worst Performer</div><div class="miv" style="font-size:11px;color:${worst.pnlPct>=0?'var(--green)':'var(--red)'}">${escapeHTML(shortNm(worst.a))}<br><span style="font-size:9px">${worst.pnlPct>=0?'+':''}${worst.pnlPct.toFixed(1)}%</span></div></div>`:''}`);
+  P.overview += `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:-8px 0 10px;line-height:1.5">ⓘ <b>Portfolio CAGR</b> is money-weighted (XIRR) and <b>includes dividends</b>. <b>TWR</b> removes contribution-timing effects. The <b>Price CAGR</b> column in <b>Holdings</b> is price-only. Risk and the comparison with TASI are under <b>Performance</b>.</div>`;
+
+  // ── PERFORMANCE: risk & vs-TASI cards (the charts follow further down) ──
+  const perfCards = cardsGrid(`
     ${risk?`<div class="mi"><div class="mil" data-tip="Annualized standard deviation of monthly portfolio returns × √12. Measures how much the portfolio's value fluctuates month-to-month.">Volatility</div><div class="miv" style="color:var(--tx2)">${(risk.vol*100).toFixed(1)}%/yr</div></div>`:''}
     ${risk?`<div class="mi"><div class="mil" data-tip="Largest peak-to-trough decline in portfolio value (from highest point to lowest point before recovering). Lower is better.">Max Drawdown</div><div class="miv" style="color:${risk.maxDD>0.2?'var(--red)':risk.maxDD>0.1?'var(--amb)':'var(--tx2)'}">${(risk.maxDD*100).toFixed(1)}%</div></div>`:''}
     ${risk?.sharpe!=null?`<div class="mi"><div class="mil" data-tip="Sharpe Ratio = (Portfolio CAGR − ${rfPct}% Saudi risk-free rate) ÷ Volatility. Above 1 = good risk-adjusted return; below 0 = not compensated for risk.">Sharpe Ratio</div><div class="miv" style="color:${sharpeC}">${risk.sharpe.toFixed(2)}</div></div>`:''}
@@ -7900,21 +8021,23 @@ function renderPortfolioV3HTML() {
     <div class="mi"><div class="mil" data-tip="Alpha (Jensen's) = the extra return per year you earned beyond what TASI including dividends (TASI + ${tasiDy}%/yr) would have given for the same market risk (your beta), after the ${rfPct}% risk-free rate. Positive = your picks added value; negative = an index fund would have done better for that risk. Below: your annualized return vs TASI total return over the same ${vs.n} months.">Alpha vs TASI ⓘ</div><div class="miv" style="color:${vs.alpha>=0?'var(--green)':'var(--red)'}">${vs.alpha>=0?'+':''}${(vs.alpha*100).toFixed(1)}%/yr<br><span style="font-size:9px;color:var(--tx3)">you ${(vs.pAnn*100).toFixed(1)}% · TASI ${(vs.bAnn*100).toFixed(1)}%</span></div></div>
     <div class="mi"><div class="mil" data-tip="Beta = how much your portfolio tends to move when TASI moves. 1.0 = moves with the market; 0.7 = about 70% of the market's swings; above 1 = amplifies them. Correlation (0 to 1) shows how closely the two move together — low correlation makes beta less meaningful.">Beta (vs TASI)</div><div class="miv" style="color:var(--tx2)">${vs.beta.toFixed(2)}<br><span style="font-size:9px;color:var(--tx3)">corr ${vs.corr!=null?vs.corr.toFixed(2):'—'}</span></div></div>
     <div class="mi"><div class="mil" data-tip="Tracking error = how far your monthly returns stray from TASI incl. dividends, as an annual % (standard deviation of the monthly difference × √12). Low (under ~4%) = index-like; high = very different from the index. Information ratio (IR) = your average yearly lead over TASI ÷ tracking error: how consistently you beat it. Above 0.5 is good, above 1 is rare.">Tracking Error</div><div class="miv" style="color:var(--tx2)">${(vs.te*100).toFixed(1)}%/yr<br><span style="font-size:9px;color:${vs.ir==null?'var(--tx3)':vs.ir>=0?'var(--green)':'var(--red)'}">IR ${vs.ir!=null?vs.ir.toFixed(2):'—'}</span></div></div>
-    ${vs.upCap!=null||vs.downCap!=null?`<div class="mi"><div class="mil" data-tip="Up capture = how much of TASI's gains you caught in the months TASI rose (100% = all of them). Down capture = how much of its losses you took in the months it fell — lower is better. Ideal: up above 100%, down below 100%.">Up / Down Capture</div><div class="miv" style="color:var(--tx2);font-size:11px">${vs.upCap!=null?(vs.upCap*100).toFixed(0)+'%':'—'} / ${vs.downCap!=null?(vs.downCap*100).toFixed(0)+'%':'—'}</div></div>`:''}`}
-  </div>
-  <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:-8px 0 10px;line-height:1.5">ⓘ <b>Portfolio CAGR</b> is money-weighted (XIRR) and <b>includes dividends</b>. <b>TWR</b> removes contribution-timing effects. <b>Price CAGR</b> column below is price-only. Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
+    ${vs.upCap!=null||vs.downCap!=null?`<div class="mi"><div class="mil" data-tip="Up capture = how much of TASI's gains you caught in the months TASI rose (100% = all of them). Down capture = how much of its losses you took in the months it fell — lower is better. Ideal: up above 100%, down below 100%.">Up / Down Capture</div><div class="miv" style="color:var(--tx2);font-size:11px">${vs.upCap!=null?(vs.upCap*100).toFixed(0)+'%':'—'} / ${vs.downCap!=null?(vs.downCap*100).toFixed(0)+'%':'—'}</div></div>`:''}`}`);
+  if (perfCards) P.perf += paneLbl('Risk &amp; vs TASI') + perfCards;
+  P.perf += `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:${perfCards ? '-8px' : '0'} 0 10px;line-height:1.5">ⓘ Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
 
-  // ── 🎯 Opportunity Radar — buy-timing per holding (right after the summary: the owner's main question) ──
-  html += _pv3RadarHTML();
-  // ── 📋 Strategy — Top-10, hold while viable (live rank; same status text as the radar's stock rows) ──
-  try { html += _pv3StrategyHTML(); } catch (e) { console.warn('[Strategy]', e); }
+  // ── RADAR & STRATEGY ──
+  // 🎯 Opportunity Radar — buy-timing per holding (the owner's main question)
+  P.radar += _pv3RadarHTML();
+  // 📋 Strategy — Top-10, hold while viable (live rank; same status text as the radar's stock rows)
+  try { P.radar += _pv3StrategyHTML(); } catch (e) { console.warn('[Strategy]', e); }
+  if (!P.radar) P.radar = `<div class="ppane-empty">🎯 The Opportunity Radar and 📋 Strategy card appear once your holdings have prices.</div>`;
 
-  // ── Concentration & risk panel ──
+  // ── OVERVIEW (cont.): concentration & risk panel ──
   if (conc) {
     const hhiColor = conc.hhi>25?'var(--red)':conc.hhi>15?'var(--amb)':'var(--green)';
     const fxFlag = conc.fxPct>20;
     const concTop3Nm = rows.filter(r=>r.mv>0).slice().sort((a,b)=>b.mv-a.mv).slice(0,3).map(r=>shortNm(r.a)).join(', ');
-    html += `<div class="mi" style="padding:9px 12px;margin-bottom:10px;display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+    P.overview += `<div class="mi" style="padding:9px 12px;margin-bottom:10px;display:flex;gap:18px;flex-wrap:wrap;align-items:center">
       <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap">🔬 Risk &amp; Concentration</div>
       <div style="font-family:var(--mono);font-size:9px" title="Herfindahl-Hirschman Index: sum of squared weight fractions × 100. Below 10 = diversified, 10–25 = moderate, above 25 = concentrated.">HHI <span style="color:${hhiColor};font-weight:600">${conc.hhi.toFixed(1)}</span><span style="color:var(--tx3)">/100</span></div>
       <div style="font-family:var(--mono);font-size:9px" title="Largest single holding as % of total portfolio.">Top holding <span style="color:${conc.top1>40?'var(--amb)':'var(--tx2)'};font-weight:600">${conc.top1.toFixed(1)}%</span></div>
@@ -7923,13 +8046,14 @@ function renderPortfolioV3HTML() {
     </div>`;
   }
 
-  // ── Dividend calendar ──
+  // ── INCOME: dividend calendar (shown below the income chart) ──
+  let incCal = '';
   const divCal = _portV3DivCalendar();
   if (divCal.upcoming.length) {
     const nowStr = new Date().toISOString().slice(0,10);
     const fmtDate = d => { const dt=new Date(d); return dt.toLocaleString('en-SA',{month:'short',year:'2-digit'}); };
     const freqLabel = m => m===1?'monthly':m===3?'quarterly':m===6?'semi-ann':'annual';
-    html += `<div class="mi" style="padding:10px;margin-bottom:10px">
+    incCal += `<div class="mi" style="padding:10px;margin-bottom:10px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
         <span class="mil">📅 Dividend Calendar</span>
         <span style="font-family:var(--mono);font-size:9px;color:var(--green)">Fwd 12m: +${fmtSAR(divCal.totalFwd12m)} SAR est.</span>
@@ -7947,23 +8071,29 @@ function renderPortfolioV3HTML() {
     </div>`;
   }
 
-  // ── Charts: performance over time, allocation, return-by-asset ──
+  // ── Charts (same cards and canvases as before): allocation → Overview, performance → Performance,
+  //    dividend income → Income. _portV3DrawCharts draws them all; _ptabShow sizes a pane's charts when it opens. ──
   const bmBtn = (mode, label) => `<button onclick="_portV3SetBenchmark('${mode}')" style="font-family:var(--mono);font-size:8px;padding:1px 7px;background:${_pv3BenchmarkMode===mode?'var(--acc)':'var(--bg2)'};color:${_pv3BenchmarkMode===mode?'var(--bg)':'var(--tx3)'};border:1px solid ${_pv3BenchmarkMode===mode?'var(--acc)':'var(--b2)'};border-radius:3px;cursor:pointer">${label}</button>`;
-  html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:14px">
-    <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📈 Portfolio Performance</span><div style="display:flex;gap:3px;align-items:center">${bmBtn('tasi','TASI')}${bmBtn('spy','S&P500')}${bmBtn('none','Off')}<button onclick="_portV3ExpandChart('perf')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer;margin-left:4px">⛶</button></div></div><div style="height:200px"><canvas id="pv3-perf"></canvas></div></div>
+  P.overview += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:14px">
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">🥧 Allocation</span><button onclick="_portV3ExpandChart('alloc')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-alloc"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">🏷️ Sector / Class</span><button onclick="_portV3ExpandChart('sector')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-sector"></canvas></div></div>
-    <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
+  </div>`;
+  P.perf += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:14px">
+    <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📈 Portfolio Performance</span><div style="display:flex;gap:3px;align-items:center">${bmBtn('tasi','TASI')}${bmBtn('spy','S&P500')}${bmBtn('none','Off')}<button onclick="_portV3ExpandChart('perf')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer;margin-left:4px">⛶</button></div></div><div style="height:200px"><canvas id="pv3-perf"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Return on Cost (over time)</span><button onclick="_portV3ExpandChart('cumret')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-cumret"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Drawdown</span><button onclick="_portV3ExpandChart('drawdown')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:200px"><canvas id="pv3-drawdown"></canvas></div></div>
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div><div style="height:170px"><canvas id="pv3-apr"></canvas></div></div>
   </div>`;
+  P.income += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px">
+    <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" style="font-family:var(--mono);font-size:8px;padding:1px 6px;background:var(--bg2);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);cursor:pointer">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
+  </div>`;
+  P.income += incCal;
 
-  // ── Target allocation / rebalance (only assets with a target set) ──
+  // ── OVERVIEW (cont.): target allocation / rebalance (only assets with a target set) ──
   const targeted = rows.filter(r => (r.a.target||0) > 0);
   if (targeted.length) {
     const sumTarget = targeted.reduce((s,r)=>s+(r.a.target||0),0);
-    html += `<div class="mi" style="padding:10px;margin-bottom:14px">
+    P.overview += `<div class="mi" style="padding:10px;margin-bottom:14px">
       <div class="mil" style="margin-bottom:6px">🎯 Target Allocation / Rebalance <span style="color:var(--tx3)">(targets sum ${sumTarget.toFixed(0)}%)</span></div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
         <thead><tr style="border-bottom:1px solid var(--b2)">${['Asset','Current %','Target %','Drift','Action'].map((h,i)=>`<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-align:${i===0?'left':'right'};padding:3px 6px;font-weight:400">${h}</th>`).join('')}</tr></thead><tbody>
@@ -7985,7 +8115,8 @@ function renderPortfolioV3HTML() {
     </div>`;
   }
 
-  html += `<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button onclick="_portV3AddAssetForm()" style="font-family:var(--mono);font-size:10px;padding:6px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:5px;cursor:pointer">➕ Add Asset</button></div>`;
+  // ── HOLDINGS: add button, asset table, closed positions ──
+  P.holdings += `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span style="font-family:var(--mono);font-size:8.5px;color:var(--tx3);line-height:1.5">Tap a holding for its chart, transactions, dividends and NAV updates.</span><button onclick="_portV3AddAssetForm()" style="font-family:var(--mono);font-size:10px;padding:6px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:5px;cursor:pointer">➕ Add Asset</button></div>`;
 
   // ── Asset table ──
   const typeBadge = a => {
@@ -7995,7 +8126,7 @@ function renderPortfolioV3HTML() {
     return '<span style="font-size:8px;padding:1px 5px;background:#1a0a2a;color:#a78bfa;border-radius:3px;font-family:var(--mono);font-weight:600">FUND</span>';
   };
 
-  html += `<div style="overflow-x:auto;margin-bottom:12px"><table class="ft">
+  P.holdings += `<div style="overflow-x:auto;margin-bottom:12px"><table class="ft">
     <thead><tr>
       <th>Asset</th><th>Type</th><th>Units</th><th>Avg Cost</th>
       <th>Price (SAR)</th><th>Market Value</th><th>P&amp;L</th>
@@ -8015,7 +8146,7 @@ function renderPortfolioV3HTML() {
     const cagrStr = cagr != null ? (cagr*100).toFixed(1)+'%' : '—';
     const tkBadge = a.type === 'tasi' ? `<span class="tk" style="font-size:10px">${(a.ticker||'').replace('.SR','')}</span> ` : '';
     const nameCell = `${tkBadge}<span style="font-size:${a.type==='tasi'?9:10}px;color:${a.type==='tasi'?'var(--tx3)':'var(--tx)'}">${escapeHTML(a.name||id)}</span>`;
-    html += `<tr style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(id)})" title="Click for chart, history &amp; transactions">
+    P.holdings += `<tr style="cursor:pointer" onclick="_portV3AssetDetail(${_jsArg(id)})" title="Click for chart, history &amp; transactions">
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
       <td>${typeBadge(a)}</td>
       <td style="font-family:var(--mono);font-size:10px">${unitStr}</td>
@@ -8028,14 +8159,14 @@ function renderPortfolioV3HTML() {
     </tr>`;
   }
 
-  html += `</tbody></table></div>`;
+  P.holdings += `</tbody></table></div>`;
 
   // ── Closed positions (fully sold) ──
   const cp = _portV3ClosedPositions();
   if (cp.closed.length) {
     const trC = cp.totalReturn >= 0 ? 'var(--green)' : 'var(--red)';
     const trPct = cp.totInvested > 0 ? cp.totalReturn / cp.totInvested * 100 : 0;
-    html += `<details style="margin-bottom:12px;border:1px solid var(--b1);border-radius:6px;background:var(--bg2)">
+    P.holdings += `<details style="margin-bottom:12px;border:1px solid var(--b1);border-radius:6px;background:var(--bg2)">
       <summary style="cursor:pointer;padding:8px 12px;font-family:var(--mono);font-size:10px;color:var(--tx2);user-select:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
         <span>📕 Closed Positions <span style="color:var(--tx3)">· ${cp.closed.length} fully sold</span></span>
         <span style="color:var(--tx3)">Realized + dividends: <span style="color:${trC};font-weight:600">${cp.totalReturn>=0?'+':''}${cp.totalReturn.toFixed(0)} SAR (${trPct>=0?'+':''}${trPct.toFixed(1)}%)</span></span>
@@ -8058,7 +8189,7 @@ function renderPortfolioV3HTML() {
       const realC = c.realized >= 0 ? 'var(--green)' : 'var(--red)';
       const annC = c.annual == null ? 'var(--tx3)' : c.annual >= 0 ? 'var(--green)' : 'var(--red)';
       const held = `${(c.firstBuy||'').slice(0,7)}<br><span style="font-size:8px;color:var(--tx3)">→ ${(c.lastSell||'').slice(0,7)}</span>`;
-      html += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail(${_jsArg(c.id)})" title="Click for full history, transactions &amp; realized tax lots">
+      P.holdings += `<tr style="cursor:pointer;opacity:.85" onclick="_portV3AssetDetail(${_jsArg(c.id)})" title="Click for full history, transactions &amp; realized tax lots">
         <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(a.name||c.id)}">${nameCell} <span style="font-size:8px;color:var(--tx3)">📈</span></td>
         <td>${typeBadge(a)}</td>
         <td style="font-family:var(--mono);font-size:9px;color:var(--tx2)">${held}</td>
@@ -8070,30 +8201,34 @@ function renderPortfolioV3HTML() {
         <td style="white-space:nowrap;text-align:right;color:var(--tx3);font-size:11px">›</td>
       </tr>`;
     }
-    html += `</tbody></table></div>
-      <div style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);padding:0 12px 8px">Realized gains are already included in the headline Portfolio CAGR, Total Return, and Realized P&amp;L above. Click a row for the full transaction history and FIFO realized lots. To hide a position permanently, open it and use Remove.</div>
+    P.holdings += `</tbody></table></div>
+      <div style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);padding:0 12px 8px">Realized gains are already included in the headline Portfolio CAGR, Total Return, and Realized P&amp;L on the Overview tab. Click a row for the full transaction history and FIFO realized lots. To hide a position permanently, open it and use Remove.</div>
     </details>`;
   }
 
-  // ── Zakat estimate (collapsible) ──
-  html += _portV3ZakatHTML();
+  // ── INCOME (cont.): zakat estimate (collapsible) ──
+  P.income += _portV3ZakatHTML();
 
-  // ── Footer actions ──
+  // ── TOOLS: the former footer actions (same buttons and handlers), one line of explanation each ──
   const gdConnected = typeof GD_TOKEN !== 'undefined' && GD_TOKEN;
-  html += `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--b1)">
-    <button onclick="_portV3AddAssetForm()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">➕ Add Asset</button>
-    <button onclick="_portV3ImportFile()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Replace with a newer portfolio.json file">📂 Import File</button>
-    <button onclick="_portV3ShowCSVImport()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Bulk import transactions and dividends from CSV">📥 CSV Import</button>
-    ${gdConnected
-      ? `<button onclick="_portV3GdSave().then(()=>showToast('✓ Saved to Google Drive'))" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--green);border:1px solid var(--green);border-radius:4px;cursor:pointer" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
-      : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer;opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`}
-    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`:''}
-    <button onclick="_portV3ExportCSV()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">⬇ Export CSV</button>
-    <button onclick="_portV3ExportJSON()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Download full portfolio JSON for backup">⬇ Export JSON</button>
-    <button onclick="_portV3PrintSnapshot()" style="font-family:var(--mono);font-size:9px;padding:5px 11px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Open a dated point-in-time snapshot of your portfolio (value, P&amp;L, metrics, calendar) in a new tab — print to PDF to keep a timestamped record">📸 Snapshot</button>
-    <div style="margin-left:auto;font-family:var(--mono);font-size:8px;color:var(--tx3)">${Object.keys(assets).length} assets · ${gdConnected?'☁ Drive connected':'💾 Local only'}</div>
-  </div>`;
-  return html;
+  const tool = (btn, txt) => `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--b1)"><div style="flex:0 0 132px;max-width:46%">${btn}</div><div style="font-family:var(--mono);font-size:8.5px;color:var(--tx3);line-height:1.5;min-width:0;overflow-wrap:anywhere">${txt}</div></div>`;
+  const TB = 'font-family:var(--mono);font-size:9px;padding:5px 11px;border-radius:4px;cursor:pointer;width:100%;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  P.tools += paneLbl('Add, import &amp; export') + `<div style="margin-bottom:10px">
+    ${tool(`<button onclick="_portV3AddAssetForm()" style="${TB}background:var(--adm);color:var(--acc);border:1px solid var(--acc)">➕ Add Asset</button>`, 'Add a Saudi stock, ETF, fund or gold holding (with the date you bought it).')}
+    ${tool(`<button onclick="_portV3ImportFile()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Replace with a newer portfolio.json file">📂 Import File</button>`, 'Replace the portfolio with a newer portfolio.json file — checked and confirmed first; a backup copy stays on this device.')}
+    ${tool(`<button onclick="_portV3ShowCSVImport()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Bulk import transactions and dividends from CSV">📥 CSV Import</button>`, 'Bulk import transactions and dividends from a CSV file (preview before importing).')}
+    ${tool(gdConnected
+      ? `<button onclick="_portV3GdSave().then(()=>showToast('✓ Saved to Google Drive'))" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
+      : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`,
+      gdConnected ? 'Save the portfolio to your Google Drive now.' : 'Connect Google Drive in ⚙ Settings to enable cloud save.')}
+    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)55" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding).'):''}
+    ${tool(`<button onclick="_portV3ExportCSV()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⬇ Export CSV</button>`, 'Download your holdings (units, cost, value, P&amp;L, CAGR) as a spreadsheet.')}
+    ${tool(`<button onclick="_portV3ExportJSON()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Download full portfolio JSON for backup">⬇ Export JSON</button>`, 'Download the full portfolio JSON for backup.')}
+    ${tool(`<button onclick="_portV3PrintSnapshot()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Open a dated point-in-time snapshot of your portfolio (value, P&amp;L, metrics, calendar) in a new tab — print to PDF to keep a timestamped record">📸 Snapshot</button>`, 'Open a dated point-in-time snapshot (value, P&amp;L, metrics, calendar) in a new tab — print to PDF to keep a timestamped record.')}
+  </div>
+  <div style="font-family:var(--mono);font-size:8px;color:var(--tx3)">${Object.keys(assets).length} assets · ${gdConnected?'☁ Drive connected':'💾 Local only'}</div>`;
+
+  return _ptabPanesHTML('pv3', P);
 }
 
 function renderPortfolioHTML(stats) {
