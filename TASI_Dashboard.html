@@ -4096,25 +4096,15 @@ function _pv3RadarHTML() {
     const cf = rk.cash[0];
     head = `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
   }
-  // ── Market risk dial (owner 2026-12-02): the backtest found market filters did NOT raise Top-10 returns as an
-  // on/off switch, but weak breadth (few stocks above their 200-day average) was followed by weak 12-month returns
-  // (rank corr ≈ +0.6) and halving exposure when breadth AND the TASI 12-month trend were both negative cut the
-  // worst drop roughly in half. So: a "how fast to buy" note, not a sell signal. Same indicator helpers as the lab.
+  // ── Market risk dial (_pv3MarketDial — shared with the 📋 Strategy card) ──
   try {
-    const series = (typeof allData !== 'undefined' ? allData : []).filter(d => d && !d.delisted && (d.closes || []).length >= 200 && (d.timestamps || []).length === d.closes.length)
-      .map(d => { const cl = typeof _btCleanFor === 'function' ? _btCleanFor(d) : null; return { c: (cl && cl.c) || d.closes, ts: d.timestamps }; });
-    const now = Date.now();
-    const br = typeof _btBreadth200At === 'function' ? _btBreadth200At(series, now) : null;
-    const tr = (typeof _btTasiTrendAt === 'function' && typeof tasiIndex !== 'undefined' && tasiIndex.closes?.length) ? _btTasiTrendAt(tasiIndex.timestamps, tasiIndex.closes, now) : null;
-    if (br || tr) {
-      const weakB = br && br.v < 0.5, weakT = tr && tr.r < 0;
-      const bTxt = br ? `${Math.round(br.v * 100)}% of stocks above their 200-day average` : 'breadth n/a';
-      const tTxt = tr ? `TASI ${tr.r >= 0 ? '+' : ''}${(tr.r * 100).toFixed(0)}% over 12 months` : 'TASI trend n/a';
-      const dial = weakB && weakT
-        ? `<span style="color:var(--amb)">⚖ Market risk dial: <b>weak</b></span> — ${bTxt}, ${tTxt}. In the backtest a weak market was followed by a soft year and half-sized buying halved the worst drop, so <b>add new money in stages</b> (e.g. half now, the rest over the coming months). Not a sell signal — the stock picks held up better than the market.`
-        : weakB || weakT
-        ? `<span style="color:var(--tx2)">⚖ Market risk dial: <b>mixed</b></span> — ${bTxt}, ${tTxt}. Normal buying; consider staging larger amounts.`
-        : `<span style="color:var(--green)">⚖ Market risk dial: <b>supportive</b></span> — ${bTxt}, ${tTxt}.`;
+    const dl = _pv3MarketDial();
+    if (dl) {
+      const dial = dl.state === 'weak'
+        ? `<span style="color:var(--amb)">⚖ Market risk dial: <b>weak</b></span> — ${dl.bTxt}, ${dl.tTxt}. In the backtest a weak market was followed by a soft year and half-sized buying halved the worst drop, so <b>add new money in stages</b> (e.g. half now, the rest over the coming months). Not a sell signal — the stock picks held up better than the market.`
+        : dl.state === 'mixed'
+        ? `<span style="color:var(--tx2)">⚖ Market risk dial: <b>mixed</b></span> — ${dl.bTxt}, ${dl.tTxt}. Normal buying; consider staging larger amounts.`
+        : `<span style="color:var(--green)">⚖ Market risk dial: <b>supportive</b></span> — ${dl.bTxt}, ${dl.tTxt}.`;
       head += `<br><span style="color:var(--tx3)">${dial} <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Evidence</a></span>`;
     }
   } catch (e) {}
@@ -4129,6 +4119,15 @@ function _pv3RadarHTML() {
     const cf = rk.cash[0];
     nextLine = `💵 Next SAR → ${cf ? `<b>${escapeHTML(cf.name)}</b> <span style="color:var(--tx3)">(cash-like) until a holding reaches the Accumulate zone</span>` : '<span style="color:var(--tx3)">keep it as cash until a holding reaches the Accumulate zone (60+)</span>'}.`;
   }
+
+  // 📋 Strategy status per stock holding — the SAME evaluation as the Strategy card (_pv3StrategyState)
+  let strat = null; try { strat = _pv3StrategyState(); } catch (e) { strat = null; }
+  const stratLine = it => {
+    if (it.kind !== 'stock' || !strat) return '';
+    const s = strat.byId.get(it.id); if (!s) return '';
+    const col = s.status === 'keep' ? 'var(--green)' : s.status === 'sell' ? 'var(--amb)' : 'var(--tx3)';
+    return `<div style="${T};margin-top:2px;color:${col};overflow-wrap:anywhere">📋 ${escapeHTML(_stratLabel(s, strat.cfg))}${s.rank ? ` <span style="color:var(--tx3)">· of ${strat.n}</span>` : ''}</div>`;
+  };
 
   // ── One expandable row per holding ──
   const rowsHtml = rk.ordered.map(it => {
@@ -4172,6 +4171,7 @@ function _pv3RadarHTML() {
           ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
         ${mt ? `<div style="${T};margin-top:2px;color:${mt.col};overflow-wrap:anywhere">${mt.icon} ${escapeHTML(res.modelTag)}${res.model === 'bitcoin' && it.a.ticker ? ` <span style="color:var(--tx3)">· ${escapeHTML(String(it.a.ticker))} analysed through bitcoin's own history</span>` : ''}</div>` : ''}
+        ${stratLine(it)}
         ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
   }).join('');
@@ -4212,17 +4212,322 @@ function _pv3RadarDataSig() {
   }
   return [snap, bt, typeof _stockOpportunity === 'function' ? 1 : 0, Math.round(s * 100)].join('|');
 }
+// One timer for the radar AND the 📋 Strategy card: the radar re-renders when its own inputs or the
+// strategy statuses it shows change; the Strategy card when the ranks / holdings / backtest / its
+// settings change (_pv3StratSig). Stops when neither card is on screen.
 function _pv3RadarWatch() {
   _pv3RadarSig = _pv3RadarDataSig();
+  try { _pv3StratSigLast = _pv3StratSig(); } catch (e) {}
   if (_pv3RadarTimer) return;
   _pv3RadarTimer = setInterval(() => {
-    if (!document.getElementById('pv3-radar')) { clearInterval(_pv3RadarTimer); _pv3RadarTimer = null; return; }
-    if (_pv3RadarDataSig() !== _pv3RadarSig) { try { _pv3RadarRefresh(); } catch (e) { console.warn('[Radar] refresh', e); } }
+    const hasR = !!document.getElementById('pv3-radar'), hasS = !!document.getElementById('pv3-strategy');
+    if (!hasR && !hasS) { clearInterval(_pv3RadarTimer); _pv3RadarTimer = null; return; }
+    let ss = _pv3StratSigLast; try { ss = _pv3StratSig(); } catch (e) {}
+    const stratChanged = ss !== _pv3StratSigLast;
+    if (hasR && (stratChanged || _pv3RadarDataSig() !== _pv3RadarSig)) { try { _pv3RadarRefresh(); } catch (e) { console.warn('[Radar] refresh', e); } }
+    if (hasS && stratChanged) { try { _pv3StrategyRefresh(); } catch (e) { console.warn('[Strategy] refresh', e); } }
+    _pv3StratSigLast = ss;
   }, 4000);
 }
 // The backtest loader (or anything else) can push an immediate refresh.
 window._pv3RadarRefresh = _pv3RadarRefresh;
-document.addEventListener('tasi:backtest', () => { try { _pv3RadarRefresh(); } catch (e) {} });
+document.addEventListener('tasi:backtest', () => { try { _pv3RadarRefresh(); } catch (e) {} try { _pv3StrategyRefresh(); } catch (e) {} });
+
+// ── ⚖ Market risk dial (owner 2026-12-02) — shared by the radar headline and the 📋 Strategy card ──
+// The backtest found market filters did NOT raise Top-10 returns as an on/off switch, but weak breadth
+// (few stocks above their 200-day average) was followed by weak 12-month returns (rank corr ≈ +0.6) and
+// halving exposure when breadth AND the TASI 12-month trend were both negative cut the worst drop
+// roughly in half. So: a "how fast to buy" note, never a sell signal. Same indicator helpers as the lab
+// (_btBreadth200At on cleaned closes, _btTasiTrendAt). → { state: 'weak' | 'mixed' | 'supportive',
+// br {v, n} | null, tr {r} | null, bTxt, tTxt } or null when neither reading is available.
+function _pv3MarketDial() {
+  const series = (typeof allData !== 'undefined' ? allData : []).filter(d => d && !d.delisted && !d._delisted && (d.closes || []).length >= 200 && (d.timestamps || []).length === d.closes.length)
+    .map(d => { const cl = typeof _btCleanFor === 'function' ? _btCleanFor(d) : null; return { c: (cl && cl.c) || d.closes, ts: d.timestamps }; });
+  const now = Date.now();
+  const br = typeof _btBreadth200At === 'function' ? _btBreadth200At(series, now) : null;
+  const tr = (typeof _btTasiTrendAt === 'function' && typeof tasiIndex !== 'undefined' && tasiIndex.closes?.length) ? _btTasiTrendAt(tasiIndex.timestamps, tasiIndex.closes, now) : null;
+  if (!br && !tr) return null;
+  const weakB = !!(br && br.v < 0.5), weakT = !!(tr && tr.r < 0);
+  return { state: weakB && weakT ? 'weak' : weakB || weakT ? 'mixed' : 'supportive', br, tr,
+    bTxt: br ? `${Math.round(br.v * 100)}% of stocks above their 200-day average` : 'breadth n/a',
+    tTxt: tr ? `TASI ${tr.r >= 0 ? '+' : ''}${(tr.r * 100).toFixed(0)}% over 12 months` : 'TASI trend n/a' };
+}
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// 📋 STRATEGY — Top-10, HOLD WHILE VIABLE (owner 2026-12-02: "How can I apply your strategy of holding
+// while in the top 25, then sell only if the score is less than 65 or out of the top 25?")
+// The rule is the strategy lab's variant 'hold65' (_btHoldPick), applied to the LIVE rank (_liveRankList:
+// Combined desc, ties by ticker — the backtest's own ordering):
+//   • keep a stock holding while rank ≤ keepRank (25) AND Combined ≥ keepScore (65) — at most `slots`
+//     (10) of them, the best-ranked first (like the backtest; viable holdings beyond 10 → sell signal);
+//   • ⚠ sell signal when it drops out of the top 25 OR below 65 (the card says which);
+//   • free slots = slots − kept → buy the best-ranked stocks you don't hold. A held stock with a sell
+//     signal that is STILL among those best-ranked picks is simply kept (the backtest sells and buys it
+//     back at once) — shown as "keep (re-qualifies)".
+// Gold, ETFs and funds are outside the stock strategy; held tickers without a Combined score → "no score".
+// Settings (thresholds + "Main Market only" for buy suggestions) live in localStorage only
+// ('tasi_strategy_cfg') — nothing is added to the portfolio / Drive files. Pure parts: _stratCfgNorm,
+// _stratStatus, _stratEvaluate, _stratLabel (unit-tested); live glue: _pv3StrategyState / _pv3StrategyHTML.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+const _STRAT_LS_KEY = 'tasi_strategy_cfg';
+// Settings object → valid settings (defaults 25 / 65 / 10 / Main Market off). keepRank is at least
+// `slots` (a stock just bought must not be a sell signal straight away).
+function _stratCfgNorm(o) {
+  o = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  const n = (v, lo, hi, d) => { const x = Math.round(Number(v)); return v !== null && v !== '' && Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
+  const slots = n(o.slots, 1, 50, 10);
+  return { keepRank: Math.max(slots, n(o.keepRank, 1, 300, 25)), keepScore: n(o.keepScore, 0, 100, 65), slots, mainOnly: o.mainOnly === true };
+}
+function _stratCfg() {
+  let o = null; try { o = JSON.parse(localStorage.getItem(_STRAT_LS_KEY) || 'null'); } catch (e) { o = null; }
+  return _stratCfgNorm(o);
+}
+function _stratCfgSave(cfg) { try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(_stratCfgNorm(cfg))); } catch (e) {} }
+// One stock under the keep rule: rank (1-based live rank | null), c (Combined | null) →
+// { viable, fails: [{ k: 'rank' | 'score', txt }] } — fails lists WHICH condition broke.
+function _stratStatus(rank, c, cfg) {
+  cfg = _stratCfgNorm(cfg);
+  if (!(rank >= 1) || typeof c !== 'number' || !Number.isFinite(c)) return { viable: false, fails: [], noScore: true };
+  const fails = [];
+  if (rank > cfg.keepRank) fails.push({ k: 'rank', txt: `rank ${rank} > ${cfg.keepRank}` });
+  if (c < cfg.keepScore) fails.push({ k: 'score', txt: `score ${c} < ${cfg.keepScore}` });
+  return { viable: fails.length === 0, fails };
+}
+// Pure evaluator. ranked: live rank list best first [{ tk, c, rank, d? }]; holdings: open positions
+// [{ id, name, ticker, kind: 'stock'|'gold'|'etf'|'fund'|'crypto', mv? }]; cfg; lookup(tk) → the
+// screener stock or undefined (only used to explain "no score"). → {
+//   cfg, n (stocks ranked), stocks [held stocks with a rank: { …holding, rank, c, d, viable, fails,
+//   status 'keep'|'sell', requal?, over? } by rank], keep, sell, noScore [{ …holding, why }], outside,
+//   kept (slots used by holdings), free (new buys to make), buys [ranked rows], next [up to 3 more],
+//   byId Map holding id → entry (stocks + noScore + outside, each with .status) }
+function _stratEvaluate(ranked, holdings, cfg, lookup) {
+  cfg = _stratCfgNorm(cfg);
+  ranked = Array.isArray(ranked) ? ranked : [];
+  const pos = new Map(); for (const r of ranked) if (r && r.tk && !pos.has(r.tk)) pos.set(r.tk, r);
+  const stocks = [], noScore = [], outside = [], byId = new Map();
+  for (const h of holdings || []) {
+    if (!h) continue;
+    if (h.kind !== 'stock') { const e = Object.assign({}, h, { status: 'outside' }); outside.push(e); byId.set(h.id, e); continue; }
+    const r = h.ticker ? pos.get(h.ticker) : null;
+    if (!r) {
+      const d = lookup && h.ticker ? lookup(h.ticker) : null;
+      const e = Object.assign({}, h, { status: 'noscore', why: !d ? 'not in the screener' : d._delisted ? 'suspended / no recent quote' : 'no Combined score yet' });
+      noScore.push(e); byId.set(h.id, e); continue;
+    }
+    if (stocks.some(s => s.ticker === h.ticker)) {   // the same ticker recorded twice: one strategy position
+      const e = Object.assign({}, h, { status: 'dup', rank: r.rank, c: r.c }); outside.push(e); byId.set(h.id, e); continue;
+    }
+    const st = _stratStatus(r.rank, r.c, cfg);
+    const e = Object.assign({}, h, { rank: r.rank, c: r.c, d: r.d || null, viable: st.viable, fails: st.fails });
+    stocks.push(e); byId.set(h.id, e);
+  }
+  stocks.sort((a, b) => a.rank - b.rank);
+  // keep the best-ranked viable holdings, at most `slots` (the backtest's _btHoldPick)
+  const viable = stocks.filter(s => s.viable);
+  const keepSet = new Set(viable.slice(0, cfg.slots).map(s => s.ticker));
+  const overSet = new Set(viable.slice(cfg.slots).map(s => s.ticker));
+  // free slots → the best-ranked stocks not kept (Main Market only: Nomu skipped)
+  const nBuy = Math.max(0, cfg.slots - keepSet.size);
+  const isNomu = r => !!(r.d && r.d.isNomu) || /^9\d{3}\.SR$/i.test(String(r.tk || ''));
+  const heldBy = new Map(stocks.map(s => [s.ticker, s]));
+  const picks = [], next = [];
+  for (const r of ranked) {
+    if (keepSet.has(r.tk) || (cfg.mainOnly && isNomu(r))) continue;
+    if (picks.length < nBuy) picks.push(r);
+    else if (!heldBy.has(r.tk)) { next.push(r); if (next.length >= 3) break; }
+  }
+  const requal = new Set(), buys = [];
+  for (const r of picks) { if (heldBy.has(r.tk)) requal.add(r.tk); else buys.push(r); }
+  for (const s of stocks) {
+    if (keepSet.has(s.ticker)) s.status = 'keep';
+    else if (requal.has(s.ticker)) { s.status = 'keep'; s.requal = true; }
+    else { s.status = 'sell'; if (overSet.has(s.ticker)) s.over = true; }
+  }
+  const keep = stocks.filter(s => s.status === 'keep'), sell = stocks.filter(s => s.status === 'sell');
+  return { cfg, n: ranked.length, stocks, keep, sell, noScore, outside, kept: keep.length, free: buys.length, buys, next, byId };
+}
+// One-line status of an evaluated holding (radar rows + Strategy card use this same text).
+function _stratLabel(s, cfg) {
+  cfg = _stratCfgNorm(cfg);
+  if (!s) return '';
+  if (s.status === 'keep') return s.requal
+    ? `✅ Keep · rank #${s.rank} — ${(s.fails || []).map(f => f.txt).join(' & ') || 'beyond the limit'}, but still one of the best-ranked stocks for a free slot`
+    : `✅ Keep · rank #${s.rank}`;
+  if (s.status === 'sell') return s.over
+    ? `⚠ Sell signal — over ${cfg.slots} positions (rank #${s.rank} is viable, but ${cfg.slots} better-ranked holdings are kept)`
+    : `⚠ Sell signal — ${(s.fails || []).map(f => f.txt).join(' & ')}`;
+  if (s.status === 'noscore') return `No score — ${s.why || 'not ranked'}`;
+  if (s.status === 'dup') return `Same stock as another holding — counted once`;
+  return 'Outside the stock strategy';
+}
+// Open holdings for the strategy (closed positions excluded), classified like the radar.
+function _pv3StratHoldings() {
+  const out = [];
+  for (const [id, a] of Object.entries(portfolioV3?.assets || {})) {
+    const qty = a?.holding?.qty || 0;
+    if (!(qty > 1e-9)) continue;
+    let kind = 'fund';
+    if (a.type === 'tasi') kind = 'stock';
+    else if (a.unit === 'gram') kind = 'gold';
+    else if (typeof _isSpotBitcoinETF === 'function' && _isSpotBitcoinETF(a.ticker, a.name)) kind = 'crypto';
+    else if (a.type === 'yahoo') kind = 'etf';
+    let mv = 0; try { const pi = _portV3Price(a); mv = pi && pi.sarPrice > 0 ? pi.sarPrice * qty : 0; } catch (e) {}
+    out.push({ id, name: a.name || a.ticker || id, ticker: a.ticker || '', kind, mv });
+  }
+  return out;
+}
+// The live evaluation (ranks recomputed from the current Combined scores).
+function _pv3StrategyState() {
+  const ranked = _liveRankRefresh();
+  const all = typeof allData !== 'undefined' && Array.isArray(allData) ? allData : [];
+  return _stratEvaluate(ranked, _pv3StratHoldings(), _stratCfg(), tk => all.find(d => d.ticker === tk));
+}
+// Cheap signature of everything the card shows (polled every 4 s while it is on screen).
+let _pv3StratSigLast = '';
+function _pv3StratSig() {
+  const cfg = _stratCfg(), L = _liveRankRefresh();
+  const held = _pv3StratHoldings();
+  const heldTk = new Set(held.map(h => h.ticker));
+  let s = `${JSON.stringify(cfg)}|${L.length}|${held.map(h => h.id + ':' + h.kind).join(',')}|`;
+  const lim = Math.min(L.length, cfg.keepRank + cfg.slots + 5);
+  for (let i = 0; i < L.length; i++) if (i < lim || heldTk.has(L[i].tk)) s += L[i].tk + ':' + L[i].c + ',';
+  const bt = window._btResults ? (window._btResults.generated || 1) : 0;
+  const mine = (typeof _btPick !== 'undefined' && _btPick.state && _btPick.state.mine) ? (_btPick.state.mine.generated || 1) : 0;
+  const snap = typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0;
+  return s + `|${bt}|${mine}|${snap}|${typeof SCORE_WEIGHTS !== 'undefined' ? _weightsPctKey(SCORE_WEIGHTS) : ''}`;
+}
+// Backtest evidence for the rule from the strategy lab, preferring results whose weights equal this
+// device's Settings (_btPick.state.mine). → { res, mine (bool), v (variant), vMain, base, tested (bool:
+// thresholds are a tested variant) } or null without lab results.
+function _pv3StratEvidence(cfg) {
+  const P = (typeof _btPick !== 'undefined' && _btPick.state) || {};
+  const res = P.mine || window._btResults || P.def || null;
+  const L = res && res.lab && Array.isArray(res.lab.variants) ? res.lab.variants : null;
+  if (!L) return null;
+  const byId = id => L.find(v => v.id === id) || null;
+  const tested = cfg.keepRank === 25 && cfg.slots === 10 && (cfg.keepScore === 65 || cfg.keepScore === 60);
+  const id = tested ? (cfg.keepScore === 60 ? 'hold60' : 'hold65') : 'hold65';
+  const my = typeof _btMyWKey === 'function' ? _btMyWKey() : null;
+  return { res, mine: !!(P.mine && res === P.mine) || (!!my && typeof _btResWKey === 'function' && _btResWKey(res) === my),
+           v: byId(id), vMain: byId(id + 'Main'), base: byId('top10'), tested, refs: res.lab.refs || {} };
+}
+// Inline setting change from the card (number inputs / Main Market toggle).
+function _pv3StratSet(k, v) {
+  const c = _stratCfg();
+  if (k === 'mainOnly') c.mainOnly = !!v;
+  else if (k === 'reset') { _stratCfgSave({}); _pv3StrategyRefresh(); return; }
+  else if (k in c) c[k] = Number(v);
+  _stratCfgSave(c);
+  _pv3StrategyRefresh();
+}
+function _pv3StrategyHTML() {
+  if (typeof portfolioV3 === 'undefined' || !portfolioV3) return '';
+  let S; try { S = _pv3StrategyState(); } catch (e) { console.warn('[Strategy]', e); return ''; }
+  const cfg = S.cfg;
+  const TS = 'font-family:var(--mono);font-size:9px;line-height:1.5';
+  const pct = x => x == null || !isFinite(x) ? '—' : _atPct(x, 1);
+  const nm = (tk, name) => `${escapeHTML(String(tk || '').replace('.SR', ''))}${name ? ' · ' + escapeHTML(name) : ''}`;
+  const sigOf = c => { const g = getSig(c); return `<span class="badge ${g.cls}" style="font-size:8px">${escapeHTML(g.label)}</span>`; };
+  const mom = d => { let m = null; try { m = typeof _momRawFor === 'function' && d ? _momRawFor(d) : null; } catch (e) {} return m; };
+  const nomu = r => !!(r.d && r.d.isNomu) || /^9\d{3}\.SR$/i.test(String(r.tk || r.ticker || ''));
+  const open = tk => `onclick="openModalByTicker(${_jsArg(tk)})" style="cursor:pointer"`;
+  if (!S.n) {
+    return `<div id="pv3-strategy" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">
+      <span class="mil" style="margin:0;color:var(--blue)">📋 Strategy — Top-${cfg.slots}, hold while viable</span>
+      <div style="${TS};color:var(--tx3);margin-top:6px">Waiting for the screener's scores to load…</div></div>`;
+  }
+  // ── headline ──
+  const nSell = S.sell.length;
+  const head = `<b style="color:var(--green)">✅ ${S.keep.length} keep</b> · <b style="color:${nSell ? 'var(--amb)' : 'var(--tx3)'}">⚠ ${nSell} sell signal${nSell === 1 ? '' : 's'}</b> · <b style="color:${S.free ? 'var(--acc)' : 'var(--tx3)'}">${S.free} free slot${S.free === 1 ? '' : 's'}</b> <span style="color:var(--tx3)">of ${cfg.slots}</span>`;
+  let dialHtml = '';
+  try {
+    const dl = _pv3MarketDial();
+    if (dl && dl.state === 'weak') dialHtml = `<div style="${TS};color:var(--amb);margin-top:4px;overflow-wrap:anywhere">⚖ Market risk dial is <b>weak</b> (${escapeHTML(dl.bTxt)}, ${escapeHTML(dl.tTxt)}) → <b>fill new slots in stages</b>: e.g. half of each new position now, the rest over the coming months. Keep/sell signals are unchanged.</div>`;
+    else if (dl && dl.state === 'mixed') dialHtml = `<div style="${TS};color:var(--tx2);margin-top:4px;overflow-wrap:anywhere">⚖ Market risk dial is <b>mixed</b> (${escapeHTML(dl.bTxt)}, ${escapeHTML(dl.tTxt)}) → normal buying; consider filling larger slots in stages.</div>`;
+    else if (dl) dialHtml = `<div style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚖ Market risk dial: supportive (${escapeHTML(dl.bTxt)}, ${escapeHTML(dl.tTxt)}).</div>`;
+  } catch (e) {}
+  // ── your stocks ──
+  const row = (left, right, sub, col) => `<div style="display:flex;align-items:center;gap:6px;min-width:0;padding:5px 2px;border-top:1px solid var(--b1)">
+      <div style="flex:1;min-width:0">${left}${sub ? `<div style="${TS};color:${col || 'var(--tx3)'};overflow-wrap:anywhere">${sub}</div>` : ''}</div>
+      <div style="flex-shrink:0;text-align:right">${right}</div></div>`;
+  const nameCell = (tk, name, extra) => `<div style="font-family:var(--mono);font-size:10px;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" ${tk ? open(tk) : ''}>${nm(tk, name)}${extra || ''}</div>`;
+  const scoreCell = (c, rank) => `<span style="font-family:var(--mono);font-size:10px;font-weight:600;color:${c >= cfg.keepScore ? 'var(--green)' : c >= 45 ? 'var(--amb)' : 'var(--red)'}">${c}</span><div style="font-family:var(--mono);font-size:8px;color:var(--tx3)">#${rank}</div>`;
+  const stockRows = S.stocks.map(s => row(nameCell(s.ticker, s.name, nomu(s) ? ' <span style="font-size:8px;color:var(--tx3)">Nomu</span>' : ''), scoreCell(s.c, s.rank),
+    escapeHTML(_stratLabel(s, cfg)), s.status === 'keep' ? 'var(--green)' : 'var(--amb)')).join('');
+  const noScoreRows = S.noScore.map(s => row(nameCell(s.ticker, s.name), `<span style="${TS};color:var(--tx3)">—</span>`, escapeHTML(_stratLabel(s, cfg)), 'var(--tx3)')).join('');
+  // ── suggested buys ──
+  const buyRow = (r, tag) => {
+    const m = mom(r.d), ms = r.d && typeof r.d.momScore === 'number' ? r.d.momScore : null;
+    return row(nameCell(r.tk, r.d && r.d.name, nomu(r) ? ' <span style="font-size:8px;color:var(--amb)">Nomu · thin trading</span>' : ''),
+      `${scoreCell(r.c, r.rank)}`,
+      `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${tag ? ' · ' + tag : ''}`, 'var(--tx2)');
+  };
+  let buysHtml;
+  if (S.free > 0) buysHtml = S.buys.map(r => buyRow(r)).join('');
+  else buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold:</div>` + S.next.map(r => buyRow(r, 'next in line')).join('');
+  const toggle = `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);cursor:pointer;white-space:nowrap"><input type="checkbox" ${cfg.mainOnly ? 'checked' : ''} onchange="_pv3StratSet('mainOnly', this.checked)" style="accent-color:var(--acc)"> Main Market only</label>`;
+  // ── outside the strategy ──
+  const outsideTxt = S.outside.length ? `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">Outside the stock strategy (kept on their own merits — see the radar): ${S.outside.map(o => escapeHTML(o.name) + (o.status === 'dup' ? ' (duplicate of another holding)' : '')).join(', ')}.</div>` : '';
+  // ── backtest evidence ──
+  let evHtml = '';
+  const E = _pv3StratEvidence(cfg);
+  if (E && E.v && E.v.h1 && E.v.h2) {
+    const v = E.v, b = E.base, R = E.res, wk = typeof _btResWKey === 'function' ? _btResWKey(R) : '';
+    const ew = E.refs.ew, ta = E.refs.tasi;
+    const per = R.period || {};
+    const dd = x => x == null ? '—' : '−' + (x * 100).toFixed(0) + '%';
+    evHtml = `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
+      <div style="${TS};color:var(--tx2);font-weight:600">📊 Backtest of this rule <span style="font-weight:400;color:var(--tx3)">(${escapeHTML(String(per.start || '').slice(0, 7))} → ${escapeHTML(String(per.end || '').slice(0, 7))}, ${per.rebalances || '?'} month-ends, point-in-time data, costs included)</span></div>
+      <div style="${TS};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${E.tested ? '' : `<span style="color:var(--amb)">Your thresholds (${cfg.keepRank} / ${cfg.keepScore} / ${cfg.slots}) were not backtested — numbers below are for 25 / 65 / 10.</span> `}“${escapeHTML(v.label)}”: <b style="color:${v.cagr >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(v.cagr)}/yr</b> (1st half ${pct(v.h1.cagr)} · 2nd half ${pct(v.h2.cagr)}), worst fall ${dd(v.maxDD)}, ~${Math.round((v.turnover || 0) * 100)}% of the portfolio traded a month.
+        Compare: Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
+        ${cfg.mainOnly ? (E.vMain && E.vMain.h1 && E.vMain.h2 ? `<br>Main Market only: ${pct(E.vMain.cagr)}/yr (${pct(E.vMain.h1.cagr)} · ${pct(E.vMain.h2.cagr)}), worst fall ${dd(E.vMain.maxDD)} — the rule earned clearly less without Nomu stocks.` : '<br>The Main-Market-only version of this rule is not in these results.') : ''}
+        ${E.mine ? `<br><span style="color:var(--tx3)">Results for your weights ${escapeHTML(wk || '')}.</span>` : `<br><span style="color:var(--amb)">These results use the weights ${escapeHTML(wk || '?')}, not yours (${escapeHTML((typeof _btMyWKey === 'function' && _btMyWKey()) || '?')}) — open the Backtest to run it with yours.</span>`}</div>
+      <div style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test. Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts. <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Strategy lab</a></div>
+    </div>`;
+  } else if (E) {
+    evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 The loaded backtest results have no “hold while viable” line yet — <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">open the Backtest</a>.</div>`;
+  } else {
+    evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 Backtest evidence loads with the backtest results (a few seconds after the page opens).</div>`;
+  }
+  // ── rule settings ──
+  const inp = (k, v, lo, hi, lbl) => `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);white-space:nowrap">${lbl} <input type="number" inputmode="numeric" min="${lo}" max="${hi}" value="${v}" onchange="_pv3StratSet(${_jsArg(k)}, this.value)" style="width:48px;font-family:var(--mono);font-size:10px;padding:2px 4px;background:var(--bg2);color:var(--tx);border:1px solid var(--b2);border-radius:4px"></label>`;
+  const isDef = cfg.keepRank === 25 && cfg.keepScore === 65 && cfg.slots === 10;
+  const settings = `<details data-sid="cfg" style="margin-top:8px;border-top:1px solid var(--b1);padding-top:6px">
+      <summary style="${TS};color:var(--tx2);cursor:pointer;list-style:none">⚙ Rule settings: keep while rank ≤ ${cfg.keepRank} &amp; score ≥ ${cfg.keepScore} · ${cfg.slots} positions${isDef ? ' (backtested defaults)' : ' <span style="color:var(--amb)">(changed — not backtested)</span>'} ›</summary>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px">
+        ${inp('keepRank', cfg.keepRank, cfg.slots, 300, 'Keep while rank ≤')}${inp('keepScore', cfg.keepScore, 0, 100, 'and score ≥')}${inp('slots', cfg.slots, 1, 50, 'Positions')}
+        <button onclick="_pv3StratSet('reset')" style="font-family:var(--mono);font-size:9px;padding:3px 8px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Reset 25 / 65 / 10</button>
+      </div>
+      <div style="${TS};color:var(--tx3);margin-top:4px">Saved on this device only. The backtest tested 25 / 65 / 10 (and 25 / 60 / 10); other values are your own rule.</div>
+    </details>`;
+  return `<div id="pv3-strategy" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+      <span class="mil" style="margin:0;color:var(--blue)" ${T('hold_viable')}>📋 Strategy — Top-${cfg.slots}, hold while viable</span>
+      <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">live rank of ${S.n} scored stocks</span>
+    </div>
+    <div style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.</div>
+    <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;margin-top:5px;overflow-wrap:anywhere">${head}</div>
+    ${dialHtml}
+    <div style="margin-top:6px"><div style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Your stocks</div>
+      ${stockRows || noScoreRows ? stockRows + noScoreRows : `<div style="${TS};color:var(--tx3);padding:4px 2px">No Saudi stocks held yet.</div>`}</div>
+    <div style="margin-top:8px"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Suggested buys${S.free ? ` — ${S.free} free slot${S.free === 1 ? '' : 's'}` : ''}</span>${toggle}</div>
+      ${buysHtml || `<div style="${TS};color:var(--tx3);padding:4px 2px">No candidates.</div>`}</div>
+    ${outsideTxt}
+    ${evHtml}
+    ${settings}
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Rank = Combined score with your ⚙ Settings weights (ties by ticker, as in the backtest). Equal amounts per position in the backtest. Rules-based, no AI; past results can fail — not investment advice. <a href="docs/guide.html#strategy-card" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
+  </div>`;
+}
+// Re-render only the Strategy card (keeps its open <details>).
+function _pv3StrategyRefresh() {
+  const el = document.getElementById('pv3-strategy'); if (!el) return;
+  const open = [...el.querySelectorAll('details[data-sid]')].filter(d => d.open).map(d => d.dataset.sid);
+  const tmp = document.createElement('div'); tmp.innerHTML = _pv3StrategyHTML();
+  const fresh = tmp.firstElementChild; if (!fresh) return;
+  fresh.querySelectorAll('details[data-sid]').forEach(d => { if (open.includes(d.dataset.sid)) d.open = true; });
+  el.replaceWith(fresh);
+  try { _pv3StratSigLast = _pv3StratSig(); } catch (e) {}
+}
 
 // Market value grouped by sector bucket
 function _portV3SectorAlloc() {
@@ -7550,6 +7855,8 @@ function renderPortfolioV3HTML() {
 
   // ── 🎯 Opportunity Radar — buy-timing per holding (right after the summary: the owner's main question) ──
   html += _pv3RadarHTML();
+  // ── 📋 Strategy — Top-10, hold while viable (live rank; same status text as the radar's stock rows) ──
+  try { html += _pv3StrategyHTML(); } catch (e) { console.warn('[Strategy]', e); }
 
   // ── Concentration & risk panel ──
   if (conc) {
@@ -8639,6 +8946,7 @@ const TIPS = {
   technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits (blended with net debt/EBITDA and interest cover), and through-cycle ROE/margins/P/E for cyclical (petrochem, materials, energy) names.',
   combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and Momentum (12-1) scores, with the weights in ⚙ Settings (default = Recommended: 30/0/0/30/20/20). The overall ranking signal used to sort the dashboard; the live rank (#1 = best) orders all scored stocks by it, ties by ticker — exactly as the backtest does.',
+  hold_viable:    'Hold while viable: own the 10 best-ranked stocks by Combined score, then KEEP each one while it stays in the top 25 with a score of 65 or more; sell only when it drops out of the top 25 or below 65, and put the money into the best-ranked stock you do not own. Compared with re-buying the Top-10 every month it trades far less, and in the backtest with the Recommended weights it did better in both halves of the period — but those thresholds were chosen after seeing that same data.',
   live_rank:      'Live rank: where this stock stands among all scored stocks by Combined score (#1 = best). Ties are broken by ticker, exactly as in the backtest, so the Top-10 and the “rank ≤ 25” rule of the portfolio’s 📋 Strategy card mean the same stocks here as in the backtested results. Changes when scores or your Settings weights change.',
   momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 20% (Recommended weights).',
   momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the Classic weights with Technical’s 20% on Momentum (30/0/35/15/0/20).',
