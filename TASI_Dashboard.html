@@ -651,7 +651,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   <div class="tw">
     <table id="scr-tbl">
       <thead><tr>
-        <th class="col-rk" style="width:36px;cursor:pointer" onclick="sk('liveRank')" title="Rank by Combined score among all stocks (1 = best). Click to sort." data-sk="liveRank"># <span class="tha">↕</span></th>
+        <th class="col-rk" style="width:36px;cursor:pointer" onclick="sk('liveRank')" title="Rank by Combined score (1 = best): among all stocks, or within TASI Main / NOMU when that market filter is on. Click to sort." data-sk="liveRank"># <span class="tha">↕</span></th>
         <th class="col-tk" style="width:58px">Ticker</th>
         <th class="col-co" style="width:130px">Company</th>
         <th class="col-px" style="width:76px;cursor:pointer" onclick="sk('price')" title="Sort by price" data-sk="price">SAR <span class="tha">↕</span></th>
@@ -9111,8 +9111,15 @@ let _liveRankLast = [];
 function _liveRankRefresh() {
   if (_btRunning || typeof allData === 'undefined' || !Array.isArray(allData)) return _liveRankLast;
   const L = _liveRankList(allData), N = L.length;
-  for (const d of allData) if (d) { d.liveRank = null; d.liveRankN = null; }
+  for (const d of allData) if (d) { d.liveRank = null; d.liveRankN = null; d.liveRankMkt = null; d.liveRankMktN = null; }
   for (const x of L) { x.d.liveRank = x.rank; x.d.liveRankN = N; }
+  // Rank WITHIN the stock's own market (TASI Main vs Nomu), same ordering — the screener's # column
+  // shows it when a market filter is active, so the numbering runs 1, 2, 3… with no gaps (owner
+  // 2026-12-02: the TASI view showed overall ranks 1, 2, 6, 5, 8 …).
+  for (const nomu of [false, true]) {
+    const M = L.filter(x => !!x.d.isNomu === nomu);
+    M.forEach((x, i) => { x.d.liveRankMkt = i + 1; x.d.liveRankMktN = M.length; });
+  }
   _liveRankLast = L;
   return L;
 }
@@ -11672,11 +11679,15 @@ function applySort(){
     const aU=a.noHardcodedData&&!a.priceLoaded&&a.combined==null;
     const bU=b.noHardcodedData&&!b.priceLoaded&&b.combined==null;
     if(aU&&!bU) return 1; if(!aU&&bU) return -1;
-    // Null values always last
-    const av=a[sortKey], bv=b[sortKey];
-    if(av==null&&bv==null) return 0;
+    // Null values always last. The # column sorts by the rank it displays (within the market when a
+    // market filter is active). Equal values break ties by ticker — the SAME rule as the live rank
+    // (_combinedOrder), so a Combined-score sort lists tied stocks in rank order.
+    const key=(sortKey==='liveRank'&&typeof activeMarket!=='undefined'&&activeMarket!=='All')?'liveRankMkt':sortKey;
+    const av=a[key], bv=b[key];
+    const tk=(a.ticker<b.ticker?-1:a.ticker>b.ticker?1:0);
+    if(av==null&&bv==null) return tk;
     if(av==null) return 1; if(bv==null) return -1;
-    return dir*(av-bv);
+    return dir*(av-bv) || tk;
   });
 }
 // Update column header arrows to reflect active sort key and direction
@@ -11846,9 +11857,11 @@ function renderTable(){
       ? `Momentum 12-1: ${ms}/100 (rank vs all stocks)${mRaw!=null?` · return ${mRaw>=0?'+':''}${(mRaw*100).toFixed(1)}% from 12 months ago to 1 month ago`:''}`
       : 'No momentum score — less than a year of prices';
     // Live rank by Combined (d.liveRank / d.liveRankN, set by the scoring pass) — "—" until it exists
-    const rk=(typeof d.liveRank==='number'&&d.liveRank>0)?Math.round(d.liveRank):null;
-    const rkN=(typeof d.liveRankN==='number'&&d.liveRankN>0)?Math.round(d.liveRankN):null;
-    const rkTip=rk!=null?`Rank #${rk}${rkN!=null?' of '+rkN:''} by Combined score (1 = best)`:'Not ranked yet (no Combined score)';
+    // With a market filter (TASI Main / NOMU) the # is the rank WITHIN that market (no gaps); "All" = overall rank
+    const _mk=(typeof activeMarket!=='undefined'&&activeMarket!=='All')&&typeof d.liveRankMkt==='number'&&d.liveRankMkt>0;
+    const rk=_mk?Math.round(d.liveRankMkt):(typeof d.liveRank==='number'&&d.liveRank>0)?Math.round(d.liveRank):null;
+    const rkN=_mk?(d.liveRankMktN||null):(typeof d.liveRankN==='number'&&d.liveRankN>0)?Math.round(d.liveRankN):null;
+    const rkTip=rk!=null?(_mk?`Rank #${rk} of ${rkN} in ${d.isNomu?'NOMU':'TASI Main'} by Combined score · overall #${d.liveRank} of ${d.liveRankN}`:`Rank #${rk}${rkN!=null?' of '+rkN:''} by Combined score (1 = best)`):'Not ranked yet (no Combined score)';
     const hasPx=d.price!=null;
     const cc=hasPx&&d.change!=null?(d.change>=0?"pos":"neg"):"nav";
     const cs=hasPx&&d.change!=null?((d.change>=0?"+":"")+d.change.toFixed(2)+"%"):"—";
