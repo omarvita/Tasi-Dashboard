@@ -65,7 +65,8 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
-  '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay'];
+  '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
+  '_btMktExpandingScores', '_btMktRows'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -650,6 +651,43 @@ const DAY = 864e5;
   ok(M.verdict && typeof M.verdict.text === 'string' && M.verdict.text.length > 20 && M.hindsight === true, 'plain verdict produced; filters flagged as hindsight');
   const sim = G('_btSimulate')(2, i => ({ i }), () => 0, () => new Map(), 1, 0, () => 0.01);
   eq(sim.rets.map(x => +x.toFixed(12)), [0.01, 0.01], '_btSimulate: money in cash earns cashRet(i) when given');
+}
+
+// ════════ market composites rebuilt with EXPANDING windows (Valuation Score / Trend Gauge) ════════
+{
+  const t0 = D('2023-01-01T07:00:00Z');
+  // 400 daily rows: P/E falls steadily (cheapest at the end), breadth rises (strongest at the end), P/B flat-ish noise
+  const rows = Array.from({ length: 400 }, (_, i) => ({ t: t0 + i * DAY, pe: 30 - i * 0.05, pb: 2 + ((i * 7) % 11) / 10, ps: null, dy: 0.02 + i * 0.00005, cape: null, br50: 0.2 + i * 0.001, br200: 0.3 + i * 0.001, hl52: null }));
+  const tA = t0 + 300 * DAY + 3600e3;
+  const ex = G('_btMktExpandingScores');
+  const a = ex(rows, tA, 120);
+  eq(a.f.pe, 1 - 1 / 301, 'P/E at its lowest so far → cheapness 1 − 1/n (ranked only against the 301 readings up to t)');
+  eq(a.f.br200, 1, 'breadth at its highest so far → 1');
+  eq(a.f.dy, 1, 'dividend yield at its highest so far → 1 (high yield = cheap)');
+  eq([a.f.ps, a.f.hl52], [null, null], 'missing component → null (left out of the average)');
+  eq(a.val, (a.f.pe + a.f.pb + a.f.dy) / 3, 'Valuation Score = mean of the available P/E, P/B, P/S, dividend-yield scores');
+  eq(a.trend, (a.f.br50 + a.f.br200) / 2, 'Trend Gauge = mean of the available breadth / 52-week scores');
+  eq(ex(rows.slice(0, 301), tA, 120), a, 'NO LOOK-AHEAD: truncating the history after t leaves the scores at t unchanged');
+  eq(ex(rows.map((r, i) => i > 300 ? Object.assign({}, r, { pe: 1, br200: 0, pb: 99 }) : r), tA, 120), a, 'NO LOOK-AHEAD: changing every later reading leaves them unchanged');
+  ok(ex(rows.map((r, i) => i === 10 ? Object.assign({}, r, { pb: 99 }) : r), tA, 120).f.pb !== a.f.pb, '… while an earlier reading does change them');
+  eq(ex(rows, t0 + 100 * DAY, 120).val, null, 'fewer than 120 readings per component → no score');
+  eq(ex(rows, t0 - DAY, 120), null, 'before the first reading → null');
+  eq(ex(rows, t0 + 450 * DAY, 120), null, 'latest reading more than 10 days old → null');
+  eq(G('_btMktRows')(new Map([['b', { t: 2, pe: 1 }], ['a', { t: 1, pe: 2 }], ['x', { t: NaN }]])).map(r => r.t), [1, 2], 'market history map → ascending rows');
+  const ind = G('_btMarketIndicators')({ recs: [{ day: Math.floor(tA / DAY) }], tOf: d => (d + 1) * DAY - 1, series: [], tasiT: [], tasiC: [], recon: null, peS: null, mktRows: rows });
+  eq([ind[0].val != null, ind[0].trend != null], [true, true], 'indicators carry the rebuilt Valuation Score and Trend Gauge');
+  // overlay rules on them
+  const P = 4, recs = Array.from({ length: P }, (_, i) => ({ j: i, day: 19000 + i * 30, rows: [], ranked: Array.from({ length: 12 }, (_, k) => ({ k, c: 90 - k })) }));
+  const days = recs.map(r => r.day).concat([19000 + P * 30]);
+  const ind2 = [{ val: 0.8, trend: 0.2 }, { val: 0.3, trend: 0.1 }, { val: null, trend: 0.6 }, { val: null, trend: null }].map(x => Object.assign({ tasi12: null, br200: null, pePct: null, pe: null, tasiRecon: false }, x));
+  const M = G('_btMarketOverlay')({ recs, P, pret: () => 0.01, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, costPerSide: 0, isNomuK: () => false,
+    iso: d => new Date(d * DAY).toISOString().slice(0, 10), splitISO: null, topN: 10, buyThreshold: 75, ind: ind2, bench3: [0.01, 0.02, 0.03, null], bench12: [null, null, null, null] });
+  const get = (b, r, c) => M.rows.find(x => x.base === b && x.rule === r && x.cash === c);
+  eq([get('top10', 'val', 0).investedMonths, get('top10', 'val', 0).unknown], [3, 2], 'Valuation rule: invested when ≥ 0.5, cash below, no reading → invested');
+  eq(get('top10', 'trend', 0).investedMonths, 2, 'Trend rule: cash in the two weak months');
+  eq(get('top10', 'graded', 0).avgExposure, Math.round((0.5 + 0.2 + 0.6 + 1) / 4 * 1e4) / 1e4, 'graded exposure = (Valuation + Trend) ÷ 2; one missing → the other; none → fully invested');
+  const pv = M.predict.find(x => x.id === 'val');
+  eq([pv.h3.n, pv.h3.rho, pv.h12.n], [2, null, 0], 'prediction table: pairs = months with both a reading and a forward return; < 3 pairs → no correlation');
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
