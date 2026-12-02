@@ -5394,6 +5394,7 @@ function showComparePanel() {
     {label:'EPS Growth',           tip:TIPS.eps_growth,     fn: d => d.eg!=null?(d.eg>=0?'+':'')+(d.eg*100).toFixed(1)+'%':'—'},
     {label:'Fundamental Score',    tip:TIPS.fundamental,    fn: d => d.fundamental+'/100'},
     {label:'Technical Score',      tip:TIPS.technical_score,fn: d => d.technical+'/100'},
+    {label:'Momentum (12-1)',      tip:TIPS.mom_score,      fn: d => { let s=null; try{ s=_momScoreOf(d); }catch(e){} return s!=null ? s+'/100' : '—'; }},
     {label:'1Y Return (incl. div.)', tip:TIPS.perf_tr,      fn: d => { const r = _stockReturns(d)?.['1Y']; return r ? (r.tr>=0?'+':'')+(r.tr*100).toFixed(1)+'%' : '—'; }},
     {label:'Buffett Score',        tip:TIPS.buffett_score,  fn: d => d.buffett+'/100'},
     {label:'Combined Score',       tip:TIPS.combined,       fn: d => d.combined+'/100'},
@@ -5551,38 +5552,80 @@ function renderWeightsUI() {
     {k:'buffett',     label:'Buffett'},
     {k:'peg',         label:'PEG Score'},
     {k:'dcf',         label:'Fair Value'},
+    {k:'momentum',    label:'Momentum (12-1)', tip:'momentum_w'},
   ];
-  el.innerHTML = items.map(({k, label}) => `
+  el.innerHTML = items.map(({k, label, tip}) => `
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
-      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2);width:88px;flex-shrink:0">${label}</span>
-      <input type="range" min="0" max="70" step="5" value="${W[k]||0}" id="ws-${k}"
+      <span style="font-family:var(--mono);font-size:9px;color:var(--tx2);width:88px;flex-shrink:0${tip?';text-decoration:underline dotted;cursor:help':''}" ${tip?T(tip):''}>${label}</span>
+      <input type="range" min="0" max="70" step="5" value="${W[k]||0}" id="ws-${k}" aria-label="${label} weight"
         oninput="document.getElementById('wv-${k}').textContent=this.value+'%';updateWeightTotal()"
-        style="flex:1;accent-color:var(--acc)">
+        style="flex:1;min-width:0;accent-color:var(--acc)">
       <span id="wv-${k}" style="font-family:var(--mono);font-size:10px;color:var(--acc);width:34px;text-align:right">${W[k]||0}%</span>
-    </div>`).join('');
+    </div>`).join('') + `
+    <div style="margin:2px 0 4px">
+      <button class="sp-btn sp-btn-sec" id="ws-mom-preset" onclick="applyMomentumPreset()" ${T('momentum_preset')}>⇄ Use momentum instead of Technical</button>
+      <div id="ws-mom-preset-note" style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:3px;line-height:1.5"></div>
+    </div>`;
   updateWeightTotal();
 }
 
+// Slider values on screen (unsaved edits included) as a weight object.
+function _weightsFromSliders() {
+  const o = {};
+  for (const k of WEIGHT_KEYS) { const el = document.getElementById('ws-' + k); o[k] = el ? (+el.value || 0) : (SCORE_WEIGHTS[k] || 0); }
+  return o;
+}
 function updateWeightTotal() {
   const total = WEIGHT_KEYS.reduce((s,k) => s + (+(document.getElementById('ws-'+k)?.value||0)), 0);
   const el = document.getElementById('weights-total-lbl');
   if (el) el.innerHTML = `Total: <span style="color:${total===100?'var(--green)':total===0?'var(--tx3)':'var(--amb)'};font-weight:600">${total}%</span>${total!==100&&total!==0?' — weights will be normalized to 100%':''}`;
+  // Preset button: say exactly what one tap will do with the weights on screen
+  const btn = document.getElementById('ws-mom-preset'), note = document.getElementById('ws-mom-preset-note');
+  if (btn && note) {
+    const cur = _weightsFromSliders(), p = _momPresetWeights(cur);
+    const fmt = w => WEIGHT_KEYS.map(k => Math.round(w[k] || 0)).join('/');
+    btn.disabled = p.mode === 'none';
+    btn.style.opacity = p.mode === 'none' ? '0.55' : '';
+    note.textContent = p.mode === 'move' ? `One tap: Technical's ${cur.technical}% moves to Momentum and the weights are applied.`
+      : p.mode === 'default' ? `Technical is already 0%, so one tap loads the default weights with Technical's 20% on Momentum: ${fmt(p.w)} (Fund/Tech/Buffett/PEG/Fair value/Momentum) and applies them.`
+      : 'Momentum already replaces Technical in these weights.';
+  }
 }
 
 function saveScoreWeights() {
   WEIGHT_KEYS.forEach(k => { SCORE_WEIGHTS[k] = +(document.getElementById('ws-'+k)?.value||0); });
-  localStorage.setItem('tasi_score_weights', JSON.stringify(SCORE_WEIGHTS));
+  try { localStorage.setItem('tasi_score_weights', JSON.stringify(SCORE_WEIGHTS)); } catch (e) {}
   allData.forEach(d => { d.combined = calcCombined(d); });
   doFilter();
+  try { _btOnWeightsChanged(); } catch (e) {}
   document.getElementById('td-log').innerHTML = '<span style="color:var(--green)">✓ Weights saved and scores recalculated.</span>';
 }
 
+// One-tap preset "Use momentum instead of Technical" (see _momPresetWeights): sets the sliders and
+// applies them. Reset to Default undoes it.
+function applyMomentumPreset() {
+  const cur = _weightsFromSliders(), p = _momPresetWeights(cur);
+  if (p.mode === 'none') return;
+  for (const k of WEIGHT_KEYS) {
+    const v = Math.max(0, Math.min(70, Math.round(p.w[k] || 0)));
+    const el = document.getElementById('ws-' + k), lb = document.getElementById('wv-' + k);
+    if (el) el.value = v;
+    if (lb) lb.textContent = v + '%';
+  }
+  updateWeightTotal();
+  saveScoreWeights();
+  const fmt = WEIGHT_KEYS.map(k => Math.round(SCORE_WEIGHTS[k] || 0)).join('/');
+  const log = document.getElementById('td-log');
+  if (log) log.innerHTML = `<span style="color:var(--green)">✓ Momentum now replaces Technical — weights ${fmt} (Fund/Tech/Buffett/PEG/Fair value/Momentum) saved and scores recalculated. “Reset to Default” undoes it.</span>`;
+}
+
 function resetScoreWeights() {
-  SCORE_WEIGHTS = {fundamental:30, technical:20, buffett:35, peg:15, dcf:0};
-  localStorage.removeItem('tasi_score_weights');
+  SCORE_WEIGHTS = Object.assign({}, _DEFAULT_SCORE_WEIGHTS);
+  try { localStorage.removeItem('tasi_score_weights'); } catch (e) {}
   allData.forEach(d => { d.combined = calcCombined(d); });
   doFilter();
   renderWeightsUI();
+  try { _btOnWeightsChanged(); } catch (e) {}
   document.getElementById('td-log').innerHTML = '<span style="color:var(--tx3)">Weights reset to defaults.</span>';
 }
 
@@ -8511,7 +8554,10 @@ const TIPS = {
   fundamental:    'Composite score (0–100) measuring valuation, profitability, growth, and balance sheet strength. D/E thresholds are widened for regulated/capital-intensive sectors, and ROE, margins and P/E (normalized earnings) for commodity-cyclical sectors are scored on a multi-year through-cycle average. Leverage is one factor blending D/E with net debt/EBITDA and interest cover. A Piotroski F-score value-trap guard claws back points from cheap-looking stocks whose fundamentals are deteriorating (strong F-scores earn +4). Higher = stronger financial fundamentals.',
   technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits (blended with net debt/EBITDA and interest cover), and through-cycle ROE/margins/P/E for cyclical (petrochem, materials, energy) names.',
-  combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, and DCF/DDM scores. The overall ranking signal used to sort the dashboard.',
+  combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and — if you give it weight in Settings — Momentum (12-1) scores. The overall ranking signal used to sort the dashboard.',
+  momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 0.',
+  momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the default weights with Technical’s 20% on Momentum (30/0/35/15/0/20). Reset to Default undoes it.',
+  mom_score:      'Momentum score (0–100): the stock’s rank among all listed stocks by its total return from 12 months ago to 1 month ago (dividends reinvested, the last month skipped). 100 = rose the most, 50 = middle, 0 = fell the most. It counts in the Combined score only if Momentum has weight in Settings. The 12-1 figure under it is the return itself.',
   signal:         'Buy/Hold/Sell recommendation derived from the Combined Score. Buy ≥ 65, Hold 45–64, Sell < 45. Quantitative model output — not financial advice.',
   atr:            'Average True Range (14-day) — measures daily price volatility. Calculated as the greatest of: current High−Low, |High−prev Close|, |Low−prev Close|. Higher ATR = wider daily swings. Use for stop-loss sizing: a stop 2×ATR below entry gives room for normal noise.',
   vol_ratio:      'Today\'s volume divided by the 3-month average daily volume. Above 1.5x = unusually high activity — potential breakout or institutional move. Below 0.5x = low conviction. Volume confirms price moves; price moving on low volume is suspect.',
@@ -11944,20 +11990,36 @@ function _piotroskiCard(d){
     <div style="margin-top:5px;font-size:8px;color:var(--tx3)">FY${P.fy} vs FY${P.prevFy} annual statements · ROA &amp; turnover on ${P.assetBasis} assets · – = data not available (left out, not failed) · score = passed ÷ available. Value-trap guard: F ≤ 3 of 9 (≥7 tests) on a stock that screens cheap costs Fundamental points; F ≥ 7 earns +4.</div>`);
 }
 
+// Overview card #2: the Technical score with the 12-1 Momentum score under it — or, when Momentum
+// has replaced Technical in the weights (Technical 0, Momentum > 0), Momentum as the headline with
+// Technical under it. Same card size, so the 3-column phone grid is unchanged.
+function _overviewTechMomCard(d){
+  const W=SCORE_WEIGHTS, wT=W.technical||0, wM=W.momentum||0;
+  let ms=null, raw=null;
+  try{ ms=_momScoreOf(d); raw=_momRawFor(d); }catch(e){}
+  const sub='font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px;line-height:1.35';
+  const rawTxt=raw!=null?` · 12-1 ${raw>=0?'+':''}${(raw*100).toFixed(0)}%`:'';
+  if(wM>0&&!(wT>0)){
+    return `<div class="scard" ${T('mom_score')}><div class="slbl">Momentum</div><div class="sval" style="color:${ms!=null?sc(ms):'var(--tx3)'}">${ms!=null?ms:'—'}</div><div style="${sub}">wt ${wM}%${rawTxt}</div><div style="${sub}">${ms==null?'&lt; 1 yr of prices — left out · ':''}Tech ${d.technical} · wt 0%</div></div>`;
+  }
+  const momLine=(ms!=null||wM>0)?`<div style="${sub}" ${T('mom_score')}>Mom ${ms!=null?ms:'—'}${wM>0?` · wt ${wM}%`:rawTxt}</div>`:'';
+  return `<div class="scard"><div class="slbl">Technical</div><div class="sval" style="color:${sc(d.technical)}">${d.technical}</div><div style="${sub}">wt ${wT}%</div>${momLine}</div>`;
+}
+
 function buildOverview(d){
   const peg=d.peg;
   return`
   ${d.noHardcodedData&&!d.fullLoaded?`<div style="background:#1a0f00;border:1px solid var(--amb);border-radius:6px;padding:9px 12px;margin-bottom:8px;font-family:var(--mono);font-size:9px;color:var(--amb);line-height:1.7">⚠ No hardcoded fundamentals — scores based on live Yahoo data only. Open this stock to load full data.</div>`:''}
   <div class="strio" style="grid-template-columns:repeat(3,1fr)">
     <div class="scard"><div class="slbl">Fundamental</div><div class="sval" style="color:${sc(d.fundamental??50)}">${d.fundamental!=null?d.fundamental:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.fundamental}%</div></div>
-    <div class="scard"><div class="slbl">Technical</div><div class="sval" style="color:${sc(d.technical)}">${d.technical}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.technical}%</div></div>
+    ${_overviewTechMomCard(d)}
     <div class="scard"><div class="slbl">Buffett</div><div class="sval" style="color:${sc(d.buffett??50)}">${d.buffett!=null?d.buffett:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.buffett}%</div></div>
     <div class="scard"><div class="slbl">PEG Score</div><div class="sval" style="color:${sc(d.pegScore??50)}">${d.pegScore!=null?d.pegScore:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.peg}%${d.peg!=null?' · PEG '+d.peg.toFixed(2):''}</div></div>
     <div class="scard"><div class="slbl">Fair Value</div><div class="sval" style="color:${d.dcfUpside!=null?sc(dcfUpsideToScore(d.dcfUpside)):'var(--tx3)'}">${d.dcfUpside!=null?dcfUpsideToScore(d.dcfUpside):'—'}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${d.dcfUpside!=null?(d.dcfUpside>=0?'+':'')+(d.dcfUpside*100).toFixed(1)+'% upside':'open tab ↗'}</div></div>
     <div class="scard hl"><div class="slbl">Combined</div><div class="sval" style="color:${sc(d.combined??50)}">${d.combined!=null?d.combined:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">weighted total</div></div>
   </div>
   <div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:9px;color:var(--tx3);margin-bottom:8px">
-    ${(()=>{const W=SCORE_WEIGHTS;const parts=WEIGHT_KEYS.filter(k=>W[k]>0).map(k=>`${WEIGHT_LABELS[k]}×${W[k]}%`);return`Combined = ${parts.join(' + ')} = <span style="color:var(--acc);font-weight:600">${d.combined}</span>`;})()}
+    ${(()=>{const W=SCORE_WEIGHTS;let mNull=false;try{mNull=(W.momentum||0)>0&&_momScoreOf(d)==null;}catch(e){}const parts=WEIGHT_KEYS.filter(k=>W[k]>0).map(k=>`${WEIGHT_LABELS[k]}×${W[k]}%${k==='momentum'&&mNull?' (n/a — left out)':''}`);return`Combined = ${parts.join(' + ')} = <span style="color:var(--acc);font-weight:600">${d.combined}</span>`;})()}
     <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)"> / 100 &nbsp;·&nbsp; <span style="color:var(--green)">70+ Strong</span> &nbsp;<span style="color:var(--amb)">50–70 Average</span> &nbsp;<span style="color:var(--red)">&lt;50 Weak</span></span>
   </div>
   <div class="secl">Market & Valuation</div>
@@ -12236,10 +12298,26 @@ function buildBreakdown(d){
     {key:'peg',         label:'PEG Score',   value:pegScore},
     {key:'dcf',         label:'Fair Value',  value:dcfScore},
   ];
+  let momS=null, momRaw=null;
+  try{ momS=_momScoreOf(d); momRaw=_momRawFor(d); }catch(e){}
+  if((nW.momentum||0)>0) fmComponents.push({key:'momentum', label:'Momentum', value:momS});
   for(const {key,label,value} of fmComponents){
-    if(nW[key]<=0)continue;
+    if(!(nW[key]>0))continue;
+    if(value==null){ fmParts.push(`(<span class="var">${label}</span> <span class="val">—</span> left out: no data)`); continue; }
     fmParts.push(`(<span class="var">${label}</span> <span class="val">${value}</span> × ${Math.round(nW[key]*100)}%)`);
     fmCalc.push((value*nW[key]).toFixed(1));
+  }
+  let momStepsHtml='';
+  if((nW.momentum||0)>0){
+    const nMom=(_momLive&&_momLive.raws)?_momLive.raws.filter(v=>v!=null).length:0;
+    const pc=x=>(x>=0?'+':'')+(x*100).toFixed(1)+'%';
+    const momSteps=momS!=null?[{
+      label:'12-1 momentum', raw:momRaw!=null?pc(momRaw):'—',
+      why:momS>=70?'Among the past year’s strongest risers':momS>=40?'Middle of the market':'Among the past year’s weakest',
+      delta:momS-50,
+      detail:`Total return from 12 months ago to 1 month ago (dividends reinvested, the latest month skipped): ${momRaw!=null?pc(momRaw):'—'}.<br>Rank among ${nMom} listed stocks with a year of prices → percentile score ${momS}/100 (100 = rose the most, 50 = middle, 0 = fell the most).<br>In the backtest, stocks that had risen the most over the past year tended to keep doing better over the following months (the strongest single signal tested); it is a trend signal, not a business-quality measure.`
+    }]:[{label:'12-1 momentum',raw:'—',why:'Less than a year of prices — left out of Combined',delta:0,detail:'Momentum needs at least a year of price history. Until then the Combined score leaves it out and the other weights scale up.'}];
+    momStepsHtml=renderSteps(momSteps,momS!=null?momS:'—','Momentum Score (12-1)','#38bdf8',50);
   }
 
   let dcfStepsHtml='';
@@ -12265,7 +12343,8 @@ function buildBreakdown(d){
   ${nW.technical>0?`<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);padding:5px 8px;background:var(--bg2);border-radius:3px;margin-bottom:6px">⚠ Technical score reflects short-term price momentum (days–weeks), not business quality. Weighting it equally to fundamentals in combined score may penalize good companies in temporary downtrends.</div>`+renderSteps(d.techSteps||[],d.technical,"Technical Score","#a855f7"):''}
   ${nW.buffett>0?renderSteps(d.buffSteps||[],d.buffett,"Buffett Score","#f59e0b"):''}
   ${nW.peg>0?renderSteps(pegSteps,pegScore,"PEG Score","#22c55e"):''}
-  ${dcfStepsHtml}`;
+  ${dcfStepsHtml}
+  ${momStepsHtml}`;
 }
 
 // ── AUTOMATED FUND MANAGER ANALYSIS ──
@@ -19646,7 +19725,8 @@ function _stockOpportunity(d, bt, universe) {
   // What the Combined score is made of, with the user's own weights
   try {
     const W = normalizeScoreWeights() || {};
-    const comp = [['Fundamental', 'fundamental', d.fundamental], ['Buffett', 'buffett', d.buffett], ['PEG', 'peg', d.pegScore], ['Technical', 'technical', d.technical]]
+    let ms = null; if ((W.momentum || 0) > 0) { try { ms = _momScoreOf(d); } catch (e) {} }
+    const comp = [['Fundamental', 'fundamental', d.fundamental], ['Buffett', 'buffett', d.buffett], ['PEG', 'peg', d.pegScore], ['Technical', 'technical', d.technical], ['Momentum', 'momentum', ms]]
       .filter(([, k, v]) => (W[k] || 0) > 0 && Number.isFinite(v)).map(([n, k, v]) => `${n} ${Math.round(v)} (${Math.round(W[k] * 100)}%)`);
     if ((W.dcf || 0) > 0 && up != null && d.dcfMethod !== 'P/E Est.') comp.push(`Fair value ${pc(up)} (${Math.round(W.dcf * 100)}%)`);
     if (comp.length) reasons.push('Made of: ' + comp.join(' · '));
@@ -19712,18 +19792,107 @@ Object.assign(TIPS, {
 const _btCharts = {};
 let _btLoadState = { loaded: false, loading: false, repo: false, local: false, err: null };
 const _BT_LS_KEY = 'TASI_backtest_local';
+const _BT_LS_MAX = 4;          // browser runs kept (one per weight set, newest first; ~160 KB each)
+let _btRepoRes = null;         // data/backtest.json — the weekly server job, DEFAULT weights (fresh profile)
+const _btSessionRuns = [];     // browser runs of this page session (kept even if localStorage is full)
+let _btView = 'mine';          // the panel shows 'mine' (results for this device's Settings weights) or 'default' (server)
+const _btAuto = { tried: new Set(), wait: null };
 
+// Weight-set signature in whole percents, WEIGHT_KEYS order — '30/20/35/15/0/0'. A key missing from
+// older results (no momentum) counts as 0. No weights → null.
+function _btWKey(w) { return w ? WEIGHT_KEYS.map(k => Math.round((Number(w[k]) || 0) * 100)).join('/') : null; }
+function _btMyWKey() { return _btWKey((typeof normalizeScoreWeights === 'function' && normalizeScoreWeights()) || null); }
+function _btResWKey(res) { return res && res.params ? _btWKey(res.params.weights) : null; }
+function _btWLabels() { return WEIGHT_KEYS.map(k => WEIGHT_LABELS[k] || k).join('/'); }
 function _btLocalKey() {
   const day = ms => ms ? new Date(ms).toISOString().slice(0, 10) : '?';
   return `${day(window._snapGenerated)}|${day(typeof _stmtSnapGenerated !== 'undefined' ? _stmtSnapGenerated : 0)}`;
 }
-function _btLocalGet() {
-  try { const o = JSON.parse(localStorage.getItem(_BT_LS_KEY) || 'null'); return o && o.res && o.res.version === _BT_VERSION ? o : null; } catch (e) { return null; }
+// Browser runs cached in localStorage as { v: 2, items: [{ key (snapshot days), wk (weights), res }] },
+// newest first — keyed by snapshot dates + weights. (Older versions stored a single { key, res }.)
+function _btLocalAll() {
+  try {
+    const o = JSON.parse(localStorage.getItem(_BT_LS_KEY) || 'null');
+    if (!o || typeof o !== 'object') return [];
+    const items = Array.isArray(o.items) ? o.items : (o.res ? [{ key: o.key, res: o.res }] : []);
+    return items.filter(it => it && it.res && it.res.version === _BT_VERSION && it.res.curves)
+                .map(it => ({ key: it.key || '', wk: it.wk || _btResWKey(it.res), res: it.res }));
+  } catch (e) { return []; }
 }
+function _btLocalGet() { const a = _btLocalAll(); return a.length ? a[0] : null; }
 function _btLocalPut(res) {
-  try { localStorage.setItem(_BT_LS_KEY, JSON.stringify({ key: _btLocalKey(), res })); return true; } catch (e) { return false; }
+  const wk = _btResWKey(res);
+  let items = [{ key: _btLocalKey(), wk, res }].concat(_btLocalAll().filter(it => it.wk !== wk)).slice(0, _BT_LS_MAX);
+  while (items.length) {   // quota: drop the oldest runs until it fits
+    try { localStorage.setItem(_BT_LS_KEY, JSON.stringify({ v: 2, items })); return true; } catch (e) { items = items.slice(0, -1); }
+  }
+  return false;
 }
-// Load data/backtest.json (no-store) and/or the local browser run; keep the newer one.
+// Which results to use. mine = the newest result (server, browser cache or this session) whose weights
+// equal this device's Settings; def = the server results (default weights). window._btResults —
+// what the Opportunity Radar's evidence and the exports read — = mine, else the server results, else
+// the newest browser run. Fires 'tasi:backtest' when it changes.
+function _btPick() {
+  const my = _btMyWKey(), loc = _btLocalAll().map(it => it.res);
+  const all = [_btRepoRes].concat(loc, _btSessionRuns).filter(Boolean);
+  let mine = null;
+  for (const r of all) if (_btResWKey(r) === my && (!mine || (r.generated || 0) > (mine.generated || 0))) mine = r;
+  const def = _btRepoRes || null;
+  let pick = mine || def || null;
+  if (!pick) for (const r of all) if (!pick || (r.generated || 0) > (pick.generated || 0)) pick = r;
+  if (!pick) pick = window._btResults || null;
+  _btPick.state = { mine, def, my };
+  if (pick && window._btResults !== pick) {
+    window._btResults = pick;
+    try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {}   // Opportunity Radar re-scores stocks
+  }
+  return _btPick.state;
+}
+_btPick.state = { mine: null, def: null, my: null };
+// The results the panel shows (Your weights / Default weights toggle).
+function _btShown() {
+  const P = _btPick.state || {};
+  if (_btView === 'default' && P.def) return P.def;
+  return P.mine || P.def || window._btResults || null;
+}
+// A result for the Settings weights that needs no new run: the server's (if its weights are these),
+// one from this session, or a cached browser run on the current snapshots.
+function _btMineFresh() {
+  const my = _btMyWKey(), key = _btLocalKey();
+  if (_btRepoRes && _btResWKey(_btRepoRes) === my) return true;
+  if (_btSessionRuns.some(r => _btResWKey(r) === my)) return true;
+  return _btLocalAll().some(it => it.wk === my && it.key === key);
+}
+function _btReadyCount() {
+  return allData.filter(d => (d.closes || []).length > 200 && d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly)).length;
+}
+// Owner 2026-12-02: the backtest must use HIS weights. When the panel is open and the Settings weights
+// differ from the server results' weights with no fresh run for them, start the in-browser run once
+// (per weight set and snapshot day), waiting for the data to finish loading if needed.
+function _btMaybeAutoRun() {
+  clearTimeout(_btAuto.wait);
+  if (!document.getElementById('bt-modal') || !_btLoadState.loaded || _btRun._busy || !_btRepoRes) return;
+  const my = _btMyWKey();
+  if (!my || my === _btResWKey(_btRepoRes) || _btMineFresh()) return;
+  const tag = my + '|' + _btLocalKey();
+  if (_btAuto.tried.has(tag)) return;
+  if (_btReadyCount() < 100) {
+    document.querySelectorAll('#bt-modal .bt-pmsg').forEach(el => { el.textContent = 'Waiting for the price and statement data to finish loading — then the backtest runs with your weights…'; });
+    _btAuto.wait = setTimeout(_btMaybeAutoRun, 3000);
+    return;
+  }
+  _btAuto.tried.add(tag);
+  _btRunInBrowser({ auto: true });
+}
+// Settings weights changed (save / reset / momentum preset): re-pick the matching results (radar
+// evidence) and, with the panel open, show / start the run for the new weights.
+function _btOnWeightsChanged() {
+  if (!_btLoadState.loaded) return;
+  _btView = 'mine';
+  _btPick();
+  if (document.getElementById('bt-modal')) { _btRefreshPanel(); _btMaybeAutoRun(); }
+}
+// Load data/backtest.json (no-store) and the cached browser runs, then pick (_btPick).
 async function _btLoad() {
   if (_btLoadState.loading) return window._btResults || null;
   _btLoadState.loading = true;
@@ -19733,15 +19902,12 @@ async function _btLoad() {
     if (resp.ok) { const j = await _bodyJson(resp, 20000); if (j && j.version === _BT_VERSION && j.curves) repo = j; else err = 'unrecognised file'; }
     else err = resp.status === 404 ? 'not generated yet' : 'HTTP ' + resp.status;
   } catch (e) { err = String((e && e.message) || e); }
-  const local = _btLocalGet();
-  let pick = repo;
-  if (local && (!repo || local.res.generated > repo.generated)) pick = local.res;
-  if (pick && (!window._btResults || pick.generated >= (window._btResults.generated || 0))) {
-    window._btResults = pick;
-    try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {}   // Opportunity Radar re-scores stocks
-  }
-  _btLoadState = { loaded: true, loading: false, repo: !!repo, local: !!local, err };
+  if (repo) _btRepoRes = repo;
+  const local = _btLocalAll();
+  _btLoadState = { loaded: true, loading: false, repo: !!_btRepoRes, local: local.length > 0, err };
+  _btPick();
   _btRefreshPanel();
+  _btMaybeAutoRun();
   return window._btResults || null;
 }
 function _btIsStale(res) { return !res || !(res.generated > 0) || Date.now() - res.generated > _BT_STALE_MS; }
@@ -19800,31 +19966,70 @@ function showBacktestPanel() {
     </div></div>
     <div class="mbody" id="bt-body"></div>
   </div></div>`);
+  _btView = 'mine';
+  if (_btLoadState.loaded) _btPick();
   _btRefreshPanel();
-  if (!_btLoadState.loaded) _btLoad();
+  if (!_btLoadState.loaded) _btLoad(); else _btMaybeAutoRun();
 }
 function _btClose() {
+  clearTimeout(_btAuto.wait);
   for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
   const m = document.getElementById('bt-modal'); if (m) m.remove();
 }
 function _btRefreshPanel() {
   const el = document.getElementById('bt-body'); if (!el) return;
   for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
-  _btAssetsEnsure(window._btResults);   // older results: add the gold / bitcoin section once
-  el.innerHTML = _btPanelHTML(window._btResults);
-  _btDrawCharts(window._btResults);
+  const res = _btShown();
+  _btAssetsEnsure(res);   // older results: add the gold / bitcoin section once
+  el.innerHTML = _btPanelHTML(res);
+  _btDrawCharts(res);
 }
+function _btSetView(v) { _btView = v === 'default' ? 'default' : 'mine'; _btRefreshPanel(); }
 
+// Progress of a running browser backtest — every .bt-pbar / .bt-pmsg in the panel shows it (the
+// banner at the top and the run box at the bottom), and a re-rendered panel starts from the last one.
+const _btProg = { p: 0, m: '' };
+function _btProgHTML() {
+  const busy = !!_btRun._busy;
+  return `<div class="bt-prog" style="${busy ? '' : 'display:none'}"><div class="bt-pbar" style="width:${busy ? Math.round(_btProg.p * 100) : 0}%"></div></div>`;
+}
 function _btRunControlsHTML(res) {
   const busy = !!_btRun._busy;
   const label = res ? '↻ Re-run in this browser' : '▶ Run the backtest in this browser';
   return `<div class="bt-box" id="bt-runbox">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <button class="${res ? 'bt-btn2' : 'bt-btn'}" id="bt-runbtn" onclick="_btRunInBrowser()" ${busy ? 'disabled' : ''}>${label}</button>
-      <span class="bt-small" id="bt-runmsg">${busy ? 'Running…' : 'Uses the data loaded on this page · about 5–60 s · nothing is sent anywhere'}</span>
+      <button class="${res ? 'bt-btn2' : 'bt-btn'} bt-runbtn" onclick="_btRunInBrowser()" ${busy ? 'disabled' : ''}>${label}</button>
+      <span class="bt-small bt-pmsg">${busy ? escapeHTML(_btProg.m ? `${Math.round(_btProg.p * 100)}% · ${_btProg.m}` : 'Running…') : `Uses the data loaded on this page and your Settings weights (${escapeHTML(_btMyWKey() || '—')}) · about 5–60 s · nothing is sent anywhere`}</span>
     </div>
-    <div class="bt-prog" id="bt-progwrap" style="${busy ? '' : 'display:none'}"><div id="bt-progbar"></div></div>
+    ${_btProgHTML()}
   </div>`;
+}
+// Top-of-panel banner: which weights the shown results use, a Your weights / Default weights toggle
+// with a one-line comparison, or the progress of the run with the owner's weights.
+function _btWeightsBannerHTML(res) {
+  const P = _btPick.state || {}, my = _btMyWKey(), busy = !!_btRun._busy;
+  const defW = _btResWKey(P.def), lbl = escapeHTML(_btWLabels());
+  const top10 = r => {
+    const S = (r && r.strategies) || {}, base = r && r.lab && Array.isArray(r.lab.variants) ? r.lab.variants.find(v => v.id === 'top10') : null;
+    return `Top-10 <b style="color:${_btCol(S.top10 && S.top10.cagr)}">${_btP(S.top10 && S.top10.cagr)}/yr</b>${base && base.h1 && base.h2 ? ` <span class="bt-small">(1st half ${_btP(base.h1.cagr)} · 2nd ${_btP(base.h2.cagr)})</span>` : ''} · BUY ${_btP(S.buy && S.buy.cagr)} · Main Mkt ${_btP(S.top10main && S.top10main.cagr)}`;
+  };
+  const date = r => r && r.generated ? new Date(r.generated).toISOString().slice(0, 10) : '?';
+  if (!P.def || !my) return '';
+  if (my === defW) return `<div class="bt-small" style="margin-bottom:6px">Weights ${escapeHTML(defW)} (${lbl}) — your Settings, the same as the weekly server run.</div>`;
+  let h = `<div class="bt-box" style="border-color:var(--acc)">`;
+  if (P.mine && P.mine !== P.def) {
+    const btn = (v, txt) => `<button class="${(_btView === v) ? 'bt-btn' : 'bt-btn2'}" style="padding:5px 9px" onclick="_btSetView(${_jsArg(v)})">${txt}</button>`;
+    h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${btn('mine', `Your weights ${escapeHTML(my)}`)}${btn('default', `Default weights ${escapeHTML(defW)}`)}</div>
+      <div class="bt-note" style="margin:0"><b>Your weights</b> (${escapeHTML(my)}, run ${date(P.mine)} in this browser): ${top10(P.mine)}<br><b>Default weights</b> (${escapeHTML(defW)}, server ${date(P.def)}): ${top10(P.def)}</div>
+      <div class="bt-small" style="margin-top:4px">Weights order: ${lbl}. Showing below: <b>${res === P.def ? 'default weights' : 'your weights'}</b>. The radar's backtest evidence uses your weights.</div>`;
+  } else if (busy) {
+    h += `<div class="bt-note" style="margin:0">⏳ <b>Backtesting your weights ${escapeHTML(my)}</b> in this browser (${lbl}) — the results below use the default weights ${escapeHTML(defW)} until it finishes.</div>
+      <div class="bt-small bt-pmsg" style="margin-top:4px">${escapeHTML(_btProg.m ? `${Math.round(_btProg.p * 100)}% · ${_btProg.m}` : 'Starting…')}</div>${_btProgHTML()}`;
+  } else {
+    h += `<div class="bt-note" style="margin:0">These results use the <b>default weights ${escapeHTML(defW)}</b> (${lbl}); your Settings use <b>${escapeHTML(my)}</b>.</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="bt-btn bt-runbtn" onclick="_btRunInBrowser()">▶ Backtest my weights</button><span class="bt-small bt-pmsg">runs in this browser · about 5–60 s</span></div>`;
+  }
+  return h + `</div>`;
 }
 
 function _btPanelHTML(res) {
@@ -19840,7 +20045,9 @@ function _btPanelHTML(res) {
   const top = S.top10 || {}, ew = S.ew || {}, ta = S.tasi || {}, bu = S.buy || {};
   const hitN = Math.round((top.hitEW || 0) * (P.partialLast ? P.rebalances - 1 : P.rebalances));
   const months = P.partialLast ? P.rebalances - 1 : P.rebalances;
-  let h = `<div class="bt-small" style="margin-bottom:6px">Results from ${gen} (${src}) · data ${escapeHTML(P.start)} → ${escapeHTML(P.end)}${stale ? ` · <span style="color:var(--amb)">⚠ older than ${Math.round(_BT_STALE_MS / 864e5)} days — re-run below</span>` : ''}</div>`;
+  const runWK = _btResWKey(res), isMine = runWK != null && runWK === _btMyWKey();
+  let h = _btWeightsBannerHTML(res);
+  h += `<div class="bt-small" style="margin-bottom:6px">Results from ${gen} (${src}) · data ${escapeHTML(P.start)} → ${escapeHTML(P.end)} · weights ${escapeHTML(runWK || '—')} ${isMine ? '(yours)' : '(not yours)'}${stale ? ` · <span style="color:var(--amb)">⚠ older than ${Math.round(_BT_STALE_MS / 864e5)} days — re-run below</span>` : ''}</div>`;
   // (1) honest summary
   const verdict = (top.cagr != null && ew.cagr != null)
     ? `Buying the dashboard's Top-${res.params?.topN || 10} by Combined score each month would have returned <b style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}/yr</b> after costs, vs <b style="color:${_btCol(ew.cagr)}">${_btP(ew.cagr)}/yr</b> for the average stock and <b style="color:${_btCol(ta.cagr)}">${_btP(ta.cagr)}/yr</b> for TASI incl. ~3.5% dividends. It beat the average stock in ${hitN} of ${months} months. ${top.cagr > ew.cagr ? 'A real but modest edge on a short, survivor-only sample — see the caveats.' : 'No edge over simply holding every stock.'}`
@@ -19898,18 +20105,18 @@ function _btPanelHTML(res) {
     const wk = W.keys || WEIGHT_KEYS;
     const wRow = (name, x, hl) => `<tr${hl ? ' style="background:var(--adm)"' : ''}><td>${name}</td>${wk.map(k => `<td>${Math.round((x.w?.[k] || 0) * 100)}%</td>`).join('')}<td style="color:${_btCol(x.is)}">${_btP(x.is)}</td><td style="color:${_btCol(x.oos)}"><b>${_btP(x.oos)}</b></td></tr>`;
     const better = W.best.oos != null && W.current.oos != null && W.best.oos > W.current.oos;
-    // The weekly server run uses the DEFAULT weights; warn when this device's Settings differ, so the
-    // owner never reads results for weights he is not using (owner 2026-12-02 had changed his weights
-    // to Tech 0 / PEG 20 / DCF 15 — tested much worse: Top-10 2.9%/yr vs 8.8%).
-    const myW = (typeof normalizeScoreWeights === 'function' && normalizeScoreWeights()) || null;
-    const runW = res.params && res.params.weights;
-    const diffW = myW && runW && WEIGHT_KEYS.some(k => Math.abs((myW[k] || 0) - (runW[k] || 0)) > 0.005);
-    if (diffW) h += `<div class="bt-note" style="border:1px solid var(--amb);border-radius:6px;padding:7px 9px;color:var(--tx)">⚠ <b>These results use weights ${WEIGHT_KEYS.map(k => Math.round((runW[k] || 0) * 100)).join('/')}</b> (${WEIGHT_KEYS.map(k => escapeHTML(WEIGHT_LABELS[k] || k)).join('/')}), but your Settings use <b>${WEIGHT_KEYS.map(k => Math.round((myW[k] || 0) * 100)).join('/')}</b>. Tap <b>↻ Re-run in this browser</b> at the top to backtest your own weights, or reset them in ⚙ Settings.</div>`;
+    // The weekly server run uses the DEFAULT weights; warn when the shown results' weights are not this
+    // device's Settings, so the owner never reads results for weights he is not using (owner
+    // 2026-12-02 had changed his weights to Tech 0 / PEG 20 / DCF 15 — tested much worse). The run
+    // with his weights starts automatically when the panel opens (_btMaybeAutoRun).
+    const runK = _btResWKey(res), myK = _btMyWKey(), Pk = _btPick.state || {};
+    const diffW = runK && myK && runK !== myK;
+    if (diffW) h += `<div class="bt-note" style="border:1px solid var(--amb);border-radius:6px;padding:7px 9px;color:var(--tx)">⚠ <b>These results use weights ${escapeHTML(runK)}</b> (${escapeHTML(_btWLabels())}), but your Settings use <b>${escapeHTML(myK)}</b>. ${_btRun._busy ? 'The backtest with your weights is running — see the top of this panel.' : (Pk.mine && Pk.mine !== res) ? 'Tap <b>Your weights</b> at the top of this panel to see the results for your own weights.' : 'Tap <b>▶ Backtest my weights</b> at the top of this panel (runs in this browser), or reset them in ⚙ Settings.'}</div>`;
     h += `<div class="bt-sec" ${T('bt_weights')}>Suggested score weights (automatic search)</div>
     <div class="bt-scroll"><table class="bt-t"><thead><tr><th>Weights</th>${wk.map(k => `<th>${escapeHTML(WEIGHT_LABELS[k] || k)}</th>`).join('')}<th ${T('bt_is')}>In-sample</th><th ${T('bt_oos')}>Out-of-sample</th></tr></thead><tbody>
-      ${wRow('Your current', W.current, false)}${wRow('Best in-sample', W.best, true)}${W.equal ? wRow('Equal', W.equal, false) : ''}
+      ${wRow(diffW ? 'This run' : 'Your current', W.current, false)}${wRow('Best in-sample', W.best, true)}${W.equal ? wRow('Equal', W.equal, false) : ''}
     </tbody></table></div>
-    <div class="bt-small" style="margin-top:4px">3-month excess return of the top fifth over the average stock · in-sample ${escapeHTML((W.isRange || []).join(' → '))} (${W.nIS} months) · out-of-sample ${escapeHTML((W.oosRange || []).join(' → '))} (${W.nOOS} months).</div>
+    <div class="bt-small" style="margin-top:4px">3-month excess return of the top fifth over the average stock · in-sample ${escapeHTML((W.isRange || []).join(' → '))} (${W.nIS} months) · out-of-sample ${escapeHTML((W.oosRange || []).join(' → '))} (${W.nOOS} months) · ${(W.combos || 0).toLocaleString('en-US')} weight sets over ${wk.length} components${W.searchMs != null ? ` (searched in ${(W.searchMs / 1000).toFixed(1)} s)` : ''}.</div>
     <div class="bt-warnbox"><div class="bt-note" style="margin:0"><b>⚠ Overfitting warning.</b> Trying ${W.combos} weight sets on ${W.nIS} months will always find one that looks great in-sample by luck. ${better
       ? `The best in-sample set also beat your current weights on the later, unseen months (${_btP(W.best.oos)} vs ${_btP(W.current.oos)}) — worth considering, but it is still a short sample.`
       : `It did <b>not</b> beat your current weights on the later, unseen months (${_btP(W.best.oos)} vs ${_btP(W.current.oos)}) — most likely luck in the first half. Keep your current weights.`} Nothing is applied automatically — change weights in ⚙ Settings if you decide to.</div></div>
@@ -19955,7 +20162,7 @@ function _btHowHTML() {
 }
 function _btSelectTM(i) {
   _btSelectTM._idx = i;
-  const el = document.getElementById('bt-tm'); if (el && window._btResults) el.innerHTML = _btTimeMachineHTML(window._btResults, i);
+  const el = document.getElementById('bt-tm'), res = _btShown(); if (el && res) el.innerHTML = _btTimeMachineHTML(res, i);
 }
 function _btTimeMachineHTML(res, i) {
   const x = res.timeMachine && res.timeMachine.dates && res.timeMachine.dates[i];
@@ -20008,7 +20215,8 @@ function _btLabHTML(res) {
   sayV('Only stocks scoring ≥ 80?', 'thr80', also(['thr75', 'thr70', 'thr65']));
   sayV('Sell only when a stock is no longer viable?', 'hold60', also(['hold65']));
   sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
-  sayV('Add 12-1 momentum?', 'techMom', also(['mom', 'blend']));
+  if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
+  else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (default weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
   const bothTxt = both.length
     ? `Beat the Top-10 baseline by more than 1 point a year in <b>both</b> halves: ${both.map(v => nm(v) + (v.hindsight ? ' (hindsight)' : '')).join('; ')}.`
@@ -20050,7 +20258,8 @@ function _btLabHTML(res) {
       const la = C.lookahead;
       lines.push(`${mark(la.ok)} <b>No look-ahead</b>: ${la.dates.length} rebalance date(s) re-scored from data cut at that date (later prices, unpublished statements and later dividends removed): ${n(la.stocks)} stock-dates, ${n(la.fields)} values — ${la.mismatches ? `<b style="color:var(--amb)">${n(la.mismatches)} differences</b> (${escapeHTML(Object.entries(la.byField || {}).map(([k, v]) => k + ' ' + v).join(', '))})` : '0 differences'}.`);
     }
-    if (C.combined) lines.push(`${mark(C.combined.ok)} <b>Score arithmetic</b>: the fast Combined used by the weight search and this lab equals the dashboard's own rule for ${n(C.combined.compared)} stock-months${C.combined.mismatches ? ` (${C.combined.mismatches} mismatches)` : ''}.`);
+    if (C.combined) lines.push(`${mark(C.combined.ok)} <b>Score arithmetic</b>: the fast Combined used by the weight search and this lab equals the dashboard's own rule for ${n(C.combined.compared)} stock-months${C.combined.withMomentum != null ? ` (all components incl. momentum; ${n(C.combined.withMomentum)} with a momentum score)` : ''}${C.combined.mismatches ? ` (${C.combined.mismatches} mismatches)` : ''}.`);
+    if (C.momentum) lines.push(`${mark(C.momentum.ok)} <b>Momentum score</b>: ${n(C.momentum.withMomentum)} stock-month momentum scores re-ranked by hand among that month's priced stocks (never today's market) — ${C.momentum.mismatches ? `<b style="color:var(--amb)">${n(C.momentum.mismatches)} differences</b>` : '0 differences'}.`);
     h += `<div class="bt-box" ${T('bt_checks')}><div class="bt-small" style="margin-bottom:4px">SELF-CHECKS OF THE EVALUATION</div><div class="bt-note" style="margin:0;line-height:1.7">${lines.join('<br>')}</div></div>`;
   }
   return h;
@@ -20088,7 +20297,7 @@ function _btDrawLabChart(res, st) {
 
 function _btDrawCharts(res) {
   if (!res || !document.getElementById('bt-curve')) return;
-  if (typeof Chart === 'undefined') { if ((_btDrawCharts._n = (_btDrawCharts._n || 0) + 1) <= 50) setTimeout(() => _btDrawCharts(window._btResults), 200); return; }
+  if (typeof Chart === 'undefined') { if ((_btDrawCharts._n = (_btDrawCharts._n || 0) + 1) <= 50) setTimeout(() => _btDrawCharts(_btShown()), 200); return; }
   _btDrawCharts._n = 0;
   for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
   const light = document.body.classList.contains('light');
@@ -20138,25 +20347,33 @@ function _btDrawCharts(res) {
   try { _btDrawAssetCharts(res); } catch (e) { console.warn('[BT] gold/bitcoin charts', e); }
 }
 
-async function _btRunInBrowser() {
+// Run the backtest in this browser with the device's Settings weights (button, or automatically when
+// the panel opens with weights the server results do not use — opts.auto). The result is cached per
+// weight set + snapshot dates (_btLocalPut) and becomes "Your weights" in the panel and the radar.
+async function _btRunInBrowser(opts) {
   if (_btRun._busy) return;
-  const ready = allData.filter(d => (d.closes || []).length > 200 && d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly)).length;
-  const msg = () => document.getElementById('bt-runmsg'), bar = () => document.getElementById('bt-progbar');
-  if (ready < 100) { if (msg()) msg().textContent = `⚠ Only ${ready} stocks have price history and statements loaded — wait for the data to finish loading, then try again.`; return; }
-  const btn = document.getElementById('bt-runbtn'); if (btn) btn.disabled = true;
-  const pw = document.getElementById('bt-progwrap'); if (pw) pw.style.display = '';
+  const ready = _btReadyCount();
+  const msgs = () => document.querySelectorAll('#bt-modal .bt-pmsg'), bars = () => document.querySelectorAll('#bt-modal .bt-pbar');
+  const say = t => msgs().forEach(el => { el.textContent = t; });
+  if (ready < 100) { say(`⚠ Only ${ready} stocks have price history and statements loaded — wait for the data to finish loading, then try again.`); return; }
+  _btProg.p = 0; _btProg.m = (opts && opts.auto) ? 'Starting the backtest with your weights…' : 'Starting…';
+  const runP = _btRun({ env: 'browser' }, (p, m) => {
+    _btProg.p = p; _btProg.m = m;
+    bars().forEach(el => { el.style.width = Math.round(p * 100) + '%'; });
+    say(`${Math.round(p * 100)}% · ${m}`);
+  });
+  _btRefreshPanel();   // _btRun is busy now → the banner / run box show the progress bars
   try {
-    const res = await _btRun({ env: 'browser' }, (p, m) => {
-      if (bar()) bar().style.width = Math.round(p * 100) + '%';
-      if (msg()) msg().textContent = `${Math.round(p * 100)}% · ${m}`;
-    });
+    const res = await runP;
+    _btSessionRuns.push(res); if (_btSessionRuns.length > _BT_LS_MAX) _btSessionRuns.shift();
     const saved = _btLocalPut(res);
-    window._btResults = res;
+    _btView = 'mine';
+    _btPick();
     _btRefreshPanel();
-    showToast(saved ? '✓ Backtest finished — saved in this browser' : '✓ Backtest finished (too large to save in this browser — export it to keep it)');
+    showToast(saved ? `✓ Backtest with weights ${_btResWKey(res)} finished — saved in this browser` : '✓ Backtest finished (too large to save in this browser — export it to keep it)');
   } catch (e) {
-    if (msg()) msg().textContent = '⚠ ' + String((e && e.message) || e);
-    if (btn) btn.disabled = false;
+    _btRefreshPanel();
+    say('⚠ ' + String((e && e.message) || e));
   }
 }
 
@@ -20167,7 +20384,7 @@ function _btCsvCell(v) {
 }
 function _btCSV(res) {
   const L = [], row = a => L.push(a.map(_btCsvCell).join(','));
-  row([`TASI Dashboard backtest — generated ${res.generatedISO} (${res.env}) — ${res.period.start} to ${res.period.end}, ${res.period.rebalances} monthly rebalances — returns as fractions (0.05 = 5%)`]);
+  row([`TASI Dashboard backtest — generated ${res.generatedISO} (${res.env}) — ${res.period.start} to ${res.period.end}, ${res.period.rebalances} monthly rebalances — weights ${_btResWKey(res) || '?'} (${_btWLabels()}) — returns as fractions (0.05 = 5%)`]);
   L.push(''); row(['[Strategies]']); row(['strategy', 'cagr', 'total', 'maxDD', 'volatility', 'hitVsAvgStock', 'hitVsTASI', 'turnover', 'avgHoldings', 'periods']);
   for (const k of ['top10', 'top10q', 'top10main', 'buy', 'ew', 'tasi']) { const s = res.strategies[k]; if (s) row([s.label, s.cagr, s.cum, s.maxDD, s.vol, s.hitEW, s.hitTASI, s.turnover, s.avgHoldings, s.periods]); }
   L.push(''); row(['[Quintiles by Combined score]']); row(['quintile', 'avg1m', 'avg3m', 'avg6m', 'avg12m', 'median12m', 'beatAvg12m', 'stockBeatAvg12m', 'cagr']);
@@ -20198,7 +20415,8 @@ function _btCSV(res) {
       if (C.ic) row(['IC recomputed by brute force', C.ic.ok, C.ic.compared, C.ic.maxDiff, C.ic.nullMismatch, `published means within ${C.ic.publishedMeanMaxDiff}`]);
       if (C.dividends) { const e = C.dividends.example; row(['forward returns include dividends', C.dividends.ok, C.dividends.compared, C.dividends.maxDiff, '', e ? `${e.tk} ${e.from}..${e.to}: price ${e.priceRet}, cash dividend ${e.cashRet}, reinvested ${e.exactRet}, engine ${e.engineRet}` : '']); }
       if (C.lookahead) row(['no look-ahead (re-scored from data cut at t)', C.lookahead.ok, C.lookahead.fields, '', C.lookahead.mismatches, `${C.lookahead.stocks} stock-dates on ${(C.lookahead.dates || []).length} dates`]);
-      if (C.combined) row(['fast Combined = live rule', C.combined.ok, C.combined.compared, '', C.combined.mismatches, '']);
+      if (C.combined) row(['fast Combined = live rule (all components incl. momentum)', C.combined.ok, C.combined.compared, '', C.combined.mismatches, C.combined.withMomentum != null ? `${C.combined.withMomentum} with a momentum score; momentum weight ${C.combined.momentumWeight}` : '']);
+      if (C.momentum) row(['momentum score = percentile among that date\'s priced stocks', C.momentum.ok, C.momentum.compared, '', C.momentum.mismatches, `${C.momentum.withMomentum} with momentum`]);
     }
     for (const n of LB.notes || []) row([n]);
   }
@@ -20210,11 +20428,11 @@ function _btCSV(res) {
   return L.join('\n');
 }
 function _btExportCSV() {
-  const res = window._btResults; if (!res) return;
+  const res = _btShown(); if (!res) return;
   downloadBlob(_btCSV(res), 'text/csv;charset=utf-8', `TASI_backtest_${res.period.end}.csv`);
 }
 function _btExportJSON() {
-  const res = window._btResults; if (!res) return;
+  const res = _btShown(); if (!res) return;
   // No BOM (downloadBlob adds one for Excel) — a BOM breaks strict JSON parsers.
   const url = URL.createObjectURL(new Blob([JSON.stringify(res, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = `TASI_backtest_${res.period.end}.json`;
@@ -20244,7 +20462,7 @@ function _btAssetsEnsure(res) {
   setTimeout(() => {
     try { const a = _btAssetModels(); if (a) res.assets = a; } catch (e) { console.warn('[BT] gold/bitcoin model backtest', e); }
     _btAssetsEnsure._busy = false;
-    if (window._btResults === res && res.assets) { _btRefreshPanel(); try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} }
+    if (res.assets && (window._btResults === res || _btShown() === res)) { _btRefreshPanel(); try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} }
   }, 60);
 }
 const _BT_AM_ORDER = [['gold', '🥇', '#ffd700'], ['btc', '₿', '#f7931a']];
@@ -20388,10 +20606,11 @@ function exportCSV(){
       d.rev??'',d.ni??'',d.assets??'',
       d.fundamental,d.technical,d.buffett,d.combined,
       sig.label,d.criteria?.hasMoat?'Yes':'No',
-      new Date().toISOString().slice(0,10)
+      new Date().toISOString().slice(0,10),
+      (()=>{ try{ const s=_momScoreOf(d); return s!=null?s:''; }catch(e){ return ''; } })()
     ].join(',');
   });
-  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date';
+  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date,Momentum 12-1';
   const nl='\n';downloadBlob(hdr+nl+rows.join(nl),'text/csv',`TASI_${new Date().toISOString().slice(0,10)}.csv`);
   showToast('CSV exported — '+allData.length+' stocks');
 }
@@ -20405,7 +20624,8 @@ function exportJSONFlat(){
     fcf:d.fcf,revenue_bn:d.rev,net_income_bn:d.ni,assets_bn:d.assets,
     fundamental:d.fundamental,technical:d.technical,buffett:d.buffett,
     combined:d.combined,signal:getSig(d.combined,d.buffett).label,
-    criteria:d.criteria,price_history:d.closes,data_date:new Date().toISOString().slice(0,10)
+    criteria:d.criteria,price_history:d.closes,data_date:new Date().toISOString().slice(0,10),
+    momentum_12_1:(()=>{ try{ return _momScoreOf(d); }catch(e){ return null; } })()
   }));
   downloadBlob(JSON.stringify(data,null,2),'application/json',`TASI_${new Date().toISOString().slice(0,10)}.json`);
   showToast('JSON exported — '+allData.length+' stocks');
@@ -20702,7 +20922,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
     <!-- Combined Score Weights -->
     <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Combined Score Weights</div>
     <div class="sp-desc" style="margin-bottom:10px">
-      Adjust how each criteria contributes to the Combined Score. Set to 0 to exclude. Include Fair Value to factor in upside. Weights auto-normalize to 100%.
+      Adjust how each criteria contributes to the Combined Score. Set to 0 to exclude. Include Fair Value to factor in upside. Momentum (12-1) ranks stocks by their past-year rise (skipping the last month) — the strongest single signal in the backtest; off (0) by default. Weights auto-normalize to 100%. After changing them, the 🧪 Backtest re-runs with your weights in this browser.
     </div>
     <div id="score-weights-ui"></div>
     <div style="font-family:var(--mono);font-size:9px;margin:6px 0 10px" id="weights-total-lbl"></div>
