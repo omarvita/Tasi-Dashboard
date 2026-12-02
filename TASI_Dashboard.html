@@ -8390,9 +8390,23 @@ const _trCache = new Map(); // ticker → { key, res } memoised total-return ser
 let _btRunning = false;
 
 // ── COMBINED SCORE WEIGHTS ──
-let SCORE_WEIGHTS = JSON.parse(localStorage.getItem('tasi_score_weights') || 'null') || {fundamental:30,technical:20,buffett:35,peg:15,dcf:0};
-const WEIGHT_KEYS   = ['fundamental','technical','buffett','peg','dcf'];
-const WEIGHT_LABELS = {fundamental:'Fund',technical:'Tech',buffett:'Buffett',peg:'PEG',dcf:'DCF'};
+// 'momentum' (12-1 momentum percentile, d.momScore — see _momScoreOf) was added 2026-12-02 with
+// default 0; weights stored by older versions lack the key and read as 0. Order matters: the
+// backtest's component vectors (comps) and weight arrays follow WEIGHT_KEYS.
+const WEIGHT_KEYS   = ['fundamental','technical','buffett','peg','dcf','momentum'];
+const WEIGHT_LABELS = {fundamental:'Fund',technical:'Tech',buffett:'Buffett',peg:'PEG',dcf:'DCF',momentum:'Momentum'};
+const _DEFAULT_SCORE_WEIGHTS = {fundamental:30,technical:20,buffett:35,peg:15,dcf:0,momentum:0};
+// Stored weights (JSON string or null) → a full weight object: every WEIGHT_KEYS entry present,
+// missing / invalid / negative values → 0; nothing stored (or unreadable) → the defaults.
+function _parseScoreWeights(str) {
+  let w = null;
+  try { w = JSON.parse(str || 'null'); } catch (e) { w = null; }
+  if (!w || typeof w !== 'object' || Array.isArray(w)) return Object.assign({}, _DEFAULT_SCORE_WEIGHTS);
+  const out = {};
+  for (const k of WEIGHT_KEYS) { const v = Number(w[k]); out[k] = Number.isFinite(v) && v > 0 ? v : 0; }
+  return out;
+}
+let SCORE_WEIGHTS = _parseScoreWeights((() => { try { return localStorage.getItem('tasi_score_weights'); } catch (e) { return null; } })());
 
 // ── FINANCIAL TERMS GLOSSARY — shown as tooltips on hover ──
 const TIPS = {
@@ -8550,8 +8564,8 @@ function calcCombined(d) {
   if (!nW) return 50;
   return _combinedWith(d, nW);
 }
-// The Combined-score blend for explicit normalized weights {fundamental,technical,buffett,peg,dcf}
-// (sum 1). calcCombined uses the user's SCORE_WEIGHTS; the backtest weight search (_btGridSearch)
+// The Combined-score blend for explicit normalized weights {fundamental,technical,buffett,peg,dcf,
+// momentum} (sum 1; a missing key counts as 0). calcCombined uses the user's SCORE_WEIGHTS; the backtest weight search (_btGridSearch)
 // calls this directly so every candidate weight set is scored by exactly the same rule.
 function _combinedWith(d, nW) {
   // Only include components that have actual data — if a weighted component has no data,
@@ -8565,6 +8579,9 @@ function _combinedWith(d, nW) {
     // already scored inside Fundamental, Buffett AND PEG, so feeding it through the
     // DCF slot counted the same signal up to 4×. Only real DCF/DDM upside scores here.
     { w: nW.dcf,         v: (nW.dcf > 0 && d.dcfUpside != null && d.dcfMethod !== 'P/E Est.') ? dcfUpsideToScore(d.dcfUpside) : null },
+    // 12-1 momentum percentile vs the listed universe (backtest clone: vs that date's clones).
+    // Missing (under a year of prices) → left out like any other missing component.
+    { w: nW.momentum || 0, v: (nW.momentum > 0) ? _momScoreOf(d) : null },
   ];
   const available = components.filter(c => c.w > 0 && c.v != null);
   if (!available.length) return 50;
@@ -18382,7 +18399,9 @@ function _btHasEarnings(stm) {
 //   [[sec,num,den]], sfTl (share-factor timeline), steps (corporate-action steps from
 //   _btCleanCloses — d.closes should then be the cleaned closes), dcf:false skips the fair-value model,
 //   noScore:true skips the final re-score (the caller re-scores once sector medians are known),
-//   valPctile (precomputed own-history percentile, see _oppFactors).
+//   valPctile (precomputed own-history percentile, see _oppFactors), momScore (the momentum
+//   component; a percentile needs the whole cross-section, so _btScoreDate sets it among that date's
+//   clones — a lone clone has none and Combined leaves momentum out).
 // Returns null when the stock had no close within 7 days before tMs (not tradable then).
 // Side-effect free: _btRunning blocks every Drive / _gdCache / localStorage write and every read
 // of TODAY's cached data inside applyDerivedMetrics and buildDCF.
@@ -18414,6 +18433,7 @@ function _btStockAt(d, tMs, ctx) {
     rev: null, ni: null, assets: null, eps: null, ttmRev: null, ttmNI: null, beta: null,
     dcfPS: null, dcfUpside: null, dcfMethod: null,
     fundamental: null, technical: 50, buffett: null, pegScore: null, peg: null, combined: null,
+    momScore: (typeof ctx.momScore === 'number' && Number.isFinite(ctx.momScore)) ? ctx.momScore : null,   // set per date by _btScoreDate
     w52high: null, w52low: null, w52change: null,
     _hasStmt: !!(stm.annual || stm.quarterly),
     _bt: { tMs, asOf: new Date(lastMs).toISOString().slice(0, 10) },
@@ -18468,7 +18488,8 @@ function _btFairValue(h) {
 // Score every tradable stock AS OF tMs. Sector P/E medians (sectorMedianPE / sectorMedianNormPE)
 // are recomputed from the clones themselves — a stock is compared with its peers as they were then
 // — installed for this synchronous call only and restored afterwards (try/finally), so the live
-// table never sees them. Clones are derived first, then re-scored once the medians are known.
+// table never sees them. The momentum component (h.momScore) is likewise the 12-1 momentum
+// percentile among these clones. Clones are derived first, then re-scored once both are known.
 // bases: [{ k, d, divs, splits, sfTl }]. Returns clones (each with _k = base index).
 function _btScoreDate(bases, tMs, opts) {
   const saved = { pe: sectorMedianPE, norm: sectorMedianNormPE }, prevRun = _btRunning;
@@ -18481,6 +18502,10 @@ function _btScoreDate(bases, tMs, opts) {
     }
     const med = _sectorMedians(out.filter(h => h._hasStmt));
     sectorMedianPE = med.pe; sectorMedianNormPE = med.norm;
+    // Momentum component: 12-1 momentum percentile AMONG THIS DATE'S CLONES (every stock tradable
+    // at t, as the live score uses every listed stock) — never today's universe.
+    const mScores = _momPctScores(out.map(h => _momRawFor(h)));
+    out.forEach((h, q) => { h.momScore = mScores[q]; });
     for (const h of out) {
       recomputeAllScores(h);
       if (!(opts && opts.dcf === false)) _btFairValue(h);
@@ -18541,6 +18566,109 @@ function _oppValPctile(d) {
   return _btCheapPctile(_btValueAt(d, lastMs, ctx), past);
 }
 
+// ── 12-1 MOMENTUM — ONE definition for the live Combined score, the radar and the backtest ──
+// Raw 12-1 momentum = total return (dividends reinvested, Yahoo glitches repaired: _btCleanCloses /
+// _btTRSeries) from 12 months ago to 1 month ago — the last month is skipped because very recent
+// winners tend to give a little back. On the series' own dates: end = last close on or before
+// (last close − 30 days), start = last close on or before (last close − 365 days), which must be no
+// more than 10 days earlier (else the history has a gap there). null with under a year of history
+// or a non-positive level. The backtest's factor table calls the same numbers `mom12_1`.
+function _mom12_1(ts, tr) {
+  const n = Array.isArray(ts) ? ts.length : 0;
+  if (n < 2 || !Array.isArray(tr) || tr.length !== n) return null;
+  const lastMs = _btMs(ts[n - 1]), yrAgo = lastMs - 365 * _BT_DAY;
+  const i12 = _btIdxAt(ts, yrAgo), i1 = _btIdxAt(ts, lastMs - 30 * _BT_DAY);
+  return (i12 >= 0 && yrAgo - _btMs(ts[i12]) <= 10 * _BT_DAY && i1 > i12 && tr[i12] > 0 && tr[i1] > 0) ? tr[i1] / tr[i12] - 1 : null;
+}
+// The price series every price factor uses: a backtest clone (h._bt) carries its cleaned closes and
+// total-return closes (h.trCloses); a live stock uses its memoized cleaned series (_btCleanFor).
+// → { live, c (closes), ts, tr (total-return closes), n } or null (no usable history).
+function _oppSeries(h) {
+  if (!h) return null;
+  const live = !h._bt ? _btCleanFor(h) : null;
+  const c = live ? live.c : h.closes, ts = h.timestamps, n = Array.isArray(c) ? c.length : 0;
+  if (n < 2 || !Array.isArray(ts) || ts.length !== n) return null;
+  let tr = live ? live.tr : (Array.isArray(h.trCloses) && h.trCloses.length === n ? h.trCloses : null);
+  if (!tr) tr = _totalReturnCloses(c, ts, []).c;
+  return { live, c, ts, tr, n };
+}
+// Raw 12-1 momentum of one stock object (live or clone) — exactly _oppFactors(h).mom12_1.
+function _momRawFor(h) { const s = _oppSeries(h); return s ? _mom12_1(s.ts, s.tr) : null; }
+// Momentum SCORES 0–100 for one cross-section of raw 12-1 momenta (any order; null = no momentum):
+// round(100 × mid-rank percentile) — (stocks below + ½ × stocks equal) ÷ stocks with momentum, so
+// ties share a score (_btPctRanks); the best of 250 scores 100, the worst 0, the middle 50. null
+// entries stay null; with fewer than _MOM_MIN_N stocks having momentum every score is null (a
+// percentile among a handful of stocks says nothing).
+const _MOM_MIN_N = 10;
+function _momPctScores(raws) {
+  const n = (raws || []).filter(x => typeof x === 'number' && Number.isFinite(x)).length;
+  if (n < _MOM_MIN_N) return (raws || []).map(() => null);
+  return _btPctRanks(raws).map(p => p == null ? null : Math.round(p * 100));
+}
+// LIVE universe: every listed stock in allData (Yahoo-delisted/suspended ones — no quote for 35+
+// days — excluded, like "not tradable" in the backtest). Rebuilt only when a raw momentum changed
+// (per-stock work is memoized by _btCleanFor on the closes array), and never while the backtest is
+// scoring a past date. Sets d.momScore on every allData stock. When momentum carries weight and the
+// universe changed, the other stocks' Combined scores are refreshed once (_momScheduleRescore).
+let _momLive = { tks: null, raws: null, byTk: new Map() };
+let _momRescoreT = null;
+function _momUniverseLive() {
+  if (_btRunning || typeof allData === 'undefined' || !Array.isArray(allData)) return null;
+  const N = allData.length, tks = new Array(N), raws = new Array(N);
+  let same = !!_momLive.raws && _momLive.raws.length === N;
+  for (let i = 0; i < N; i++) {
+    const d = allData[i]; let v = null;
+    if (d && d.ticker && !d._delisted) { try { v = _momRawFor(d); } catch (e) { v = null; } }
+    tks[i] = d ? d.ticker : null; raws[i] = v;
+    if (same && (_momLive.tks[i] !== tks[i] || !Object.is(_momLive.raws[i], v))) same = false;
+  }
+  if (same) return _momLive;
+  const sc = _momPctScores(raws), byTk = new Map();
+  for (let i = 0; i < N; i++) { if (tks[i]) byTk.set(tks[i], sc[i]); if (allData[i]) allData[i].momScore = sc[i]; }
+  _momLive = { tks, raws, byTk };
+  if ((SCORE_WEIGHTS.momentum || 0) > 0) _momScheduleRescore();
+  return _momLive;
+}
+function _momScheduleRescore() {
+  if (_momRescoreT || typeof setTimeout !== 'function') return;
+  _momRescoreT = setTimeout(() => {
+    _momRescoreT = null;
+    if (typeof allData === 'undefined') return;
+    let ch = 0;
+    for (const d of allData) {
+      if (!d || d.combined == null) continue;
+      let c; try { c = calcCombined(d); } catch (e) { continue; }
+      if (c !== d.combined) { d.combined = c; ch++; }
+    }
+    if (ch && typeof scheduleRender === 'function') { try { scheduleRender(); } catch (e) {} }
+  }, 300);
+}
+// Momentum score (0–100 | null) of a stock: a backtest clone (or anything scored while _btRunning)
+// uses ITS date's percentile set by _btScoreDate (h.momScore) — never today's universe; a live
+// stock (or a {...copy} of one) is looked up by ticker in the live universe.
+function _momScoreOf(d) {
+  if (!d) return null;
+  if (_btRunning || d._bt) return (typeof d.momScore === 'number' && Number.isFinite(d.momScore)) ? d.momScore : null;
+  const u = _momUniverseLive();
+  const v = u && d.ticker ? u.byTk.get(d.ticker) : undefined;
+  return typeof v === 'number' ? v : null;
+}
+// "Use momentum instead of Technical" — the Settings preset and the strategy lab's matching variant.
+// w: a weight object (any scale: Settings percents or fractions). Technical's weight moves onto
+// Momentum. When Technical is already 0 and Momentum too (nothing to move), the DEFAULT weights with
+// Technical's share on Momentum (30/0/35/15/0/20), scaled to w's total. Already using momentum with
+// Technical 0 → unchanged. Returns { w (new object), mode: 'move' | 'default' | 'none' }.
+function _momPresetWeights(w) {
+  const o = {}; for (const k of WEIGHT_KEYS) o[k] = Math.max(0, Number(w && w[k]) || 0);
+  if (o.technical > 0) { o.momentum += o.technical; o.technical = 0; return { w: o, mode: 'move' }; }
+  if (o.momentum > 0) return { w: o, mode: 'none' };
+  const tot = WEIGHT_KEYS.reduce((s, k) => s + o[k], 0) || WEIGHT_KEYS.reduce((s, k) => s + (_DEFAULT_SCORE_WEIGHTS[k] || 0), 0);
+  const dTot = WEIGHT_KEYS.reduce((s, k) => s + (_DEFAULT_SCORE_WEIGHTS[k] || 0), 0);
+  const D = {}; for (const k of WEIGHT_KEYS) D[k] = (_DEFAULT_SCORE_WEIGHTS[k] || 0) * tot / dTot;
+  D.momentum += D.technical; D.technical = 0;
+  return { w: D, mode: 'default' };
+}
+
 // ── Factor vector (shared with the Opportunity Radar) ──────────────────────────────────────
 // _oppFactors(h) → { combined, fundamental, technical, buffett, peg, fvUpside, valPctile, piotroski,
 // drawdown52, mom12_1, lowVol }, each a number or null (missing data). Higher = more attractive
@@ -18567,18 +18695,16 @@ function _oppFactors(h) {
   try { f.valPctile = ('valPctile' in h) ? num(h.valPctile) : num(_oppValPctile(h)); } catch (e) {}
   try { const p = _piotroski(h); if (p && p.applicable && p.avail >= 5 && p.norm != null) f.piotroski = p.norm / 9; } catch (e) {}
   // Clones carry cleaned closes + trCloses; a live stock uses its memoized cleaned series.
-  const live = !h._bt ? _btCleanFor(h) : null;
-  const c = live ? live.c : h.closes, ts = h.timestamps, n = Array.isArray(c) ? c.length : 0;
-  if (n >= 2 && Array.isArray(ts) && ts.length === n) {
+  const S = _oppSeries(h);
+  if (S) {
+    const { c, ts, tr, n } = S;
     const lastMs = _btMs(ts[n - 1]), yrAgo = lastMs - 365 * _BT_DAY;
     const px = h.price > 0 ? h.price : c[n - 1];
     let hi = px > 0 ? px : -Infinity;
     for (let j = n - 1; j >= 0 && _btMs(ts[j]) > yrAgo; j--) if (c[j] > hi) hi = c[j];
     if (px > 0 && hi > 0) f.drawdown52 = Math.max(0, 1 - px / hi);
-    let tr = live ? live.tr : (Array.isArray(h.trCloses) && h.trCloses.length === n ? h.trCloses : null);
-    if (!tr) tr = _totalReturnCloses(c, ts, []).c;
-    const i12 = _btIdxAt(ts, yrAgo), i1 = _btIdxAt(ts, lastMs - 30 * _BT_DAY);
-    if (i12 >= 0 && yrAgo - _btMs(ts[i12]) <= 10 * _BT_DAY && i1 > i12 && tr[i12] > 0 && tr[i1] > 0) f.mom12_1 = tr[i1] / tr[i12] - 1;
+    f.mom12_1 = _mom12_1(ts, tr);
+    const i12 = _btIdxAt(ts, yrAgo);
     if (i12 >= 0) {
       const rets = [];
       for (let j = i12 + 1; j < n; j++) if (tr[j] > 0 && tr[j - 1] > 0) rets.push(tr[j] / tr[j - 1] - 1);
@@ -18645,12 +18771,13 @@ function _btSeriesStats(rets, years, nVol) {
   if (vr.length > 2) { const m = vr.reduce((a, b) => a + b, 0) / vr.length; vol = Math.sqrt(vr.reduce((a, b) => a + (b - m) * (b - m), 0) / (vr.length - 1) * 12); }
   return { cum: v - 1, cagr: years > 0 && v > 0 ? Math.pow(v, 1 / years) - 1 : null, maxDD: mdd, vol };
 }
-// Combined score for component vector c = [fundamental, technical, buffett, peg, dcfScore|null] and
-// weights w (same order, sum 1) — exactly _combinedWith's rule (components with no data leave the
-// denominator; none available → 50; rounded), in a tight loop for the weight search.
+// Combined score for component vector c = [fundamental, technical, buffett, peg, dcfScore|null,
+// momScore|null] (WEIGHT_KEYS order) and weights w (same order, sum 1) — exactly _combinedWith's rule
+// (components with no data leave the denominator; none available → 50; rounded), in a tight loop for
+// the weight search. A shorter c (results from before momentum existed) has no data for the rest.
 function _btCombinedFast(c, w) {
   let s = 0, tw = 0;
-  for (let i = 0; i < 5; i++) { const v = c[i]; if (w[i] > 0 && v != null) { s += v * w[i]; tw += w[i]; } }
+  for (let i = 0; i < w.length; i++) { const v = c[i]; if (w[i] > 0 && v != null) { s += v * w[i]; tw += w[i]; } }
   return tw > 0 ? Math.round(s / tw) : 50;
 }
 // Mean excess of the top quintile (by Combined under weights w; ties → ticker) over the date's
@@ -18669,14 +18796,20 @@ function _btTopQExcess(samples, w, from, to) {
   return n ? s / n : null;
 }
 // Weight search (deterministic, no AI): every SCORE_WEIGHTS combination in steps of 0.1 summing to
-// 1 (1001 sets over fundamental, technical, buffett, peg, dcf), objective = top-quintile forward
-// excess return over the FIRST half of the dates (in-sample); the second half is reported untouched
-// (out-of-sample). Enumeration order is fixed and ties keep the first set, so reruns agree exactly.
-function _btGridSearch(samples, currentW) {
+// 1 over K components in WEIGHT_KEYS order (K = currentW's length: 6 = fundamental, technical,
+// buffett, peg, dcf, momentum → 3003 sets; 5 without momentum → 1001), objective = top-quintile
+// forward excess return over the FIRST half of the dates (in-sample); the second half is reported
+// untouched (out-of-sample). Enumeration order is fixed (lexicographic, last share = remainder) and
+// ties keep the first set, so reruns agree exactly.
+function _btGridSearch(samples, currentW, K) {
   const n = samples.length, nIS = Math.floor(n / 2);
+  K = K || (currentW && currentW.length) || 5;
   const combos = [];
-  for (let a = 0; a <= 10; a++) for (let b = 0; b <= 10 - a; b++) for (let c = 0; c <= 10 - a - b; c++)
-    for (let d = 0; d <= 10 - a - b - c; d++) combos.push([a / 10, b / 10, c / 10, d / 10, (10 - a - b - c - d) / 10]);
+  const gen = (pre, left, k) => {
+    if (k === 1) { combos.push(pre.concat([left]).map(x => x / 10)); return; }
+    for (let x = 0; x <= left; x++) gen(pre.concat([x]), left - x, k - 1);
+  };
+  gen([], 10, K);
   const res = combos.map((w, i) => ({ w, i, is: _btTopQExcess(samples, w, 0, nIS) }));
   let best = null;
   for (const r of res) if (r.is != null && (!best || r.is > best.is + 1e-12)) best = r;
@@ -18684,7 +18817,7 @@ function _btGridSearch(samples, currentW) {
   const top = ranked.slice(0, 5).map(r => ({ w: r.w, is: r.is, oos: _btTopQExcess(samples, r.w, nIS, n) }));
   const ev = w => ({ w, is: _btTopQExcess(samples, w, 0, nIS), oos: _btTopQExcess(samples, w, nIS, n) });
   return { nIS, nOOS: n - nIS, combos: combos.length, best: best ? ev(best.w) : null, current: currentW ? ev(currentW) : null,
-           equal: ev([0.2, 0.2, 0.2, 0.2, 0.2]), top };
+           equal: ev(new Array(K).fill(1 / K)), top };
 }
 
 // ── Portfolio simulation + Strategy lab helpers (pure) ────────────────────────────────────
@@ -18763,15 +18896,36 @@ function _btBlendOrder(ranked) {
   return ranked.map((r, i) => ({ r, i, s: ((pc[i] == null ? 0.5 : pc[i]) + (pm[i] == null ? 0.5 : pm[i])) / 2 }))
     .sort((a, b) => (b.s - a.s) || (a.i - b.i)).map(x => x.r);
 }
-// Lab ranking "Technical → momentum": Combined recomputed with weights w ([fundamental, technical,
-// buffett, peg, dcf], _btCombinedFast rule) after replacing the Technical component by a 0–100
-// momentum score = 100 × the 12-1 momentum percentile within this date's rows (missing → 50,
-// neutral like the live technical default). Ties keep the original order. Returns a new array.
-function _btMomCombinedOrder(ranked, w) {
-  const pm = _btPctRanks(ranked.map(r => r.f ? r.f.mom12_1 : null));
-  return ranked.map((r, i) => { const c = (r.comps || []).slice(); c[1] = pm[i] == null ? 50 : pm[i] * 100; return { r, i, v: _btCombinedFast(c, w) }; })
+// Rows re-ranked by the fast Combined (_btCombinedFast) under weight array w (WEIGHT_KEYS order) on
+// their component vectors r.comps. Ties keep the original order. Returns a new array.
+function _btOrderByWeights(ranked, w) {
+  return ranked.map((r, i) => ({ r, i, v: _btCombinedFast(r.comps || [], w) }))
     .sort((a, b) => (b.v - a.v) || (a.i - b.i)).map(x => x.r);
 }
+// The strategy lab's momentum-weight idea for the run's weights curW (array, WEIGHT_KEYS order):
+//   curW without momentum → the Settings preset "Use momentum instead of Technical"
+//     (_momPresetWeights): mode 'move' (Technical's weight → Momentum) or 'default' (Technical was
+//     already 0: the default weights with Technical's 20% on Momentum);
+//   curW already weighting momentum → mode 'undo': Momentum's weight moved back to Technical, i.e.
+//     what the same weights would have done WITHOUT momentum.
+// → { w (array, sum 1), mode, short, label }.
+function _btLabMomW(curW) {
+  const iT = WEIGHT_KEYS.indexOf('technical'), iM = WEIGHT_KEYS.indexOf('momentum');
+  const w = WEIGHT_KEYS.map((k, i) => Math.max(0, Number(curW && curW[i]) || 0));
+  const norm = a => { const s = a.reduce((x, y) => x + y, 0); return s > 0 ? a.map(x => x / s) : a; };
+  if (w[iM] > 0) {
+    const u = w.slice(); u[iT] += u[iM]; u[iM] = 0;
+    return { w: norm(u), mode: 'undo', short: 'Momentum → Technical (without momentum)', label: 'Top-10, your Momentum weight moved back to Technical' };
+  }
+  const p = _momPresetWeights(Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, w[i]])));
+  const a = norm(WEIGHT_KEYS.map(k => p.w[k] || 0));
+  return p.mode === 'default'
+    ? { w: a, mode: 'default', short: 'Default weights, Technical → momentum', label: 'Top-10, default weights with Technical → momentum (your Technical is 0)' }
+    : { w: a, mode: 'move', short: 'Technical → momentum', label: 'Top-10, Technical → momentum in Combined' };
+}
+// Lab ranking for that idea: Combined recomputed with _btLabMomW(w).w on each row's components
+// (the momentum column is the engine's per-date percentile — the same one the live score uses).
+function _btMomCombinedOrder(ranked, w) { return _btOrderByWeights(ranked, _btLabMomW(w).w); }
 // Growth stats of the periods before index s and from s on (one continuous run split at a date —
 // the first half's holdings carry into the second, costs included). days: period boundaries
 // (length rets.length + 1, day numbers). → { h1, h2 } each { cum, cagr, periods, years } or null.
@@ -18887,8 +19041,8 @@ async function _btRunInner(opts, onProgress) {
   const ymOf = day => { const x = new Date(day * _BT_DAY); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
   const mean = a => { const v = a.filter(Number.isFinite); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
   const median = a => { const v = a.filter(Number.isFinite); return v.length ? _median(v) : null; };
-  const nWobj = normalizeScoreWeights() || { fundamental: 0.3, technical: 0.2, buffett: 0.35, peg: 0.15, dcf: 0 };
-  const curW = WEIGHT_KEYS.map(k => nWobj[k] || 0);
+  const nWobj = normalizeScoreWeights() || { fundamental: 0.3, technical: 0.2, buffett: 0.35, peg: 0.15, dcf: 0, momentum: 0 };
+  const curW = WEIGHT_KEYS.map(k => nWobj[k] || 0);   // the weights this run scores with (= the device's Settings)
   prog(0.01, 'Preparing universe…');
 
   // 1) Universe — references captured now (later live refreshes replace arrays, never mutate them);
@@ -18956,8 +19110,9 @@ async function _btRunInner(opts, onProgress) {
       h.valPctile = _btCheapPctile(valME[k][j], valME[k].slice(0, j).filter(v => v != null));
       const f = _oppFactors(h);
       const dScore = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null;
+      // comps in WEIGHT_KEYS order; momScore = this date's 12-1 momentum percentile (_btScoreDate)
       rows.push({ k, s: h._hasStmt && h.combined != null, c: h.combined, f, pe: h.pe, px: h.price,
-                  comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore] });
+                  comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore, h.momScore != null ? h.momScore : null] });
     }
     const ranked = rows.filter(r => r.s).sort((a, b) => (b.c - a.c) || byTk(a.k, b.k));
     recs.push({ j, day: ME[j], rows, ranked });
@@ -19068,7 +19223,7 @@ async function _btRunInner(opts, onProgress) {
     e.verdict = _btVerdict(e[e.basis]);
     factorIC[key] = e;
   }
-  prog(0.92, 'Weight search (1001 combinations)…');
+  prog(0.92, `Weight search (${WEIGHT_KEYS.length === 6 ? '3,003' : 'all'} combinations)…`);
   await breathe();
 
   // 9) Weight search on 3-month forward excess returns (first half in-sample, second half out)
@@ -19079,12 +19234,14 @@ async function _btRunInner(opts, onProgress) {
     for (const r of rec.ranked) { const f3 = fwd(r.k, rec.j, 3); if (f3 != null) rows.push({ c: r.comps, r: f3, tk: tk[r.k] }); }
     if (rows.length >= o.minIcStocks) { samples.push({ bench: b3, rows }); sDates.push(iso(rec.day)); }
   });
-  const gs = samples.length >= 6 ? _btGridSearch(samples, curW) : null;
-  const wObj = a => a ? Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(a[i])])) : null;
+  const tGS = Date.now();
+  const gs = samples.length >= 6 ? _btGridSearch(samples, curW, WEIGHT_KEYS.length) : null;
+  const gsMs = Date.now() - tGS;
+  const wObj = a => a ? Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(a[i] || 0)])) : null;
   const wRes = x => x ? { w: wObj(x.w), is: r4(x.is), oos: r4(x.oos) } : null;
   const weights = gs ? {
     keys: WEIGHT_KEYS.slice(), objective: 'Top-quintile (by Combined) 3-month forward total return minus the equal-weight universe, averaged over rebalance dates',
-    step: 0.1, combos: gs.combos, nIS: gs.nIS, nOOS: gs.nOOS,
+    step: 0.1, combos: gs.combos, searchMs: gsMs, nIS: gs.nIS, nOOS: gs.nOOS,
     isRange: [sDates[0], sDates[gs.nIS - 1]], oosRange: [sDates[gs.nIS], sDates[sDates.length - 1]],
     best: wRes(gs.best), current: wRes(gs.current), equal: wRes(gs.equal), top: gs.top.map(wRes),
   } : null;
@@ -19118,6 +19275,7 @@ async function _btRunInner(opts, onProgress) {
     `Short history: company statements in the data start with fiscal 2022 (a few with 2021), so the fundamental backtest starts ${iso(R[0])} — about ${years.toFixed(1)} years and ${P} monthly rebalances. Quarterly statements only start in Q3 2024, so until mid-2025 "trailing" earnings are the latest full fiscal year. Treat all results as a small sample.`,
     'No look-ahead: a quarterly result counts from 45 days after the quarter ends, an annual (and Q4) result from 90 days after the year ends — the CMA filing deadlines — and prices, dividends and share counts only up to each date.',
     'Quote-only data cannot be rebuilt for past dates and is left out (scored neutral): Yahoo beta, analyst targets and forward estimates, quote P/E / P/B / yield, the built-in 2024–25 estimates table. Fair value uses statements only (sector-default beta).',
+    `Weights: every score above uses ${WEIGHT_KEYS.map(k => Math.round((nWobj[k] || 0) * 100)).join('/')} (${WEIGHT_KEYS.map(k => WEIGHT_LABELS[k] || k).join('/')}). The Momentum component (12-1 momentum percentile) is ranked among the stocks priced on each date, never against today's market.`,
     'Restatements cannot be reconstructed: the statements are today\'s versions of past periods; a figure later restated by the company is used as restated.',
     `Costs: ${(o.costPerSide * 100).toFixed(3)}% per side on traded value for the strategies (no slippage or market impact modelled; thinly traded small caps would cost more). Benchmarks carry no costs.`,
     `TASI benchmark = index level + a ${(_BT_TASI_DIV * 100).toFixed(1)}%/yr dividend proxy; ${tasiRecon.filter(Boolean).length} of ${P} periods touch days where the index level was rebuilt from its constituents (Yahoo stopped serving TASI history, mid-July → late Nov 2026).`,
@@ -19131,7 +19289,8 @@ async function _btRunInner(opts, onProgress) {
     period: { start: iso(R[0]), end: iso(endDay), lastRebalance: iso(R[P - 1]), rebalances: P, years: r4(years), coverageAtStart: r4(cov0), partialLast },
     params: { topN: o.topN, rebalanceQuarterly: o.quarterlyEvery, costPerSide: o.costPerSide, buyThreshold: o.buyThreshold, weights: wObj(curW),
               horizons: H, lagDays: { q: Math.round(_MKT_Q_LAG_MS / _BT_DAY), a: Math.round(_MKT_A_LAG_MS / _BT_DAY) }, tasiDivProxy: _BT_TASI_DIV,
-              priceGapDays: Math.round(_BT_MAX_GAP_MS / _BT_DAY), minIcStocks: o.minIcStocks, dcf: !!o.dcf, minCoverage: o.minCoverage },
+              priceGapDays: Math.round(_BT_MAX_GAP_MS / _BT_DAY), minIcStocks: o.minIcStocks, dcf: !!o.dcf, minCoverage: o.minCoverage,
+              momentum: { score: '100 × percentile of 12-1 total return among the stocks priced on each date', minStocks: _MOM_MIN_N } },
     universe: { dates: recs.map(r => iso(r.day)), priced: recs.map(r => r.rows.length), scored: recs.map(r => r.ranked.length) },
     strategies, curves, quintiles, spread12, buckets, factorIC, weights, lab,
     timeMachine: { cols: tmCols, dates: tm }, dataFixes, caveats,
@@ -19169,6 +19328,9 @@ function _btLabRun(X) {
   const wNoTech = curW.slice(); wNoTech[1] = 0;
   const mainOnly = rec => Object.assign({}, rec, { ranked: rec.ranked.filter(r => !isNomuK(r.k)) });
   const MOM_WHY = '12-1 momentum was the strongest signal in this backtest\'s own factor table';
+  // Momentum-weight idea (Settings preset, or — when the run's weights already use momentum — the
+  // same weights without it). The momentum column of comps is the engine's per-date percentile.
+  const MW = _btLabMomW(curW);
   const defs = [
     { id: 'top5',  group: 'size', short: 'Top-5', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
     { id: 'top10', group: 'size', short: 'Top-10 (baseline)', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
@@ -19182,7 +19344,7 @@ function _btLabRun(X) {
     { id: 'mom', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Top-10, momentum > 0', label: 'Top-10 among stocks with positive 12-1 momentum',
       pick: rec => top(rec.ranked.filter(r => r.f && r.f.mom12_1 > 0), 10) },
     { id: 'blend', group: 'momentum', hindsight: true, why: MOM_WHY, short: 'Score + momentum blend', label: 'Top-10 by Combined + momentum blend', pick: rec => top(_btBlendOrder(rec.ranked), 10) },
-    { id: 'techMom', group: 'weights', hindsight: true, why: MOM_WHY, short: 'Technical → momentum', label: 'Top-10, Technical → momentum in Combined', pick: rec => top(_btMomCombinedOrder(rec.ranked, curW), 10) },
+    { id: 'techMom', group: 'weights', hindsight: MW.mode !== 'undo', why: MW.mode !== 'undo' ? MOM_WHY : null, short: MW.short, label: MW.label, pick: rec => top(_btMomCombinedOrder(rec.ranked, curW), 10) },
     { id: 'noTech', group: 'weights', hindsight: true, why: 'Technical\'s ~0 IC was found in this same data', short: 'Technical weight 0', label: 'Top-10, Technical weight → 0',
       pick: rec => top(orderBy(rec.ranked, r => _btCombinedFast(r.comps, wNoTech)), 10) },
   ];
@@ -19223,25 +19385,21 @@ function _btLabRun(X) {
   // in-sample, second half out-of-sample — the same sample set) for the two weight ideas.
   let objective = null;
   if (X.fwd && X.bench3) {
-    const S = [], Sm = [];
+    const S = [];
     recs.forEach((rec, i) => {
       const b3 = X.bench3[i]; if (b3 == null) return;
-      const pm = _btPctRanks(rec.ranked.map(r => r.f ? r.f.mom12_1 : null));
-      const rows = [], rowsM = [];
-      rec.ranked.forEach((r, q) => {
-        const f3 = X.fwd(r.k, rec.j, 3); if (f3 == null) return;
-        rows.push({ c: r.comps, r: f3, tk: tk[r.k] });
-        const cm = r.comps.slice(); cm[1] = pm[q] == null ? 50 : pm[q] * 100; rowsM.push({ c: cm, r: f3, tk: tk[r.k] });
-      });
-      if (rows.length >= X.minN) { S.push({ bench: b3, rows }); Sm.push({ bench: b3, rows: rowsM }); }
+      const rows = [];
+      rec.ranked.forEach(r => { const f3 = X.fwd(r.k, rec.j, 3); if (f3 != null) rows.push({ c: r.comps, r: f3, tk: tk[r.k] }); });
+      if (rows.length >= X.minN) S.push({ bench: b3, rows });
     });
     if (S.length >= 6) {
       const nIS = X.nIS != null && X.nIS < S.length ? X.nIS : Math.floor(S.length / 2), n = S.length;
       const ev = (samp, w) => ({ is: r4(_btTopQExcess(samp, w, 0, nIS)), oos: r4(_btTopQExcess(samp, w, nIS, n)) });
+      const momLabel = { move: 'Technical replaced by 12-1 momentum', default: 'Default weights with Technical → 12-1 momentum', undo: 'Same weights WITHOUT momentum (Momentum → Technical)' }[MW.mode];
       objective = { nIS, nOOS: n - nIS, rows: [
-        Object.assign({ id: 'current', label: 'Your current weights' }, ev(S, curW)),
+        Object.assign({ id: 'current', label: 'Weights of this run' }, ev(S, curW)),
         Object.assign({ id: 'noTech', label: 'Technical weight → 0 (rest kept)' }, ev(S, wNoTech)),
-        Object.assign({ id: 'techMom', label: 'Technical replaced by 12-1 momentum' }, ev(Sm, curW)),
+        Object.assign({ id: 'techMom', label: momLabel, w: Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(MW.w[i])])) }, ev(S, MW.w)),
       ] };
     }
   }
@@ -19250,13 +19408,14 @@ function _btLabRun(X) {
   return {
     version: 1, base: 'top10', split: iso(recs[s].day), h1Range: [iso(recs[0].day), iso(recs[s].day)], h2Range: [iso(recs[s].day), end],
     h1Periods: s, h2Periods: P - s, dates: days.map(iso), order, variants: V,
+    momMode: MW.mode, momW: Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(MW.w[i])])),
     refs: { ew: ref('Average stock (equal-weight)', ewRets), tasi: ref('TASI + 3.5%/yr dividends', tasiRets) },
     objective,
     notes: [
       `Every variant uses the same point-in-time scores, month-end dates, total returns (dividends reinvested) and ${(costPerSide * 100).toFixed(3)}% cost per buy/sell as the main strategies. Cash earns 0% (a deposit would add up to ~0.45% per month in cash).`,
       `Halves: one continuous run, reported separately before and from ${iso(recs[s].day)} — the date where the weight search's out-of-sample part begins. Ranked by the SECOND half: the later months are the closest thing to an unseen test.`,
       'Hold-until-not-viable: a holding is kept (not trimmed back to equal weight) while it stays in the top 25 with a score ≥ 60 (or 65); only the ones that drop out are sold, and the money goes equally into the best-ranked stocks not held, back to 10.',
-      'Momentum = total return from 12 months ago to 1 month ago. Stocks listed less than a year have none and count as the middle (neutral) in the blend and the momentum-weighted score.',
+      'Momentum = total return from 12 months ago to 1 month ago; as a score component it is the stock\'s percentile among all stocks priced that month (0–100, the same rule as the live Combined score). Stocks listed less than a year have none: they count as the middle (neutral) in the blend and are left out of the momentum part of the Combined score (the other weights scale up), as on the live dashboard.',
       `Overfitting: ${V.length} variants were tried on ~${(years || 0).toFixed(1)} years (${P} months), so the best one is partly luck. Variants marked hindsight were suggested by this same data. Prefer ideas that make economic sense AND beat the baseline in both halves; a monthly-difference t below ~2 is within luck.`,
     ],
   };
@@ -19275,7 +19434,10 @@ function _btLabRun(X) {
 //            not yet published, dividends/splits after t all removed) — every factor, component and
 //            Combined score must be identical to the engine's. The share-count path (_shareFactorTimeline),
 //            today's market cap and quote price stay: they only convert today's cap into the cap at t.
-//  combined  the fast Combined used by the weight search / lab equals each stock's live-rule Combined.
+//  combined  the fast Combined used by the weight search / lab equals each stock's live-rule Combined
+//            (all six components incl. momentum, with the run's weights).
+//  momentum  every momentum score re-derived from the raw 12-1 momentum among that date's priced
+//            stocks by pairwise counting (_btCheckMomentum).
 function _btSelfChecks(X) {
   const { recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P } = X;
   const r6 = x => (typeof x === 'number' && Number.isFinite(x)) ? Math.round(x * 1e6) / 1e6 : null;
@@ -19360,7 +19522,7 @@ function _btSelfChecks(X) {
         const f = _oppFactors(h);
         const dS = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null;
         const cmp = [['combined', r.c, h.combined], ['pe', r.pe, h.pe], ['price', r.px, h.price]];
-        ['fundamental', 'technical', 'buffett', 'peg', 'dcfScore'].forEach((nm, q) => cmp.push([nm, r.comps[q], [h.fundamental, h.technical, h.buffett, h.pegScore, dS][q]]));
+        ['fundamental', 'technical', 'buffett', 'peg', 'dcfScore', 'momentum'].forEach((nm, q) => cmp.push([nm, r.comps[q], [h.fundamental, h.technical, h.buffett, h.pegScore, dS, h.momScore != null ? h.momScore : null][q]]));
         for (const key of _OPP_KEYS) cmp.push(['f.' + key, r.f[key], f[key]]);
         stocks++;
         for (const [nm, a, b] of cmp) {
@@ -19374,14 +19536,40 @@ function _btSelfChecks(X) {
     }
     out.lookahead = { dates: idx.map(i => iso(recs[i].day)), stocks, fields, mismatches: nMis, stocksAffected: tks.size, byField, examples: mism, ok: stocks > 0 && nMis === 0 };
   }
-  // (4) fast Combined (weight search / lab) ≡ live Combined rule
+  // (4) fast Combined (weight search / lab) ≡ live Combined rule — all six components, momentum included
   {
-    let n = 0, bad = 0;
-    for (const rec of recs) for (const r of rec.ranked) { n++; if (_btCombinedFast(r.comps, curW) !== r.c) bad++; }
-    out.combined = { compared: n, mismatches: bad, ok: n > 0 && bad === 0 };
+    let n = 0, bad = 0, withMom = 0;
+    const iM = WEIGHT_KEYS.indexOf('momentum');
+    for (const rec of recs) for (const r of rec.ranked) { n++; if (r.comps[iM] != null) withMom++; if (_btCombinedFast(r.comps, curW) !== r.c) bad++; }
+    out.combined = { compared: n, mismatches: bad, withMomentum: withMom, momentumWeight: Math.round((curW[iM] || 0) * 1e4) / 1e4, ok: n > 0 && bad === 0 };
   }
-  out.ok = !!(out.ic.ok && out.dividends.ok && out.lookahead.ok && out.combined.ok);
+  // (5) the momentum component recomputed independently from the factor table's raw 12-1 momentum
+  out.momentum = _btCheckMomentum(recs, _MOM_MIN_N);
+  out.ok = !!(out.ic.ok && out.dividends.ok && out.lookahead.ok && out.combined.ok && out.momentum.ok);
   return out;
+}
+// Self-check of the momentum component: on every rebalance date, each priced stock's momentum score
+// (comps, WEIGHT_KEYS order) is recomputed by pairwise counting — not the engine's sort — from the
+// factor table's raw 12-1 momentum (r.f.mom12_1) among ALL that date's priced stocks (rec.rows):
+// round((number below + ½ × number equal) ÷ stocks with momentum × 100); null without momentum or
+// with fewer than minN stocks having it. Any difference = the score was ranked against the wrong
+// universe (e.g. today's market) or on a different momentum definition.
+function _btCheckMomentum(recs, minN) {
+  const iM = WEIGHT_KEYS.indexOf('momentum');
+  let n = 0, bad = 0, withMom = 0; const ex = [];
+  for (const rec of recs || []) {
+    const vals = (rec.rows || []).map(r => r.f && typeof r.f.mom12_1 === 'number' && Number.isFinite(r.f.mom12_1) ? r.f.mom12_1 : null);
+    const fin = vals.filter(v => v != null), m = fin.length;
+    (rec.rows || []).forEach((r, q) => {
+      const v = vals[q];
+      let exp = null;
+      if (v != null && m >= minN) { let lt = 0, eq = 0; for (const u of fin) { if (u < v) lt++; else if (u === v) eq++; } exp = Math.round((lt + eq / 2) / m * 100); }
+      const got = r.comps && r.comps[iM] != null ? r.comps[iM] : null;
+      n++; if (exp != null) withMom++;
+      if (exp !== got) { bad++; if (ex.length < 5) ex.push({ day: rec.day, k: r.k, expected: exp, engine: got }); }
+    });
+  }
+  return { compared: n, withMomentum: withMom, mismatches: bad, examples: ex, ok: n > 0 && withMom > 0 && bad === 0 };
 }
 
 // ── Opportunity score for a LIVE stock (used by the portfolio Opportunity Radar) ────────────

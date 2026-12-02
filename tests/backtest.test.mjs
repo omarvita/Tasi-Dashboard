@@ -32,8 +32,7 @@ vm.runInContext(`
   var window = {};
   let _gdCache = {}; let _corpEv = {}; let _corpEvLive = {}; let _corpEvVer = 0; let _corpEvAsOf = 0;
   let sectorMedianPE = {}; let sectorMedianNormPE = {}; let _btRunning = false;
-  let SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0 };
-  const WEIGHT_KEYS = ['fundamental','technical','buffett','peg','dcf'];
+  let SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 };
   const STMT_ANNUAL_MAX = 20, STMT_QTR_MAX = 60;
 `, ctx);
 ctx.__gdCalls = gdCalls; ctx.__tdCalls = tdCalls;
@@ -51,6 +50,9 @@ for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE 
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
 for (const m of html.matchAll(/^const _(?:BT|OPP)_[A-Z0-9_]+ = [^\n]+;$/gm)) vm.runInContext(m[0], ctx);
 vm.runInContext(html.match(/^const _btCleanMemo = new WeakMap\(\);$/m)[0], ctx);
+// weight keys / defaults / momentum constants exactly as in the page
+for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
+                  /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
@@ -60,7 +62,9 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
   '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
-  '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun'];
+  '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
+  '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
+  '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -340,10 +344,13 @@ const DAY = 864e5;
   const rows = [{ k: 0, c: 80, f: { mom12_1: -0.2 } }, { k: 1, c: 70, f: { mom12_1: 0.5 } }, { k: 2, c: 60, f: { mom12_1: 0.1 } }, { k: 3, c: 50, f: { mom12_1: null } }];
   eq(G('_btBlendOrder')(rows).map(r => r.k), [1, 0, 2, 3], 'blend = average of Combined and momentum percentiles (missing momentum = 0.5)');
   ok(rows.map(r => r.k).join() === '0,1,2,3', 'blend does not reorder its input');
-  const W = [0.3, 0.2, 0.35, 0.15, 0];
-  const mr = [{ k: 'A', c: 70, comps: [60, 90, 60, 60, null], f: { mom12_1: -0.1 } }, { k: 'B', c: 58, comps: [60, 10, 60, 60, null], f: { mom12_1: 0.3 } }, { k: 'C', c: 56, comps: [60, 0, 60, 60, null], f: { mom12_1: null } }];
-  eq(G('_btCombinedFast')([60, 90, 60, 60, null], W), 66, 'fixture: A leads on the Technical-based Combined');
-  eq(G('_btMomCombinedOrder')(mr, W).map(r => r.k), ['B', 'C', 'A'], 'Technical → momentum: B (best momentum, score 100×0.75) first, C (no momentum → 50) next, A (worst momentum) last');
+  const W = [0.3, 0.2, 0.35, 0.15, 0, 0];
+  // comps = [fund, tech, buffett, peg, dcf, momentum score]; the momentum column is the engine's per-date percentile
+  const mr = [{ k: 'A', c: 66, comps: [60, 90, 60, 60, null, 25], f: { mom12_1: -0.1 } }, { k: 'B', c: 50, comps: [60, 10, 60, 60, null, 75], f: { mom12_1: 0.3 } }, { k: 'C', c: 48, comps: [60, 0, 60, 60, null, null], f: { mom12_1: null } }];
+  eq(G('_btCombinedFast')([60, 90, 60, 60, null, 25], W), 66, 'fixture: A leads on the Technical-based Combined (momentum weight 0 → its column ignored)');
+  eq(G('_btMomCombinedOrder')(mr, W).map(r => r.k), ['B', 'C', 'A'], 'Technical → momentum: B (momentum 75 → 63) first, C (no momentum → left out → 60) next, A (momentum 25 → 53) last');
+  eq(G('_btCombinedFast')([60, 90, 60, 60, null, 25], [0.3, 0, 0.35, 0.15, 0, 0.2]), 53, 'Technical weight moved onto momentum: (60×0.8 + 25×0.2)');
+  eq(G('_btCombinedFast')([60, 90, 60, 60, null], [0.3, 0, 0.35, 0.15, 0, 0.2]), 60, 'old 5-component vector (no momentum column) → momentum left out, other weights scale up');
 }
 
 // ════════ halves, t-stat, verdicts ════════
