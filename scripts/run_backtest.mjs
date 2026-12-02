@@ -145,6 +145,7 @@ try {
       log(`  Market filters (cash 3%; halves ${MO.h1Range.join('→')} | ${MO.h2Range.join('→')}):`);
       for (const x of MO.rows.filter(r => r.cash === 0.03)) log(`    ${(x.base + ' · ' + x.rule).padEnd(22)} CAGR ${pc(x.cagr).padStart(7)} · DD ${pc(x.maxDD).padStart(6)} · 1st ${pc(x.h1?.cagr).padStart(7)} · 2nd ${pc(x.h2?.cagr).padStart(7)} · in ${x.investedMonths}/${x.periods} · switches ${x.switches} · cash0 ${pc(MO.rows.find(r => r.base === x.base && r.rule === x.rule && r.cash === 0)?.cagr)}`);
       log(`  Market verdict: ${MO.verdict?.text}`);
+      for (const x of MO.predict || []) log(`    predicts avg stock: ${x.label.slice(0, 60).padEnd(60)} 3m ${String(x.h3?.rho).padStart(7)} (n ${x.h3?.n}) · 12m ${String(x.h12?.rho).padStart(7)} (n ${x.h12?.n})`);
     } else if (MO && MO.error) log('⚠ market filters failed: ' + MO.error);
     for (const k of ['gold', 'btc']) {
       const a = res.assets?.[k]; if (!a) continue;
