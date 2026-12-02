@@ -202,7 +202,16 @@ const DAY = 864e5;
   const capT = A.mktCap * closes[iT] / A.price;
   eq(a1.pe, +(capT / 100).toFixed(2), 'P/E(t) = cap(t) ÷ TTM net income (FY2022 = 100)');
   eq(a1.dy, 0.4 / closes[iT], 'dividend yield(t) = dividends with ex-date in the past year ÷ close(t)');
-  eq(G('_btStockAt')(A, D('2023-06-01T23:59:59Z'), ctxA).dy, 0, 'no dividend in the trailing year at that date → yield 0 (later dividends ignored)');
+  // Yield source chosen point-in-time: on 2023-06-01 the first event (2023-07-02) is still in the
+  // future, so the clone must look exactly like one built with no events at all (statement yield:
+  // FY2022 dividends paid 40 ÷ cap(t)) — deciding on the later event was look-ahead.
+  const tJun = D('2023-06-01T23:59:59Z'), iJun = days.findIndex(s => s * 1000 > tJun) - 1;
+  const aJun = G('_btStockAt')(A, tJun, ctxA), aJunNoEv = G('_btStockAt')(A, tJun, { divs: [], splits: null, sfTl: null });
+  eq(aJun.dy, aJunNoEv.dy, 'NO LOOK-AHEAD: a dividend event after t does not switch the yield source (same as no events)');
+  eq(aJun.dy, 40 / (A.mktCap * closes[iJun] / A.price), 'before the first ex-date the statement yield is used (dividends paid FY2022 ÷ cap(t))');
+  eq([aJun.fundamental, aJun.buffett, aJun.combined], [aJunNoEv.fundamental, aJunNoEv.buffett, aJunNoEv.combined], 'scores identical with or without the future dividend events');
+  eq(G('_btStockAt')(A, D('2024-06-20T23:59:59Z'), { divs: [[D('2023-04-02T07:00:00Z') / 1000, 0.4]], splits: null, sfTl: null }).dy, 0,
+     'after a past ex-date, no dividend in the trailing year → yield 0 (events method)');
   const w = closes.slice(0, iT + 1).filter((_, i) => days[i] * 1000 > days[iT] * 1000 - 365 * DAY);
   eq(a1.w52high, Math.max(...w), '52-week high from closes ≤ t only');
   eq(G('_btStockAt')(A, D('2022-05-01'), ctxA), null, 'no close within 7 days before t → not tradable (null)');
