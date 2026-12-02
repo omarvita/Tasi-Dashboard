@@ -64,7 +64,8 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
   '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
-  '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum'];
+  '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
+  '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -457,6 +458,198 @@ const DAY = 864e5;
   ok(L.variants.filter(v => v.group === 'main').every(v => v.hindsight), '… and marked as hindsight picks');
   ok(byId.mom.hindsight && byId.blend.hindsight && byId.techMom.hindsight && !byId.hold60.hindsight && !byId.thr80.hindsight, 'momentum ideas marked hindsight; owner\'s ideas (thresholds, hold) are not');
   eq(L.objective, null, 'no forward returns supplied → no weight yardstick');
+}
+
+// ════════ 12-1 MOMENTUM — one definition (window, cleaned total return, short history) ════════
+{
+  const days = []; for (let t = D('2023-01-01T07:00:00Z'); t <= D('2024-12-31T07:00:00Z'); t += DAY) { const wd = new Date(t).getUTCDay(); if (wd !== 5 && wd !== 6) days.push(t / 1000); }
+  const n = days.length, last = days[n - 1] * 1000;
+  const tr = days.map((_, i) => 100 * Math.pow(1.001, i));
+  const i12 = days.reduce((r, s, i) => s * 1000 <= last - 365 * DAY ? i : r, -1), i1 = days.reduce((r, s, i) => s * 1000 <= last - 30 * DAY ? i : r, -1);
+  eq(G('_mom12_1')(days, tr), tr[i1] / tr[i12] - 1, '12-1 momentum = TR(last close ≤ −30 d) ÷ TR(last close ≤ −365 d) − 1');
+  const tr2 = tr.slice(); for (let i = i1 + 1; i < n; i++) tr2[i] = tr[i] * 3;
+  eq(G('_mom12_1')(days, tr2), G('_mom12_1')(days, tr), 'the latest month is skipped (a jump in the last 30 days does not move it)');
+  const tr3 = tr.slice(); tr3[i12] = tr[i12] / 2;
+  ok(G('_mom12_1')(days, tr3) !== G('_mom12_1')(days, tr), '… the level a year ago does');
+  eq(G('_mom12_1')(days.slice(n - 200), tr.slice(n - 200)), null, 'under a year of history (200 sessions) → null');
+  const gap = days.filter(s => s * 1000 < last - 380 * DAY || s * 1000 > last - 350 * DAY);   // 30-day hole around the start point
+  eq(G('_mom12_1')(gap, gap.map((_, i) => 100 + i)), null, 'start point more than 10 days before one year ago (data hole) → null');
+  // live stock: dividends reinvested + a Yahoo bad tick repaired (_btCleanFor) — exactly _oppFactors().mom12_1
+  const closes = days.map((_, i) => 50 + i * 0.02);
+  const glitch = closes.slice(); glitch[i12] = closes[i12] * 3;   // one-day glitch exactly on the start date
+  const divDay = days[Math.round((i12 + i1) / 2)];
+  vm.runInContext(`_divsFor = tk => tk === 'DIV.SR' ? [[${divDay}, 2]] : []; _corpEvVer++;`, ctx);
+  const live = { ticker: 'DIV.SR', closes: glitch, timestamps: days, price: closes[n - 1] };
+  const plain = { ticker: 'NODIV.SR', closes: closes.slice(), timestamps: days, price: closes[n - 1] };
+  const mDiv = G('_momRawFor')(live), mPlain = G('_momRawFor')(plain);
+  eq(mPlain, closes[i1] / closes[i12] - 1, 'no dividends, clean prices: momentum = price change over the window');
+  ok(Math.abs(mDiv - mPlain) > 0.03 && mDiv > mPlain, `the SAR 2 dividend inside the window is reinvested (${(mDiv * 100).toFixed(1)}% vs ${(mPlain * 100).toFixed(1)}% price only) and the ×3 bad tick on the start date is repaired (else ≈ −60%)`);
+  eq(G('_oppFactors')(live).mom12_1, mDiv, 'the radar / factor table use the very same number (_oppFactors().mom12_1)');
+  vm.runInContext(`_divsFor = () => []; _corpEvVer++;`, ctx);
+}
+
+// ════════ momentum percentile scores (ties averaged, minimum cross-section) ════════
+{
+  const ps = G('_momPctScores');
+  const v = [0.5, 0.1, 0.1, -0.2, null, 0.3, 0.3, 0.3, 0.0, 0.2, -0.1, 0.4];   // 11 values, ties at 0.1 and 0.3
+  const exp = v.map(x => x == null ? null : Math.round((v.filter(u => u != null && u < x).length + v.filter(u => u === x).length / 2) / 11 * 100));
+  eq(ps(v), exp, 'score = round(100 × (below + ½ equal) ÷ n); null stays null');
+  eq([ps(v)[1], ps(v)[2], ps(v)[5], ps(v)[7]], [exp[1], exp[1], exp[5], exp[5]], 'equal momenta share the average rank');
+  eq(ps([0.1, 0.2, 0.3]), [null, null, null], 'fewer than 10 stocks with momentum → no scores (a percentile among a handful means nothing)');
+}
+
+// ════════ weights: old stored weights, preset, Combined with / without momentum ════════
+{
+  const pw = G('_parseScoreWeights');
+  eq(pw('{"fundamental":30,"technical":0,"buffett":35,"peg":20,"dcf":15}'), { fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }, 'weights stored before momentum existed → momentum 0, the rest kept');
+  eq(pw(null), { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }, 'nothing stored → defaults (momentum 0)');
+  eq(pw('{oops'), pw(null), 'unreadable → defaults');
+  eq(pw('{"fundamental":-5,"technical":"x","buffett":35,"momentum":20}'), { fundamental: 0, technical: 0, buffett: 35, peg: 0, dcf: 0, momentum: 20 }, 'negative / non-numeric → 0');
+  const pre = G('_momPresetWeights');
+  eq(pre({ fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }), { w: { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }, mode: 'move' }, 'preset: Technical\'s 20% moves to Momentum');
+  eq(pre({ fundamental: 30, technical: 0, buffett: 35, peg: 20, dcf: 15, momentum: 0 }), { w: { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }, mode: 'default' }, 'preset with Technical already 0 (owner 30/0/35/20/15) → default weights with Technical → Momentum (30/0/35/15/0/20)');
+  eq(pre({ fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 }).mode, 'none', 'already using momentum with Technical 0 → nothing to do');
+  const pf = pre({ fundamental: 0.3, technical: 0, buffett: 0.35, peg: 0.2, dcf: 0.15, momentum: 0 }).w;
+  ok(Math.abs(pf.momentum - 0.2) < 1e-12 && Math.abs(pf.peg - 0.15) < 1e-12, 'preset on fractions keeps the fraction scale');
+  const lw = G('_btLabMomW');
+  eq(lw([0.3, 0.2, 0.35, 0.15, 0, 0]).mode, 'move', 'lab idea for the default weights: Technical → momentum');
+  eq(lw([0.3, 0, 0.35, 0.2, 0.15, 0]).w.map(x => Math.round(x * 100)), [30, 0, 35, 15, 0, 20], 'lab idea for the owner\'s weights = what the Settings preset would set');
+  const u = lw([0.3, 0, 0.35, 0.15, 0, 0.2]);
+  eq([u.mode, u.w.map(x => Math.round(x * 100))], ['undo', [30, 20, 35, 15, 0, 0]], 'weights already using momentum → the lab tests the same weights WITHOUT it');
+  // live Combined with a momentum weight: percentile among allData (fake universe of 12 stocks + 1 new listing)
+  const days = []; for (let t = D('2023-01-01T07:00:00Z'); t <= D('2024-12-31T07:00:00Z'); t += DAY) days.push(t / 1000);
+  const mkS = (tk, g, len) => { const ts = len ? days.slice(days.length - len) : days; return { ticker: tk, closes: ts.map((_, i) => 10 * Math.pow(1 + g, i)), timestamps: ts, price: 1, fundamental: 60, technical: 90, buffett: 60, pegScore: 60, dcfUpside: null }; };
+  const uni = Array.from({ length: 12 }, (_, i) => mkS('U' + i + '.SR', 0.0002 * i));
+  uni.push(mkS('NEW.SR', 0.01, 200));   // listed < 1 year: no momentum
+  ctx.__uni = uni;
+  vm.runInContext('var allData = __uni; SCORE_WEIGHTS = { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 };', ctx);
+  const top = uni[11], low = uni[0], neu = uni[12];
+  eq(G('_momScoreOf')(top), Math.round(11.5 / 12 * 100), 'live momentum score = percentile among the listed stocks (best of 12 → 96)');
+  eq(top.momScore, 96, 'd.momScore set on the live stock');
+  eq(G('calcCombined')(top), Math.round(60 * 0.3 + 60 * 0.35 + 60 * 0.15 + 96 * 0.2), 'Combined includes momentum × its weight');
+  eq(G('calcCombined')(low), Math.round(60 * 0.8 + 4 * 0.2), 'weakest momentum (score 4) pulls Combined down');
+  eq([G('_momScoreOf')(neu), G('calcCombined')(neu)], [null, 60], 'no momentum (short history) → left out, the other weights scale up');
+  eq(G('calcCombined')(Object.assign({}, top, { technical: 10 })), G('calcCombined')(top), 'a {...copy} of a live stock gets the same momentum (looked up by ticker); Technical weight 0 ignored');
+  vm.runInContext('SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 };', ctx);
+  eq(G('calcCombined')(top), Math.round(60 * 0.3 + 90 * 0.2 + 60 * 0.35 + 60 * 0.15), 'momentum weight 0 (default) → Combined exactly as before');
+  vm.runInContext('SCORE_WEIGHTS.momentum = 20; SCORE_WEIGHTS.technical = 0;', ctx);
+  const so = G('_stockOpportunity')(Object.assign({}, top, { combined: 80, sector: 'Industrial' }), null, { vals: {} });
+  ok(so.reasons.some(r => /Made of: .*Momentum 96 \(20%\)/.test(r)), 'radar "Made of" line lists Momentum with its weight');
+  vm.runInContext('SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }; allData = undefined;', ctx);
+}
+
+// ════════ backtest clones: momentum percentile AMONG THAT DATE'S CLONES, no look-ahead, no live leak ════════
+{
+  const days = []; for (let t = D('2022-01-02T07:00:00Z'); t <= D('2024-12-30T07:00:00Z'); t += DAY) { const wd = new Date(t).getUTCDay(); if (wd !== 5 && wd !== 6) days.push(t / 1000); }
+  const tCut = D('2024-03-15T23:59:59Z'), iCut = days.findIndex(s => s * 1000 > tCut) - 1;
+  const fy = y => ({ is: { fiscal_date: `${y}-12-31`, revenue: 1000, gross_profit: 400, net_income: 100, operating_income: 150, ebitda: 200, interest_expense: 10 },
+    bs: { fiscal_date: `${y}-12-31`, total_assets: 2000, total_liabilities: 1000, total_equity: 1000, long_term_debt: 300, short_term_debt: 50, cash_and_equivalents: 100, current_assets: 600, current_liabilities: 400, ordinary_shares_number: 100 },
+    cf: { fiscal_date: `${y}-12-31`, operating_activities: 180, capital_expenditure: -60, free_cash_flow: 120, dividends_paid: -40 } });
+  const st = { annual: { is: [fy(2022).is, fy(2021).is], bs: [fy(2022).bs, fy(2021).bs], cf: [fy(2022).cf, fy(2021).cf] } };
+  // every path reaches 13.7 at t → same cap / P/E / P/B at t for all stocks (away from round scoring thresholds);
+  // "today's" quote (price, cap) is kept identical across scenarios, so the share-count proxy cap ÷ price is too
+  const mkB = (k, g, future) => { const base = i => 13.7 * Math.pow(1 + g, i - iCut), c = days.map((_, i) => base(i) * (i > iCut ? future : 1)), pNow = base(days.length - 1);
+    return { k, d: { ticker: 'M' + k + '.SR', name: 'M' + k, sector: 'Industrial', isReit: false, closes: c, timestamps: days, price: pNow, mktCap: pNow * 100, rawTwelveData: st }, divs: [], splits: null, sfTl: null, steps: [] }; };
+  const run = (future, w) => {
+    vm.runInContext(`SCORE_WEIGHTS = ${JSON.stringify(w)};`, ctx);
+    const bases = Array.from({ length: 12 }, (_, k) => mkB(k, 0.0003 * (k - 4), future(k)));
+    return G('_btScoreDate')(bases, tCut, { dcf: false }).sort((a, b) => a._k - b._k);
+  };
+  const W = { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 20 };
+  // a live universe that would rank very differently must NOT leak into the clones
+  ctx.__liveUni = [{ ticker: 'M0.SR', closes: days.map((_, i) => 10 * Math.pow(1.01, i)), timestamps: days, price: 1 }]
+    .concat(Array.from({ length: 11 }, (_, i) => ({ ticker: 'X' + i + '.SR', closes: days.map(() => 10), timestamps: days, price: 10 })));
+  vm.runInContext('var allData = __liveUni;', ctx);
+  const A = run(() => 1, W);
+  const raws = A.map(h => G('_momRawFor')(h));
+  eq(A.map(h => h.momScore), G('_momPctScores')(raws), 'each clone\'s momentum score = percentile of its own 12-1 momentum among THIS DATE\'S clones');
+  eq(A[0].momScore, Math.round(0.5 / 12 * 100), 'the weakest clone scores 4 — the live universe (where M0.SR would rank first) is never used');
+  eq(raws, A.map(h => G('_oppFactors')(h).mom12_1), 'same raw numbers as the factor table\'s mom12_1');
+  eq(A[5].combined, Math.round(A[5].fundamental * 0.3 + A[5].buffett * 0.35 + A[5].pegScore * 0.15 + A[5].momScore * 0.2), 'clone Combined includes the per-date momentum with the run\'s weights');
+  ok(A[11].combined > A[0].combined, 'stronger past-year rise → higher Combined when momentum is weighted (same fundamentals)');
+  const B = run(k => k % 2 ? 0.2 : 3, W);   // the FUTURE (after t): half crash −80 %, half triple
+  eq(B.map(h => [h.momScore, h.combined]), A.map(h => [h.momScore, h.combined]), 'NO LOOK-AHEAD: changing every price after t changes no momentum score or Combined at t');
+  eq(G('_btRunning'), false, '_btRunning restored');
+  const C0 = run(() => 1, { fundamental: 30, technical: 0, buffett: 35, peg: 15, dcf: 0, momentum: 0 });
+  ok(C0.every(h => h.combined === C0[0].combined), 'momentum weight 0 → momentum does not touch Combined (identical fundamentals → identical scores)');
+  // self-check of the momentum component on engine-like records
+  const recs = [{ day: 1, rows: A.map(h => ({ k: h._k, f: { mom12_1: G('_momRawFor')(h) }, comps: [h.fundamental, h.technical, h.buffett, h.pegScore, null, h.momScore] })) }];
+  const chk = G('_btCheckMomentum')(recs, 10);
+  eq([chk.ok, chk.compared, chk.withMomentum, chk.mismatches], [true, 12, 12, 0], 'momentum self-check passes on the engine\'s numbers');
+  recs[0].rows[3].comps[5] += 1;
+  eq(G('_btCheckMomentum')(recs, 10).mismatches, 1, '… and catches a score ranked against anything else');
+  vm.runInContext('SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }; allData = undefined;', ctx);
+}
+
+// ════════ weight search with momentum as the 6th key ════════
+{
+  let seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const samples = [];
+  for (let dIdx = 0; dIdx < 12; dIdx++) {
+    const rows = [];
+    for (let k = 0; k < 40; k++) { const c = [0, 1, 2, 3].map(() => Math.round(rnd() * 100)).concat([null, Math.round(rnd() * 100)]); rows.push({ c, r: c[5] / 1000, tk: 'S' + k }); }
+    samples.push({ bench: rows.reduce((a, x) => a + x.r, 0) / rows.length, rows });
+  }
+  const g = G('_btGridSearch')(samples, [0.3, 0.2, 0.35, 0.15, 0, 0]);
+  eq(g.combos, 3003, '6 components in 10% steps → 3003 weight sets');
+  eq([g.best.w[0], g.best.w[1], g.best.w[2], g.best.w[3], g.best.w[5] > 0], [0, 0, 0, 0, true], 'returns driven by momentum → the search puts weight only on Momentum among available components');
+  ok(g.best.oos > g.current.oos, '… and that set also wins out-of-sample on the synthetic data');
+  eq(g.equal.w.map(x => +x.toFixed(6)), Array(6).fill(+(1 / 6).toFixed(6)), 'equal weights = 1/6 each');
+  eq(JSON.stringify(G('_btGridSearch')(samples, [0.3, 0.2, 0.35, 0.15, 0, 0])), JSON.stringify(g), 'deterministic');
+}
+
+// ════════ market filters — indicators use data up to the rebalance date only ════════
+{
+  const days = []; for (let t = D('2022-01-02T07:00:00Z'); t <= D('2024-12-30T07:00:00Z'); t += DAY) { const wd = new Date(t).getUTCDay(); if (wd !== 5 && wd !== 6) days.push(t / 1000); }
+  const t = D('2024-03-31T23:59:59Z'), iT = days.findIndex(s => s * 1000 > t) - 1;
+  const px = days.map((_, i) => 1000 + i);
+  const fut = px.map((v, i) => i > iT ? v * 0.1 : v);    // the future: −90 %
+  const a = G('_btTasiTrendAt')(days, px, t), b = G('_btTasiTrendAt')(days, fut, t);
+  const k = days.reduce((r, s, i) => s * 1000 <= days[iT] * 1000 - 365 * DAY ? i : r, -1);
+  eq(a.r, px[iT] / px[k] - 1, 'TASI 12-month trend = last close ≤ t ÷ the close a year before it − 1');
+  eq(b, a, 'NO LOOK-AHEAD: TASI trend at t unchanged by later closes');
+  eq(G('_btTasiTrendAt')(days.slice(0, 200), px.slice(0, 200), D('2022-10-01')), null, 'under a year of TASI history → no reading');
+  eq(G('_btTasiTrendAt')(days, px, D('2025-03-01')), null, 'latest TASI close more than 7 days old → no reading');
+  const series = Array.from({ length: 25 }, (_, q) => ({ ts: days, c: days.map((_, i) => 100 + (q < 15 ? i : -i) * 0.05) }));
+  const br = G('_btBreadth200At')(series, t, 20);
+  eq([br.n, br.v], [25, 15 / 25], 'breadth = share of stocks above their own 200-day average (15 rising of 25)');
+  const seriesF = series.map(s => ({ ts: s.ts, c: s.c.map((v, i) => i > iT ? v * 5 : v) }));
+  eq(G('_btBreadth200At')(seriesF, t, 20), br, 'NO LOOK-AHEAD: breadth at t unchanged by later closes');
+  eq(G('_btBreadth200At')(series.slice(0, 10), t, 20), null, 'fewer than 20 stocks with 200 days → no reading');
+  const S = days.map((s, i) => ({ t: s * 1000, v: 10 + (i % 50) }));
+  const e1 = G('_btExpPctileAt')(S, t, 250);
+  const past = S.filter(x => x.t <= t), cur = past[past.length - 1].v;
+  eq([e1.n, e1.pct], [past.length, past.filter(x => x.v <= cur).length / past.length], 'market P/E percentile vs its own PAST readings only (expanding window, at-or-below rule)');
+  eq(G('_btExpPctileAt')(S.map(x => x.t > t ? { t: x.t, v: 999 } : x), t, 250), e1, 'NO LOOK-AHEAD: later P/E readings do not change the percentile at t');
+  eq(G('_btExpPctileAt')(S, D('2022-06-01'), 250), null, 'fewer than 250 readings → no reading');
+  eq(G('_btMktPESeries')(new Map([['b', { t: 2, pe: 15 }], ['a', { t: 1, pe: 14 }], ['c', { t: 3, pe: null }], ['d', { t: 4, pe: -3 }]])), [{ t: 1, v: 14 }, { t: 2, v: 15 }], 'P/E series from the market history: positive readings, ascending');
+  const ind = G('_btMarketIndicators')({ recs: [{ day: Math.floor(t / DAY) }], tOf: d => (d + 1) * DAY - 1, series, tasiT: days, tasiC: px, recon: new Set([Math.floor(days[iT] * 1000 / DAY)]), peS: S });
+  eq([ind[0].tasi12 != null, ind[0].tasiRecon, ind[0].br200, ind[0].pePct != null], [true, true, 0.6, true], 'indicators per rebalance date; a TASI reading on a rebuilt day is flagged');
+}
+
+// ════════ market filters — overlay simulation (cash, half exposure, switches) ════════
+{
+  const P = 12, recs = [];
+  for (let i = 0; i < P; i++) recs.push({ j: i, day: 19000 + i * 30, rows: [], ranked: Array.from({ length: 20 }, (_, k) => ({ k, c: 90 - k })) });
+  const pret = () => 0.02;   // every stock +2 % a month
+  const days = recs.map(r => r.day).concat([19000 + P * 30]);
+  const ind = recs.map((r, i) => ({ tasi12: i < 6 ? -0.1 : 0.1, br200: i < 6 ? 0.3 : 0.7, pePct: i < 3 ? null : 0.9, pe: 15, tasiRecon: false }));
+  const M = G('_btMarketOverlay')({ recs, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, costPerSide: 0, isNomuK: () => false,
+    iso: d => new Date(d * DAY).toISOString().slice(0, 10), splitISO: null, topN: 10, buyThreshold: 75, ind });
+  const get = (b, r, c) => M.rows.find(x => x.base === b && x.rule === r && x.cash === c);
+  const r4 = x => Math.round(x * 1e4) / 1e4;
+  eq(get('top10', 'none', 0).cum, r4(Math.pow(1.02, 12) - 1), 'no filter = the plain strategy (12 × +2 %)');
+  const tt = get('top10', 'tasiTrend', 0);
+  eq([tt.investedMonths, tt.switches, tt.cum], [6, 1, r4(Math.pow(1.02, 6) - 1)], 'TASI-trend filter: cash for the 6 down months (0 %), invested for 6, one switch');
+  ok(get('top10', 'tasiTrend', 0.03).cum > tt.cum, 'cash earning 3 %/yr adds to the filtered line');
+  const pe = get('top10', 'pe', 0);
+  eq([pe.investedMonths, pe.unknown], [3, 3], 'P/E filter: 3 months without a reading stay invested, then cash (P/E in its top 30 %)');
+  const dial = get('top10', 'dial', 0);
+  eq([dial.investedMonths, dial.avgExposure, dial.cum], [12, 0.75, r4(Math.pow(1.01, 6) * Math.pow(1.02, 6) - 1)], 'risk dial: half invested while trend and breadth are both down (+1 %), full afterwards');
+  eq(get('buy', 'none', 0).avgHoldings, 16, 'BUY-all base: every stock with score ≥ 75');
+  ok(M.verdict && typeof M.verdict.text === 'string' && M.verdict.text.length > 20 && M.hindsight === true, 'plain verdict produced; filters flagged as hindsight');
+  const sim = G('_btSimulate')(2, i => ({ i }), () => 0, () => new Map(), 1, 0, () => 0.01);
+  eq(sim.rets.map(x => +x.toFixed(12)), [0.01, 0.01], '_btSimulate: money in cash earns cashRet(i) when given');
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
