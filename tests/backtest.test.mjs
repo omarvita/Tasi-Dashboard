@@ -256,9 +256,9 @@ const DAY = 864e5;
 {
   const uni = { vals: { combined: Array.from({ length: 100 }, (_, i) => i) } };
   const so = x => G('_stockOpportunity')({ combined: x, sector: 'Industrial' }, null, uni);
-  eq([80, 65, 50, 30, 10].map(x => so(x).zone), ['strong', 'accumulate', 'hold', 'expensive', 'avoid'], 'zones: ≥75 strong · 60–75 accumulate · 40–60 hold · 25–40 expensive · <25 avoid');
-  eq(so(80).score, 81, 'score = weighted percentile vs today\'s universe (mid-rank)');
-  eq(so(80).weightsBasis, 'default', 'no backtest → documented default weights');
+  eq([80, 70, 63, 50, 40].map(x => so(x).zone), ['strong', 'accumulate', 'hold', 'hold', 'avoid'], 'zones follow the dashboard signal: ≥75 strong · 65–74 buy · 45–64 hold · <45 avoid');
+  eq([so(63).score, so(63).signal], [63, 'HOLD'], 'radar score = the dashboard Combined score (Al Rajhi REIT case: 63 → HOLD, not "Accumulate 70")');
+  eq(so(80).weightsBasis, 'dashboard Combined score', 'basis = the dashboard score, not a second blend');
   eq(G('_stockOpportunity')({ sector: 'Industrial' }, null, uni).score, null, 'no factor data → score null (zone hold)');
   // weak Piotroski (0 of 8 tests passed) caps a strong score at Hold
   const weak = { sector: 'Industrial', combined: 95, rawTwelveData: { annual: {
@@ -269,7 +269,7 @@ const DAY = 864e5;
   const pio = G('_piotroski')(weak);
   eq([pio.avail >= 7, pio.norm <= 3], [true, true], 'test fixture: Piotroski weak with ≥ 7 tests');
   const vt = G('_stockOpportunity')(weak, null, uni);
-  eq([vt.zone, vt.trap], ['hold', true], 'VALUE-TRAP RULE: Piotroski ≤ 3 caps a strong score at Hold');
+  eq([vt.zone, vt.trap], ['strong', true], 'value trap: zone still follows the dashboard signal (its Fundamental score already applies the guard), flagged as a warning');
   ok(vt.reasons.some(r => /value trap/.test(r)), 'value-trap reason shown');
   // backtest IC weights + evidence from the score band
   const bt = { factorIC: { combined: { h12: { mean: 0.1, n: 20 } }, technical: { h12: { mean: -0.05, n: 20 } }, fvUpside: { h12: { mean: 0.1, n: 5 } } },
