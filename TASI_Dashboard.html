@@ -4353,9 +4353,14 @@ function _stratLabel(s, cfg) {
   if (s.status === 'keep') return s.requal
     ? `✅ Keep · rank #${s.rank} — ${(s.fails || []).map(f => f.txt).join(' & ') || 'beyond the limit'}, but still one of the best-ranked stocks for a free slot`
     : `✅ Keep · rank #${s.rank}`;
-  if (s.status === 'sell') return s.over
-    ? `⚠ Sell signal — over ${cfg.slots} positions (rank #${s.rank} is viable, but ${cfg.slots} better-ranked holdings are kept)`
-    : `⚠ Sell signal — ${(s.fails || []).map(f => f.txt).join(' & ')}`;
+  if (s.status === 'sell') {
+    if (s.over) return `⚠ Sell signal — over ${cfg.slots} positions (rank #${s.rank} is viable, but ${cfg.slots} better-ranked holdings are kept)`;
+    const f = s.fails || [];
+    // Out of the top N with a score that is still a dashboard Buy (≥ 65): say so, so the radar's "Buy"
+    // chip and this rank-based sell signal don't look contradictory (the rule is relative, the signal absolute).
+    const still = f.length === 1 && f[0].k === 'rank' && s.c >= 65 ? ` (score ${s.c} is still a Buy; the rule keeps only the top ${cfg.keepRank})` : '';
+    return `⚠ Sell signal — ${f.map(x => x.txt).join(' & ')}${still}`;
+  }
   if (s.status === 'noscore') return `No score — ${s.why || 'not ranked'}`;
   if (s.status === 'dup') return `Same stock as another holding — counted once`;
   return 'Outside the stock strategy';
