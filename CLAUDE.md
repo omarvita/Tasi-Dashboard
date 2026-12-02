@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 218 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -355,3 +355,12 @@ Work split (2 worktree agents):
   "⚙ Columns" chooser (`_parseTableCols`, localStorage `tasi_table_cols` {v:1,hidden:[]}, not synced to Drive),
   phone cards place cells by column class, CSV quoting fix + Momentum/Rank fields; tests/table_cols.test.mjs (80).
   TODO at deploy: `.fnote` under the table still lists old 30/20/35/15 weights.
+  Agent X DONE (merged): DEFAULT weights 30/0/0/30/20/20 (presets ★ Recommended / Classic 30/20/35/15/0/0 / momentum
+  button; stored weights untouched + hint); verified: new Top-10 9.3% (17.8/+2.3, DD 10.3), hold≥65 11.3% (20.0/+4.1,
+  DD 11, 13% turnover); equal weights better on weight-search metric (3.5) but negative H2; Main-Market-only weak with
+  new weights (Top-10 3.5%, hold 6.5%) → Nomu contributes. Live rank `d.liveRank`/`liveRankN` (`_liveRankRefresh`,
+  backtest ordering incl. ticker tie-break) in stock header/Combined card/radar/strategy card/screener. Portfolio
+  📋 Strategy card (localStorage `tasi_strategy_cfg`: rank 25 / score 65 / 10 slots / mainOnly) shares the evaluator
+  with radar rows; `_pv3MarketDial` shared. BUG FIXED: `buildDCF` now rescores Combined after background fair values
+  (`_dcfRescore`; 187/246 scores were stale with DCF weight 20%). OPEN: DCF upside not refreshed on live quote;
+  lab row "Technical weight → 0" redundant now; rank universe includes 9653.SR (no statements). Deployed v20261202f.
