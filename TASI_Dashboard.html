@@ -8639,6 +8639,7 @@ const TIPS = {
   technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits (blended with net debt/EBITDA and interest cover), and through-cycle ROE/margins/P/E for cyclical (petrochem, materials, energy) names.',
   combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and Momentum (12-1) scores, with the weights in ⚙ Settings (default = Recommended: 30/0/0/30/20/20). The overall ranking signal used to sort the dashboard; the live rank (#1 = best) orders all scored stocks by it, ties by ticker — exactly as the backtest does.',
+  live_rank:      'Live rank: where this stock stands among all scored stocks by Combined score (#1 = best). Ties are broken by ticker, exactly as in the backtest, so the Top-10 and the “rank ≤ 25” rule of the portfolio’s 📋 Strategy card mean the same stocks here as in the backtested results. Changes when scores or your Settings weights change.',
   momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 20% (Recommended weights).',
   momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the Classic weights with Technical’s 20% on Momentum (30/0/35/15/0/20).',
   weights_rec:    'Recommended (backtest) = the default: Fundamental 30 · Technical 0 · Buffett 0 · PEG 30 · Fair value 20 · Momentum 20. In the backtest (Apr 2023 – today, point-in-time data) it was the only weight set that made money in BOTH halves for the Top-10 and for “hold while viable” (rank ≤ 25 & score ≥ 65), with the smallest worst fall. It was chosen after seeing this same data, so expect less in future.',
@@ -8719,6 +8720,54 @@ function _combinedWith(d, nW) {
   if (!available.length) return 50;
   const totalW = available.reduce((s, c) => s + c.w, 0);
   return Math.round(available.reduce((s, c) => s + c.v * c.w, 0) / totalW);
+}
+
+// ── ONE LIVE RANK (owner 2026-12-02: "I want everything in the dashboard to be connected") ──
+// Rank #1 = the best Combined score. The ORDER is exactly the backtest's (_btRunInner ranks each
+// month-end with this same comparator): Combined descending, ties (common — scores are whole numbers)
+// broken by ticker string ('1010.SR' before '1020.SR'). So "Top-10", "rank ≤ 25" and the Strategy card
+// mean the same stocks live as in the backtested rules. Shown on the stock page, the radar, the
+// Strategy card and the screener's rank column (d.liveRank / d.liveRankN).
+function _combinedOrder(ca, ta, cb, tb) { return (cb - ca) || (ta < tb ? -1 : ta > tb ? 1 : 0); }
+// Pure: stock objects → ranked list [{ d, tk, c, rank }] best first. Universe = every stock with a
+// finite Combined score that is not delisted / suspended (d._delisted: no Yahoo quote for 35+ days —
+// the live counterpart of the backtest's "tradable"). The backtest also needs published statements
+// at its date; live, a stock is ranked whenever the dashboard shows a Combined score for it.
+function _liveRankList(stocks) {
+  const L = [];
+  for (const d of stocks || []) {
+    if (!d || !d.ticker || d._delisted || typeof d.combined !== 'number' || !Number.isFinite(d.combined)) continue;
+    L.push({ d, tk: d.ticker, c: d.combined });
+  }
+  L.sort((a, b) => _combinedOrder(a.c, a.tk, b.c, b.tk));
+  for (let i = 0; i < L.length; i++) L[i].rank = i + 1;
+  return L;
+}
+// Recompute d.liveRank (1-based) and d.liveRankN (stocks ranked) on every allData stock; unranked
+// stocks get null for both. Cheap (one sort of ~250), so it simply runs whenever something needs the
+// rank (doFilter — every screener refresh after scores change —, the stock page, the radar and the
+// Strategy card). Never while the backtest is scoring a past date. Returns the ranked list.
+let _liveRankLast = [];
+function _liveRankRefresh() {
+  if (_btRunning || typeof allData === 'undefined' || !Array.isArray(allData)) return _liveRankLast;
+  const L = _liveRankList(allData), N = L.length;
+  for (const d of allData) if (d) { d.liveRank = null; d.liveRankN = null; }
+  for (const x of L) { x.d.liveRank = x.rank; x.d.liveRankN = N; }
+  _liveRankLast = L;
+  return L;
+}
+// Live rank of one stock (or a {...copy} of one — looked up by ticker) → { rank, n } | null.
+function _liveRankOf(d) {
+  if (!d || !d.ticker) return null;
+  const L = _liveRankRefresh();
+  const x = L.find(r => r.tk === d.ticker);
+  return x ? { rank: x.rank, n: L.length } : null;
+}
+// "Rank #8 of 241" chip (stock page header / overview); '' when the stock has no Combined score.
+function _liveRankChip(d, small) {
+  const r = _liveRankOf(d); if (!r) return '';
+  const col = r.rank <= 10 ? 'var(--green)' : r.rank <= 25 ? 'var(--acc)' : 'var(--tx2)';
+  return `<span style="font-family:var(--mono);font-size:${small ? 8 : 9}px;font-weight:600;padding:${small ? '0 4px' : '2px 7px'};border-radius:3px;border:1px solid ${col};color:${col};white-space:nowrap;cursor:help" ${T('live_rank')}>Rank #${r.rank} of ${r.n}</span>`;
 }
 const PG=30;
 let chartInst=null;
@@ -11216,6 +11265,7 @@ function toggleWatchlistFilter(){
 }
 
 function doFilter(){
+  try { _liveRankRefresh(); } catch (e) {}   // d.liveRank / d.liveRankN follow the latest Combined scores
   const q=document.getElementById("search").value.toLowerCase();
   const view=document.getElementById("vs").value;
   const sf=document.getElementById("sigs").value;
@@ -11592,7 +11642,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -12102,7 +12152,7 @@ function buildOverview(d){
     <div class="scard"><div class="slbl">Buffett</div><div class="sval" style="color:${sc(d.buffett??50)}">${d.buffett!=null?d.buffett:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.buffett}%</div></div>
     <div class="scard"><div class="slbl">PEG Score</div><div class="sval" style="color:${sc(d.pegScore??50)}">${d.pegScore!=null?d.pegScore:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.peg}%${d.peg!=null?' · PEG '+d.peg.toFixed(2):''}</div></div>
     <div class="scard"><div class="slbl">Fair Value</div><div class="sval" style="color:${d.dcfUpside!=null?sc(dcfUpsideToScore(d.dcfUpside)):'var(--tx3)'}">${d.dcfUpside!=null?dcfUpsideToScore(d.dcfUpside):'—'}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${d.dcfUpside!=null?(d.dcfUpside>=0?'+':'')+(d.dcfUpside*100).toFixed(1)+'% upside':'open tab ↗'}</div></div>
-    <div class="scard hl"><div class="slbl">Combined</div><div class="sval" style="color:${sc(d.combined??50)}">${d.combined!=null?d.combined:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">weighted total</div></div>
+    <div class="scard hl"><div class="slbl">Combined</div><div class="sval" style="color:${sc(d.combined??50)}">${d.combined!=null?d.combined:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${(()=>{ let r=null; try { r=_liveRankOf(d); } catch(e){} return r?`<span ${T('live_rank')} style="cursor:help">rank #${r.rank} of ${r.n}</span>`:'weighted total'; })()}</div></div>
   </div>
   <div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:9px;color:var(--tx3);margin-bottom:8px">
     ${(()=>{const W=SCORE_WEIGHTS;let mNull=false;try{mNull=(W.momentum||0)>0&&_momScoreOf(d)==null;}catch(e){}const parts=WEIGHT_KEYS.filter(k=>W[k]>0).map(k=>`${WEIGHT_LABELS[k]}×${W[k]}%${k==='momentum'&&mNull?' (n/a — left out)':''}`);return`Combined = ${parts.join(' + ')} = <span style="color:var(--acc);font-weight:600">${d.combined}</span>`;})()}
@@ -19235,7 +19285,6 @@ async function _btRunInner(opts, onProgress) {
   }
   if (bases.length < 30) throw new Error(`Only ${bases.length} stocks have price history — load the data first`);
   const tk = bases.map(b => b.d.ticker);
-  const byTk = (a, b) => tk[a] < tk[b] ? -1 : tk[a] > tk[b] ? 1 : 0;
 
   // 2) Trading calendar (days on which ≥ 20 stocks traded) → last trading day of each COMPLETE month
   const dayCnt = new Map();
@@ -19284,7 +19333,8 @@ async function _btRunInner(opts, onProgress) {
       rows.push({ k, s: h._hasStmt && h.combined != null, c: h.combined, f, pe: h.pe, px: h.price,
                   comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore, h.momScore != null ? h.momScore : null] });
     }
-    const ranked = rows.filter(r => r.s).sort((a, b) => (b.c - a.c) || byTk(a.k, b.k));
+    // Combined desc, ties by ticker — the SAME comparator as the live rank (_liveRankList)
+    const ranked = rows.filter(r => r.s).sort((a, b) => _combinedOrder(a.c, tk[a.k], b.c, tk[b.k]));
     recs.push({ j, day: ME[j], rows, ranked });
     prog(0.04 + 0.82 * (i + 1) / P, `Scored ${iso(ME[j])} · ${ranked.length} stocks`);
     await breathe();

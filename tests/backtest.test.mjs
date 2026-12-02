@@ -52,7 +52,7 @@ for (const m of html.matchAll(/^const _(?:BT|OPP)_[A-Z0-9_]+ = [^\n]+;$/gm)) vm.
 vm.runInContext(html.match(/^const _btCleanMemo = new WeakMap\(\);$/m)[0], ctx);
 // weight keys / defaults / momentum constants exactly as in the page
 for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _CLASSIC_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
-                  /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
+                  /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m, /^let _liveRankLast = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
@@ -66,7 +66,8 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
-  '_btMktExpandingScores', '_btMktRows'];
+  '_btMktExpandingScores', '_btMktRows',
+  '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -696,6 +697,43 @@ const DAY = 864e5;
   eq(get('top10', 'graded', 0).avgExposure, Math.round((0.5 + 0.2 + 0.6 + 1) / 4 * 1e4) / 1e4, 'graded exposure = (Valuation + Trend) ÷ 2; one missing → the other; none → fully invested');
   const pv = M.predict.find(x => x.id === 'val');
   eq([pv.h3.n, pv.h3.rho, pv.h12.n], [2, null, 0], 'prediction table: pairs = months with both a reading and a forward return; < 3 pairs → no correlation');
+}
+
+// ════════ ONE live rank — identical ordering to the backtest (Combined desc, ties by ticker) ════════
+{
+  // the backtest's ranking line must use the shared comparator (so the two can never drift apart)
+  const inner = extractFunction('_btRunInner');
+  ok(/rows\.filter\(r => r\.s\)\.sort\(\(a, b\) => _combinedOrder\(a\.c, tk\[a\.k\], b\.c, tk\[b\.k\]\)\)/.test(inner), '_btRunInner ranks each date with _combinedOrder (Combined desc, ticker tie-break)');
+  // synthetic universe with many ties, shuffled order, delisted / unscored stocks
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tks = Array.from({ length: 60 }, (_, i) => String(1010 + ((i * 37) % 97) * 10) + '.SR');
+  const uni = tks.map((tk, i) => ({ ticker: tk, combined: 50 + Math.floor(rnd() * 8) }));   // scores 50–57: lots of ties
+  uni.push({ ticker: '9999.SR', combined: 99, _delisted: true }, { ticker: '1000.SR', combined: null }, { ticker: '1001.SR', combined: NaN }, { ticker: '1002.SR' });
+  const L = G('_liveRankList')(uni);
+  // reference: the backtest's ORIGINAL inline rule — (b.c − a.c) || byTk — on index rows
+  const rows = uni.filter(d => !d._delisted && Number.isFinite(d.combined)).map(d => ({ k: uni.indexOf(d), c: d.combined }));
+  const tkArr = uni.map(d => d.ticker), byTk = (a, b) => tkArr[a] < tkArr[b] ? -1 : tkArr[a] > tkArr[b] ? 1 : 0;
+  const ref = rows.slice().sort((a, b) => (b.c - a.c) || byTk(a.k, b.k)).map(r => tkArr[r.k]);
+  eq(L.map(x => x.tk), ref, 'live rank order = the backtest ranking (Combined desc, ties by ticker string)');
+  eq(L.map(x => x.rank), L.map((x, i) => i + 1), 'ranks are 1-based and consecutive');
+  ok(L.every((x, i) => i === 0 || L[i - 1].c > x.c || (L[i - 1].c === x.c && L[i - 1].tk < x.tk)), 'equal scores → lower ticker first');
+  eq(L.length, 60, 'delisted, null / NaN / missing Combined are not ranked');
+  eq(G('_liveRankList')(uni.slice().reverse()).map(x => x.tk), ref, 'input order does not matter (deterministic)');
+  // refresh writes d.liveRank / d.liveRankN on allData; unranked stocks → null
+  ctx.__rankUni = uni;
+  vm.runInContext('var allData = __rankUni;', ctx);
+  G('_liveRankRefresh')();
+  eq([uni.find(d => d.ticker === ref[0]).liveRank, uni.find(d => d.ticker === ref[59]).liveRank, uni[0].liveRankN], [1, 60, 60], 'refresh sets d.liveRank (1 … N) and d.liveRankN on every ranked stock');
+  eq([uni[60].liveRank, uni[61].liveRankN], [null, null], 'delisted / unscored stocks → liveRank null');
+  eq(G('_liveRankOf')(Object.assign({}, uni.find(d => d.ticker === ref[4]))), { rank: 5, n: 60 }, 'a {...copy} of a stock is looked up by ticker');
+  uni.find(d => d.ticker === ref[59]).combined = 100;   // a score change → re-rank on the next refresh
+  G('_liveRankRefresh')();
+  eq(uni.find(d => d.ticker === ref[59]).liveRank, 1, 'ranks follow Combined changes on the next refresh');
+  vm.runInContext('_btRunning = true;', ctx);
+  uni.find(d => d.ticker === ref[1]).combined = 101;
+  G('_liveRankRefresh')();
+  ok(uni.find(d => d.ticker === ref[1]).liveRank !== 1, 'never re-ranked while the backtest is scoring a past date');
+  vm.runInContext('_btRunning = false; allData = undefined;', ctx);
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
