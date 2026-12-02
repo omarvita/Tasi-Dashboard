@@ -4118,7 +4118,11 @@ function _pv3RadarHTML() {
         <td style="${T};padding:3px 4px;text-align:right;color:var(--tx3);white-space:normal;overflow-wrap:anywhere;vertical-align:top">${escapeHTML(String(c.effect ?? ''))}</td></tr>`).join('');
     const ev = res.evidence;
     const bar = (lbl, s, col) => s && s.hitRate != null ? `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="${T};color:var(--tx3);width:62px;flex-shrink:0">${lbl}</span><div style="flex:1;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;min-width:0"><div style="height:100%;width:${(s.hitRate * 100).toFixed(0)}%;background:${col}"></div></div><span style="${T};width:84px;flex-shrink:0;text-align:right">${(s.hitRate * 100).toFixed(0)}% up · ${pctTxt(s.fwd12Median)}</span></div>` : '';
-    const evHtml = ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
+    const evHtml = ev && ev.kind === 'stockBucket' ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
+        <div style="${T};color:var(--tx2);font-weight:600">📊 Backtest evidence <span style="font-weight:400;color:var(--tx3)">(all stocks with a similar score, ${escapeHTML(String(ev.from || '').slice(0, 4))}–${escapeHTML(String(ev.to || '').slice(0, 4))})</span></div>
+        <div style="${T};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">Stocks with a Combined score of <b>${escapeHTML(ev.label)}</b>: next 12 months median <b>${pctTxt(ev.fwd12Median)}</b> (mean ${pctTxt(ev.fwd12Mean)})${ev.excess12 != null ? `, ${ev.excess12 >= 0 ? 'ahead of' : 'behind'} the average stock by ${pctTxt(Math.abs(ev.excess12))}` : ''}; beat the average stock <b>${Math.round((ev.hitRate || 0) * 100)}%</b> of the time (${ev.n.toLocaleString()} stock-months). Market-wide figures — the period included a falling market.</div>
+        ${bar('Beat avg', ev, zl(res).col || 'var(--acc)')}
+      </div>` : ev ? `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
         <div style="${T};color:var(--tx2);font-weight:600">📜 ${escapeHTML(ev.title || 'Evidence from its own history')} <span style="font-weight:400;color:var(--tx3)">(no look-ahead)</span></div>
         <div style="${T};color:var(--tx2);margin-top:2px">${ev.n ? `On <b>${ev.n.toLocaleString()}</b> ${escapeHTML(ev.label)}, the next 12 months returned a median <b>${pctTxt(ev.fwd12Median)}</b> (mean ${pctTxt(ev.fwd12Mean)}), positive <b>${Math.round(ev.hitRate * 100)}%</b> of the time; 1 in 4 times worse than ${pctTxt(ev.p25)}. ≈ ${ev.nIndep} separate year${ev.nIndep === 1 ? '' : 's'} of data${ev.nIndep < 3 ? ' — <span style="color:var(--amb)">thin evidence</span>' : ''}.` : `No past days with a similar score whose following 12 months are known yet.`}
         ${ev.base ? `<br><span style="color:var(--tx3)">All ${ev.base.n.toLocaleString()} past days: median ${pctTxt(ev.base.fwd12Median)}, mean ${pctTxt(ev.base.fwd12Mean)}, positive ${Math.round(ev.base.hitRate * 100)}%.</span>` : ''}
@@ -19436,54 +19440,45 @@ function _oppUniverse() {
 //          median forward total return, hit rate vs the equal-weight universe, observation count.
 // Pure given (d, bt, universe); without a universe it uses the memoized live one (_oppUniverse).
 function _stockOpportunity(d, bt, universe) {
+  // ONE recommendation across the app (owner 2026-12-02: the radar said "Accumulate 70" for a stock the
+  // dashboard rated HOLD 63). The radar now uses the dashboard's OWN Combined score and signal
+  // thresholds — Buy ≥ 65 (Strong ≥ 75), Hold 45–64, Sell < 45 — so both always agree. The old blend
+  // of backtest-IC-weighted factors double-counted Combined and its parts and let low volatility
+  // dominate. Momentum, the F-score, fair value and the backtest evidence are shown as context and
+  // warnings, never as a second competing score.
   const f = _oppFactors(d);
-  const U = universe || _oppUniverse();
-  const { w, basis } = _oppWeights(bt);
-  let s = 0, tw = 0; const parts = [];
-  for (const [k, wk] of Object.entries(w)) {
-    const x = f[k], arr = U && U.vals && U.vals[k];
-    if (x == null || !arr || arr.length < 5) continue;
-    const p = _oppPct(x, arr);
-    s += wk * p; tw += wk; parts.push({ k, p, w: wk, x });
-  }
-  const score = tw >= 0.3 ? Math.round(100 * s / tw) : null;
-  let zone = score == null ? 'hold' : score >= 75 ? 'strong' : score >= 60 ? 'accumulate' : score >= 40 ? 'hold' : score >= 25 ? 'expensive' : 'avoid';
-  let pio = null; try { pio = _piotroski(d); } catch (e) {}
-  const trap = !!(pio && pio.applicable && pio.avail >= 7 && pio.norm <= 3);
-  const capped = trap && (zone === 'strong' || zone === 'accumulate');
-  if (capped) zone = 'hold';
+  const c = d && Number.isFinite(d.combined) ? Math.round(d.combined) : null;
+  const zone = c == null ? 'hold' : c >= 75 ? 'strong' : c >= 65 ? 'accumulate' : c >= 45 ? 'hold' : 'avoid';
+  const sig = c == null ? 'n/a' : c >= 65 ? 'BUY' : c >= 45 ? 'HOLD' : 'SELL';
   const up = Number.isFinite(d && d.dcfUpside) ? d.dcfUpside : null;
   const upsideBasis = up == null ? 'no fair value' : (d.dcfMethod === 'P/E Est.' ? 'P/E estimate (weakest method)' : (d.dcfMethod || 'fair value model'));
   const pc = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(0) + '%';
-  const fin = d && (d.sector === 'Banking' || d.sector === 'Insurance');
-  const say = (k, x, p) => {
-    switch (k) {
-      case 'combined': return `Combined score ${Math.round(x)} — above ${Math.round(p * 100)}% of stocks today`;
-      case 'fundamental': return `Fundamental score ${Math.round(x)}`;
-      case 'technical': return `Technical score ${Math.round(x)} (trend & momentum)`;
-      case 'buffett': return `Buffett score ${Math.round(x)}`;
-      case 'peg': return `PEG score ${Math.round(x)}`;
-      case 'fvUpside': return `Fair value ${pc(x)} vs price (${upsideBasis})`;
-      case 'valPctile': return `${fin ? 'P/B' : 'P/E'} cheaper than ${Math.round(x * 100)}% of its own monthly readings since its history began`;
-      case 'piotroski': return `Piotroski F-score ${(x * 9).toFixed(1)}/9 — ${x * 9 >= 7 ? 'fundamentals improving' : x * 9 <= 3 ? 'fundamentals deteriorating' : 'mixed'}`;
-      case 'drawdown52': return x > 0.005 ? `${(x * 100).toFixed(0)}% below its 52-week high` : 'At its 52-week high';
-      case 'mom12_1': return `12-month momentum (excluding the last month) ${pc(x)}`;
-      case 'lowVol': return `Volatility ${(-x * 100).toFixed(0)}%/yr — ${p >= 0.5 ? 'calmer' : 'more volatile'} than most`;
-      default: return null;
-    }
-  };
-  const reasons = parts.slice().sort((a, b) => b.w * Math.abs(b.p - 0.5) - a.w * Math.abs(a.p - 0.5)).slice(0, 5).map(x => say(x.k, x.x, x.p)).filter(Boolean);
-  if (trap) reasons.push(`⚠ Weak Piotroski F-score (${pio.norm.toFixed(1)}/9) — possible value trap${capped ? '; zone capped at Hold' : ''}`);
-  if (score == null) reasons.push('Not enough data to rank this stock');
+  const reasons = [];
+  if (c != null) reasons.push(`Dashboard signal ${sig} — Combined score ${c} (same as the stock page: Buy ≥ 65, Hold 45–64, Sell < 45)`);
+  // What the Combined score is made of, with the user's own weights
+  try {
+    const W = normalizeScoreWeights() || {};
+    const comp = [['Fundamental', 'fundamental', d.fundamental], ['Buffett', 'buffett', d.buffett], ['PEG', 'peg', d.pegScore], ['Technical', 'technical', d.technical]]
+      .filter(([, k, v]) => (W[k] || 0) > 0 && Number.isFinite(v)).map(([n, k, v]) => `${n} ${Math.round(v)} (${Math.round(W[k] * 100)}%)`);
+    if ((W.dcf || 0) > 0 && up != null && d.dcfMethod !== 'P/E Est.') comp.push(`Fair value ${pc(up)} (${Math.round(W.dcf * 100)}%)`);
+    if (comp.length) reasons.push('Made of: ' + comp.join(' · '));
+  } catch (e) {}
+  if (f.mom12_1 != null)
+    reasons.push(f.mom12_1 > 0
+      ? `12-month trend ${pc(f.mom12_1)} (excl. last month) — positive; in the backtest, top-scored stocks with positive momentum did slightly better`
+      : `12-month trend ${pc(f.mom12_1)} (excl. last month) — negative; in the backtest, stocks that had fallen over the past year tended to keep lagging, so consider buying in stages`);
+  let pio = null; try { pio = _piotroski(d); } catch (e) {}
+  const trap = !!(pio && pio.applicable && pio.avail >= 7 && pio.norm <= 3);
+  if (trap) reasons.push(`⚠ Weak Piotroski F-score (${pio.norm.toFixed(1)}/9) — fundamentals deteriorating; possible value trap`);
+  if (up != null && up <= -0.15) reasons.push(`⚠ Fair value ${pc(up)} vs the price (${upsideBasis}) — the business scores well but the price already looks full`);
+  if (c == null) reasons.push('Not enough data to score this stock');
   let evidence = null;
-  const c = d && d.combined;
-  if (bt && Array.isArray(bt.buckets) && Number.isFinite(c)) {
+  if (bt && Array.isArray(bt.buckets) && c != null) {
     const b = bt.buckets.find(x => (x.lo == null || c >= x.lo) && (x.hi == null || c < x.hi));
-    if (b) evidence = { label: b.label, fwd12Mean: b.fwd12Mean, fwd12Median: b.fwd12Median, hitRate: b.hitRate, n: b.n12 };
+    if (b && b.n12 > 0) evidence = { kind: 'stockBucket', label: b.label, fwd12Mean: b.fwd12Mean, fwd12Median: b.fwd12Median, hitRate: b.hitRate,
+                                     excess12: b.excess12, n: b.n12, from: bt.period && bt.period.start, to: bt.period && bt.period.end };
   }
-  if (evidence && evidence.n > 0 && evidence.fwd12Mean != null)
-    reasons.push(`Backtest: stocks with a Combined score of ${evidence.label} returned ${pc(evidence.fwd12Mean)} on average over the next 12 months (beat the average stock ${Math.round((evidence.hitRate || 0) * 100)}% of the time, ${evidence.n} observations)`);
-  return { score, zone, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: basis, trap };
+  return { score: c, zone, signal: sig, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: 'dashboard Combined score', trap };
 }
 
 // ── 🧪 BACKTEST PANEL (UI) ───────────────────────────────────────────────────────────────────
