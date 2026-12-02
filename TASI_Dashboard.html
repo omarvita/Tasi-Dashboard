@@ -4023,6 +4023,20 @@ function _pv3RadarItems() {
   return out;
 }
 
+// One evidence line from the gold / bitcoin model backtest (🧪 panel) for a gold or spot-bitcoin
+// holding scored by its own model; '' when the backtest results don't include it.
+function _pv3AssetBtLine(res, styleT) {
+  const A = window._btResults && window._btResults.assets;
+  const k = res && !res.modelFallback ? (res.model === 'gold' ? 'gold' : res.model === 'bitcoin' ? 'btc' : null) : null;
+  const a = k && A ? A[k] : null;
+  const Tm = a && a.strategies && a.strategies.timing, H = a && a.strategies && a.strategies.hold;
+  if (!Tm || !H || Tm.cagr == null || H.cagr == null) return '';
+  const p = x => _atPct(x, 1), dd = x => '−' + Math.round(x * 100) + '%';
+  const v = a.verdict || {}, col = { good: 'var(--green)', mixed: 'var(--amb)', risk: 'var(--blue)', none: 'var(--red)' }[v.tone] || 'var(--tx2)';
+  const fee = k === 'btc' && a.etf ? ` (bitcoin itself; ${escapeHTML(a.etf.ticker)} ≈ ${(a.etf.fee * 100).toFixed(2)}%/yr less)` : '';
+  return `<div style="${styleT || ''};color:var(--tx2);margin-top:6px;padding:6px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2);overflow-wrap:anywhere">🧪 Timing-rule backtest ${escapeHTML(String(a.from).slice(0, 4))}–${escapeHTML(String(a.to).slice(0, 4))}${fee}: buying at score ≥ ${a.params?.threshold || 60}, cash otherwise → <b>${p(Tm.cagr)}/yr</b> vs buy-and-hold <b>${p(H.cagr)}/yr</b>, max drawdown ${dd(Tm.maxDD)} vs ${dd(H.maxDD)} (invested ${Math.round((Tm.invested || 0) * 100)}% of months). <span style="color:${col}">${escapeHTML(v.short || '')}</span>. <a href="#" onclick="event.preventDefault();showBacktestPanel()" style="color:var(--acc)">Details</a></div>`;
+}
+
 function _pv3RadarHTML() {
   if (!portfolioV3?.assets) return '';
   let items;
@@ -4090,6 +4104,7 @@ function _pv3RadarHTML() {
           <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
           <tbody>${comp}</tbody></table>` : ''}
         ${evHtml}
+        ${_pv3AssetBtLine(res, T)}
         ${res.asOf ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">${res.model === 'bitcoin' ? 'Bitcoin prices' : res.model === 'gold' ? 'Gold prices' : 'Prices'} as of ${escapeHTML(res.asOf)}${res.histFrom ? ` · daily history since ${escapeHTML(res.histFrom)}` : ''}${res.model === 'gold' ? ' · COMEX front-month futures (≈ spot), in SAR/g' : ''}${res.cleaned ? ` · ${res.cleaned} isolated bad price tick${res.cleaned === 1 ? '' : 's'} ignored` : ''}${res.cadence === 'monthly' ? ' · monthly NAV series' : ''}${res.fallback ? ' · fallback blend (backtest-weighted stock score not loaded)' : ''}</div>` : (res.fallback ? `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:5px">Fallback blend (backtest-weighted stock score not loaded)</div>` : '')}
         <button onclick="_portV3AssetDetail(${_jsArg(it.id)})" style="margin-top:6px;font-family:var(--mono);font-size:9px;padding:3px 9px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Open holding ›</button>
       </div>`;
