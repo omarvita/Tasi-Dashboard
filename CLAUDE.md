@@ -377,3 +377,20 @@ Work split (2 worktree agents):
   charts resized on tab activation (`_ptabResizeCharts`); `_btStatusHTML` progress line on every bt tab. New cards must be
   assigned to a tab (tests/panel_tabs.test.mjs fails otherwise). Guide v2.4.
 
+- 2026-12-02 (v20261202h, DEPLOYED): BUG — `fetchAllFinancials` ("📊 Retrieve All Financial Statements") picked stocks whose latest
+  quarter < `latestExpectedQuarter()` but called `buildFinancials(d,'quarterly')` WITHOUT forceRefetch → step 0 returned the older
+  in-memory copy (server snapshot/Drive) → ZERO downloads (verified: 2020.SR 0 requests). Now forceRefetch=true for quarterly
+  (annual unchanged: refetches only when `isAnnualDataStale`). Failed downloads keep existing rows (verified).
+  Server statements snapshot is Yahoo-timeseries ONLY: 2026-12-01 run had Q3-2026 for 66/245, 142 still Q2, 33 none.
+  The button's other sources: Saudi Exchange, Argaam, Mubasher, FMP (via CORS proxies corsproxy.io/allorigins/codetabs).
+  Probe (temporary workflow on branch, removed) tests whether a GitHub runner running the real page headless gets Q3 via
+  those sources → if yes: daily server job "press the button" (headless page, merge into statements_snapshot.json).
+## ANDROID APP project (owner request 2026-12-02) — PLANNED, owner prefers an app (NOT Telegram)
+Owner wants: app instead of keeping the page open; automatic statements; notifications (new statement, price very good).
+Design proposed: (1) daily server statements from all sources; (2) server `data/signals.json` (public, all stocks: score, rank,
+signal, FV upside, latest statement period + "what changed" events) computed by the real page headless after each data run;
+(3) native Android app: WebView of the GitHub Pages dashboard (always latest UI, offline), native Google sign-in (Google blocks
+GIS popup in WebViews → Android OAuth client in the SAME Cloud project as the web client id, drive.file shared per project —
+verify), token handed to the page via JS bridge; page sends watchlist/holdings/alert rules to native storage (stay on phone);
+WorkManager every 1–3 h downloads signals.json + Yahoo quotes for the list → local notifications (tap → stock). APK built by
+GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds). Can't test Android in the sandbox.
