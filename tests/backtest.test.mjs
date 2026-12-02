@@ -67,7 +67,9 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
   '_btMktExpandingScores', '_btMktRows',
-  '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf'];
+  '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf',
+  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratStatus', '_stratEvaluate', '_stratLabel'];
+{ const m = html.match(/^const _STRAT_LS_KEY = [^\n]+;$/m); if (!m) throw new Error('_STRAT_LS_KEY'); vm.runInContext(m[0], ctx); }
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -734,6 +736,97 @@ const DAY = 864e5;
   G('_liveRankRefresh')();
   ok(uni.find(d => d.ticker === ref[1]).liveRank !== 1, 'never re-ranked while the backtest is scoring a past date');
   vm.runInContext('_btRunning = false; allData = undefined;', ctx);
+}
+
+// ════════ 📋 Strategy card — hold while viable on the live rank (synthetic portfolio only) ════════
+{
+  const norm = G('_stratCfgNorm'), ev = G('_stratEvaluate'), lab = G('_stratLabel'), st = G('_stratStatus');
+  eq(norm(null), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false }, 'defaults 25 / 65 / 10, Main Market off');
+  eq(norm({ keepRank: '30', keepScore: 70, slots: 8, mainOnly: true }), { keepRank: 30, keepScore: 70, slots: 8, mainOnly: true }, 'valid settings kept (numbers from inputs as strings)');
+  eq(norm({ keepRank: 5, slots: 10 }).keepRank, 10, 'keep-rank below the number of positions is raised to it (a fresh buy must not be a sell signal)');
+  eq(norm({ keepRank: -1, keepScore: 'x', slots: 0, mainOnly: 'yes' }), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false }, 'invalid values → defaults; Main Market only needs a real true');
+  eq(norm({ keepRank: '', keepScore: null }), norm(null), 'empty inputs → defaults (not 0)');
+  // persistence (localStorage stub)
+  vm.runInContext(`var __ls = {}; localStorage = { getItem: k => (k in __ls ? __ls[k] : null), setItem: (k, v) => { __ls[k] = String(v); }, removeItem: k => { delete __ls[k]; } };`, ctx);
+  eq(G('_stratCfg')(), norm(null), 'nothing stored → defaults');
+  G('_stratCfgSave')({ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true });
+  eq([JSON.parse(G('__ls')['tasi_strategy_cfg']), G('_stratCfg')()], [{ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true }, { keepRank: 20, keepScore: 60, slots: 8, mainOnly: true }], 'settings saved to localStorage tasi_strategy_cfg and read back');
+  vm.runInContext(`__ls['tasi_strategy_cfg'] = '{oops';`, ctx);
+  eq(G('_stratCfg')(), norm(null), 'unreadable stored settings → defaults');
+  vm.runInContext(`localStorage = { getItem: () => null, setItem() {}, removeItem() {} };`, ctx);
+  eq(st(26, 80, null).fails.map(f => f.txt), ['rank 26 > 25'], 'out of the top 25 → which condition: rank');
+  eq(st(3, 64, null).fails.map(f => f.txt), ['score 64 < 65'], 'below 65 → which condition: score');
+  eq([st(25, 65, null).viable, st(null, 70, null).noScore], [true, true], 'rank 25 with score 65 is still viable (≤ / ≥); no rank → no score');
+
+  // a ranked universe: 40 stocks, scores 90 … with ties, two Nomu (9xxx) near the top
+  const tks = Array.from({ length: 40 }, (_, i) => (i === 1 ? '9501' : i === 4 ? '9502' : String(1010 + i * 10)) + '.SR');
+  const uni = tks.map((tk, i) => ({ ticker: tk, name: 'Co ' + tk, combined: 90 - Math.floor(i * 0.8), isNomu: tk.startsWith('95') }));
+  const ranked = G('_liveRankList')(uni);
+  const rOf = tk => ranked.find(r => r.tk === tk);
+  const at = rk => ranked[rk - 1].tk;
+  const H = (id, tk, kind) => ({ id, name: 'H ' + id, ticker: tk || '', kind: kind || 'stock' });
+  // scenario 1 (strong market — 26+ stocks score ≥ 65, so "out of the top 25" can happen with a good score):
+  // one keep, a rank-only and a rank+score sell signal, gold + fund outside, an unknown ticker
+  const R2 = ranked;
+  eq([rOf(at(31)).c >= 65, rOf(at(40)).c < 65], [true, true], '(set-up: rank 31 still scores ≥ 65, rank 40 does not)');
+  const hold1 = [H('a', at(3)), H('b', at(31)), H('d', at(40)), H('g', '', 'gold'), H('f', '', 'fund'), H('x', '7777.SR')];
+  const E1 = ev(R2, hold1, null, tk => uni.find(d => d.ticker === tk));
+  eq(E1.keep.map(s => s.id), ['a'], 'keep: the rank-3 stock with a high score');
+  eq(E1.sell.map(s => [s.id, s.fails.map(f => f.k)]), [['b', ['rank']], ['d', ['rank', 'score']]], 'sell signals in rank order, each saying WHICH condition failed');
+  eq(lab(E1.byId.get('b'), null), `⚠ Sell signal — rank 31 > 25`, 'label: out of the top 25 (score still fine)');
+  eq(lab(E1.byId.get('a'), null), '✅ Keep · rank #3', 'label: keep with rank');
+  eq(lab(E1.byId.get('d'), null), `⚠ Sell signal — rank 40 > 25 & score ${rOf(at(40)).c} < 65`, 'label: both conditions joined');
+  eq([E1.outside.map(o => o.id), E1.noScore.map(o => [o.id, o.why])], [['g', 'f'], [['x', 'not in the screener']]], 'gold / fund outside the stock strategy; unknown ticker → no score');
+  eq([E1.kept, E1.free], [1, 9], 'free slots = 10 − kept');
+  eq(E1.buys.map(r => r.tk), R2.filter(r => r.tk !== at(3)).slice(0, 9).map(r => r.tk), 'buys = the best-ranked stocks not held');
+  eq(E1.byId.get('x').status, 'noscore', 'byId covers no-score holdings');
+  // the SAME decisions as the backtest's _btHoldPick (hold65 variant) on the same ranking
+  const holdPick = G('_btHoldPick');
+  const sameAsBacktest = (R, held, label) => {
+    const E = ev(R, held, null, () => null);
+    const w = new Map(held.filter(h => h.kind === 'stock' && R.some(r => r.tk === h.ticker)).map(h => [h.ticker, 0.1]));
+    const tgt = holdPick(R.map(r => ({ k: r.tk, c: r.c })), w, 10, 25, 65);
+    eq([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort(), [...tgt.keys()].sort(), label);
+  };
+  sameAsBacktest(R2, hold1, 'kept + bought = exactly the backtest rule\'s target portfolio (scenario 1)');
+  // scenario 2: weak market — the best stocks score < 65: a held top-ranked stock re-qualifies (kept), like the backtest
+  const weak = uni.map((d, i) => ({ ...d, combined: 64 - Math.floor(i * 0.5) }));
+  const RW = G('_liveRankList')(weak);
+  const hold2 = [H('e', RW[1].tk), H('y', RW[19].tk), H('z', RW[30].tk)];
+  const E2 = ev(RW, hold2, null, () => null);
+  eq([E2.byId.get('e').status, E2.byId.get('e').requal, E2.byId.get('y').status, E2.byId.get('z').status], ['keep', true, 'sell', 'sell'], 'score < 65 but still among the best-ranked picks → kept (re-qualifies); rank-20 and rank-31 holdings get sell signals');
+  ok(/^✅ Keep · rank #2 — score \d+ < 65, but still one of the best-ranked stocks for a free slot$/.test(lab(E2.byId.get('e'), null)), 'requalify label explains why');
+  eq(lab(E2.byId.get('y'), null), `⚠ Sell signal — score ${RW[19].c} < 65`, 'label: inside the top 25 but below 65 (weak market)');
+  eq(E2.free, 9, '… the re-qualified holding fills one of the 10 slots');
+  sameAsBacktest(RW, hold2, 'same as the backtest rule in a weak market');
+  // scenario 3: 12 viable holdings → only the 10 best-ranked kept; no free slot; next in line listed
+  const hold3 = Array.from({ length: 12 }, (_, i) => H('h' + i, at(i + 1)));
+  const E3 = ev(ranked, hold3, null, () => null);
+  eq([E3.kept, E3.free, E3.buys.length, E3.sell.map(s => s.rank), E3.sell.every(s => s.over)], [10, 0, 0, [11, 12], true], 'over the 10-position limit: ranks 11 and 12 get a sell signal');
+  eq(E3.next.map(r => r.rank), [13, 14, 15], 'no free slot → the next 3 best-ranked stocks not held are shown');
+  ok(lab(E3.byId.get('h10'), null).startsWith('⚠ Sell signal — over 10 positions'), 'over-limit label');
+  sameAsBacktest(ranked, hold3, 'same as the backtest rule with too many viable holdings');
+  // random portfolios: always the backtest rule's target set
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let agree = 0;
+  for (let t = 0; t < 40; t++) {
+    const u = tks.map(tk => ({ ticker: tk, combined: 40 + Math.floor(rnd() * 45) }));
+    const R = G('_liveRankList')(u);
+    const held = tks.filter(() => rnd() < 0.25).map((tk, i) => H('r' + i, tk));
+    const E = ev(R, held, null, () => null);
+    const tgt = holdPick(R.map(r => ({ k: r.tk, c: r.c })), new Map(held.map(h => [h.ticker, 1 / Math.max(1, held.length)])), 10, 25, 65);
+    if (JSON.stringify([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort()) === JSON.stringify([...tgt.keys()].sort())) agree++;
+  }
+  eq(agree, 40, '40 random portfolios: the card\'s keep + buy list always equals the backtest rule\'s portfolio');
+  // Main Market only: Nomu skipped as buy candidates (and as next in line); keep rule unchanged
+  const E4 = ev(ranked, [H('n', '9502.SR')], { mainOnly: true }, () => null);
+  eq([E4.byId.get('n').status, E4.buys.some(r => /^9\d{3}\.SR$/.test(r.tk)), E4.buys.length], ['keep', false, 9], 'Main Market only: no Nomu buy suggestions; a held Nomu stock is still judged by the same keep rule');
+  eq(ev(ranked, [], { mainOnly: false }, () => null).buys.slice(0, 2).map(r => r.tk), [at(1), at(2)], 'without the toggle the Nomu #2 is suggested');
+  ok(at(2) === '9501.SR' && !ev(ranked, [], { mainOnly: true }, () => null).buys.some(r => r.tk === '9501.SR'), '… and with it, it is not');
+  // duplicates and a delisted stock
+  const E5 = ev(ranked, [H('p', at(2)), H('q', at(2))], null, tk => ({ ticker: tk, _delisted: tk === '8888.SR' }));
+  eq([E5.byId.get('p').status, E5.byId.get('q').status, E5.kept], ['keep', 'dup', 1], 'the same ticker held twice counts as one position');
+  eq(ev(ranked, [H('s', '8888.SR')], null, tk => ({ ticker: tk, _delisted: true })).noScore[0].why, 'suspended / no recent quote', 'delisted holding → no score with the reason');
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
