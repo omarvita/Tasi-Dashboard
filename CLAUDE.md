@@ -605,4 +605,15 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   `_appTest`, `_appRule`, `_appInstall` via beforeinstallprompt). Tests: tests/app_alerts.test.mjs (18). Browser smoke: SW active,
   first check, simulated update → 2 correct alerts, offline reload 246 scored, #stock= link opens modal (headless can't show
   notifications — alert still logged). Guide §20 Phone App & Alerts. NEXT (owner decides after trying): native Android app (#27).
+- 2026-12-03 (v20261203g, DEPLOYED): owner: "no buttons needed now?" → three automations (owner chose all): (1) `_gdArmAutoReconnect` —
+  localStorage `TASI_gd_wanted`='1' on connect (removed by disconnectGoogleDrive); when no token, first `pointerdown` (capture, once)
+  calls `connectGoogleDrive({silent:true})` → requestAccessToken({prompt:''}); armed in `_appOnReady` and on the expired-token 401
+  paths. (2) `_pv3AutoDivFromEvents` — TASI holdings, snapshot events via `_divsFor`, ex-date ≥ `_pv3AutoDivSince()` (localStorage
+  `tasi_auto_div_since`, first run = today; re-enabling resets to today) and ≤ today and > first buy, shares `_portV3SharesAt(dayBefore)`,
+  id 'ad'+YYYYMMDD (Drive id merge, tombstones delDivs respected), skip if any entry within [−15, +50] days, field `auto:true` (additive);
+  switch `tasi_auto_div` (Tools tab checkbox, default on); runs in `_appOnReady` + each price tick. (3) `_appPriceTick` — every 15 min
+  while visible and `_appMarketOpen` (Riyadh Sun–Thu 10:00–15:20) + on return after ≥15 min: loadRepoSnapshot, reset `_livePrice`,
+  `_fetchTVQuotes`, computeSectorMedianPE, `_rescoreAll`, render, auto dividends. Smoke: Aramco 100 sh — first run adds nothing (since
+  = today); with since 2025-01-01 adds each ex-date once, manual entry 33 days after ex-date respected, deleted stays deleted, switch
+  off adds nothing; tick → 0 stale; first tap → connectGoogleDrive({silent:true}). Guide §20 "What happens automatically" table.
 
