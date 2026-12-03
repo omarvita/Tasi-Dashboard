@@ -19348,12 +19348,18 @@ function _btCleanFor(d) {
 function _btFilterStmts(raw, tMs) {
   const out = {};
   if (!raw) return out;
-  const yeMonths = new Set();
-  for (const k of ['is', 'bs', 'cf']) for (const r of (raw.annual && raw.annual[k]) || []) {
+  // Fiscal year-end month(s) decide the publication lag of a quarter (year-end quarters come with the annual
+  // report, 90 days). They are company METADATA (a fixed calendar), not figures published at t, so they are
+  // carried on the output (non-enumerable _yeMonths) and reused when an already-filtered set is filtered again —
+  // otherwise a March-year-end company with no annual report published yet fell back to December and its
+  // December quarter got the 90-day lag on the second pass (look-ahead self-check mismatch, 2026-12-03).
+  const yeMonths = new Set(Array.isArray(raw._yeMonths) ? raw._yeMonths : []);
+  if (!yeMonths.size) for (const k of ['is', 'bs', 'cf']) for (const r of (raw.annual && raw.annual[k]) || []) {
     const s = String((r && (r.fiscal_date ?? r.date)) ?? '');
     if (/^\d{4}-\d{2}/.test(s)) yeMonths.add(s.slice(5, 7));
   }
   if (!yeMonths.size) yeMonths.add('12');
+  Object.defineProperty(out, '_yeMonths', { value: [...yeMonths], enumerable: false });
   const lagOf = (key, r) => key === 'annual' || yeMonths.has(String(r.fiscal_date ?? r.date).slice(5, 7)) ? _MKT_A_LAG_MS : _MKT_Q_LAG_MS;
   for (const key of ['annual', 'quarterly']) {
     const src = raw[key]; if (!src) continue;

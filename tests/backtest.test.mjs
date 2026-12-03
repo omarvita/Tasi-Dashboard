@@ -857,5 +857,18 @@ const DAY = 864e5;
   vm.runInContext('tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null };', ctx);
 }
 
+// ════════ statement filter is idempotent (fiscal year-end month is metadata, kept through filtering) ════════
+{
+  const F = G('_btFilterStmts');
+  // March year-end company: only annual report = FY ending 2023-03-31 (published ~2023-06); quarters up to Dec 2022
+  const raw = { annual: { is: [{ fiscal_date: '2023-03-31', net_income: 40 }] },
+                quarterly: { is: ['2022-12-31', '2022-09-30', '2022-06-30', '2022-03-31'].map(d => ({ fiscal_date: d, net_income: 10 })) } };
+  const t = Date.parse('2023-02-28T23:59:59Z');
+  const once = F(raw, t), twice = F(once, t);
+  eq(JSON.stringify(twice), JSON.stringify(once), 'filtering an already-filtered set gives the same rows (idempotent)');
+  eq((once.quarterly.is || []).map(r => r.fiscal_date)[0], '2022-12-31', 'March year-end: the December quarter is a normal quarter (45-day lag) — public by end of February');
+  eq(Object.keys(once).includes('_yeMonths'), false, 'year-end metadata is not an enumerable key of the statements object');
+}
+
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
