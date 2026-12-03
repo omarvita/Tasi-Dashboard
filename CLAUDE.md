@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -447,3 +447,26 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   every stock re-passed once (saCheck.v; SA_HIST_PER_RUN default 100) — only adds. Statement tables `.ft`: sticky first column.
   VERIFY: statements run log "accepted fields by rule", 2320 quarterly capex/FCF/op. income filled after the re-pass.
 
+- 2026-12-03 SCORING REVIEW (agent branch, NOT deployed — no V bump/changelog yet). Harness: scratchpad fx/harness.cjs (patch
+  scoring in-page, `_btRun`, capture `_btLabRun` X → re-rank comps for any weight set in ~0.1 s: Top-10/20, top fifth,
+  hold ≥65/≥60, all + Main, per-half CAGR, per-half Combined IC, OOS). Baseline = production backtest.json exactly (57
+  month-ends 2022-03→2026-11, split 2024-06-30; Top-10 9.5% (21.2/−0.4), hold≥65 9.5% (22.9/−1.7), EW −6.4% (+2.5/−14.0)).
+  Rule: each change alone with default weights; keep only if principled AND the changed component's rank IC (3m & 12m)
+  does not fall in either half. KEPT: `dcfUpsideToScore` = 50 + 50·tanh(ln(1+u)/ln 2) (was linear, clamped ±50%: 55/230 at
+  100, 31 at 0): component 3m IC 0.058→0.066 (H1 .028→.038, H2 .088→.094), 12m .112→.123 (both halves up); Combined 3m IC
+  up in both halves for 78/78 (H1) and 72/78 (H2) weight sets; scale-robust (ln1.5/ln3/linear ±100% same IC); Top-10 10.0%
+  (23.0/−0.8, DD 15→ was 17), hold≥65 12.1% (22.0/3.6), hold≥60 14.6% (27.8/3.6). `_FV_SCORE_RULE` text on stock page/radar.
+  REJECTED (IC fell in a half): PEGY (3m H1 .089→.073, 12m both lower); falling-earnings PEG penalty graded 25→0 (3m H2
+  .072→.016) or flat 25 (.018) — falling earnings recover (mean reversion), neutral stays; continuous bands via band-centre
+  interpolation for Fundamental (3m .087/.132→.081/.130, Top-10 5.3%), Buffett (12m lower both), PEG (no gain, H1 −.001);
+  Buffett missing ROE/margin neutral (H1 .059→.055). Implementation verified (band centres keep points) before rejecting.
+  WEIGHTS: 78-set family (F20–30,B5–20,P15–30,FV10–20,M20–30) + 297-set wider grid on the new FV. No set ≥3% both halves for
+  all 6 (market −14%/yr in H2). min-half-CAGR rule → robust centre ≈27/16/21/13/24 → nearest member 30/0/15/20/10/25 (min6
+  +1.1 vs default −0.8) BUT it is worse on 12m IC H1 (.099 vs .115), OOS (2.6 vs 2.7), DD (19 vs 15); mixed criteria
+  (coordinator: half-ICs + Top-20/quintile) → centre ≈26/7/23/16/29. No set beat the default on all 5 robustness measures
+  (78-family; 1 of 297 in the wide grid) → default 25/0/10/25/15/25 KEPT (it sits between the two centres). Owner's
+  browser run matched baseline (Top-10 9.5 21.2/−0.4). Also: Fundamental "revenue decline" label now says >5% (threshold
+  −5%); PEG step says "earnings flat or falling" when growth ≤ 0; stock-page Combined formula leaves Fair value out exactly
+  when `_combinedWith` does (P/E Est. / no upside). Guide v2.5 (§2 stale 30/0/0/30/20/20 texts fixed, §6, §7 fv-score, §19
+  scoring-review callout). data/backtest.json regenerated (all self-checks 0 diff). Technical: flaw noted (RSI contrarian
+  vs 1-month trend-following contradict) but weight 0 → untouched.
