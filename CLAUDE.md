@@ -470,3 +470,9 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   when `_combinedWith` does (P/E Est. / no upside). Guide v2.5 (§2 stale 30/0/0/30/20/20 texts fixed, §6, §7 fv-score, §19
   scoring-review callout). data/backtest.json regenerated (all self-checks 0 diff). Technical: flaw noted (RSI contrarian
   vs 1-month trend-following contradict) but weight 0 → untouched.
+- 2026-12-03 (v20261203c, DEPLOYED): scoring review merged (agent, see entry above): `dcfUpsideToScore` = 50 + 50·tanh(ln(FV/price)/ln2)
+  (no ±50% clamp); weights KEPT 25/0/10/25/15/25 (no mix dominated on all 5 robustness measures; alt 30/0/15/20/10/25 better worst-half
+  but worse 12m IC / OOS / DD). Production backtest regenerated on 2026-12-03 data: Top-10 10.0% (23.0/−0.8), hold≥65 12.1% (22.0/+3.6),
+  hold≥60 14.6% (27.8/+3.6), Main hold≥65 11.7% (19.6/+4.9); 3m IC H1/H2 combined .112/.158, fund .079/.142, buffett .052/.142,
+  peg .081/.076, fv .037/.098, mom .144/.097. Owner asked about legality → answered (ToS risk mainly = public republishing of
+  snapshots); OFFERED: encrypt data/*.json with the dashboard password (pending owner decision). NEXT: #26 signals.json, #27 Android app.
