@@ -644,7 +644,9 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Today's top-10: only 9634, 2283, 1030, 4030 above their 200-day average. VERDICT: for value stocks, don't buy near the bottom — buy
   once the price is back above its 200-day average. PROPOSED to owner (not implemented yet): trend entry rule in 📋 Strategy card +
   radar + stock-page trend badge + screener Trend column + permanent lab variants for weekly re-checks.
-- 2026-12-03 TREND ENTRY RULE (agent branch, NOT deployed — no V bump/changelog; coordinator merges). Owner chose BUY-ONLY default.
+- 2026-12-03 (v20261203h, DEPLOYED) TREND ENTRY RULE (agent, merged). Owner chose BUY-ONLY default. Signals builder re-run locally
+  after merge: zones unchanged, all 246 Combined reproduced. OPEN (offered to owner): signals.json/app alerts know nothing about the
+  trend → a BUY alert can fire for a stock the card says to wait on; fix = trend field + "back above 200-day average" event.
   ONE definition `_trend200(d)` / pure core `_trend200Of(c, px)` (next to `_momRawFor`): sma = mean of the last 200 closes of the CLEANED
   raw series (`_oppSeries(d).c`, live via `_btCleanFor`), price = d.price > 0 else last close (clone: close at t → point-in-time),
   above = price > sma (strict), pct = price/sma − 1; all null with < 200 closes or a non-positive close in the window.
