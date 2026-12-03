@@ -630,3 +630,17 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   hold65 6.9% (9.5/4.5); value + any bottom bonus (+10) all worse (−3…+4%); default + SMA-cross bonus hold65 12.7% (19.2/6.9) but T10
   6.8%, hold60 and Main worse → not robust; default + turn hold65 11.4% (19.0/4.9) ≈ noise. VERDICT: keep momentum; no bottom signal
   adopted. Offered: volume history backfill to test volume capitulation later.
+- 2026-12-03 QUALITY-VALUE TIMING STUDY (owner: "focus on good fundamentals/PEG/price stocks, find ones near their bottom") — read-only,
+  scratchpad qvtiming.cjs (20 technical signals inside value pool A = top 30% by F/B/PEG/FV score; pool B = fund≥60 & PEG≥58 & fv≥57;
+  Main-only) + trendfilter.cjs (strategies). Multiple-testing rule: keep only if + in BOTH halves at 3m AND 12m, + in pool B and Main.
+  BOTTOM signals inside the value pool are consistently NEGATIVE (next 3m excess H1/H2, t): RSI<30 −4.5/−3.4 (t −2.7; 12m −16/−5.7),
+  20–35% below 52w high −4.2/−2.2 (t −5.9; 12m −9.4/−9.8 t −7.3), near 52w low −5.1/−0.1, >20% below SMA200 −4.9/−4.2, stoch<20 / MACD
+  turn<0 negative at 12m; Bollinger/MACD-cross/stoch-cross/squeeze/reclaim-50 ≈ noise. TREND signals pass everything: above SMA200
+  +6.8/+1.6 (t 4.3; 12m +27/+6.5), uptrend price>SMA50>SMA200 +6.8/+1.2 (t 3.0), 6m return>0 +6.5/+1.8 (t 5.7), 3m>0 +2.7/+0.8.
+  STRATEGIES (own slot-weight sim: unfilled slots = cash; baselines Top-10 8.7% (20.0/−0.8) DD17, Hold≥65 10.7% (20.6/2.3) DD17):
+  Top-10 buy only above SMA150/200/250 = 17.2/16.1/15.7% (200: 33.3/+2.2, DD15; Main 17.7% 33.3/+4.9); Top-20 above200 15.3%;
+  Hold≥65 buy-only-above-200 16.2% (29.5/+5.1, DD 10, turnover 12%; Main 18.3% 32.0/+6.9); buy&keep-only-above-200 20.3% (39.8/+4.7,
+  DD12, turnover 26%); Hold≥60 buy-above-200 18.2% (34.2/+5.1). Robust to 150/200/250, pools, Main. ~45% of top-25 pass at a time.
+  Today's top-10: only 9634, 2283, 1030, 4030 above their 200-day average. VERDICT: for value stocks, don't buy near the bottom — buy
+  once the price is back above its 200-day average. PROPOSED to owner (not implemented yet): trend entry rule in 📋 Strategy card +
+  radar + stock-page trend badge + screener Trend column + permanent lab variants for weekly re-checks.
