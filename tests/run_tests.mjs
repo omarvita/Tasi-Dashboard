@@ -1045,6 +1045,11 @@ const pioStock = (over = {}) => ({
   eq(_pv3RadarRank([it('P', 74, { res: { proxy: true } }), it('G', 50, {})]).best.id, 'P', 'radar: proxy can be best only when nothing else is in a buy zone');
   const rk2 = _pv3RadarRank([it('A', 55, {}), it('C', 50, { res: { cashLike: true } })]);
   eq([rk2.anyBuy, rk2.next, rk2.cash[0].id], [false, null, 'C'], 'radar: nothing in a buy zone → no pick, cash-like fund offered as parking');
+  // trend entry rule: a Buy-zone stock still below its 200-day average waits (res.wait) — not the best / next-SAR pick
+  const rkW = _pv3RadarRank([it('W', 80, { res: { wait: { pct: -0.08, sma: 10 } } }), it('B', 66, { wPct: 5, target: 20 }), it('H', 50, {})]);
+  eq([rkW.ordered.map(x => x.id).join(''), rkW.best.id, rkW.next.id, rkW.waiting.map(x => x.id)], ['WBH', 'B', 'B', ['W']], 'radar: a waiting stock keeps its place in the list but the best / next SAR is the Buy that is in an uptrend');
+  const rkW2 = _pv3RadarRank([it('W', 80, { res: { wait: { pct: -0.08, sma: 10 } } }), it('H', 50, {})]);
+  eq([rkW2.anyBuy, rkW2.next, rkW2.waiting.length], [false, null, 1], 'radar: only waiting Buys → no buy-now pick, listed as waiting');
 }
 
 // ════════ Opportunity Radar: GOLD and BITCOIN models (synthetic series only) ════════
