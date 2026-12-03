@@ -5895,6 +5895,7 @@ function showSettings() {
   const gdSetup = document.getElementById('gd-setup');
   if (gdSetup) gdSetup.open = !getGDClientId();
   document.getElementById('td-log').innerHTML = '';
+  try { _dataKeyStatusRender(); } catch(e){}
   updateGDStatus();
   renderWeightsUI();
   try { renderCustomTickerList(); } catch(e){}
@@ -15741,6 +15742,168 @@ function init(){
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// DATA SNAPSHOT ENCRYPTION — optional, DORMANT until the owner switches it on (repository secret DATA_KEY +
+// variable DATA_ENCRYPT=1, see CLAUDE.md). The data jobs then write data/market_snapshot.json and
+// data/statements_snapshot.json as an envelope (scripts/lib/data_crypto.mjs):
+//   { tasiEnc:1, kdf:{alg:'PBKDF2-SHA256', iter, salt}, alg:'AES-256-GCM', iv, gz:true, ct }   (base64; GCM tag
+//   appended to ct) — plaintext = gzip(JSON). Plain JSON (today) passes through _fetchDataJSON unchanged.
+// The passphrase lives ONLY in this browser's localStorage `tasi_data_key` (per device; never synced to Google
+// Drive, never logged). Missing / wrong passphrase → that snapshot is skipped (the dashboard runs on Drive cache /
+// live quotes as when the file is missing) and a small dismissible banner points to ⚙ Settings → Privacy.
+// data/backtest.json stays plain (derived results) and is NOT loaded through here.
+// ═══════════════════════════════════════════════════════════════════════════
+const _DATA_KEY_LS = 'tasi_data_key';
+const _dataKeyCache = new Map();   // passphrase|salt|iter → derived AES key (memory only, this tab)
+const _dataLockState = {};         // url → 'missing' | 'wrong' | 'unsupported' | 'format' while that snapshot is locked
+const _dataEncUrls = new Set();    // snapshots seen encrypted this session (Settings status line)
+let _dataLockDismissed = false;
+window._dataLocked = null;         // first locked {url, reason} — scripts/run_backtest.mjs fails fast on it
+function _isDataEnvelope(x) {
+  return !!x && typeof x === 'object' && !Array.isArray(x) && x.tasiEnc != null && typeof x.ct === 'string' && typeof x.iv === 'string' && !!x.kdf;
+}
+// Same normalisation as scripts/lib/data_crypto.mjs (a stray space/newline or another Unicode form must not lock the data)
+function _dataKeyNorm(p) { return typeof p === 'string' ? p.trim().normalize('NFC') : ''; }
+function _dataKeyGet() { try { return _dataKeyNorm(localStorage.getItem(_DATA_KEY_LS) || ''); } catch (e) { return ''; } }
+function _b64ToBytes(s) {
+  const bin = atob(s), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+// Envelope → object. Rejects with err.code: 'unsupported' (no WebCrypto / DecompressionStream), 'format'
+// (unknown envelope version), 'missing' (no passphrase), 'wrong' (wrong passphrase or altered file).
+async function _dataDecrypt(env, pass) {
+  const fail = code => { const e = new Error('data snapshot locked: ' + code); e.code = code; return e; };
+  const C = globalThis.crypto && globalThis.crypto.subtle;
+  if (!C || typeof DecompressionStream === 'undefined') throw fail('unsupported');
+  const k = env && env.kdf;
+  if (!_isDataEnvelope(env) || env.tasiEnc !== 1 || env.alg !== 'AES-256-GCM' || !k || k.alg !== 'PBKDF2-SHA256' || !(k.iter >= 1e4 && k.iter <= 5e6)) throw fail('format');
+  pass = _dataKeyNorm(pass);
+  if (!pass) throw fail('missing');
+  const ck = pass + '|' + k.salt + '|' + k.iter;
+  let key = _dataKeyCache.get(ck);
+  if (!key) {
+    const base = await C.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+    key = await C.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: _b64ToBytes(k.salt), iterations: k.iter },
+                            base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  }
+  let plain;
+  try { plain = await C.decrypt({ name: 'AES-GCM', iv: _b64ToBytes(env.iv) }, key, _b64ToBytes(env.ct)); }
+  catch (e) { throw fail('wrong'); }
+  _dataKeyCache.set(ck, key);
+  const text = env.gz === false ? new TextDecoder().decode(plain)
+    : await new Response(new Response(plain).body.pipeThrough(new DecompressionStream('gzip'))).text();
+  return JSON.parse(text);
+}
+// The ONE loader for same-origin data snapshots. Plain JSON → returned as parsed (unchanged behaviour);
+// envelope → decrypted with this device's passphrase, or null + banner when it cannot be opened.
+// null also for a non-OK response (404 before a job's first run). Network errors throw, as fetch() did.
+async function _fetchDataJSON(url, ms) {
+  const resp = await fetch(`${url}?_cb=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(ms) });
+  if (!resp.ok) return null;
+  const j = await _bodyJson(resp, ms);
+  if (!_isDataEnvelope(j)) return j;
+  _dataEncUrls.add(url);
+  try {
+    const out = await _dataDecrypt(j, _dataKeyGet());
+    delete _dataLockState[url];
+    _dataLockUpdate();
+    return out;
+  } catch (e) {
+    _dataLockState[url] = e && e.code || 'wrong';
+    console.warn(`[Data] ${url} is encrypted and could not be opened (${_dataLockState[url]})`);
+    _dataLockUpdate();
+    return null;
+  }
+}
+function _dataLockMsg(reason) {
+  return reason === 'unsupported' ? 'This browser cannot open the encrypted market data — please update it'
+    : reason === 'format' ? 'The market data uses a newer format — reload the page to update the dashboard'
+    : reason === 'wrong' ? 'Data is locked — the saved data passphrase does not open it; check it in ⚙ Settings → Privacy'
+    : 'Data is locked — enter your data passphrase in ⚙ Settings → Privacy';
+}
+// Banner + Settings status + window._dataLocked follow _dataLockState. Non-blocking, dismissible (per session).
+function _dataLockUpdate() {
+  const locked = Object.entries(_dataLockState);
+  window._dataLocked = locked.length ? { url: locked[0][0], reason: locked[0][1] } : null;
+  try { _dataKeyStatusRender(); } catch (e) {}
+  if (typeof document === 'undefined' || !document.body) return;
+  let el = document.getElementById('data-lock-banner');
+  if (!locked.length || _dataLockDismissed) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'data-lock-banner';
+    el.setAttribute('role', 'status');
+    el.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9998;max-width:92vw;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;background:var(--bg2);border:1px solid var(--amb);border-radius:7px;padding:7px 10px;font-family:var(--mono);font-size:11px;color:var(--tx);box-shadow:0 4px 20px rgba(0,0,0,.45)';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<span>🔒 ${escapeHTML(_dataLockMsg(locked[0][1]))}</span>` +
+    `<button class="sp-btn" style="font-size:10px;padding:3px 8px" onclick="_dataLockDismiss();showSettings();setTimeout(()=>{const i=document.getElementById('data-key-input');if(i){i.scrollIntoView({block:'center'});i.focus();}},50)">Open Settings</button>` +
+    `<button class="sp-btn sp-btn-sec" style="font-size:10px;padding:3px 8px" aria-label="Dismiss" title="Hide this message" onclick="_dataLockDismiss()">×</button>`;
+}
+function _dataLockDismiss() { _dataLockDismissed = true; const el = document.getElementById('data-lock-banner'); if (el) el.remove(); }
+function _dataKeyStatusRender() {
+  const el = document.getElementById('data-key-status'); if (!el) return;
+  const saved = !!_dataKeyGet(), locked = Object.values(_dataLockState);
+  const lockTxt = { wrong: 'The saved passphrase does not open the data.', unsupported: 'This browser cannot open the encrypted data — please update it.',
+                    format: 'The data uses a newer format — reload the page.' }[locked[0]] || 'Data is locked on this device.';
+  el.innerHTML = locked.length ? `<span style="color:var(--amb)">🔒 ${escapeHTML(lockTxt)}</span> Type the data passphrase and press Save.`
+    : _dataEncUrls.size ? `<span style="color:var(--green)">✓ Data unlocked on this device.</span>`
+    : saved ? 'Passphrase saved on this device. The data files are not encrypted yet, so it is not used yet.'
+    : 'The data files are not encrypted now.';
+  el.innerHTML += ' Kept on this device only (never synced to Google Drive).';
+}
+// Re-open snapshots that were locked (after a passphrase is saved) through the normal loaders.
+async function _dataReloadLocked() {
+  if (_dataLockState['data/market_snapshot.json']) { _snapshotData = null; _snapshotFetchedAt = 0; await loadRepoSnapshot(); }
+  if (_dataLockState['data/statements_snapshot.json']) { _stmtSnapAttempted = false; await loadRepoStatements(); }
+}
+// Settings → Privacy → Data passphrase. A passphrase that does not open an encrypted snapshot is never kept.
+async function saveDataKey() {
+  const inp = document.getElementById('data-key-input'), log = document.getElementById('td-log');
+  const say = h => { if (log) log.innerHTML = h; };
+  const pass = _dataKeyNorm(inp ? inp.value : '');
+  if (!pass) { say('<span style="color:var(--amb)">Type the data passphrase first (Clear removes a saved one).</span>'); return; }
+  const prev = (() => { try { return localStorage.getItem(_DATA_KEY_LS); } catch (e) { return null; } })();
+  try { localStorage.setItem(_DATA_KEY_LS, pass); }
+  catch (e) { say('<span style="color:var(--red)">✗ This browser refused to store the passphrase (private mode?).</span>'); return; }
+  if (inp) inp.value = '';
+  // Check against an encrypted snapshot: a locked one is re-opened through the loaders; when the data is already
+  // open, a fresh copy of an encrypted file verifies the new passphrase before it is kept.
+  let wrong = false, unsupported = false;
+  if (Object.keys(_dataLockState).length) {
+    say('Unlocking data…');
+    try { await _dataReloadLocked(); } catch (e) {}
+    const r = Object.values(_dataLockState);
+    wrong = r.includes('wrong'); unsupported = r.includes('unsupported') || r.includes('format');
+  } else if (_dataEncUrls.size) {
+    say('Checking the passphrase…');
+    try {
+      const url = [..._dataEncUrls][0];
+      const resp = await fetch(`${url}?_cb=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(30000) });
+      const j = resp.ok ? await _bodyJson(resp, 30000) : null;
+      if (_isDataEnvelope(j)) await _dataDecrypt(j, pass);
+    } catch (e) { wrong = e && e.code === 'wrong'; unsupported = e && (e.code === 'unsupported' || e.code === 'format'); }
+  }
+  if (wrong) {
+    try { if (prev) localStorage.setItem(_DATA_KEY_LS, prev); else localStorage.removeItem(_DATA_KEY_LS); } catch (e) {}
+    if (!_dataKeyNorm(prev || '')) for (const u of Object.keys(_dataLockState)) if (_dataLockState[u] === 'wrong') _dataLockState[u] = 'missing';
+    _dataLockUpdate();
+    say('<span style="color:var(--red)">✗ That passphrase does not open the data — not saved.</span>');
+  } else if (unsupported) say(`<span style="color:var(--amb)">Saved, but ${escapeHTML(_dataLockMsg('unsupported').toLowerCase())}.</span>`);
+  else if (_dataEncUrls.size) say('<span style="color:var(--green)">✓ Data passphrase saved on this device — data unlocked.</span>');
+  else say('<span style="color:var(--green)">✓ Saved on this device.</span> The data files are not encrypted yet, so nothing changes until encryption is switched on.');
+  _dataKeyStatusRender();
+}
+function clearDataKey() {
+  try { localStorage.removeItem(_DATA_KEY_LS); } catch (e) {}
+  _dataKeyCache.clear();
+  const inp = document.getElementById('data-key-input'); if (inp) inp.value = '';
+  const log = document.getElementById('td-log');
+  if (log) log.innerHTML = `<span style="color:var(--tx2)">Data passphrase removed from this device.${_dataEncUrls.size ? ' Encrypted data will not load here until it is entered again.' : ''}</span>`;
+  _dataKeyStatusRender();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // GITHUB SNAPSHOT — data/market_snapshot.json is written by a scheduled GitHub
 // Action (.github/workflows/market-data.yml) that fetches Yahoo SERVER-SIDE —
 // no CORS proxies involved — and is served same-origin by GitHub Pages. It is
@@ -15756,10 +15919,10 @@ async function loadRepoSnapshot() {
     // the Action's 3×/day updates — a session-cached copy went stale within hours and
     // the 7-day guard would eventually disable this phase entirely.
     if (!_snapshotData || Date.now() - _snapshotFetchedAt > 10*60*1000) {
-      const resp = await fetch(`data/market_snapshot.json?_cb=${Date.now()}`,
-        { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-      if (!resp.ok) return 0; // 404 until the Action's first run — fine
-      const fresh = await _bodyJson(resp, 15000);
+      // Plain JSON, or decrypted when data encryption is on (null = 404 before the Action's first
+      // run, or encrypted and locked on this device — a banner says so; both fine)
+      const fresh = await _fetchDataJSON('data/market_snapshot.json', 15000);
+      if (!fresh) return 0;
       if (fresh?.generated) { _snapshotData = fresh; _snapshotFetchedAt = Date.now(); }
     }
     const snap = _snapshotData;
@@ -15893,10 +16056,9 @@ async function loadRepoStatements() {
   if (_stmtSnapAttempted) return 0;
   _stmtSnapAttempted = true; // one attempt per session
   try {
-    const resp = await fetch(`data/statements_snapshot.json?_cb=${Date.now()}`,
-      { cache: 'no-store', signal: AbortSignal.timeout(20000) });
-    if (!resp.ok) return 0; // 404 until the Action's first run — fine
-    const snap = await _bodyJson(resp, 20000);
+    // Plain JSON, or decrypted when data encryption is on (null = 404 before the Action's first run, or
+    // encrypted and locked on this device — saving the passphrase in Settings re-runs this)
+    const snap = await _fetchDataJSON('data/statements_snapshot.json', 20000);
     if (!snap?.statements || !snap.generated) return 0;
     if (Date.now() - snap.generated > 45*24*36e5) return 0; // ignore >45-day-old statements
     _stmtSnapData = snap.statements; _stmtSnapGenerated = snap.generated;
@@ -22232,6 +22394,13 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <button class="sp-btn" onclick="setDashboardPassword()" title="Set a password so only you can open the dashboard">🔒 Set Password</button>
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">asked when the dashboard opens on this device</span>
     </div>
+    <!-- Data passphrase: opens the encrypted market/statements snapshots (scripts/lib/data_crypto.mjs) — localStorage tasi_data_key only -->
+    <div class="sp-row" style="align-items:center;gap:6px;margin-top:4px">
+      <input class="sp-input" id="data-key-input" type="password" placeholder="Data passphrase" autocomplete="off" spellcheck="false" aria-label="Data passphrase" onkeydown="if(event.key==='Enter')saveDataKey()">
+      <button class="sp-btn" onclick="saveDataKey()" title="Store the data passphrase in this browser and open the encrypted data">💾 Save</button>
+      <button class="sp-btn sp-btn-sec" onclick="clearDataKey()" title="Remove the data passphrase from this browser">Clear</button>
+    </div>
+    <div class="sp-desc" style="margin:-4px 0 8px"><b>Data passphrase</b> — only needed after data encryption is switched on. <span id="data-key-status"></span></div>
     <div class="sp-log" id="td-log"></div>
 
     <hr class="sp-divider">

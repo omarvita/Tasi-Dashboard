@@ -1198,6 +1198,8 @@ await import('./table_cols.test.mjs');
 await import('./panel_tabs.test.mjs');
 // server statements supplement (StockAnalysis): literal parser, per-field verification vs Yahoo, merge, due-quarter rules
 await import('./statements_supplement.test.mjs');
+// optional data-snapshot encryption (dormant): Node envelope ↔ the dashboard's WebCrypto decrypt, plain passthrough
+await import('./data_crypto.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -41,6 +41,50 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 - `docs/guide.html` user guide (update when behaviour changes).
 - `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys). Owner decided (2026-12-01)
   to KEEP it — don't propose deleting it again.
+
+## DATA ENCRYPTION (dormant — built 2026-12-03, NOT switched on)
+Owner wants the public third-party snapshots `data/market_snapshot.json` + `data/statements_snapshot.json` encrypted with
+his passphrase. Code is in place but does NOTHING until BOTH switches exist (two-key switch): repository secret `DATA_KEY`
+AND repository variable `DATA_ENCRYPT` = `1`. Until then the jobs write plain JSON byte-identical to before.
+- `scripts/lib/data_crypto.mjs` (Node built-ins): envelope `{tasiEnc:1, kdf:{alg:'PBKDF2-SHA256',iter:310000,salt}, alg:'AES-256-GCM',
+  iv, gz:true, ct}` (base64, GCM tag appended to ct as WebCrypto expects; plaintext = gzip(JSON); passphrase trimmed + NFC on
+  both sides). `encryptJSON`/`decryptEnvelope`/`isEnvelope`/`readDataJSON`/`readPrevSnapshot`/`writeDataJSON`. Errors carry
+  `code` DATA_LOCKED / DATA_BAD_KEY / DATA_BAD_ENVELOPE. `readPrevSnapshot` = old "missing/corrupt → null", BUT an encrypted
+  previous snapshot it cannot open THROWS → the job fails (+ issue) instead of dropping carried TASI/gold/BTC history or
+  statements. The data jobs read it whenever the secret exists (even with DATA_ENCRYPT off) — needed to switch off/rotate.
+- Workflows pass `DATA_KEY: ${{ secrets.DATA_KEY }}` + `DATA_ENCRYPT: ${{ vars.DATA_ENCRYPT }}` (market-data, statements-data,
+  backtest). `scripts/run_backtest.mjs` puts DATA_KEY into the page's localStorage `tasi_data_key` (addInitScript) and fails
+  fast on `window._dataLocked`. `data/backtest.json` stays PLAIN (derived results).
+- Dashboard: ONE loader `_fetchDataJSON(url, ms)` for both snapshots (plain → unchanged; envelope → `_dataDecrypt`: WebCrypto
+  PBKDF2 → AES-GCM → DecompressionStream, derived key cached in memory). Passphrase only in localStorage `tasi_data_key`
+  (`_DATA_KEY_LS`; per device, never in Drive payloads, never logged). Locked → snapshot skipped (as if missing), dismissible
+  banner `#data-lock-banner` ("Data is locked — enter your data passphrase in ⚙ Settings → Privacy"), `_dataLockState`.
+  Settings → Privacy: `#data-key-input` + `saveDataKey()` (a passphrase that does not open an encrypted file is NOT kept;
+  locked snapshots re-loaded in place via `_dataReloadLocked`) / `clearDataKey()`, status `#data-key-status`.
+  `TASI_Dashboard_test.html` (stale copy) cannot decrypt → runs without snapshots once encryption is on.
+- Verified 2026-12-03: tests/data_crypto.test.mjs (Node envelope opened by the dashboard's own code in a vm, real snapshots
+  byte-for-byte); Playwright smoke (encrypted copies served from scratch): key → 246/246 scored, scores identical to plain;
+  no key → banner, 0 page errors, wrong passphrase refused, right one unlocks in place; headless backtest on encrypted data
+  with DATA_KEY = same results as plain (self-checks 0 diff); without / wrong key fails in ~1 s with the reason.
+- ⚠ REPO GROWTH once on: ciphertext never delta-compresses. Plain snapshots cost git only small deltas per commit; encrypted
+  ones cost the full ~0.85 MB (market, up to 5 commits/trading day) / ~0.7 MB (statements, daily) every commit ≈ 70 MB/month,
+  ~0.9 GB/year (GitHub recommends repos < 1 GB; Actions use shallow checkouts so CI is unaffected). Remedy if it matters:
+  publish Pages via `actions/deploy-pages` with the data files in the artifact instead of committing them (bigger change).
+- ACTIVATION CHECKLIST (owner):
+  1. github.com/omarvita/Tasi-Dashboard → Settings → Secrets and variables → Actions → **Secrets** tab → New repository
+     secret: name `DATA_KEY`, value = a long passphrase. Keep a copy in a password manager — if it is lost the encrypted
+     files cannot be opened (the jobs then fail loudly instead of overwriting; recovery = restore the last plaintext
+     versions from git history).
+  2. Same page → **Variables** tab → New repository variable: name `DATA_ENCRYPT`, value `1`.
+  3. Optional, to encrypt at once: Actions → "Market data snapshot" → Run workflow, and "Statements snapshot" → Run workflow
+     (the backtest re-runs by itself after the statements job). Otherwise the next scheduled runs encrypt.
+  4. On EACH device/browser: dashboard ⚙ Settings → Privacy → type the passphrase in "Data passphrase" → 💾 Save (the
+     🔒 banner appears on a device until this is done).
+  - Old plaintext copies REMAIN in the public git history (and in any fork/clone); removing them needs a history rewrite
+    (git filter-repo + force-push of main) — not done.
+  - Switch OFF: delete the variable (or set 0) and keep the secret until both data jobs have run once (they read the
+    encrypted file with it and write plain). Change the passphrase: switch off → both jobs run once → change the secret →
+    switch on → new passphrase on each device.
 
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
@@ -482,3 +526,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Clear Cache / DCF-WACC / Stock universe / scheduled auto-refresh. All element IDs unchanged. Owner asked whether data-file encryption
   needs input from him → answered: one GitHub secret + typing the passphrase once per device; awaiting go-ahead.
 
+- 2026-12-03 (agent branch, NOT deployed — no V bump/changelog): OPTIONAL DATA ENCRYPTION built DORMANT — see the "DATA ENCRYPTION"
+  section above (data_crypto.mjs, `_fetchDataJSON`, Settings → Privacy data passphrase, workflows two-key switch, activation checklist,
+  repo-growth warning). Deploying it changes nothing until the owner adds secret DATA_KEY + variable DATA_ENCRYPT=1. Note: the deploy
+  touches scripts/lib/** and the three data workflows → their push triggers start one statements, market and backtest run (plain output).
