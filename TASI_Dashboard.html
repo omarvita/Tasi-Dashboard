@@ -9418,6 +9418,26 @@ function _liveRankChip(d, small) {
   const col = r.rank <= 10 ? 'var(--green)' : r.rank <= 25 ? 'var(--acc)' : 'var(--tx2)';
   return `<span style="font-family:var(--mono);font-size:${small ? 8 : 9}px;font-weight:600;padding:${small ? '0 4px' : '2px 7px'};border-radius:3px;border:1px solid ${col};color:${col};white-space:nowrap;cursor:help" ${T('live_rank')}>Rank #${r.rank} of ${r.n}</span>`;
 }
+// 200-day trend chip (stock page header) — the _trend200 reading the 📋 Strategy card, the radar and the
+// screener's Trend column use: "📈 Uptrend · +6% above 200-day avg" / "📉 Below 200-day avg (−12%) — wait
+// for the trend to turn". '' with fewer than 200 closes (no reading).
+function _trendChip(d) {
+  let t = null; try { t = _trend200(d); } catch (e) { t = null; }
+  if (!t || t.above == null) return '';
+  const col = t.above ? 'var(--green)' : 'var(--amb)';
+  const txt = t.above ? `📈 Uptrend · ${_stratPct(t.pct)} above 200-day avg` : `📉 Below 200-day avg (${_stratPct(t.pct)}) — wait for the trend to turn`;
+  return `<span class="trend-chip" style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;border:1px solid ${col};color:${col};cursor:help;white-space:normal;line-height:1.35" ${T('trend200')}>${txt}</span>`;
+}
+// One plain line for the Combined card: what the trend entry rule says about buying this stock now.
+function _trendRuleLine(d) {
+  let t = null; try { t = _trend200(d); } catch (e) { t = null; }
+  let mode = 'entry'; try { mode = _stratCfg().trend; } catch (e) {}
+  const off = mode === 'off' ? ' <span style="color:var(--tx3)">(trend check is off in your 📋 Strategy settings)</span>' : '';
+  if (!t || t.above == null) return `📋 Buy rule: no 200-day reading yet (under ~200 trading days of prices) — the Strategy card does not buy it until there is one.${off}`;
+  return t.above
+    ? `📋 Buy rule: <span style="color:var(--green)">📈 price ${_stratPct(t.pct)} above its 200-day average (${t.sma.toFixed(2)} SAR)</span> — in an uptrend, so the Strategy card may buy it when it ranks in the top 25.${off}`
+    : `📋 Buy rule: <span style="color:var(--amb)">📉 price ${_stratPct(t.pct)} below its 200-day average (${t.sma.toFixed(2)} SAR)</span> — the Strategy card waits and buys only once it closes back above, even with a high score.${off}`;
+}
 const PG=30;
 let chartInst=null;
 
@@ -12456,7 +12476,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -12954,6 +12974,7 @@ function buildOverview(d){
   <div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:9px;color:var(--tx3);margin-bottom:8px">
     ${(()=>{const W=SCORE_WEIGHTS;let mNull=false;try{mNull=(W.momentum||0)>0&&_momScoreOf(d)==null;}catch(e){}const parts=WEIGHT_KEYS.filter(k=>W[k]>0).map(k=>`${WEIGHT_LABELS[k]}×${W[k]}%${k==='momentum'&&mNull?' (n/a — left out)':''}`);return`Combined = ${parts.join(' + ')} = <span style="color:var(--acc);font-weight:600">${d.combined}</span>`;})()}
     <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)"> / 100 &nbsp;·&nbsp; <span style="color:var(--green)">70+ Strong</span> &nbsp;<span style="color:var(--amb)">50–70 Average</span> &nbsp;<span style="color:var(--red)">&lt;50 Weak</span></span>
+    ${(()=>{ try { return `<div class="trend-rule" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--b1);color:var(--tx2);line-height:1.5" ${T('trend200')}>${_trendRuleLine(d)}</div>`; } catch(e){ return ''; } })()}
   </div>
   <div class="secl">Market & Valuation</div>
   <div class="mgrid4">
