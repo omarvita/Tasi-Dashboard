@@ -61,7 +61,7 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
-  '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
+  '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btHoldPickGate', '_btAbove200', '_trend200Of', '_trend200', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
   '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
@@ -344,6 +344,78 @@ const DAY = 864e5;
   eq([...G('_btHoldPick')(ranked, new Map(), 10, 25, 60).keys()], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'first month: buys the top 10');
 }
 
+// ════════ 200-day TREND ENTRY RULE — one definition (_trend200Of / _trend200 / factor above200) ════════
+{
+  const T = G('_trend200Of'), T2 = G('_trend200');
+  const c200 = Array.from({ length: 200 }, (_, i) => i + 1);   // 1 … 200 → average 100.5
+  eq(T(c200.slice(1), 150), { above: null, pct: null, sma: null }, 'fewer than 200 closes → no reading (all null)');
+  const t = T(c200, 101);
+  eq([t.above, t.sma, t.pct], [true, 100.5, 101 / 100.5 - 1], 'sma = mean of the last 200 closes; price 101 is above 100.5 (pct = price ÷ sma − 1)');
+  eq(T(c200, 100).above, false, 'price below the average → false');
+  eq(T(c200, 100.5).above, false, 'price exactly AT the average is not above (strict >, like the study)');
+  eq([T(c200, 0).above, T(c200, null).pct], [true, 200 / 100.5 - 1], 'no live price → the last close (200) is the price');
+  eq(T([5, 5].concat(c200), 101).sma, 100.5, 'only the LAST 200 closes count');
+  const bad = c200.slice(); bad[10] = 0;
+  eq(T(bad, 150).above, null, 'a non-positive close among the last 200 → no reading');
+  eq(T([0].concat(c200), 101).above, true, '… one before the window does not matter');
+  // live stock: cleaned closes (_btCleanFor), live price vs last close
+  const days = []; for (let s = D('2024-01-01T07:00:00Z') / 1000, i = 0; i < 260; i++) days.push(s + i * 86400);
+  const cl = days.map((_, i) => 50 + i * 0.1);                 // rising: last close 75.9, 200-day average 69.95
+  const live = { ticker: 'TRD.SR', closes: cl, timestamps: days, price: 0 };
+  const lv = T2(live);
+  eq([lv.above, +lv.sma.toFixed(6)], [true, +(cl.slice(-200).reduce((a, b) => a + b, 0) / 200).toFixed(6)], 'live stock without a quote: last close vs the average of its last 200 closes');
+  eq(T2(Object.assign({}, live, { price: 60 })).above, false, 'the LIVE price is used when there is one (60 < 69.95 → below, although the last close is above)');
+  ok(Math.abs(T2(Object.assign({}, live, { price: 60 })).pct - (60 / lv.sma - 1)) < 1e-12, 'pct uses the live price');
+  eq(T2({ ticker: 'SHORT.SR', closes: cl.slice(0, 150), timestamps: days.slice(0, 150), price: 70 }).above, null, 'live stock with 150 closes → null');
+  eq(T2(null).above, null, 'no stock → null');
+  // a backtest clone: its closes end at t and its price IS the close at t → point-in-time reading
+  const clone = { _bt: { tMs: days[219] * 1000 }, closes: cl.slice(0, 220), timestamps: days.slice(0, 220), price: cl[219] };
+  eq(T2(clone), T(cl.slice(0, 220), cl[219]), 'clone: the reading from closes ≤ t and the close at t (the study\'s c[n−1] > sma200)');
+  // the factor table uses the very same reading
+  eq([G('_oppFactors')(live).above200, G('_oppFactors')(Object.assign({}, live, { price: 60 })).above200], [1, 0], 'factor above200 = 1 above / 0 below (same price rule)');
+  eq(G('_oppFactors')({ ticker: 'SHORT.SR', closes: cl.slice(0, 150), timestamps: days.slice(0, 150), price: 70 }).above200, null, 'factor above200 null with < 200 closes');
+  // a one-day Yahoo glitch inside the window is repaired by the cleaning (same series as momentum)
+  const gl = cl.slice(); gl[240] = cl[240] * 3;
+  const rep = cl.slice(); rep[240] = cl[239];                  // the cleaning carries the previous close over the bad day
+  ok(Math.abs(T2({ ticker: 'GL.SR', closes: gl, timestamps: days, price: 0 }).sma - T(rep, 0).sma) < 1e-9, 'a ×3 bad tick inside the 200 days is repaired before averaging (cleaned closes, not the raw glitch)');
+  eq(G('_OPP_LABELS').above200, 'Above 200-day average', 'factor table label');
+  ok(G('_OPP_KEYS').includes('above200'), 'above200 is in _OPP_KEYS (factor IC table, look-ahead self-check)');
+}
+
+// ════════ _btHoldPickGate — entry / exit gate on SLOT weights (unfilled slots stay in cash) ════════
+{
+  const gate = G('_btHoldPickGate'), up = G('_btAbove200');
+  // 30 stocks, scores 90 … 61; uptrend (above200 = 1) only for k % 3 === 0; k = 29 has no reading (null)
+  const ranked = Array.from({ length: 30 }, (_, k) => ({ k, c: 90 - k, f: { above200: k === 29 ? null : (k % 3 === 0 ? 1 : 0) } }));
+  eq([up(ranked[0]), up(ranked[1]), up(ranked[29]), up({ k: 1 })], [true, false, false, false], 'gate passes only above200 === 1 (0 and null/no reading do not)');
+  const t10 = gate(ranked, null, 10, 0, 0, up);
+  eq([...t10.keys()], [0, 3, 6, 9, 12, 15, 18, 21, 24, 27], 'gated Top-10: the 10 best-ranked stocks that pass the gate');
+  ok([...t10.values()].every(v => v === 0.1), '… each one slot = 1/10');
+  const few = ranked.map(r => Object.assign({}, r, { f: { above200: r.k < 3 ? 1 : 0 } }));
+  const t3 = gate(few, new Map(), 10, 0, 0, up);
+  eq([[...t3.keys()], [...t3.values()].reduce((a, b) => a + b, 0)], [[0, 1, 2], 0.30000000000000004], 'only 3 qualify → 3 slots of 10% each, 70% stays in cash (no concentration)');
+  eq(gate(ranked, null, 10, 0, 0, null).size, 10, 'no gate → plain Top-10');
+  eq([...gate(ranked, null, 10, 0, 0, null).keys()], ranked.slice(0, 10).map(r => r.k), '… the 10 best-ranked');
+  // hold while viable, BUY-ONLY gate: viable holdings below the average are KEPT; new buys must pass
+  const w = new Map([[1, 0.14], [2, 0.08], [26, 0.1], [40, 0.05]]);   // 1, 2: viable but below; 26: rank 27 → sold; 40: no longer ranked
+  const hb = gate(ranked, w, 10, 25, 65, up);
+  eq([...hb.keys()].sort((a, b) => a - b), [0, 1, 2, 3, 6, 9, 12, 15, 18, 21], 'buy-only: keeps viable holdings below their average (1, 2), sells rank 27 and the unranked one, fills 8 slots with stocks above it');
+  ok([...hb.values()].every(v => v === 0.1), 'kept positions are reset to one slot (1/10) like the new ones');
+  const score = gate(ranked, new Map([[24, 0.1]]), 10, 25, 67, up);
+  ok(!score.has(24) || up(ranked[24]), 'score rule: rank 25 with score 66 is not kept when the floor is 67 (re-bought only if it passes the entry gate)');
+  // buy & keep: a holding below its average is sold too
+  const hx = gate(ranked, w, 10, 25, 65, up, up);
+  eq([...hx.keys()].sort((a, b) => a - b), [0, 3, 6, 9, 12, 15, 18, 21, 24, 27], 'buy & keep: holdings below their average are sold as well');
+  // at most n kept, best-ranked first
+  const many = new Map(Array.from({ length: 12 }, (_, i) => [i, 1 / 12]));
+  eq([...gate(ranked, many, 10, 25, 65, up).keys()].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], '12 viable holdings → the 10 best-ranked kept');
+  // in the shared simulation: invested share = filled slots; a month with no qualifying stock = cash month
+  const recs = [{ ranked: few }, { ranked: few.map(r => Object.assign({}, r, { f: { above200: 0 } })) }];
+  const sim = G('_btSimulate')(2, i => recs[i], () => 0, rec => gate(rec.ranked, null, 10, 0, 0, up), 1, 0);
+  eq([sim.invs.map(x => +x.toFixed(10)), sim.cashP], [[0.3, 0], 1], '_btSimulate reports the invested share (30% with 3 slots filled) and the all-cash month');
+  eq(G('_btSimulate')(1, () => ({ ranked }), () => 0.1, rec => rec.ranked.slice(0, 2).map(r => r.k), 1, 0).invs, [1], 'equal-weight picks: fully invested');
+}
+
 // ════════ percentile ranks, blend and momentum-in-Combined orders ════════
 {
   eq(G('_btPctRanks')([3, 1, 2, 2, null]), [0.875, 0.125, 0.5, 0.5, null], 'mid-rank percentiles: (below + ½ equal) ÷ n, ties shared, null kept');
@@ -463,6 +535,36 @@ const DAY = 864e5;
   ok(L.variants.filter(v => v.group === 'main').every(v => v.hindsight), '… and marked as hindsight picks');
   ok(byId.mom.hindsight && byId.blend.hindsight && byId.techMom.hindsight && !byId.hold60.hindsight && !byId.thr80.hindsight, 'momentum ideas marked hindsight; owner\'s ideas (thresholds, hold) are not');
   eq(L.objective, null, 'no forward returns supplied → no weight yardstick');
+  // trend-rule variants are permanent members (no stock passes the gate here: no above200 factor → all cash)
+  eq(['top10t200', 'hold65t200', 'hold65t200x', 'top10t200Main', 'hold65t200Main'].every(id => byId[id] && byId[id].group === 'trend' && byId[id].hindsight), true, 'the five 200-day trend variants are always in the lab (hindsight: chosen after a 20-signal study)');
+  eq([byId.top10t200.cashMonths, byId.top10t200.avgInvested], [P, 0], 'no stock with an above-200 reading → nothing bought (all months in cash)');
+  ok(L.variants.filter(v => v.group === 'main').every(v => !/t200/.test(v.id)), 'trend variants are not re-added as hindsight "Main Market" picks (their Main versions are fixed)');
+  eq(new Set(L.variants.map(v => v.id)).size, L.variants.length, 'variant ids are unique');
+  ok(L.notes.some(n => /200 closes/.test(n) && /1\/10/.test(n)), 'notes explain the trend rule (200 closes, slots of 1/10, cash)');
+}
+// ════════ _btLabRun — the trend-rule variants on synthetic data with an above-200 factor ════════
+{
+  // 12 months, 30 stocks; Combined = 100 − 2k; uptrend only for k % 3 === 0 (10 stocks: 0, 3, … 27);
+  // stocks k ≥ 25 are Nomu. Stock k returns 1 % × (k mod 4) a month.
+  const P = 12, recs = [];
+  for (let i = 0; i < P; i++) recs.push({ j: i, day: 19000 + i * 30, rows: [], ranked: Array.from({ length: 30 }, (_, k) => ({ k, c: 100 - 2 * k, f: { mom12_1: 0.1, above200: k % 3 === 0 ? 1 : 0 }, comps: [100 - 2 * k, 50, 100 - 2 * k, 50, null] })) });
+  const pret = (k, i) => 0.01 * (k % 4);
+  const days = recs.map(r => r.day).concat([19000 + P * 30]);
+  const ew = recs.map((r, i) => r.ranked.reduce((a, x) => a + pret(x.k, i), 0) / 30);
+  const L = G('_btLabRun')({ recs, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, ewRets: ew, tasiRets: ew.map(() => 0), costPerSide: 0.00155,
+    curW: [0.3, 0.2, 0.35, 0.15, 0], isNomuK: k => k >= 25, iso: d => new Date(d * DAY).toISOString().slice(0, 10), tk: Array.from({ length: 30 }, (_, k) => 'S' + k), splitISO: null, minN: 20 });
+  const V = Object.fromEntries(L.variants.map(v => [v.id, v]));
+  const sim = (pick, main) => G('_btSimulate')(P, i => main ? Object.assign({}, recs[i], { ranked: recs[i].ranked.filter(r => r.k < 25) }) : recs[i], pret, pick, 1, 0.00155);
+  const cagr = s => Math.round(G('_btSeriesStats')(s.rets, (days[P] - days[0]) / 365.25, P).cagr * 1e4) / 1e4;
+  const gT = rec => rec.ranked.filter(r => r.f.above200 === 1).slice(0, 10);
+  eq(V.top10t200.cagr, cagr(sim(rec => new Map(gT(rec).map(r => [r.k, 0.1])))), 'Top-10 above the 200-day average = 10 slots of 1/10 among stocks in an uptrend (study rule)');
+  eq([V.top10t200.avgInvested, V.top10t200.cashMonths, V.top10t200.avgHoldings], [1, 0, 10], 'exactly 10 stocks pass → fully invested');
+  eq([V.top10t200Main.avgHoldings, V.top10t200Main.avgInvested], [9, 0.9], 'Main Market only: Nomu 27 dropped → 9 slots filled, 10% in cash (not spread over the 9)');
+  eq(V.hold65t200Main.avgInvested, 0.9, 'hold rule, Main Market only: the same empty slot waits in cash');
+  ok(/10% of the money waited in cash/.test(V.top10t200Main.verdict), 'verdict mentions the average cash share');
+  ok(V.hold65t200.turnover > 0 && V.hold65t200.turnover < 0.02 && V.hold65t200.avgHoldings === 10, 'unchanged rankings and trends: the same 10 stocks all along — only the small monthly reset of each position to 1/10 trades');
+  eq(V.hold65t200x.cagr, V.hold65t200.cagr, 'buy & keep = buy only when no holding ever falls below its average');
+  ok(V.top10.avgInvested === 1 && V.hold65.avgInvested === 1, 'existing variants: fully invested (avgInvested 1)');
 }
 
 // ════════ 12-1 MOMENTUM — one definition (window, cleaned total return, short history) ════════
