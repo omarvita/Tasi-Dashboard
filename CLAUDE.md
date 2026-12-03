@@ -715,3 +715,4 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   DATA FLAG: 4030 Bahri Q3-2026 (Yahoo) revenue 14.8 bn / NI 5.1 bn vs 2.5 bn / 0.5 bn a year earlier (Q1 5.0 bn, Q2 6.3 bn); Yahoo
   quote EPS 11.88, P/E 3.02 consistent with it; price barely moved (35.0 → 35.9 since Sep) → asked owner to verify vs the Tadawul report
   (sandbox cannot reach StockAnalysis/Argaam). Bahri is #1 (Combined 84).
+  OWNER DECISION (2026-12-03): keep the dashboard as is — no Growth component, no growth filter, no Growth column for now.
