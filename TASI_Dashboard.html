@@ -20107,16 +20107,18 @@ function _btSimulate(P, recOf, pret, pick, every, costPerSide, cashRet) {
   return { rets, turns, holds, cashP, invs };
 }
 // Hold-while-viable / Top-n WITH AN ENTRY (and optional exit) GATE, on SLOT weights — the trend entry
-// rule's lab variants (quality-value timing study 2026-12-03). ranked: this date's rows, best first
-// ({ k, c, f }); w: Map k → current weight (null/empty → nothing held: a plain gated Top-n);
-// entryOk(row) / exitOk(row): gates (null = no gate). A holding is KEPT while rank ≤ keepRank AND
-// Combined ≥ keepScore AND (no exit gate, or exitOk(row)); at most n are kept (best-ranked first). Free
-// slots are filled with the best-ranked stocks not held that pass entryOk. EVERY position is one SLOT =
-// 1/n of the portfolio (kept ones are reset to 1/n — like the study); a slot with no qualifying stock
-// stays in CASH. (_btHoldPick, by contrast, keeps drifted weights and splits ALL free money among the
-// buys — with a gate that admits only one or two stocks it would pile everything into them.)
-// Returns Map k → target weight (Σ ≤ 1).
-function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk) {
+// rule's lab variants (quality-value timing study 2026-12-03) and, through _stratEvaluate, the 📋 Strategy
+// card. ranked: this date's rows, best first ({ k, c, f }); w: Map k → current weight (null/empty → nothing
+// held: a plain gated Top-n); entryOk(row) / exitOk(row): gates (null = no gate); buyRank: new buys only
+// among the first buyRank rows (default: anywhere). A holding is KEPT while rank ≤ keepRank AND Combined ≥
+// keepScore AND (no exit gate, or exitOk(row)); at most n are kept (best-ranked first). Free slots are filled
+// with the best-ranked stocks not kept that pass entryOk (rank ≤ buyRank). EVERY position is one SLOT = 1/n
+// of the portfolio (kept ones are reset to 1/n — like the study); a slot with no qualifying stock stays in
+// CASH. (_btHoldPick, by contrast, keeps drifted weights and splits ALL free money among the buys — with a
+// gate that admits only one or two stocks it would pile everything into them.) The hold variants pass
+// buyRank = keepRank: a stock bought must be one the rule may keep — else it is a sell signal the month
+// after (without a gate the buys are always within the top kept + free anyway). Returns Map k → weight.
+function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buyRank) {
   const pos = new Map(); (ranked || []).forEach((r, i) => { if (!pos.has(r.k)) pos.set(r.k, i); });
   let keep = [];
   for (const [k, wk] of w || []) {
@@ -20126,8 +20128,9 @@ function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk) {
   if (keep.length > n) keep = keep.sort((a, b) => a[1] - b[1]).slice(0, n);
   const tgt = new Map();
   for (const [k] of keep) tgt.set(k, 1 / n);
-  for (const r of ranked || []) {
-    if (tgt.size >= n) break;
+  const lim = buyRank > 0 ? Math.min(buyRank, (ranked || []).length) : (ranked || []).length;
+  for (let i = 0; i < lim && tgt.size < n; i++) {
+    const r = ranked[i];
     if (!tgt.has(r.k) && (!entryOk || entryOk(r))) tgt.set(r.k, 1 / n);
   }
   return tgt;
@@ -20626,6 +20629,11 @@ function _btLabRun(X) {
   const mainOnly = rec => Object.assign({}, rec, { ranked: rec.ranked.filter(r => !isNomuK(r.k)) });
   const MOM_WHY = '12-1 momentum was the strongest signal in this backtest\'s own factor table';
   const TREND_WHY = 'the 200-day trend filter was chosen after testing 20 price signals on this same data (2026-12-03 study)';
+  // Share of each date's ranked stocks WITH a 200-day reading (keyed by rec.j, so the Main-Market copies of a
+  // record find it too) → the trend gate applies on dates with ≥ 50 % coverage (see the trend variants).
+  const t200Cov = new Map(recs.map(r => [r.j, r.ranked.length ? r.ranked.filter(x => x.f && x.f.above200 != null).length / r.ranked.length : 0]));
+  const gateAt = rec => ((t200Cov.get(rec.j) || 0) >= 0.5 ? _btAbove200 : null);
+  const t200From = recs.find(r => (t200Cov.get(r.j) || 0) >= 0.5);
   // Momentum-weight idea (Settings preset, or — when the run's weights already use momentum — the
   // same weights without it). The momentum column of comps is the engine's per-date percentile.
   const MW = _btLabMomW(curW);
@@ -20649,16 +20657,22 @@ function _btLabRun(X) {
     // TREND ENTRY RULE (permanent, so the weekly server run keeps re-checking it): buy only stocks whose price is
     // above their 200-day average (factor above200, point-in-time). SLOT weights: every position 1/10, a slot
     // with no qualifying stock stays in cash (_btHoldPickGate). Main-Market versions are fixed members here.
+    // The hold variants buy only among the top 25 (the keep rank — what the 📋 Strategy card suggests); the
+    // gated Top-10 picks the 10 best-ranked stocks in an uptrend wherever they rank (the study's Top-10 rule).
+    // gateAt(rec): the gate is applied only on dates where ≥ half of the ranked stocks HAVE a 200-day reading —
+    // before that the price data are simply too short (the snapshot's history starts ~200 trading days before
+    // the first dates), which says nothing about the market; forcing cash then would flatter or hurt the rule
+    // by luck, so those months follow the same rule without the gate.
     { id: 'top10t200', group: 'trend', hindsight: true, why: TREND_WHY, short: 'Top-10, buy only above 200-day avg', label: 'Top-10, buy only above the 200-day average',
-      pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, _btAbove200) },
+      pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, gateAt(rec)) },
     { id: 'hold65t200', group: 'trend', hindsight: true, why: TREND_WHY, short: 'Hold ≥ 65, buy only above 200-day avg', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average',
-      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, _btAbove200) },
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25) },
     { id: 'hold65t200x', group: 'trend', hindsight: true, why: TREND_WHY, short: 'Hold ≥ 65, buy & keep only above 200-day avg', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy & keep only above the 200-day average',
-      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, _btAbove200, _btAbove200) },
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), gateAt(rec), 25) },
     { id: 'top10t200Main', group: 'trend', main: true, hindsight: true, why: TREND_WHY, short: 'Top-10, above 200-day avg · Main Mkt', label: 'Top-10, buy only above the 200-day average — Main Market only',
-      pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, _btAbove200) },
+      pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, gateAt(rec)) },
     { id: 'hold65t200Main', group: 'trend', main: true, hindsight: true, why: TREND_WHY, short: 'Hold ≥ 65, above 200-day avg · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — Main Market only',
-      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, _btAbove200) },
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25) },
   ];
   const run = d => {
     const sres = _btSimulate(P, i => (d.main ? mainOnly(recs[i]) : recs[i]), pret, d.pick, 1, costPerSide);
@@ -20722,13 +20736,16 @@ function _btLabRun(X) {
     version: 1, base: 'top10', split: iso(recs[s].day), h1Range: [iso(recs[0].day), iso(recs[s].day)], h2Range: [iso(recs[s].day), end],
     h1Periods: s, h2Periods: P - s, dates: days.map(iso), order, variants: V,
     momMode: MW.mode, momW: Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(MW.w[i])])),
+    trendFrom: t200From ? iso(t200From.day) : null,   // first date the 200-day gate applies (added later)
     refs: { ew: ref('Average stock (equal-weight)', ewRets), tasi: ref('TASI + 3.5%/yr dividends', tasiRets) },
     objective,
     notes: [
       `Every variant uses the same point-in-time scores, month-end dates, total returns (dividends reinvested) and ${(costPerSide * 100).toFixed(3)}% cost per buy/sell as the main strategies. Cash earns 0% (a deposit would add up to ~0.45% per month in cash).`,
       `Halves: one continuous run, reported separately before and from ${iso(recs[s].day)} — the date where the weight search's out-of-sample part begins. Ranked by the SECOND half: the later months are the closest thing to an unseen test.`,
       'Hold-until-not-viable: a holding is kept (not trimmed back to equal weight) while it stays in the top 25 with a score ≥ 60 (or 65); only the ones that drop out are sold, and the money goes equally into the best-ranked stocks not held, back to 10.',
-      'Trend entry rule (200-day average): a stock is bought only while its month-end close is above the average of its last 200 closes (cleaned prices, known that day; stocks with fewer than 200 closes are not bought). Each position is one slot = 1/10 of the portfolio (reset to 1/10 every month); a slot with no qualifying stock waits in cash. "Buy only" keeps the normal keep rule; "buy & keep" also sells a holding that falls below its average. The filter was chosen after a study of 20 price signals on this same data — marked hindsight.',
+      'Trend entry rule (200-day average): a stock is bought only while its month-end close is above the average of its last 200 closes (cleaned prices, known that day; stocks with fewer than 200 closes are not bought). Each position is one slot = 1/10 of the portfolio (reset to 1/10 every month); a slot with no qualifying stock waits in cash. The hold rules buy only among the top 25 (a stock bought must be one the rule may keep — what the 📋 Strategy card suggests); the Top-10 version takes the 10 best-ranked stocks in an uptrend wherever they rank. "Buy only" keeps the normal keep rule; "buy & keep" also sells a holding that falls below its average. ' +
+        (t200From && t200From !== recs[0] ? `Before ${iso(t200From.day)} fewer than half of the stocks had 200 closes in the data (the price history is too short there), so those months follow the same rule without the trend check rather than sitting in cash by accident. ` : '') +
+        'The filter was chosen after a study of 20 price signals on this same data — marked hindsight.',
       'Momentum = total return from 12 months ago to 1 month ago; as a score component it is the stock\'s percentile among all stocks priced that month (0–100, the same rule as the live Combined score). Stocks listed less than a year have none: they count as the middle (neutral) in the blend and are left out of the momentum part of the Combined score (the other weights scale up), as on the live dashboard.',
       `Overfitting: ${V.length} variants were tried on ~${(years || 0).toFixed(1)} years (${P} months), so the best one is partly luck. Variants marked hindsight were suggested by this same data. Prefer ideas that make economic sense AND beat the baseline in both halves; a monthly-difference t below ~2 is within luck.`,
     ],
