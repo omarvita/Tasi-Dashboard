@@ -11,12 +11,16 @@ const CACHE = 'tasi-app-v1';
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
+// Data files for offline use. On the first visit the page has just downloaded them (before this worker existed), so
+// 'force-cache' normally takes them from the browser's HTTP cache instead of downloading ~7 MB again.
+const DATA = ['data/market_snapshot.json', 'data/statements_snapshot.json', 'data/signals.json', 'data/backtest.json'].map(p => BASE + p);
 const CHART = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/';
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE);
     await Promise.allSettled(SHELL.map(u => c.add(new Request(u, { cache: 'reload' }))));
+    await Promise.allSettled(DATA.map(async u => { const r = await fetch(new Request(u, { cache: 'force-cache' })); if (r.ok) await c.put(u, r); }));
     await self.skipWaiting();
   })());
 });
@@ -71,7 +75,7 @@ self.addEventListener('message', e => {
   const reply = m => { try { port ? port.postMessage(m) : e.source && e.source.postMessage(m); } catch (x) {} };
   if (d.type === 'check') {
     e.waitUntil(runAlertCheck({ base: BASE, notify: true, registration: self.registration })
-      .then(r => reply({ ok: true, n: r.alerts.length, first: r.first, generated: r.generated }))
+      .then(r => reply({ ok: true, n: r.alerts.length, first: r.first, generated: r.generated, notifyError: r.notifyError }))
       .catch(err => reply({ ok: false, error: String(err && err.message || err) })));
   } else if (d.type === 'test') {
     e.waitUntil(self.registration.showNotification('TASI alerts are on', { body: 'This is how alerts will look. Tap to open the dashboard.',

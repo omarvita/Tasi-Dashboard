@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75 + tests/app_alerts.test.mjs 18; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -591,4 +591,18 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   click → #stock=), page hooks (manifest link, SW register, IndexedDB mirror, Settings "📲 App & alerts", in-app new-alerts list).
   Encryption caveat from agent: encrypted snapshots defeat git delta compression → ~70 MB/month repo growth once ON (consider Pages
   deploy-artifact instead of committing data files before activating).
+- 2026-12-03 (v20261203f, DEPLOYED): INSTALLABLE APP (PWA). Files: `manifest.webmanifest`, `icons/` (icon.svg + PNGs), `sw.js` (MODULE
+  service worker, scope ./: shell precache 'reload' + data/*.json precache 'force-cache' (offline on first visit), network-first for
+  html/json/webmanifest with ?query stripped from cache keys, cache-first for png/svg/mjs/js/css + Chart.js CDN; never touches other
+  hosts; `periodicsync` tag 'tasi-alerts' + messages 'check'/'test'; notificationclick focuses/opens with data.url),
+  `app/alerts_core.mjs` (PURE: compactSignals, personalise = re-score comp with the owner's weights + re-rank (Combined desc, ticker
+  ties), computeAlerts = diffSignals(prev personalised, next personalised) filtered by DEFAULT_RULES/own rules + myTickers, notification
+  grouping ≤3 individual else 1 summary), `app/alerts.mjs` (IndexedDB 'tasi-app'/'kv': prefs {myTickers, myAssets, weights, rules,
+  enabled}, lastSnap, alertLog ≤200, lastCheck; runAlertCheck — notification failure never loses alerts). Page: head manifest/icons,
+  `_appRegister`, `_appMyList` (holdings qty>0 with .SR + ★ watchlist; gold/BTC flags), `_appSyncPrefs` (debounced; called from
+  toggleWatch, _portV3PersistLS, saveScoreWeights), `_appOnReady` (after liveRank ready: register SW, sync, check on open → toast),
+  `_appRoute` (#stock=TK / #alerts; SW 'open' message), Settings `#app-settings` (`_appRenderSettings`, `_appEnable`, `_appCheckNow`,
+  `_appTest`, `_appRule`, `_appInstall` via beforeinstallprompt). Tests: tests/app_alerts.test.mjs (18). Browser smoke: SW active,
+  first check, simulated update → 2 correct alerts, offline reload 246 scored, #stock= link opens modal (headless can't show
+  notifications — alert still logged). Guide §20 Phone App & Alerts. NEXT (owner decides after trying): native Android app (#27).
 
