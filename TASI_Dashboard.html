@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261203h'; // bump this string on every deploy that matters
+  var V='20261203i'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -509,7 +509,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203h · 📈 Buy only in an uptrend: the backtest showed that good-value stocks bought while still falling kept falling, while the same stocks bought once their price was back above the 200-day average did much better (Strategy lab: hold-while-viable ≥65 with this rule 15.2%/yr vs 11.0%, worst fall 13% vs 17%). 📋 Strategy card now suggests new buys only above the 200-day average (keep rule unchanged; choose buy-only / buy-and-keep / off), lists top stocks that are waiting, and keeps unused slots in cash. Radar shows “⏳ Wait” for those, stock pages show a trend badge, and the screener has a sortable Trend column · v20261203g · More automatic: (1) while the app is open during market hours (Sun–Thu 10:00–15:20), prices refresh every 15 minutes and every score, fair value and rank recalculates; (2) dividends of TASI stocks you hold are recorded by themselves on the ex-date from today on (shares held the day before × amount; your past entries are untouched; switch in Portfolio → Tools); (3) Google Drive reconnects by itself on your first tap after opening the app · v20261203f · 📲 Install the dashboard as a phone app: Chrome menu ⋮ → Install app — own icon, full screen, opens with the last data even offline. New ⚙ Settings → 📲 App & alerts: turn on alerts for the stocks you hold or ★ watch (new statements, signal changes, leaving the top 25, fair value above +30%), any stock turning STRONG BUY, and gold/Bitcoin zone changes — using your own score weights; checked about once a day in the background (Android decides when) and every time you open the app. Tap an alert to open that stock</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203i · 📲 Phone alerts follow the uptrend rule: new alert when a top-25 stock moves back above its 200-day average (a buy candidate on the 📋 Strategy card); BUY / STRONG BUY / fair-value alerts for stocks still below their average now say “⏳ wait for the uptrend”. Optional alert when one of your stocks falls below its average (⚙ Settings → 📲 App & alerts) · v20261203h · 📈 Buy only in an uptrend: the backtest showed that good-value stocks bought while still falling kept falling, while the same stocks bought once their price was back above the 200-day average did much better (Strategy lab: hold-while-viable ≥65 with this rule 15.2%/yr vs 11.0%, worst fall 13% vs 17%). 📋 Strategy card now suggests new buys only above the 200-day average (keep rule unchanged; choose buy-only / buy-and-keep / off), lists top stocks that are waiting, and keeps unused slots in cash. Radar shows “⏳ Wait” for those, stock pages show a trend badge, and the screener has a sortable Trend column · v20261203g · More automatic: (1) while the app is open during market hours (Sun–Thu 10:00–15:20), prices refresh every 15 minutes and every score, fair value and rank recalculates; (2) dividends of TASI stocks you hold are recorded by themselves on the ex-date from today on (shares held the day before × amount; your past entries are untouched; switch in Portfolio → Tools); (3) Google Drive reconnects by itself on your first tap after opening the app</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4364,7 +4364,10 @@ function _stratCfg() {
   let o = null; try { o = JSON.parse(localStorage.getItem(_STRAT_LS_KEY) || 'null'); } catch (e) { o = null; }
   return _stratCfgNorm(o);
 }
-function _stratCfgSave(cfg) { try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(_stratCfgNorm(cfg))); } catch (e) {} }
+function _stratCfgSave(cfg) {
+  try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(_stratCfgNorm(cfg))); } catch (e) {}
+  try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts follow the trend setting
+}
 // "−8%" / "+6%" (one decimal under 10 %) for a trend pct (fraction); '—' when missing.
 function _stratPct(x) { return typeof x === 'number' && Number.isFinite(x) ? (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(Math.abs(x) < 0.1 ? 1 : 0) + '%' : '—'; }
 // One stock under the keep rule: rank (1-based live rank | null), c (Combined | null), trend (_trend200
@@ -22783,11 +22786,16 @@ function _appMyList() {
   });
   return { myTickers: Array.from(tks).filter(function (t) { return /\.SR$/.test(t); }), myAssets: { gold: gold, btc: btc } };
 }
+// What the alert checker needs from this page: my list, my score weights, the Strategy card's trend setting.
+function _appPrefsPatch() {
+  let trendMode = 'entry'; try { trendMode = _stratCfg().trend || 'entry'; } catch (e) {}
+  return Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null, trendMode: trendMode });
+}
 var _appSyncT = null;
 function _appSyncPrefs() {   // debounced; called after portfolio / watchlist / weights changes
   clearTimeout(_appSyncT);
   _appSyncT = setTimeout(async function () {
-    try { const m = await _appMod(); await m.setPrefs(Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null })); } catch (e) {}
+    try { const m = await _appMod(); await m.setPrefs(_appPrefsPatch()); } catch (e) {}
   }, 400);
 }
 // Open a stock / the alerts list from an alert link (#stock=1120.SR or #alerts)
@@ -22891,7 +22899,7 @@ async function _appOnReady() {
   await _appRegister();
   try {
     const m = await _appMod();
-    await m.setPrefs(Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null }));
+    await m.setPrefs(_appPrefsPatch());
     const r = await m.runAlertCheck({ base: _appBase(), notify: false });
     if (r.alerts.length && typeof showToast === 'function') showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit — see ⚙ Settings → 📲 App & alerts', 6000);
   } catch (e) { console.warn('[App] alert check:', e); }
@@ -22911,7 +22919,9 @@ async function _appOnReady() {
 const _APP_RULES = [
   ['myStatements', 'New financial statement — my stocks'], ['mySignals', 'Signal change — my stocks'],
   ['myTop25Out', 'Left the top 25 (sell hint) — my stocks'], ['myFv', 'Fair-value upside above +30% — my stocks'],
-  ['anyStrongBuy', 'Any stock turned STRONG BUY'], ['anyTop25In', 'Any stock entered the top 25'], ['assets', 'Gold / Bitcoin radar zone changed']];
+  ['anyStrongBuy', 'Any stock turned STRONG BUY'], ['anyTop25In', 'Any stock entered the top 25'],
+  ['trendUp', '📈 A top-25 stock moved back above its 200-day average (a buy candidate under the uptrend rule)'],
+  ['myTrendDown', '📉 Fell below its 200-day average — my stocks'], ['assets', 'Gold / Bitcoin radar zone changed']];
 async function _appRenderSettings() {
   const el = document.getElementById('app-settings'); if (!el) return;
   let P = null, last = null, log = [], tags = null;

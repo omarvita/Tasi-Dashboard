@@ -25,7 +25,8 @@ export async function kvSet(key, val) {
   } finally { db.close(); }
 }
 
-export async function getPrefs() { return { rules: { ...DEFAULT_RULES }, enabled: false, myTickers: [], weights: null, ...((await kvGet('prefs')) || {}) }; }
+// Stored rules are merged over the defaults, so a rule added in a later version starts at its default value.
+export async function getPrefs() { const s = (await kvGet('prefs')) || {}; return { enabled: false, myTickers: [], weights: null, trendMode: 'entry', ...s, rules: { ...DEFAULT_RULES, ...(s.rules || {}) } }; }
 export async function setPrefs(patch) { const p = await getPrefs(); const n = { ...p, ...patch, rules: { ...p.rules, ...((patch && patch.rules) || {}) } }; await kvSet('prefs', n); return n; }
 
 // One check: fetch the feed, diff against what this device saw last time, store, optionally notify.
@@ -36,7 +37,7 @@ export async function runAlertCheck({ base, notify = false, registration = null 
   if (!res.ok) throw new Error(`signals feed HTTP ${res.status}`);
   const sig = await res.json();
   const prev = await kvGet('lastSnap');
-  const { alerts, snap, first } = computeAlerts(prev, sig, prefs);
+  const { alerts, snap, first } = computeAlerts(prev, sig, prefs, { log: (await kvGet('alertLog')) || [], nowMs: Date.now() });
   await kvSet('lastSnap', snap);
   const now = new Date().toISOString();
   const stamped = alerts.map(a => ({ ...a, t: now }));
