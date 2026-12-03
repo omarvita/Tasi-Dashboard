@@ -476,3 +476,9 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   hold≥60 14.6% (27.8/+3.6), Main hold≥65 11.7% (19.6/+4.9); 3m IC H1/H2 combined .112/.158, fund .079/.142, buffett .052/.142,
   peg .081/.076, fv .037/.098, mom .144/.097. Owner asked about legality → answered (ToS risk mainly = public republishing of
   snapshots); OFFERED: encrypt data/*.json with the dashboard password (pending owner decision). NEXT: #26 signals.json, #27 Android app.
+- 2026-12-03 (v20261203d, DEPLOYED): Settings simplified (owner): top = Guide, Data status (`#stmt-auto-status`), Google Drive
+  (Connect/Disconnect + `<details id="gd-setup">` Client ID, open only when none saved), Score weights, Privacy (Set Password + `#td-log`,
+  hidden when empty via `.sp-log:empty`); `<details id="sp-advanced">` holds Retrieve All / Load from Drive / Recalculate / Validate /
+  Clear Cache / DCF-WACC / Stock universe / scheduled auto-refresh. All element IDs unchanged. Owner asked whether data-file encryption
+  needs input from him → answered: one GitHub secret + typing the passphrase once per device; awaiting go-ahead.
+

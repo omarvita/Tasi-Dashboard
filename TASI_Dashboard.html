@@ -17,7 +17,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261203c'; // bump this string on every deploy that matters
+  var V='20261203d'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -236,6 +236,10 @@ tr.data-row:hover td{background:rgba(255,255,255,.025);cursor:pointer}
 /* SETTINGS OVERLAY */
 .settings-overlay{position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:300;padding:16px;backdrop-filter:blur(4px)}
 .settings-panel{background:var(--bg2);border:1px solid var(--b2);border-radius:11px;width:500px;max-width:100%;padding:20px;position:relative;max-height:90vh;overflow-y:auto}
+.sp-h{font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px}
+.sp-adv>summary{cursor:pointer;font-family:var(--mono);font-size:10px;color:var(--tx2);padding:6px 0;list-style-position:inside}
+.sp-adv[open]>summary{color:var(--acc)}
+.sp-log:empty{display:none}
 .sp-title{font-family:var(--mono);font-size:13px;font-weight:600;margin-bottom:6px}
 .sp-desc{font-family:var(--mono);font-size:10px;color:var(--tx2);line-height:1.65;margin-bottom:10px}
 .sp-label{font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;display:block}
@@ -497,7 +501,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203c · Scoring review: the Fair-value score is now smooth instead of capped at ±50% upside (before, 55 stocks sat at exactly 100 and 31 at 0 — a +60% and a +300% estimate scored the same; extreme model outputs now add only a few points). It predicted later returns better in both halves of the backtest. Other ideas tested (smoother PEG/Fundamental/Buffett bands, PEG with dividend yield, penalising falling earnings) did not improve the backtest in both halves, so they were not adopted; the Recommended weights stay 25/0/10/25/15/25 · v20261203b · Fewer gaps in financial statements: the automatic fill from StockAnalysis no longer drops a whole figure (capex, free cash flow, operating income, gross profit, dividends, interest) just because one restated quarter differed — it now needs the two sources to agree in at least three quarters out of four; every stock gets a one-time re-check that only adds missing figures. In the statement tables the Item column now stays in place while you scroll the periods sideways · v20261203a · Financial statements now update by themselves every day: the server takes Yahoo’s figures and fills the quarters Yahoo is missing from StockAnalysis, using only figures that agree with Yahoo where both have them (latest quarter now available for ~200 stocks instead of 66; older years are being added too). Statements only ever build up — newer downloads never delete an older quarter or figure. Fixed: opening a stock no longer changes its score — all stocks are rescored together whenever sector P/E medians or prices change (many table scores were out of date), fair values are calculated for every stock as soon as statements load, and they now use each stock’s own beta against TASI. New on the stock page: 3-yr revenue/earnings growth (information only, not scored)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203d · Simpler Settings: Data status, Google Drive (Connect / Disconnect — the Client ID setup is folded away once saved), Score weights and Password stay on top; the buttons the automatic updates replaced (Retrieve All Statements, Load from Drive, Recalculate, Validate Tickers, Clear Cache), fair-value assumptions, adding a stock and the scheduled refresh moved into a folded “Advanced & troubleshooting” section · v20261203c · Scoring review: the Fair-value score is now smooth instead of capped at ±50% upside (before, 55 stocks sat at exactly 100 and 31 at 0 — a +60% and a +300% estimate scored the same; extreme model outputs now add only a few points). It predicted later returns better in both halves of the backtest. Other ideas tested (smoother PEG/Fundamental/Buffett bands, PEG with dividend yield, penalising falling earnings) did not improve the backtest in both halves, so they were not adopted; the Recommended weights stay 25/0/10/25/15/25 · v20261203b · Fewer gaps in financial statements: the automatic fill from StockAnalysis no longer drops a whole figure (capex, free cash flow, operating income, gross profit, dividends, interest) just because one restated quarter differed — it now needs the two sources to agree in at least three quarters out of four; every stock gets a one-time re-check that only adds missing figures. In the statement tables the Item column now stays in place while you scroll the periods sideways</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -5888,6 +5892,8 @@ function showSettings() {
   if (fmpInp) fmpInp.value = getFMPKey();
   const gdInp = document.getElementById('gd-clientid-input');
   if (gdInp) gdInp.value = getGDClientId();
+  const gdSetup = document.getElementById('gd-setup');
+  if (gdSetup) gdSetup.open = !getGDClientId();
   document.getElementById('td-log').innerHTML = '';
   updateGDStatus();
   renderWeightsUI();
@@ -22180,59 +22186,37 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <button class="sp-btn" style="background:var(--adm);border-color:var(--amb);color:var(--amb)" onclick="window.open('docs/guide.html','_blank')">📖 Open Full User Guide</button>
     </div>
 
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-      <button class="sp-btn sp-btn-red" onclick="clearTwelveCache()">🗑 Clear Cache</button>
-      <button class="sp-btn sp-btn-sec" onclick="validateTickers()" title="Check ALL tickers against Yahoo Finance — batches of 6, ~2-3 min total">⚡ Validate All Tickers</button>
-      <button class="sp-btn" onclick="setDashboardPassword()" title="Set a password so only you can open the dashboard">🔒 Set Password</button>
-    </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-      <button class="sp-btn" id="fetch-all-fin-btn" onclick="fetchAllFinancials()" title="Fetch financial statements for ALL stocks, derive every overview metric (ROE, margin, D/E, growth…), recompute all scores (Fundamental, Buffett, PEG, Fair Value) and save everything to Google Drive. Takes a few minutes; makes future loads instant.">📊 Retrieve All Financial Statements</button>
-      <button class="sp-btn" id="recalc-btn" onclick="recalculateAllFromCache()" title="Apply already-retrieved statement data to every stock and recompute all scores. Instant — no network calls. Use after Retrieve All Financial Statements to see updated scores in the table.">⟳ Recalculate All Scores</button>
-      <button class="sp-btn sp-btn-sec" id="gd-load-stmts-btn" onclick="gdForceReloadStatements()" title="Re-download the financial statements file from Google Drive right now — bypasses the 'already loaded' cache guard. Use when Drive has newer data than what is shown (e.g. statements were saved from another device/session).">☁ Load Statements from Drive</button>
-    </div>
-    <div id="stmt-auto-status" style="font-size:10px;color:var(--tx2);line-height:1.5;margin:0 0 8px"></div>
-    <div class="sp-log" id="td-log">Status will appear here after actions.</div>
+    <!-- Data status — everything below updates automatically; no buttons needed -->
+    <div class="sp-h">Data</div>
+    <div id="stmt-auto-status" style="font-size:10px;color:var(--tx2);line-height:1.5;margin:0 0 4px"></div>
 
     <hr class="sp-divider">
 
-    <!-- Google Drive — Optional cloud cache -->
-    <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Google Drive Storage (optional)</div>
-    <div class="sp-desc" style="margin-bottom:8px">
-      Cache financial data in your Google Drive (30 days) so it loads instantly across devices.<br>
-      Setup: <strong>console.cloud.google.com</strong> → New Project → Enable Drive API → Credentials → OAuth2 Client ID (Web app) → add <strong>https://omarvita.github.io</strong> as JS origin → copy Client ID below.
-    </div>
-    <div class="sp-row">
-      <input class="sp-input" id="gd-clientid-input" type="text" placeholder="Paste OAuth2 Client ID…" autocomplete="off" spellcheck="false">
-    </div>
+    <!-- Google Drive — sync portfolio + data across devices -->
+    <div class="sp-h">Google Drive</div>
+    <div class="sp-desc" style="margin-bottom:8px">Keeps your portfolio and saved data in your own Google Drive and in sync across your devices.</div>
     <div class="sp-row" style="align-items:center;gap:10px">
-      <button class="sp-btn" onclick="saveGDClientId()">💾 Save ID</button>
       <button class="sp-btn sp-btn-sec" onclick="connectGoogleDrive()">🔗 Connect</button>
       <button class="sp-btn" onclick="disconnectGoogleDrive()" style="font-size:9px">Disconnect</button>
       <span id="gd-status" style="font-family:var(--mono);font-size:9px;color:var(--tx3)">● Not connected</span>
     </div>
-
-    <hr class="sp-divider">
-
-    <!-- Scheduled Auto-Refresh -->
-    <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Scheduled Auto-Refresh</div>
-    <div class="sp-desc" style="margin-bottom:8px">
-      Refreshes ALL data and saves everything to Google Drive automatically at the chosen hour — works whenever this page is open in any tab.<br>
-      Separately, a GitHub robot updates the bundled price snapshot 3× per trading day (10:30, 12:05, 15:30 Saudi time) even when the page is closed — the dashboard loads it on every refresh, so prices are never more than a few hours old.
-    </div>
-    <div class="sp-row" style="align-items:center;gap:10px;flex-wrap:wrap">
-      <label style="font-family:var(--mono);font-size:10px;color:var(--tx2);display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input type="checkbox" id="ar-on"> Daily auto-refresh at
-      </label>
-      <select id="ar-hour" class="sp-input" style="width:86px;flex:none"></select>
-      <button class="sp-btn" onclick="saveAutoRefresh()">💾 Save</button>
-    </div>
+    <details class="sp-adv" id="gd-setup">
+      <summary>One-time setup: Google Client ID</summary>
+      <div class="sp-desc" style="margin:6px 0 8px">
+        Setup: <strong>console.cloud.google.com</strong> → New Project → Enable Drive API → Credentials → OAuth2 Client ID (Web app) → add <strong>https://omarvita.github.io</strong> as JS origin → copy Client ID below.
+      </div>
+      <div class="sp-row">
+        <input class="sp-input" id="gd-clientid-input" type="text" placeholder="Paste OAuth2 Client ID…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="sp-row"><button class="sp-btn" onclick="saveGDClientId()">💾 Save ID</button></div>
+    </details>
 
     <hr class="sp-divider">
 
     <!-- Combined Score Weights -->
-    <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Combined Score Weights</div>
+    <div class="sp-h">Combined Score Weights</div>
     <div class="sp-desc" style="margin-bottom:10px">
-      Adjust how each criteria contributes to the Combined Score. Set to 0 to exclude. Include Fair Value to factor in upside. Momentum (12-1) ranks stocks by their past-year rise (skipping the last month) — the strongest single signal in the backtest. Default = ★ Recommended (backtest): Fundamental 25 · Buffett 10 · PEG 25 · Fair value 15 · Momentum 25 (Technical 0); Classic = the old default 30/20/35/15/0/0. Weights you saved are kept until you change them. Weights auto-normalize to 100%. After changing them, the 🧪 Backtest re-runs with your weights in this browser.
+      How much each part counts in the Combined score (auto-scaled to 100%; 0 = left out). ★ Recommended = the backtest-tested default: Fundamental 25 · Buffett 10 · PEG 25 · Fair value 15 · Momentum 25. Your saved weights are kept until you change them, and the 🧪 Backtest re-runs with them.
     </div>
     <div id="score-weights-ui"></div>
     <div style="font-family:var(--mono);font-size:9px;margin:6px 0 10px" id="weights-total-lbl"></div>
@@ -22243,9 +22227,35 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
 
     <hr class="sp-divider">
 
-    <!-- DCF / WACC Assumptions -->
-    <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">DCF / WACC Assumptions</div>
-    <div class="sp-desc" style="margin-bottom:8px">
+    <div class="sp-h">Privacy</div>
+    <div class="sp-row" style="align-items:center;gap:10px">
+      <button class="sp-btn" onclick="setDashboardPassword()" title="Set a password so only you can open the dashboard">🔒 Set Password</button>
+      <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">asked when the dashboard opens on this device</span>
+    </div>
+    <div class="sp-log" id="td-log"></div>
+
+    <hr class="sp-divider">
+
+    <!-- Rarely needed: the server now updates prices (several times a day) and statements (daily) by itself -->
+    <details class="sp-adv" id="sp-advanced">
+      <summary>Advanced &amp; troubleshooting <span style="color:var(--tx3)">— rarely needed</span></summary>
+
+      <div class="sp-h" style="margin-top:10px">Financial statements</div>
+      <div class="sp-desc" style="margin-bottom:8px">The server fills these automatically every day. Use these only if one stock is still missing a quarter you need today, or Drive holds newer data from another device. Scores recalculate by themselves after any change.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="sp-btn" id="fetch-all-fin-btn" onclick="fetchAllFinancials()" title="Fetch financial statements for ALL stocks, derive every overview metric (ROE, margin, D/E, growth…), recompute all scores (Fundamental, Buffett, PEG, Fair Value) and save everything to Google Drive. Takes a few minutes; makes future loads instant.">📊 Retrieve All Financial Statements</button>
+        <button class="sp-btn sp-btn-sec" id="gd-load-stmts-btn" onclick="gdForceReloadStatements()" title="Re-download the financial statements file from Google Drive right now — bypasses the 'already loaded' cache guard. Use when Drive has newer data than what is shown (e.g. statements were saved from another device/session).">☁ Load Statements from Drive</button>
+        <button class="sp-btn" id="recalc-btn" onclick="recalculateAllFromCache()" title="Apply already-retrieved statement data to every stock and recompute all scores. Instant — no network calls. Use after Retrieve All Financial Statements to see updated scores in the table.">⟳ Recalculate All Scores</button>
+      </div>
+
+      <div class="sp-h" style="margin-top:10px">Repair</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="sp-btn sp-btn-sec" onclick="validateTickers()" title="Check ALL tickers against Yahoo Finance — batches of 6, ~2-3 min total">⚡ Validate All Tickers</button>
+        <button class="sp-btn sp-btn-red" onclick="clearTwelveCache()" title="Forget the statements cached in this browser (Google Drive is not touched); they reload automatically">🗑 Clear Cache</button>
+      </div>
+
+      <div class="sp-h" style="margin-top:10px">Fair value assumptions (DCF / WACC)</div>
+      <div class="sp-desc" style="margin-bottom:8px">
       Risk-free rate and equity risk premium used in all DCF fair value calculations. Defaults follow Damodaran 2025 Saudi estimates (RF 5.5%, ERP 5.5%). Changes apply on the next DCF calculation — use <strong>Recalculate All Scores</strong> to see updated fair values immediately.
     </div>
     <div class="sp-row" style="align-items:center;gap:10px;flex-wrap:wrap">
@@ -22264,11 +22274,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">RF + β×ERP = cost of equity (ke) → drives all DCF fair values</span>
     </div>
 
-    <hr class="sp-divider">
-
-    <!-- Stock Universe — add newly listed stocks -->
-    <div style="font-family:var(--mono);font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">Stock Universe</div>
-    <div class="sp-desc" style="margin-bottom:8px">
+      <div class="sp-h" style="margin-top:10px">Stock universe</div>
+      <div class="sp-desc" style="margin-bottom:8px">
       The dashboard ships with 240+ curated TASI tickers and auto-discovers new listings from Yahoo Finance &amp; Argaam a few seconds after every load. If a newly listed stock still doesn't appear, add it here with its 4-digit Tadawul code — the name is fetched automatically if left blank.
     </div>
     <div class="sp-row">
@@ -22288,9 +22295,22 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
     </div>
     <div id="ct-list" style="margin-top:4px"></div>
 
+      <div class="sp-h" style="margin-top:10px">Scheduled auto-refresh <span style="color:var(--tx3)">(not needed for most users)</span></div>
+      <div class="sp-desc" style="margin-bottom:8px">
+        The server already updates prices several times a day and statements daily, even when the page is closed. This option additionally refreshes everything in THIS browser at the chosen hour (only while the page is open) and saves it to Google Drive.
+      </div>
+      <div class="sp-row" style="align-items:center;gap:10px;flex-wrap:wrap">
+        <label style="font-family:var(--mono);font-size:10px;color:var(--tx2);display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="ar-on"> Daily auto-refresh at
+        </label>
+        <select id="ar-hour" class="sp-input" style="width:86px;flex:none"></select>
+        <button class="sp-btn" onclick="saveAutoRefresh()">💾 Save</button>
+      </div>
+    </details>
+
     <hr class="sp-divider">
     <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.65">
-      All keys stored in your browser only. Price charts use Yahoo Finance (no key needed).
+      All settings are stored in your browser only. Price charts use Yahoo Finance (no key needed).
     </div>
   </div>
 </div>
