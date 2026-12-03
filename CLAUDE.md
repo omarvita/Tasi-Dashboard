@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 42; backtest.test.mjs now 278) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -36,7 +36,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   `_mpeCalc`, `_marketConditions`, `_buildMktValHistory`, `_capeSeriesFromRecon`,
   `_computeOverallScore` (~12950–14300).
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day).
-- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (weekly).
+- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY on the branch; main still weekly until deploy) — Yahoo,
+  then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
 - `docs/guide.html` user guide (update when behaviour changes).
 - `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys). Owner decided (2026-12-01)
   to KEEP it — don't propose deleting it again.
@@ -394,3 +395,38 @@ GIS popup in WebViews → Android OAuth client in the SAME Cloud project as the 
 verify), token handed to the page via JS bridge; page sends watchlist/holdings/alert rules to native storage (stay on phone);
 WorkManager every 1–3 h downloads signals.json + Yahoo quotes for the list → local notifications (tap → stock). APK built by
 GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds). Can't test Android in the sandbox.
+- 2026-12-02/03 IN PROGRESS on branch (NOT deployed; main = v20261202h). Branch head 7554441+. Owner: "do all; new statements must
+  build on old, never delete older quarters"; "save, session limit coming".
+  DONE on branch (all tests green: run_tests 367 + backtest 278 + asset 60 + cols 80 + tabs 98 + supplement 42; ledger 82):
+  (a) STATEMENTS NEVER LOSE DATA: `buildFinancials` `_buildOn(fresh, drive)` = mergeStatements(fresh, Drive, then in-memory) field by
+      field (was mergeStatementYears = whole-row replace, ignored memory); caps STMT_QTR_MAX 120 / STMT_ANNUAL_MAX 40 (client AND
+      fetch_statements.mjs). Drive save already unions (gdSetStatement) + waits for full Drive load. Smoke: 2015/16 quarters + old-only
+      field kept, revised value applied, BS kept.
+  (b) SCORE CONSISTENCY: root cause of "score changes when I open a stock" = (1) `computeSectorMedianPE` changed medians without
+      rescoring → 176/246 table scores stale; now signature check → `_scheduleRescoreAll`/`_rescoreAll` (also dcfUpside = dcfPS/price−1
+      on live price); (2) modal overwrote score inputs with Yahoo quote values (pb, dy, pe, roe…, beta) → modal now DISPLAY-ONLY
+      (beta, w52, finPeriod, dataDate, analyst, closes); (3) fair value used Yahoo S&P beta only for opened stocks → `_betaVsTasi(d)`
+      (2-yr weekly vs tasiIndex, own dates only = point-in-time, |weekly|>35% dropped, ≥52 wks) blended 50/50 with SECTOR_BETA, floor
+      0.65; `DCF_VER = 2` + `_dcfCacheOk` (Drive dcfResult.ver additive; old cached FVs recomputed). (4) fair values were never computed
+      without Drive until the slow live-price phase → `_scheduleFairValues()` after loadRepoStatements and on the Drive path. Verified:
+      6 stocks opened with a wild fake Yahoo download → score/rank UNCHANGED; 0 stale; 228 FVs; betas median 1.09 (p10 0.52, p90 1.52).
+  (c) 3-yr growth card on stock page (`_growth3y`, TIPS.growth3y) — INFO ONLY. Growth IC test (scratchpad growth_ic*.cjs): rg1 none,
+      eg1 weak +, rg2/eg2/eps2 slightly NEGATIVE (17 months), 3y only 6 months → not scored.
+  (d) SERVER STATEMENTS: StockAnalysis supplement (direct from runner; Argaam 202 bot page, Tadawul/Mubasher 403, corsproxy.io 401,
+      allorigins/codetabs fail → the browser button's proxies are mostly dead too). Per-field key choice verified vs Yahoo on shared
+      periods (3%, eps/shares 6%), Yahoo never overwritten, missing periods + null fields added; `supplemented`/`saCheck` additive
+      snapshot fields; polite ≤1 req/s, 6 consecutive failures → stop; one-time HISTORY backfill (saCheck.hist, SA_HIST_PER_RUN 60);
+      unverified (no Yahoo rows) → CORE figures only when core agreement ≥85%. Settings line `_stmtAutoStatusRender`; daily cron;
+      guide updated. Probe result: Q3-2026 coverage 66→203/245, 45,055 existing values 0 changed, 1,920 periods + 3,422 fields added;
+      44 "behind" = mostly semi-annual REITs/Nomu (correct).
+  BLOCKER before deploying (d): end-to-end backtest on the supplemented snapshot FAILS the LOOK-AHEAD self-check: 43 mismatches /
+      219,520 values, 13 stock-dates, mostly 2023-02-28 telecoms (7020/7030/7040; e.g. 7040 pe full 34.37 vs cut null; fundamental,
+      dcfScore, fvUpside, valPctile). Suspect `_btFilterStmts` not idempotent with SA-added rows (Q4/annual publication-lag rule?) or
+      `_btValueAt`. Debug LOCALLY: copy data/statements_snapshot.probe.json over data/statements_snapshot.json (DON'T commit that copy),
+      run `BT_PORT=8810 node scripts/run_backtest.mjs` (now prints 2500 chars of self-check detail).
+  BEFORE PUSHING TO MAIN: delete `.github/workflows/probe-statements.yml`, `scripts/probe_statements.mjs`,
+      `data/statements_snapshot.probe.json`; regenerate data/backtest.json (beta change alters FVs); bump V (h → i), changelog (keep 3);
+      guide §17 bullet "Statements only ever build up / opening a stock does not change its score" still to add (python insert failed on
+      an assertion — text near "how many stocks have the latest quarter."). Then fetch/merge origin/main, push branch + main.
+  NEXT after deploy: #26 signals.json + change events, #27 Android app (owner wants an APP, not Telegram; plan in ANDROID section).
+
