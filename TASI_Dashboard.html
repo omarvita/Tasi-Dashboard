@@ -4329,39 +4329,66 @@ function _pv3MarketDial() {
 // _stratStatus, _stratEvaluate, _stratLabel (unit-tested); live glue: _pv3StrategyState / _pv3StrategyHTML.
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 const _STRAT_LS_KEY = 'tasi_strategy_cfg';
-// Settings object → valid settings (defaults 25 / 65 / 10 / Main Market off). keepRank is at least
-// `slots` (a stock just bought must not be a sell signal straight away).
+// Trend rule of the card (owner 2026-12-03, after the quality-value timing study): 'entry' (default — new
+// buys only above the 200-day average; the keep rule is unchanged), 'entryExit' (also a sell signal when a
+// holding closes below its 200-day average), 'off' (no trend check — the rule as before).
+const _STRAT_TREND_MODES = ['entry', 'entryExit', 'off'];
+// Settings object → valid settings (defaults 25 / 65 / 10 / Main Market off / trend 'entry'). keepRank is
+// at least `slots` (a stock just bought must not be a sell signal straight away). Settings saved before the
+// trend rule existed (no `trend` key) get the default 'entry'.
 function _stratCfgNorm(o) {
   o = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
   const n = (v, lo, hi, d) => { const x = Math.round(Number(v)); return v !== null && v !== '' && Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
   const slots = n(o.slots, 1, 50, 10);
-  return { keepRank: Math.max(slots, n(o.keepRank, 1, 300, 25)), keepScore: n(o.keepScore, 0, 100, 65), slots, mainOnly: o.mainOnly === true };
+  return { keepRank: Math.max(slots, n(o.keepRank, 1, 300, 25)), keepScore: n(o.keepScore, 0, 100, 65), slots, mainOnly: o.mainOnly === true,
+           trend: _STRAT_TREND_MODES.includes(o.trend) ? o.trend : 'entry' };
 }
 function _stratCfg() {
   let o = null; try { o = JSON.parse(localStorage.getItem(_STRAT_LS_KEY) || 'null'); } catch (e) { o = null; }
   return _stratCfgNorm(o);
 }
 function _stratCfgSave(cfg) { try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(_stratCfgNorm(cfg))); } catch (e) {} }
-// One stock under the keep rule: rank (1-based live rank | null), c (Combined | null) →
-// { viable, fails: [{ k: 'rank' | 'score', txt }] } — fails lists WHICH condition broke.
-function _stratStatus(rank, c, cfg) {
+// "−8%" / "+6%" (one decimal under 10 %) for a trend pct (fraction); '—' when missing.
+function _stratPct(x) { return typeof x === 'number' && Number.isFinite(x) ? (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(Math.abs(x) < 0.1 ? 1 : 0) + '%' : '—'; }
+// One stock under the keep rule: rank (1-based live rank | null), c (Combined | null), trend (_trend200
+// reading | null) → { viable, fails: [{ k: 'rank' | 'score' | 'trend', txt }] } — fails lists WHICH
+// condition broke. The trend counts only in 'entryExit' mode and only when the stock is clearly BELOW its
+// average (above === false); no reading (< 200 closes) never forces a sale.
+function _stratStatus(rank, c, cfg, trend) {
   cfg = _stratCfgNorm(cfg);
   if (!(rank >= 1) || typeof c !== 'number' || !Number.isFinite(c)) return { viable: false, fails: [], noScore: true };
   const fails = [];
   if (rank > cfg.keepRank) fails.push({ k: 'rank', txt: `rank ${rank} > ${cfg.keepRank}` });
   if (c < cfg.keepScore) fails.push({ k: 'score', txt: `score ${c} < ${cfg.keepScore}` });
+  if (cfg.trend === 'entryExit' && trend && trend.above === false) fails.push({ k: 'trend', txt: `below its 200-day average (${_stratPct(trend.pct)})` });
   return { viable: fails.length === 0, fails };
 }
-// Pure evaluator. ranked: live rank list best first [{ tk, c, rank, d? }]; holdings: open positions
-// [{ id, name, ticker, kind: 'stock'|'gold'|'etf'|'fund'|'crypto', mv? }]; cfg; lookup(tk) → the
-// screener stock or undefined (only used to explain "no score"). → {
-//   cfg, n (stocks ranked), stocks [held stocks with a rank: { …holding, rank, c, d, viable, fails,
+// Pure evaluator. ranked: live rank list best first [{ tk, c, rank, d?, trend? }]; holdings: open positions
+// [{ id, name, ticker, kind: 'stock'|'gold'|'etf'|'fund'|'crypto', mv? }]; cfg; lookup(tk) → the screener
+// stock or undefined (only used to explain "no score"); trendOf(row) → { above, pct, sma } (optional; else
+// row.trend, else _trend200(row.d)). → {
+//   cfg, n (stocks ranked), stocks [held stocks with a rank: { …holding, rank, c, d, trend, viable, fails,
 //   status 'keep'|'sell', requal?, over? } by rank], keep, sell, noScore [{ …holding, why }], outside,
-//   kept (slots used by holdings), free (new buys to make), buys [ranked rows], next [up to 3 more],
-//   byId Map holding id → entry (stocks + noScore + outside, each with .status) }
-function _stratEvaluate(ranked, holdings, cfg, lookup) {
+//   kept (slots used by holdings), free (new buys to make), buys [ranked rows, + .trend], next [up to 3
+//   more], cashSlots (free slots with NO qualifying candidate → stay in cash), waiting [up to 5 top-ranked
+//   stocks you don't hold that are NOT in an uptrend, each with .trend], byId Map holding id → entry
+//   (stocks + noScore + outside, each with .status) }
+// Trend rule (cfg.trend 'entry' / 'entryExit'): buy candidates must rank within the keep rank (a stock bought
+// must be one the rule may keep) AND be above their 200-day average — exactly the lab's _btHoldPickGate(…,
+// buyRank = keepRank) on the same ranking; a free slot without such a candidate stays in cash. 'off' = the
+// lab's _btHoldPick choice (best-ranked stocks not kept, whatever their trend).
+function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf) {
   cfg = _stratCfgNorm(cfg);
   ranked = Array.isArray(ranked) ? ranked : [];
+  const tmemo = new Map();
+  const trend = r => {
+    if (!r) return null;
+    if (tmemo.has(r.tk)) return tmemo.get(r.tk);
+    let t = null;
+    try { t = trendOf ? trendOf(r) : r.trend !== undefined ? r.trend : (r.d && typeof _trend200 === 'function' ? _trend200(r.d) : null); } catch (e) { t = null; }
+    t = t || null; tmemo.set(r.tk, t); return t;
+  };
+  const gate = cfg.trend !== 'off';
   const pos = new Map(); for (const r of ranked) if (r && r.tk && !pos.has(r.tk)) pos.set(r.tk, r);
   const stocks = [], noScore = [], outside = [], byId = new Map();
   for (const h of holdings || []) {
@@ -4376,49 +4403,59 @@ function _stratEvaluate(ranked, holdings, cfg, lookup) {
     if (stocks.some(s => s.ticker === h.ticker)) {   // the same ticker recorded twice: one strategy position
       const e = Object.assign({}, h, { status: 'dup', rank: r.rank, c: r.c }); outside.push(e); byId.set(h.id, e); continue;
     }
-    const st = _stratStatus(r.rank, r.c, cfg);
-    const e = Object.assign({}, h, { rank: r.rank, c: r.c, d: r.d || null, viable: st.viable, fails: st.fails });
+    const tr = gate ? trend(r) : null;
+    const st = _stratStatus(r.rank, r.c, cfg, tr);
+    const e = Object.assign({}, h, { rank: r.rank, c: r.c, d: r.d || null, trend: tr, viable: st.viable, fails: st.fails });
     stocks.push(e); byId.set(h.id, e);
   }
   stocks.sort((a, b) => a.rank - b.rank);
-  // keep the best-ranked viable holdings, at most `slots` (the backtest's _btHoldPick)
+  // keep the best-ranked viable holdings, at most `slots` (the backtest's _btHoldPick / _btHoldPickGate)
   const viable = stocks.filter(s => s.viable);
   const keepSet = new Set(viable.slice(0, cfg.slots).map(s => s.ticker));
   const overSet = new Set(viable.slice(cfg.slots).map(s => s.ticker));
-  // free slots → the best-ranked stocks not kept (Main Market only: Nomu skipped)
+  // free slots → the best-ranked stocks not kept (Main Market only: Nomu skipped; trend rule: within the
+  // keep rank and above the 200-day average — the others there are listed as "waiting")
   const nBuy = Math.max(0, cfg.slots - keepSet.size);
   const isNomu = r => !!(r.d && r.d.isNomu) || /^9\d{3}\.SR$/i.test(String(r.tk || ''));
   const heldBy = new Map(stocks.map(s => [s.ticker, s]));
-  const picks = [], next = [];
+  const picks = [], next = [], waiting = [];
   for (const r of ranked) {
     if (keepSet.has(r.tk) || (cfg.mainOnly && isNomu(r))) continue;
+    if (gate) {
+      if (!(r.rank <= cfg.keepRank)) break;
+      const tr = trend(r);
+      if (!(tr && tr.above === true)) { if (!heldBy.has(r.tk) && waiting.length < 5) waiting.push(Object.assign({}, r, { trend: tr })); continue; }
+    }
     if (picks.length < nBuy) picks.push(r);
-    else if (!heldBy.has(r.tk)) { next.push(r); if (next.length >= 3) break; }
+    else if (!heldBy.has(r.tk)) { next.push(gate ? Object.assign({}, r, { trend: trend(r) }) : r); if (next.length >= 3) break; }
   }
   const requal = new Set(), buys = [];
-  for (const r of picks) { if (heldBy.has(r.tk)) requal.add(r.tk); else buys.push(r); }
+  for (const r of picks) { if (heldBy.has(r.tk)) requal.add(r.tk); else buys.push(gate ? Object.assign({}, r, { trend: trend(r) }) : r); }
   for (const s of stocks) {
     if (keepSet.has(s.ticker)) s.status = 'keep';
     else if (requal.has(s.ticker)) { s.status = 'keep'; s.requal = true; }
     else { s.status = 'sell'; if (overSet.has(s.ticker)) s.over = true; }
   }
   const keep = stocks.filter(s => s.status === 'keep'), sell = stocks.filter(s => s.status === 'sell');
-  return { cfg, n: ranked.length, stocks, keep, sell, noScore, outside, kept: keep.length, free: buys.length, buys, next, byId };
+  return { cfg, n: ranked.length, stocks, keep, sell, noScore, outside, kept: keep.length, free: buys.length, buys, next,
+           cashSlots: Math.max(0, nBuy - picks.length), waiting, byId };
 }
 // One-line status of an evaluated holding (radar rows + Strategy card use this same text).
 function _stratLabel(s, cfg) {
   cfg = _stratCfgNorm(cfg);
   if (!s) return '';
+  const below = s.trend && s.trend.above === false;
   if (s.status === 'keep') return s.requal
     ? `✅ Keep · rank #${s.rank} — ${(s.fails || []).map(f => f.txt).join(' & ') || 'beyond the limit'}, but still one of the best-ranked stocks for a free slot`
-    : `✅ Keep · rank #${s.rank}`;
+    : `✅ Keep · rank #${s.rank}${below && cfg.trend === 'entry' ? ` — below its 200-day average (${_stratPct(s.trend.pct)}), but the trend rule only decides new buys` : ''}`;
   if (s.status === 'sell') {
     if (s.over) return `⚠ Sell signal — over ${cfg.slots} positions (rank #${s.rank} is viable, but ${cfg.slots} better-ranked holdings are kept)`;
     const f = s.fails || [];
     // Out of the top N with a score that is still a dashboard Buy (≥ 65): say so, so the radar's "Buy"
     // chip and this rank-based sell signal don't look contradictory (the rule is relative, the signal absolute).
     const still = f.length === 1 && f[0].k === 'rank' && s.c >= 65 ? ` (score ${s.c} is still a Buy; the rule keeps only the top ${cfg.keepRank})` : '';
-    return `⚠ Sell signal — ${f.map(x => x.txt).join(' & ')}${still}`;
+    const trendOnly = f.length === 1 && f[0].k === 'trend' ? ' — your rule buys and keeps only stocks in an uptrend' : '';
+    return `⚠ Sell signal — ${f.map(x => x.txt).join(' & ')}${still}${trendOnly}`;
   }
   if (s.status === 'noscore') return `No score — ${s.why || 'not ranked'}`;
   if (s.status === 'dup') return `Same stock as another holding — counted once`;
@@ -4454,31 +4491,38 @@ function _pv3StratSig() {
   const heldTk = new Set(held.map(h => h.ticker));
   let s = `${JSON.stringify(cfg)}|${L.length}|${held.map(h => h.id + ':' + h.kind).join(',')}|`;
   const lim = Math.min(L.length, cfg.keepRank + cfg.slots + 5);
-  for (let i = 0; i < L.length; i++) if (i < lim || heldTk.has(L[i].tk)) s += L[i].tk + ':' + L[i].c + ',';
+  const tr = r => { if (cfg.trend === 'off') return ''; let t = null; try { t = _trend200(r.d); } catch (e) {} return t && t.above != null ? (t.above ? 'u' : 'd') + Math.round(t.pct * 100) : 'n'; };
+  for (let i = 0; i < L.length; i++) if (i < lim || heldTk.has(L[i].tk)) s += L[i].tk + ':' + L[i].c + tr(L[i]) + ',';
   const bt = window._btResults ? (window._btResults.generated || 1) : 0;
   const mine = (typeof _btPick !== 'undefined' && _btPick.state && _btPick.state.mine) ? (_btPick.state.mine.generated || 1) : 0;
   const snap = typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0;
   return s + `|${bt}|${mine}|${snap}|${typeof SCORE_WEIGHTS !== 'undefined' ? _weightsPctKey(SCORE_WEIGHTS) : ''}`;
 }
 // Backtest evidence for the rule from the strategy lab, preferring results whose weights equal this
-// device's Settings (_btPick.state.mine). → { res, mine (bool), v (variant), vMain, base, tested (bool:
-// thresholds are a tested variant) } or null without lab results.
+// device's Settings (_btPick.state.mine). The lab line follows the trend mode: 'entry' → hold65t200 (+ its
+// Main-Market version), 'entryExit' → hold65t200x, 'off' → hold65 / hold60; plain = the same rule WITHOUT
+// the trend check (hold65) for comparison. → { res, mine (bool), v (variant), vMain, plain, base, tested
+// (bool: thresholds + trend mode are a tested variant) } or null without lab results.
 function _pv3StratEvidence(cfg) {
   const P = (typeof _btPick !== 'undefined' && _btPick.state) || {};
   const res = P.mine || window._btResults || P.def || null;
   const L = res && res.lab && Array.isArray(res.lab.variants) ? res.lab.variants : null;
   if (!L) return null;
   const byId = id => L.find(v => v.id === id) || null;
-  const tested = cfg.keepRank === 25 && cfg.slots === 10 && (cfg.keepScore === 65 || cfg.keepScore === 60);
-  const id = tested ? (cfg.keepScore === 60 ? 'hold60' : 'hold65') : 'hold65';
+  const base3 = cfg.keepRank === 25 && cfg.slots === 10;
+  const trend = cfg.trend || 'entry';
+  const tested = base3 && (trend === 'off' ? (cfg.keepScore === 65 || cfg.keepScore === 60) : cfg.keepScore === 65);
+  const id = trend === 'entry' ? 'hold65t200' : trend === 'entryExit' ? 'hold65t200x' : (tested && cfg.keepScore === 60 ? 'hold60' : 'hold65');
   const my = typeof _btMyWKey === 'function' ? _btMyWKey() : null;
   return { res, mine: !!(P.mine && res === P.mine) || (!!my && typeof _btResWKey === 'function' && _btResWKey(res) === my),
-           v: byId(id), vMain: byId(id + 'Main'), base: byId('top10'), tested, refs: res.lab.refs || {} };
+           v: byId(id), vMain: byId(id + 'Main'), plain: trend !== 'off' ? byId('hold65') : null, base: byId('top10'), tested, trend,
+           trendFrom: res.lab.trendFrom || null, refs: res.lab.refs || {} };
 }
 // Inline setting change from the card (number inputs / Main Market toggle).
 function _pv3StratSet(k, v) {
   const c = _stratCfg();
   if (k === 'mainOnly') c.mainOnly = !!v;
+  else if (k === 'trend') { if (_STRAT_TREND_MODES.includes(v)) c.trend = v; }
   else if (k === 'reset') { _stratCfgSave({}); _pv3StrategyRefresh(); return; }
   else if (k in c) c[k] = Number(v);
   _stratCfgSave(c);
@@ -4501,8 +4545,12 @@ function _pv3StrategyHTML() {
       <div style="${TS};color:var(--tx3);margin-top:6px">Waiting for the screener's scores to load…</div></div>`;
   }
   // ── headline ──
-  const nSell = S.sell.length;
-  const head = `<b style="color:var(--green)">✅ ${S.keep.length} keep</b> · <b style="color:${nSell ? 'var(--amb)' : 'var(--tx3)'}">⚠ ${nSell} sell signal${nSell === 1 ? '' : 's'}</b> · <b style="color:${S.free ? 'var(--acc)' : 'var(--tx3)'}">${S.free} free slot${S.free === 1 ? '' : 's'}</b> <span style="color:var(--tx3)">of ${cfg.slots}</span>`;
+  const nSell = S.sell.length, nCash = S.cashSlots || 0, nFree = S.free + nCash;
+  const trendOn = cfg.trend !== 'off';
+  const head = `<b style="color:var(--green)">✅ ${S.keep.length} keep</b> · <b style="color:${nSell ? 'var(--amb)' : 'var(--tx3)'}">⚠ ${nSell} sell signal${nSell === 1 ? '' : 's'}</b> · <b style="color:${nFree ? 'var(--acc)' : 'var(--tx3)'}">${nFree} free slot${nFree === 1 ? '' : 's'}</b> <span style="color:var(--tx3)">of ${cfg.slots}</span>${nCash ? ` · <b style="color:var(--amb)">⏳ ${nCash} in cash</b> <span style="color:var(--tx3)">(waiting for an uptrend)</span>` : ''}`;
+  // the trend reading in words (the stock page chip / screener column use the same _trend200 numbers)
+  const trTxt = t => !t || t.above == null ? 'no 200-day reading yet (under ~200 trading days of prices)'
+    : t.above ? `📈 ${_stratPct(t.pct)} above its 200-day average` : `📉 ${_stratPct(t.pct)} below its 200-day average`;
   let dialHtml = '';
   try {
     const dl = _pv3MarketDial();
@@ -4524,11 +4572,23 @@ function _pv3StrategyHTML() {
     const m = mom(r.d), ms = r.d && typeof r.d.momScore === 'number' ? r.d.momScore : null;
     return row(nameCell(r.tk, r.d && r.d.name, nomu(r) ? ' <span style="font-size:8px;color:var(--amb)">Nomu · thin trading</span>' : ''),
       `${scoreCell(r.c, r.rank)}`,
-      `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${tag ? ' · ' + tag : ''}`, 'var(--tx2)');
+      `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${trendOn && r.trend ? ` · <span style="color:var(--green)">${escapeHTML(trTxt(r.trend))}</span>` : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${tag ? ' · ' + tag : ''}`, 'var(--tx2)');
   };
-  let buysHtml;
+  // a top-ranked stock that is NOT in an uptrend: how far below, and the price that would turn it
+  const waitRow = r => {
+    const t = r.trend, back = t && t.sma > 0 ? ` — a buy once it closes back above ≈ ${t.sma.toFixed(2)} SAR` : '';
+    return row(nameCell(r.tk, r.d && r.d.name, nomu(r) ? ' <span style="font-size:8px;color:var(--tx3)">Nomu</span>' : ''), scoreCell(r.c, r.rank),
+      `⏳ Waiting · ${escapeHTML(trTxt(t))}${t && t.above === false ? escapeHTML(back) : ''}`, 'var(--amb)');
+  };
+  let buysHtml = '';
   if (S.free > 0) buysHtml = S.buys.map(r => buyRow(r)).join('');
-  else buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold:</div>` + S.next.map(r => buyRow(r, 'next in line')).join('');
+  if (nCash > 0) {
+    buysHtml += `<div style="${TS};color:var(--amb);padding:5px 2px;overflow-wrap:anywhere">⏳ ${S.free > 0 ? `No other top-${cfg.keepRank} stock is in an uptrend — keep the rest in cash for now (${nCash} slot${nCash === 1 ? '' : 's'}).` : `No top-${cfg.keepRank} stock you don't own is in an uptrend — keep the ${nCash === 1 ? 'free slot' : nCash + ' free slots'} in cash for now.`} Buy when one of these is back above its 200-day average (good-value stocks bought while still falling did worse in the backtest):</div>`
+      + (S.waiting.length ? S.waiting.map(waitRow).join('') : `<div style="${TS};color:var(--tx3);padding:2px">No other stock in the top ${cfg.keepRank}.</div>`);
+  } else if (S.free > 0 && trendOn && S.waiting.length) {
+    buysHtml += `<div style="${TS};color:var(--tx3);padding:5px 2px;overflow-wrap:anywhere">Skipped — better-ranked but not in an uptrend yet: ${S.waiting.map(r => `<span ${open(r.tk)}>#${r.rank} ${escapeHTML(String(r.tk).replace('.SR', ''))} ${r.trend && r.trend.pct != null ? _stratPct(r.trend.pct) : 'n/a'}</span>`).join(' · ')}.</div>`;
+  }
+  if (S.free === 0 && nCash === 0) buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold${trendOn ? ' (top ' + cfg.keepRank + ', in an uptrend)' : ''}:</div>` + (S.next.length ? S.next.map(r => buyRow(r, 'next in line')).join('') : `<div style="${TS};color:var(--tx3);padding:2px">none right now.</div>`);
   const toggle = `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);cursor:pointer;white-space:nowrap"><input type="checkbox" ${cfg.mainOnly ? 'checked' : ''} onchange="_pv3StratSet('mainOnly', this.checked)" style="accent-color:var(--acc)"> Main Market only</label>`;
   // ── outside the strategy ──
   const outsideTxt = S.outside.length ? `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">Outside the stock strategy (kept on their own merits — see the radar): ${S.outside.map(o => escapeHTML(o.name) + (o.status === 'dup' ? ' (duplicate of another holding)' : '')).join(', ')}.</div>` : '';
@@ -4536,45 +4596,54 @@ function _pv3StrategyHTML() {
   let evHtml = '';
   const E = _pv3StratEvidence(cfg);
   if (E && E.v && E.v.h1 && E.v.h2) {
-    const v = E.v, b = E.base, R = E.res, wk = typeof _btResWKey === 'function' ? _btResWKey(R) : '';
+    const v = E.v, b = E.base, R = E.res, wk = typeof _btResWKey === 'function' ? _btResWKey(R) : '', pl = E.plain;
     const ew = E.refs.ew, ta = E.refs.tasi;
     const per = R.period || {};
     const dd = x => x == null ? '—' : '−' + (x * 100).toFixed(0) + '%';
     evHtml = `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
       <div style="${TS};color:var(--tx2);font-weight:600">📊 Backtest of this rule <span style="font-weight:400;color:var(--tx3)">(${escapeHTML(String(per.start || '').slice(0, 7))} → ${escapeHTML(String(per.end || '').slice(0, 7))}, ${per.rebalances || '?'} month-ends, point-in-time data, costs included)</span></div>
-      <div style="${TS};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${E.tested ? '' : `<span style="color:var(--amb)">Your thresholds (${cfg.keepRank} / ${cfg.keepScore} / ${cfg.slots}) were not backtested — numbers below are for 25 / 65 / 10.</span> `}“${escapeHTML(v.label)}”: <b style="color:${v.cagr >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(v.cagr)}/yr</b> (1st half ${pct(v.h1.cagr)} · 2nd half ${pct(v.h2.cagr)}), worst fall ${dd(v.maxDD)}, ~${Math.round((v.turnover || 0) * 100)}% of the portfolio traded a month.
-        Compare: Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
-        ${cfg.mainOnly ? (E.vMain && E.vMain.h1 && E.vMain.h2 ? `<br>Main Market only: ${pct(E.vMain.cagr)}/yr (${pct(E.vMain.h1.cagr)} · ${pct(E.vMain.h2.cagr)}), worst fall ${dd(E.vMain.maxDD)} — the rule earned clearly less without Nomu stocks.` : '<br>The Main-Market-only version of this rule is not in these results.') : ''}
+      <div style="${TS};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${E.tested ? '' : `<span style="color:var(--amb)">Your thresholds (${cfg.keepRank} / ${cfg.keepScore} / ${cfg.slots}) were not backtested${trendOn ? ' with the trend rule' : ''} — numbers below are for 25 / 65 / 10.</span> `}“${escapeHTML(v.label)}”: <b style="color:${v.cagr >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(v.cagr)}/yr</b> (1st half ${pct(v.h1.cagr)} · 2nd half ${pct(v.h2.cagr)}), worst fall ${dd(v.maxDD)}, ~${Math.round((v.turnover || 0) * 100)}% of the portfolio traded a month${typeof v.avgInvested === 'number' && v.avgInvested < 0.995 ? `, ~${Math.round((1 - v.avgInvested) * 100)}% in cash on average` : ''}.
+        Compare: ${pl && pl.h1 && pl.h2 ? `the same rule without the trend check ${pct(pl.cagr)}/yr (${pct(pl.h1.cagr)} · ${pct(pl.h2.cagr)}), worst fall ${dd(pl.maxDD)} · ` : ''}Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
+        ${cfg.mainOnly ? (E.vMain && E.vMain.h1 && E.vMain.h2 ? `<br>Main Market only: ${pct(E.vMain.cagr)}/yr (${pct(E.vMain.h1.cagr)} · ${pct(E.vMain.h2.cagr)}), worst fall ${dd(E.vMain.maxDD)} — ${E.vMain.cagr < v.cagr - 0.01 ? 'the rule earned clearly less without Nomu stocks' : E.vMain.cagr > v.cagr + 0.01 ? 'the rule earned more without Nomu stocks' : 'about the same without Nomu stocks'}.` : '<br>The Main-Market-only version of this rule is not in these results.') : ''}
         ${E.mine ? `<br><span style="color:var(--tx3)">Results for your weights ${escapeHTML(wk || '')}.</span>` : `<br><span style="color:var(--amb)">These results use the weights ${escapeHTML(wk || '?')}, not yours (${escapeHTML((typeof _btMyWKey === 'function' && _btMyWKey()) || '?')}) — open the Backtest to run it with yours.</span>`}</div>
-      <div style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test. Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
+      <div style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
     </div>`;
   } else if (E) {
-    evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 The loaded backtest results have no “hold while viable” line yet — <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">open the Backtest</a>.</div>`;
+    evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 The loaded backtest results have no line for this rule${trendOn ? ' (with the trend check)' : ''} yet — <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">open the Backtest</a>.</div>`;
   } else {
     evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 Backtest evidence loads with the backtest results (a few seconds after the page opens).</div>`;
   }
   // ── rule settings ──
   const inp = (k, v, lo, hi, lbl) => `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);white-space:nowrap">${lbl} <input type="number" inputmode="numeric" min="${lo}" max="${hi}" value="${v}" onchange="_pv3StratSet(${_jsArg(k)}, this.value)" style="width:48px;font-family:var(--mono);font-size:10px;padding:2px 4px;background:var(--bg2);color:var(--tx);border:1px solid var(--b2);border-radius:4px"></label>`;
-  const isDef = cfg.keepRank === 25 && cfg.keepScore === 65 && cfg.slots === 10;
+  const isDef = cfg.keepRank === 25 && cfg.keepScore === 65 && cfg.slots === 10 && cfg.trend === 'entry';
+  const TREND_OPT = [
+    ['entry', '📈 Buy only in an uptrend (recommended)', 'New buys only when the price is above its 200-day average. A stock you already own is kept by the rank / score rule, even if it dips below its average.'],
+    ['entryExit', '📈📉 Buy and keep only in an uptrend', 'Also a sell signal when a holding falls below its 200-day average. Backtest: smaller falls, but it sells more often and did worse in the second half.'],
+    ['off', 'Off — ignore the trend', 'Buys the best-ranked stocks whatever their price trend (the rule before December 2026).'],
+  ];
+  const trendLbl = (TREND_OPT.find(o => o[0] === cfg.trend) || TREND_OPT[0])[1].replace(/ \(recommended\)$/, '');
+  const radios = TREND_OPT.map(([val, lbl, help]) => `<label style="display:flex;gap:6px;align-items:flex-start;${TS};color:var(--tx2);cursor:pointer;margin-top:4px"><input type="radio" name="pv3-strat-trend" value="${val}" ${cfg.trend === val ? 'checked' : ''} onchange="_pv3StratSet('trend', ${_jsArg(val)})" style="accent-color:var(--acc);margin-top:2px;flex-shrink:0"><span><b style="color:var(--tx)">${lbl}</b><br><span style="color:var(--tx3)">${help}</span></span></label>`).join('');
   const settings = `<details data-sid="cfg" style="margin-top:8px;border-top:1px solid var(--b1);padding-top:6px">
-      <summary style="${TS};color:var(--tx2);cursor:pointer;list-style:none">⚙ Rule settings: keep while rank ≤ ${cfg.keepRank} &amp; score ≥ ${cfg.keepScore} · ${cfg.slots} positions${isDef ? ' (backtested defaults)' : ' <span style="color:var(--amb)">(changed — not backtested)</span>'} ›</summary>
+      <summary style="${TS};color:var(--tx2);cursor:pointer;list-style:none">⚙ Rule settings: keep while rank ≤ ${cfg.keepRank} &amp; score ≥ ${cfg.keepScore} · ${cfg.slots} positions · trend: ${escapeHTML(trendLbl)}${isDef ? ' (backtested defaults)' : ' <span style="color:var(--amb)">(changed)</span>'} ›</summary>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px">
         ${inp('keepRank', cfg.keepRank, cfg.slots, 300, 'Keep while rank ≤')}${inp('keepScore', cfg.keepScore, 0, 100, 'and score ≥')}${inp('slots', cfg.slots, 1, 50, 'Positions')}
-        <button onclick="_pv3StratSet('reset')" style="font-family:var(--mono);font-size:9px;padding:3px 8px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Reset 25 / 65 / 10</button>
+        <button onclick="_pv3StratSet('reset')" style="font-family:var(--mono);font-size:9px;padding:3px 8px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Reset to defaults</button>
       </div>
-      <div style="${TS};color:var(--tx3);margin-top:4px">Saved on this device only. The backtest tested 25 / 65 / 10 (and 25 / 60 / 10); other values are your own rule.</div>
+      <div style="${TS};color:var(--tx3);margin-top:6px;text-transform:uppercase;letter-spacing:.05em;font-size:8px" ${T('trend200')}>Price trend (200-day average) ⓘ</div>
+      ${radios}
+      <div style="${TS};color:var(--tx3);margin-top:4px">Saved on this device only. The backtest tested 25 / 65 / 10 with each trend choice (and 25 / 60 / 10 without the trend check); other values are your own rule.</div>
     </details>`;
   return `<div id="pv3-strategy" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
       <span class="mil" style="margin:0;color:var(--blue)" ${T('hold_viable')}>📋 Strategy — Top-${cfg.slots}, hold while viable</span>
       <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">live rank of ${S.n} scored stocks</span>
     </div>
-    <div style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.</div>
+    <div style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.${cfg.trend === 'entry' ? ` <span ${T('trend200')}>📈 <b>Buy only in an uptrend</b>: a new buy must be in the top ${cfg.keepRank} AND above its 200-day average — otherwise that slot waits in cash.</span>` : cfg.trend === 'entryExit' ? ` <span ${T('trend200')}>📈📉 <b>Buy and keep only in an uptrend</b>: new buys must be in the top ${cfg.keepRank} and above their 200-day average, and a holding that falls below it gets a sell signal.</span>` : ' <span style="color:var(--tx3)">Trend check off.</span>'}</div>
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;margin-top:5px;overflow-wrap:anywhere">${head}</div>
     ${dialHtml}
     <div style="margin-top:6px"><div style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Your stocks</div>
       ${stockRows || noScoreRows ? stockRows + noScoreRows : `<div style="${TS};color:var(--tx3);padding:4px 2px">No Saudi stocks held yet.</div>`}</div>
-    <div style="margin-top:8px"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Suggested buys${S.free ? ` — ${S.free} free slot${S.free === 1 ? '' : 's'}` : ''}</span>${toggle}</div>
+    <div style="margin-top:8px"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Suggested buys${nFree ? ` — ${S.free} of ${nFree} free slot${nFree === 1 ? '' : 's'}` : ''}</span>${toggle}</div>
       ${buysHtml || `<div style="${TS};color:var(--tx3);padding:4px 2px">No candidates.</div>`}</div>
     ${outsideTxt}
     ${evHtml}
@@ -9188,7 +9257,9 @@ const TIPS = {
   technical_score:'Composite score (0–100) based on 1-month momentum, RSI and moving-average position/crossovers. Higher = stronger price trend. Computed on dividend-adjusted (total-return) closes, so an ex-dividend drop is not scored as a fall.',
   buffett_score:  'Score (0–100) based on Warren Buffett\'s criteria from "The Interpretation of Financial Statements": sustained ROE above 15%, low debt, wide margins, and consistent earnings growth. Saudi-tuned: sector-specific ROE thresholds, sector-aware D/E limits (blended with net debt/EBITDA and interest cover), and through-cycle ROE/margins/P/E for cyclical (petrochem, materials, energy) names.',
   combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and Momentum (12-1) scores, with the weights in ⚙ Settings (default = Recommended: 25/0/10/25/15/25). The overall ranking signal used to sort the dashboard; the live rank (#1 = best) orders all scored stocks by it, ties by ticker — exactly as the backtest does.',
-  hold_viable:    'Hold while viable: own the 10 best-ranked stocks by Combined score, then KEEP each one while it stays in the top 25 with a score of 65 or more; sell only when it drops out of the top 25 or below 65, and put the money into the best-ranked stock you do not own. Compared with re-buying the Top-10 every month it trades far less, and in the backtest with the Recommended weights it did better in both halves of the period — but those thresholds were chosen after seeing that same data.',
+  hold_viable:    'Hold while viable: own the 10 best-ranked stocks by Combined score, then KEEP each one while it stays in the top 25 with a score of 65 or more; sell only when it drops out of the top 25 or below 65, and put the money into the best-ranked stock you do not own. Compared with re-buying the Top-10 every month it trades far less, and in the backtest with the Recommended weights it did better in both halves of the period — but those thresholds were chosen after seeing that same data. By default a new buy must also be in an uptrend (price above its 200-day average); if no top-25 stock is, that slot waits in cash.',
+  trend200:       'Trend rule (200-day average): the average of the stock’s last 200 daily closes (≈ 10 months). Price above it = uptrend; below = still falling or not yet recovered. In the backtest (2022–2026, point-in-time), good-value stocks bought while below their 200-day average — near the bottom — did worse, while buying only once the price was back above it raised hold-while-viable from about 11% to 15% a year with a smaller worst fall, in both halves. The filter was chosen after testing 20 price signals on the same data, so expect less in future; in a sharp rebound it buys a little later.',
+  trend_col:      'Trend: price vs its 200-day average (mean of the last 200 cleaned daily closes). ▲ = above (uptrend), ▼ = below. The 📋 Strategy card buys only stocks above it (default rule). Sort: furthest above first.',
   live_rank:      'Live rank: where this stock stands among all scored stocks by Combined score (#1 = best). Ties are broken by ticker, exactly as in the backtest, so the Top-10 and the “rank ≤ 25” rule of the portfolio’s 📋 Strategy card mean the same stocks here as in the backtested results. Changes when scores or your Settings weights change.',
   momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 25% (Recommended weights).',
   momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the Classic weights with Technical’s 20% on Momentum (30/0/35/15/0/20).',
