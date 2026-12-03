@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for the screener table's ⚙ Columns chooser and the Momentum / Rank columns in
+// Unit tests for the screener table's ⚙ Columns chooser and the Momentum / Rank / Trend columns in
 // TASI_Dashboard.html: the stored-preference parser (_parseTableCols), the generated hide-CSS
 // (_tableColsCss) and structural checks that every chooser column has a header and a row cell.
 // The REAL functions are extracted by name (brace-matched) and run in an isolated vm context.
@@ -106,6 +106,32 @@ eq(/<option value="momScore">/.test(html), true, 'sort menu offers Momentum (pho
 }
 eq(/mom_col:\s*'Momentum \(12-1\): how much the stock rose over the past 12 months, skipping the latest month, ranked against all stocks \(100 = strongest\)\. The backtest\\'s strongest single signal/.test(html), true, 'Momentum column tooltip text (TIPS.mom_col)');
 eq(/d\.liveRank/.test(rowTpl) || /d\.liveRank/.test(rt), true, 'rank cell reads d.liveRank (set by the scoring pass)');
+
+// ════════ Trend column (price vs 200-day average — the 📋 Strategy card's trend entry rule) ════════
+eq(KEYS.includes('trd'), true, 'Trend column is in the ⚙ Columns chooser (key trd)');
+eq(TABLE_COLS.find(c => c.k === 'trd').card, 'trend line', 'phone cards show the trend (own line)');
+// an older saved preference (before the Trend column) does not hide it
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['te', 'bu'] }), KEYS).includes('trd'), false, 'Trend column starts visible for an older saved preference');
+eq(_tableColsCss(['trd']), '#scr-tbl .col-trd{display:none!important}', 'hiding Trend → one rule (cards and ⊞ All Columns included)');
+eq(/data-sk="trendPct"/.test(thead) && /onclick="sk\('trendPct'\)"/.test(thead), true, 'Trend header sorts by trendPct');
+eq(/<option value="trendPct">/.test(html), true, 'sort menu offers Trend (phone cards have no headers)');
+{
+  const m = html.match(/^const VALID_SORT_KEYS = new Set\((\[[^\]]*\])\)/m);
+  const keys = m ? JSON.parse(m[1].replace(/'/g, '"')) : [];
+  eq(keys.includes('trendPct'), true, 'trendPct sort survives a reload (VALID_SORT_KEYS)');
+  const a = html.match(/^const SORT_ASC_DEFAULT = new Set\((\[[^\]]*\])\)/m);
+  eq((a ? JSON.parse(a[1].replace(/'/g, '"')) : []).includes('trendPct'), false, 'trend sorts furthest above the average first');
+}
+eq(/if\(sortKey==='trendPct'\)\{ try\{ _trendPctRefresh\(filtData\); \}catch\(e\)\{\} \}/.test(extractFunction('applySort')), true, 'd.trendPct is refreshed before sorting on it');
+eq(/_trend200\(d\)/.test(extractFunction('_trendPctRefresh')), true, 'the column uses the one trend definition (_trend200)');
+eq(/_showTrd/.test(rt) && /_trendPctRefresh\(\[d\]\)/.test(rt) && /'▲':'▼'/.test(rt), true, 'row cell: ▲ / ▼ with the % vs the 200-day average (skipped while hidden)');
+eq(/td\.col-trd \{ grid-row:4; grid-column:1\/-1;/.test(html), true, 'phone card: trend on its own full-width line (row 3 keeps PEG / score / momentum / fair value)');
+eq(/body\.mob-full \.col-tr, body\.mob-full \.col-trd,/.test(html), true, '⊞ All Columns shows the Trend column');
+{
+  const csv = extractFunction('exportCSV');
+  eq(/,Rank,Trend vs 200-day avg'/.test(csv) && /_trend200\(d\)/.test(csv), true, 'CSV export: Trend vs 200-day avg column (last)');
+}
+eq(/trend_col:\s*'Trend: price vs its 200-day average/.test(html), true, 'Trend column tooltip text (TIPS.trend_col)');
 
 console.log(`table columns tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

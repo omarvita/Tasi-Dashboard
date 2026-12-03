@@ -359,6 +359,9 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
   body:not(.mob-full) tr.data-row td.col-sc  { grid-row:3; order:2; }                /* score */
   body:not(.mob-full) tr.data-row td.col-mo  { grid-row:3; order:3; }                /* momentum */
   body:not(.mob-full) tr.data-row td.col-tr  { grid-row:3; order:4; grid-column:span 2; } /* fair val */
+  body:not(.mob-full) tr.data-row td.col-trd { grid-row:4; grid-column:1/-1; font-size:10px; } /* trend vs 200-day avg — own line */
+  body:not(.mob-full) tr.data-row td.col-trd::before { content:'TREND · '; font-family:var(--mono); font-size:8px; color:var(--tx3); letter-spacing:.08em; }
+  body:not(.mob-full) tr.data-row td.col-trd .trd-l { display:inline !important; }
   /* Stats line: small uppercase label above each value */
   body:not(.mob-full) tr.data-row td.col-peg::before,
   body:not(.mob-full) tr.data-row td.col-sc::before,
@@ -407,7 +410,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
      auto layout pack columns by content instead of desktop's fixed 82px each. */
   body.mob-full .col-pe, body.mob-full .col-eg, body.mob-full .col-peg,
   body.mob-full .col-fu, body.mob-full .col-te, body.mob-full .col-bu,
-  body.mob-full .col-tr, body.mob-full .col-st, body.mob-full .col-cp,
+  body.mob-full .col-tr, body.mob-full .col-trd, body.mob-full .col-st, body.mob-full .col-cp,
   body.mob-full .col-vw { display:table-cell !important; }
   body.mob-full .tw { overflow-x:auto; -webkit-overflow-scrolling:touch; }
   body.mob-full .tw > table { min-width:680px; }
@@ -651,6 +654,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <select id="ss" onchange="doSort()">
       <option value="combined">Sort: Combined Score</option>
       <option value="momScore">Sort: Momentum (12-1) ★</option>
+      <option value="trendPct">Sort: Trend (vs 200-day avg)</option>
       <option value="buffett">Sort: Buffett</option>
       <option value="fundamental">Sort: Fundamental</option>
       <option value="technical">Sort: Technical</option>
@@ -671,7 +675,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
       <option value="Watch">Watch</option>
     </select>
     <button class="rbtn" id="wl-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleWatchlistFilter()" title="Show only watchlisted stocks">☆ Watchlist</button>
-    <button class="rbtn mob-only" id="mob-cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleMobCols()" title="Show every desktop column — P/E, PEG, Fundamental, Technical, Buffett, Momentum, Fair Value, watchlist ★, compare ⊕ — with horizontal scroll (hide any with ⚙ Columns)">⊞ All Columns</button>
+    <button class="rbtn mob-only" id="mob-cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleMobCols()" title="Show every desktop column — P/E, PEG, Fundamental, Technical, Buffett, Momentum, Trend, Fair Value, watchlist ★, compare ⊕ — with horizontal scroll (hide any with ⚙ Columns)">⊞ All Columns</button>
     <button class="rbtn" id="cols-btn" style="font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3)" onclick="toggleColsPanel()" title="Choose which columns the table shows (saved on this device)" aria-expanded="false" aria-controls="cols-panel">⚙ Columns</button>
   </div>
   <div class="cols-panel" id="cols-panel" style="display:none"></div>
@@ -691,6 +695,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
         <th class="col-te" style="width:82px;cursor:pointer" onclick="sk('technical')" data-sk="technical">Tech. <span class="tha">↕</span></th>
         <th class="col-bu" style="width:82px;cursor:pointer" onclick="sk('buffett')" data-sk="buffett">Buffett <span class="tha">↕</span></th>
         <th class="col-mo" style="width:78px;cursor:pointer" onclick="sk('momScore')" data-sk="momScore">Mom<span class="mo-star">★</span> <span class="tha">↕</span></th>
+        <th class="col-trd" style="width:62px;cursor:pointer" onclick="sk('trendPct')" data-sk="trendPct" title="Price vs its 200-day average (▲ above = uptrend, ▼ below). Click to sort.">Trend <span class="tha">↕</span></th>
         <th class="col-sc" style="width:82px;cursor:pointer" onclick="sk('combined')" data-sk="combined">Score <span class="tha">↓</span></th>
         <th class="col-sig" style="width:48px">Signal</th>
         <th class="col-tr" style="width:66px;cursor:pointer" onclick="sk('dcfUpside')" title="DCF Fair Value vs current price" data-sk="dcfUpside">Fair Val <span class="tha">↕</span></th>
@@ -11981,6 +11986,7 @@ function applySort(){
   const dir = sortAsc ? 1 : -1;
   // d.momScore is written by the live momentum universe — refresh it (memoized, cheap) before sorting on it
   if(sortKey==='momScore'){ try{ _momUniverseLive(); }catch(e){} }
+  if(sortKey==='trendPct'){ try{ _trendPctRefresh(filtData); }catch(e){} }
   filtData.sort((a,b)=>{
     // Unscored stocks always go to bottom regardless of direction
     const aU=a.noHardcodedData&&!a.priceLoaded&&a.combined==null;
@@ -12024,6 +12030,7 @@ const TABLE_COLS = [
   { k:'te',  label:'Technical score' },
   { k:'bu',  label:'Buffett score' },
   { k:'mo',  label:'Momentum (12-1) ★',         card:'momentum' },
+  { k:'trd', label:'Trend (vs 200-day average)', card:'trend line' },
   { k:'sc',  label:'Combined score',            card:'score' },
   { k:'sig', label:'Signal (Buy/Hold/Watch)',   card:'signal chip' },
   { k:'tr',  label:'Fair value / analyst target', card:'fair value' },
@@ -12077,6 +12084,8 @@ function _colsApply() {
   }
   const th = document.querySelector('#scr-tbl th.col-mo');
   if (th && TIPS.mom_col) th.dataset.tip = TIPS.mom_col;
+  const thT = document.querySelector('#scr-tbl th.col-trd');
+  if (thT && TIPS.trend_col) thT.dataset.tip = TIPS.trend_col;
 }
 function _colsRenderPanel() {
   const p = document.getElementById('cols-panel');
@@ -12131,6 +12140,12 @@ function _momRawMap(u) {
   return m;
 }
 
+// Screener Trend column: d.trendPct = price ÷ 200-day average − 1 (_trend200; null without a reading) on
+// every stock of the list — refreshed before a sort on it and per visible row (cheap: the cleaned closes are
+// memoized per closes array, the average is 200 additions).
+function _trendPctRefresh(list) {
+  for (const d of list || []) { if (!d) continue; let t = null; try { t = _trend200(d); } catch (e) { t = null; } d.trendPct = t && t.pct != null ? t.pct : null; d._trendSma = t ? t.sma : null; }
+}
 function prevPage(){if(curPage>1){curPage--;renderTable();}}
 function nextPage(){if(curPage*PG<filtData.length){curPage++;renderTable();}}
 
@@ -12141,7 +12156,7 @@ function renderTable(){
   if(!page.length){tb.innerHTML=`<tr><td colspan="19" class="ls">No results.</td></tr>`;updatePager();return;}
   // Momentum column: ONE memoized pass over the live universe per render (skipped while the column
   // is hidden); each visible row then only looks its score up and reads its own 12-1 return.
-  const _showMo = !_tblHidden.has('mo');
+  const _showMo = !_tblHidden.has('mo'), _showTrd = !_tblHidden.has('trd');
   let _mu = null, _muRaw = null;
   if(_showMo){ try{ _mu=_momUniverseLive(); _muRaw=_mu?_momRawMap(_mu):null; }catch(e){ _mu=null; _muRaw=null; } }
   tb.innerHTML=page.map((d,i)=>{
@@ -12160,6 +12175,15 @@ function renderTable(){
     const moCell = !_showMo ? '' : ms!=null
       ? `${bar(ms)}<div class="mo-raw">${mRaw!=null?`<span class="mo-rl">12-1 </span>${mRawTxt}`:''}</div>`
       : `<span class="nav">—</span>`;
+    // Trend vs the 200-day average (skipped while the column is hidden)
+    let trdCell = '', trdTip = '';
+    if(_showTrd){
+      _trendPctRefresh([d]);
+      const tp=d.trendPct;
+      trdCell = tp==null ? '<span class="nav">—</span>'
+        : `<span style="font-family:var(--mono);font-size:10px;font-weight:600;color:${tp>0?'var(--green)':'var(--amb)'}">${tp>0?'▲':'▼'} ${_stratPct(tp)}</span><span class="trd-l" style="display:none;font-family:var(--mono);font-size:9px;color:var(--tx3)"> ${tp>0?'above':'below'} its 200-day average${tp>0?' (uptrend)':' — wait for the trend to turn'}</span>`;
+      trdTip = tp==null ? 'No 200-day reading yet (under ~200 trading days of prices)' : `Price ${_stratPct(tp)} vs its 200-day average (${d._trendSma!=null?d._trendSma.toFixed(2):'?'} SAR) — ${tp>0?'uptrend: the Strategy card may buy it':'below: the Strategy card waits'}`;
+    }
     const moTip = ms!=null
       ? `Momentum 12-1: ${ms}/100 (rank vs all stocks)${mRaw!=null?` · return ${mRaw>=0?'+':''}${(mRaw*100).toFixed(1)}% from 12 months ago to 1 month ago`:''}`
       : 'No momentum score — less than a year of prices';
@@ -12205,6 +12229,7 @@ function renderTable(){
       <td class="col-te">${bar(d.technical)}</td>
       <td class="col-bu">${unscored?'<span class="nav">—</span>':bar(d.buffett??50)}</td>
       <td class="col-mo" title="${moTip}">${moCell}</td>
+      <td class="col-trd" title="${trdTip}">${trdCell}</td>
       <td class="col-sc" style="min-width:60px">${unscored?'<span class="nav" style="font-size:11px">Unscored</span>':bar(d.combined??50)}</td>
       <td class="col-sig" style="min-width:40px"><span class="badge ${sig.cls}">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?_fvConflictChip(d):''}</td>
       <td class="col-tr">${(()=>{
@@ -12419,7 +12444,7 @@ function saveUIState(){
   }catch(e){}
 }
 
-const VALID_SORT_KEYS = new Set(['combined','fundamental','technical','buffett','pegScore','pe','peg','dy','roe','npm','rg','eg','price','change','mktCap','dcfUpside','momScore','liveRank']);
+const VALID_SORT_KEYS = new Set(['combined','fundamental','technical','buffett','pegScore','pe','peg','dy','roe','npm','rg','eg','price','change','mktCap','dcfUpside','momScore','liveRank','trendPct']);
 function restoreUIState(){
   try{
     const raw=localStorage.getItem('TASI_ui_state');
@@ -22317,10 +22342,11 @@ function exportCSV(){
       new Date().toISOString().slice(0,10),
       (()=>{ try{ const s=_momScoreOf(d); return s!=null?s:''; }catch(e){ return ''; } })(),
       mRaw!=null?(mRaw*100).toFixed(2)+'%':'',
-      (typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:''
+      (typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:'',
+      (()=>{ try{ const t=_trend200(d); return t&&t.pct!=null?(t.pct*100).toFixed(2)+'%':''; }catch(e){ return ''; } })()
     ].map(_csvCell).join(',');
   });
-  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date,Momentum 12-1,Momentum 12-1 return,Rank';
+  const hdr = 'Ticker,Name,Sector,Type,Price SAR,Change%,PE,PB,ROE,Net Margin,DE,Div Yield,Rev Growth,EPS Growth,PEG,FCF,Revenue B,Net Income B,Assets B,Fundamental,Technical,Buffett,Combined,Signal,Moat,Data Date,Momentum 12-1,Momentum 12-1 return,Rank,Trend vs 200-day avg';
   const nl='\n';downloadBlob(hdr+nl+rows.join(nl),'text/csv',`TASI_${new Date().toISOString().slice(0,10)}.csv`);
   showToast('CSV exported — '+allData.length+' stocks');
 }
@@ -22337,7 +22363,8 @@ function exportJSONFlat(){
     criteria:d.criteria,price_history:d.closes,data_date:new Date().toISOString().slice(0,10),
     momentum_12_1:(()=>{ try{ return _momScoreOf(d); }catch(e){ return null; } })(),
     momentum_12_1_return:(()=>{ try{ return _momRawFor(d); }catch(e){ return null; } })(),
-    rank:(typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:null
+    rank:(typeof d.liveRank==='number'&&d.liveRank>0)?d.liveRank:null,
+    trend_vs_200d_avg:(()=>{ try{ const t=_trend200(d); return t&&t.pct!=null?t.pct:null; }catch(e){ return null; } })()
   }));
   downloadBlob(JSON.stringify(data,null,2),'application/json',`TASI_${new Date().toISOString().slice(0,10)}.json`);
   showToast('JSON exported — '+allData.length+' stocks');
