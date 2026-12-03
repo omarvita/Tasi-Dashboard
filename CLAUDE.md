@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (389 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 27) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 27) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -728,3 +728,13 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   growers look like spikes (k=2 ≈ 40%/yr growth, k=3 ≈ 65%/yr). Today k=3 full: Bahri 84→71 (#19; FV upside +38%→−22%), Al Akaria
   #10→#69. VERDICT: NOT adopted; re-run when 5 full annual years exist (6–12 months). Implementation recipe (if ever): `_profitSpikeRatio`,
   `_isCyclicalFor`, call sites 9660/9667/9925/9928/10138/10260/10559, scorePEG cycX, 13025, 14562, 17137 (normPE medians all sectors).
+- 2026-12-03 (v20261203j, DEPLOYED): owner: "put a note on stocks with potential trap earnings that does not affect the analysis".
+  INFO-ONLY profit-spike note: `_profitSpike(d)` (next to `_normalizedEarnings`; TTM NI via `_ttmSum` on quarterly IS newest-first ÷
+  3–5y avg annual NI; null for half-year filers / < 3 FYs / avg ≤ 0; `revRatio` = TTM revenue ÷ avg annual revenue of the same years;
+  `flag` = ratio ≥ `_PROFIT_SPIKE_X` 3; WeakMap cache keyed by rawTwelveData + row counts/dates), `_profitSpikeWhy` (revenue ≥ 0.6×ratio →
+  sales boom; revenue ≥ 2× → cyclical boom, margins widened more; else margin jump / one-off gain; null revenue → unclear),
+  `_spikeTip`, `_spikeChip(d, sz)` (amber "⚠ spike" in screener name cell + phone card; "⚠ profit spike N×" in stock header),
+  `.spike-note` line in the stock-page Combined box, `_spikeShort` on 📋 Strategy card rows (holdings, buys, waiting), radar reason +
+  `_stockOpportunity().spike` (score/zone/signal untouched). NOTHING in scoring reads it — verified: signals builder reproduces all 246
+  Combined, top 10 unchanged. Today flags 9: 4030 7.4× (rev 3.5× → cyclical boom), 2070 35.7×, 1304 4.6×, 4020 4.3×, 2190 3.5×, 6001 3.2×,
+  4325 3.1×, 8100 3.1×, 2320 3.0×. Tests +9 (run_tests 398). Guide v2.8 (screener badges, stock-page table row, glossary "Profit Spike").
