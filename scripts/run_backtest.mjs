@@ -7,6 +7,8 @@
 // when the result looks broken, so the workflow opens an issue instead of committing nonsense.
 //   node scripts/run_backtest.mjs            (BT_PORT=8791 by default; BT_CHROMIUM=/path optional)
 // Public data only: the page is opened in a fresh profile, so no portfolio can be present.
+// Encrypted snapshots (data encryption switched on, scripts/lib/data_crypto.mjs): DATA_KEY is handed to the page
+// as localStorage tasi_data_key before any page script runs — the page decrypts them itself, exactly as on a phone.
 import http from 'node:http';
 import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, normalize, extname, sep } from 'node:path';
@@ -101,16 +103,21 @@ try {
     if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Number(u.port) === PORT) return route.continue();
     return route.abort();   // Yahoo, proxies, Google, CDN: the page must run on the snapshots alone
   });
+  const dataKey = (process.env.DATA_KEY || '').trim();
+  if (dataKey) await ctx.addInitScript(k => { try { localStorage.setItem('tasi_data_key', k); } catch (e) {} }, dataKey);
   const page = await ctx.newPage();
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e && e.message || e)));
   page.on('console', m => { const t = m.text(); if (t.startsWith('[BT]')) log(t); });
   await page.goto(`http://127.0.0.1:${PORT}/TASI_Dashboard.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   log('page loaded — waiting for the market + statements snapshots…');
-  await page.waitForFunction(() =>
+  await page.waitForFunction(() => window._dataLocked ||
     typeof _btRun === 'function' && window._snapGenerated > 0 && typeof _stmtSnapGenerated !== 'undefined' && _stmtSnapGenerated > 0 &&
     allData.filter(d => d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly) && (d.closes || []).length > 200).length > 150,
     null, { timeout: 180000, polling: 1000 });
+  // An encrypted snapshot the page could not open → fail now with the reason (instead of a 3-minute timeout)
+  const locked = await page.evaluate(() => window._dataLocked);
+  if (locked) throw new Error(`${locked.url} is encrypted and the page could not open it (${locked.reason}) — ${dataKey ? 'is the DATA_KEY secret the passphrase the data jobs used?' : 'DATA_KEY is not set for this job'}`);
   const info = await page.evaluate(() => ({ stocks: allData.length, withCloses: allData.filter(d => (d.closes || []).length > 60).length,
     withStmts: allData.filter(d => d.rawTwelveData && d.rawTwelveData.annual).length, market: new Date(window._snapGenerated).toISOString(),
     statements: new Date(_stmtSnapGenerated).toISOString(), events: Object.keys(_corpEv).length }));
