@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -38,6 +38,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day).
 - `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY 03:00 UTC; backtest.yml re-runs after it via workflow_run) — Yahoo,
   then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
+- `scripts/build_signals.mjs` → `data/signals.json` (Action `signals.yml` after every successful market-data / statements run;
+  headless page like run_backtest; pure diff `scripts/lib/signals_diff.mjs`) — see SIGNALS FEED section.
 - `docs/guide.html` user guide (update when behaviour changes).
 - `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys). Owner decided (2026-12-01)
   to KEEP it — don't propose deleting it again.
@@ -249,6 +251,55 @@ Work split (2 worktree agents):
   3-yr windows). Deployed v20261202c. Guide v1.9.
   NEXT (owner decision): adopt hold-while-viable as a portfolio rule? swap Technical→momentum (keep 20%)? re-check
   after 6–12 more months of weekly backtests.
+
+## SIGNALS FEED `data/signals.json` (app project step #26) — built 2026-12-03 (agent branch; deploy = coordinator)
+Owner chose: INSTALLABLE WEB APP first (PWA: periodic background check + notifications), native Android app later. BOTH read
+`data/signals.json` (public, same origin as the dashboard) and recompute Combined from `comp` with the owner's OWN weights.
+- Builder `scripts/build_signals.mjs` (Playwright, `SIG_PORT` default 8793, `SIG_OUT` = other output/previous file for local tests;
+  same serve + block-every-other-host approach as run_backtest): waits for both snapshots applied, then for the page to SETTLE (no
+  `_fvRunning`/`_fvTimer`/`_rescoreTimer`/`_momRescoreT` pending AND a hash of combined/dcfUpside/momScore/fundamental/pegScore
+  unchanged for 3 polls; ~5 s locally), runs `_rescoreAll()` twice (2nd must change 0) + `_liveRankRefresh()`, reads the page's OWN
+  values. Fresh profile → DEFAULT weights, no portfolio/watchlist can exist. REFUSES to write (exit 1 → issue) when: any Combined is
+  not reproduced by `combinedFrom(comp, weights)`; ranks are not 1..N in (Combined desc, ticker asc) order (overall and per market);
+  page weights ≠ `_DEFAULT_SCORE_WEIGHTS` or page `WEIGHT_KEYS` ≠ lib; stale scores; the page's signal zones drifted from `signalOf`
+  (probes `_stockOpportunity(...).zone` + `getSig` at 0/44/45/64/65/74/75/100); < 200 stocks / ranked, < 150 fair values or < 150
+  stocks with quarterly statements. Verified locally: a lib with BUY at 66 → refused, nothing written; corrupt previous file → warning
+  + fresh event list ("init").
+- Pure lib `scripts/lib/signals_diff.mjs` — the FULL schema v1 is documented in its header. `signalOf`, `combinedFrom` (mirrors
+  normalizeScoreWeights + `_combinedWith` incl. float ORDER: weights ÷ total first — a raw-weight version mis-rounds 7 of 4,000 fuzz
+  cases), `fairValueScore` (= dcfUpsideToScore), `periodLabel`, `diffSignals`, `mergeEvents`, `buildEvents`, `formatSignals` (one stock
+  / one event per line → small git diffs). Tests: tests/signals.test.mjs (75; parity fuzz against the page's own calcCombined).
+- Schema v1 (short): `{v:1, generated, generatedISO, src{market,statements}, weights{fundamental..momentum}, counts{stocks,scored,
+  ranked,main,nomu,fv}, market{dial{state,breadth200,breadthN,tasi12m,text}|null, stmtLatestDueQuarter, stmtHaveDue},
+  assets{gold,btc: {score,zone,model}|null}, stocks{tk: {n,s,nomu,dl?,c,sig,r,rm,comp{f,t,b,p,fv,m},fv?,fvUp?,fvPE?,mom?,mr?,pio?,
+  pioN?,q?,a?}}, events[{t,tk,type,msg,…}]}`. comp keys follow WEIGHT_KEYS order (f=fundamental t=technical b=buffett p=peg fv=dcf
+  m=momentum); null = no data → left out of the blend. sig: STRONG BUY ≥75 / BUY 65–74 / HOLD 45–64 / SELL <45. fv = fair value per
+  share (SAR), fvUp in % (0.1), fvPE = only the P/E estimate (comp.fv null, as the dashboard never scores it). NO prices, NO statement
+  figures, NO portfolio. ~64 KB.
+- Events (diff vs the previous file, exact rules, no hysteresis): `statement` (q/a moved LATER; regressions ignored), `signal` (sig
+  changed, both scores non-null; `cross` lists 65/75 — those ARE the BUY / STRONG BUY boundaries, so the requested "Combined crossed
+  65/75" event is folded into it: no double notification), `rank` (top-25 in/out; null rank = outside), `fv` (upside < 30 → ≥ 30, both
+  numbers, new one not P/E-only), `zone` (gold/BTC radar zone, tk 'GOLD'/'BTC'), `new` (stock not in previous file), `reset` (default
+  weights changed → signal/rank/fv/new suppressed for that update; statements still reported), `init` (first / unreadable / other-
+  version previous file). Dedupe: a fresh event identical (all fields but t) to the LATEST kept event of its group (tk+type+kind/asset)
+  is dropped (statement flapping Q3→Q2→Q3); alternating up/down/up is kept. 30 days, newest first, cap 500.
+- Workflow `.github/workflows/signals.yml` "Signals feed": workflow_run after "Market data snapshot" / "Statements snapshot" (branch
+  main, conclusion success only) + workflow_dispatch + push of the builder/lib/workflow (→ first file right after deploy, with one
+  "init" event). Checkout `ref: main` on workflow_run (newest main incl. previous signals.json — queued runs). Playwright 1.63.0 like
+  backtest.yml; commits ONLY data/signals.json (pull --rebase, 3 push attempts); deduped issue "Signals workflow failed".
+  data/signals.json is NOT committed on the branch — the first workflow run creates it. Tests CI now also triggers on scripts/lib/**.
+- HOW THE APP (PWA now, Android later) USES IT: fetch `…/data/signals.json` (no-store) in the periodic background check; keep the
+  owner's watchlist / holdings / alert rules ON THE DEVICE ONLY (never sent anywhere). Notify on `events` for those tickers (+ GOLD/BTC
+  if held, + null-tk info). Own weights: c' = combinedFrom(comp, W) — the EXACT float order of the lib (port it 1:1, or import the lib
+  in the PWA); sig' = signalOf(c'); re-rank stocks without `dl` by (c' desc, ticker asc); then diff c'/sig'/rank' against the copy the
+  app saw last (the server events follow DEFAULT weights). Live price p: upside = fv/p − 1, comp.fv = fairValueScore(upside) unless
+  fvPE. If the app was offline > 30 days, diff its own last copy instead of relying on `events`.
+- Encryption (other agent, owner decision pending): if data/*.json get encrypted, signals.json should follow the same scheme — the
+  builder's only I/O is `readPrev()` and the final writeFileSync; it reads snapshots through the page, like run_backtest.
+- Local run 2026-12-03 (market snapshot 2026-12-02 23:39 UTC, statements 03:28): 247 stocks (246 scored + ranked; 8270 delisted),
+  Main 227 / Nomu 19, 234 fair values, all 246 Combined reproduced; STRONG BUY 11 / BUY 36 / HOLD 128 / SELL 71; dial weak (17% above
+  200-day, TASI −3%/12m); due Q3-2026, 203/247 have it; gold 21 avoid, BTC 76 strong; top 3 4030 84, 2286 83, 4012 80. A doctored
+  previous file produced every event type.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
@@ -525,8 +576,19 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   hidden when empty via `.sp-log:empty`); `<details id="sp-advanced">` holds Retrieve All / Load from Drive / Recalculate / Validate /
   Clear Cache / DCF-WACC / Stock universe / scheduled auto-refresh. All element IDs unchanged. Owner asked whether data-file encryption
   needs input from him → answered: one GitHub secret + typing the passphrase once per device; awaiting go-ahead.
+- 2026-12-03 SIGNALS FEED (agent branch, NOT deployed; no V bump needed — page unchanged): `scripts/build_signals.mjs`,
+  `scripts/lib/signals_diff.mjs`, `.github/workflows/signals.yml`, tests/signals.test.mjs (75) — see SIGNALS FEED section. Owner chose
+  PWA first (periodic background check + notifications), native Android later; both read data/signals.json. NEXT: #27 the PWA.
 
 - 2026-12-03 (agent branch, NOT deployed — no V bump/changelog): OPTIONAL DATA ENCRYPTION built DORMANT — see the "DATA ENCRYPTION"
   section above (data_crypto.mjs, `_fetchDataJSON`, Settings → Privacy data passphrase, workflows two-key switch, activation checklist,
   repo-growth warning). Deploying it changes nothing until the owner adds secret DATA_KEY + variable DATA_ENCRYPT=1. Note: the deploy
   touches scripts/lib/** and the three data workflows → their push triggers start one statements, market and backtest run (plain output).
+- 2026-12-03 (v20261203e, DEPLOYED): merged dormant DATA ENCRYPTION (agent; see its section) + SIGNALS FEED (agent; see its section).
+  build_signals.mjs + signals.yml also get DATA_KEY injection (page decrypts like run_backtest). Owner chose: installable web app (PWA)
+  FIRST, native Android later. PWA files started: icons/ (icon.svg + 192/512/maskable/apple-touch PNGs), manifest.webmanifest (not
+  linked yet). NEXT: sw.js (offline + periodicsync → signals.json, filter by on-device watch list in IndexedDB, notifications,
+  click → #stock=), page hooks (manifest link, SW register, IndexedDB mirror, Settings "📲 App & alerts", in-app new-alerts list).
+  Encryption caveat from agent: encrypted snapshots defeat git delta compression → ~70 MB/month repo growth once ON (consider Pages
+  deploy-artifact instead of committing data files before activating).
+

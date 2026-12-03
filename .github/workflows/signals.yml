@@ -1,0 +1,90 @@
+name: Signals feed
+
+# data/signals.json — the dashboard's own per-stock signals (Combined score + its components, signal zone,
+# live rank, fair value, momentum, Piotroski, latest statement periods), the market risk dial, the gold /
+# bitcoin radar zones and a 30-day list of change events, for the installable / Android app's
+# notifications. scripts/build_signals.mjs runs TASI_Dashboard.html in headless Chromium on the bundled
+# snapshots (every other host blocked; fresh profile → default weights, no portfolio can exist).
+# Public, derived data only. Runs after every SUCCESSFUL market-data or statements run (their commit is
+# already on main by then), on demand, and when the builder itself changes.
+on:
+  workflow_run:
+    workflows: ['Market data snapshot', 'Statements snapshot']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build_signals.mjs'
+      - 'scripts/lib/signals_diff.mjs'
+      - '.github/workflows/signals.yml'
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: signals
+  cancel-in-progress: false
+
+jobs:
+  signals:
+    # A failed data run committed nothing new — nothing to re-score.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # After a data run: the NEWEST main (its snapshot commit + the previous signals.json the events are
+          # diffed against), not the commit the trigger recorded — runs queue behind each other.
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install Playwright (pinned) + Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Build signals feed
+        run: node scripts/build_signals.mjs
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+
+      - name: Commit signals if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/signals.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: signals feed $(date -u +'%Y-%m-%d %H:%M UTC')"
+            # Only this job writes data/signals.json, so the rebase is always clean; retry in case another
+            # data job pushed to main at the same moment.
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase origin main && git push origin main; then ok=1; break; fi
+              sleep $((i * 10))
+            done
+            [ "$ok" = 1 ]
+          fi
+
+      # A silently failing feed leaves the app on old signals — file an issue. Dedup by title.
+      - name: Open issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Signals workflow failed"
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number --jq '.[0].number' || echo "")
+          BODY="Run failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} ($(date -u +'%Y-%m-%d %H:%M UTC')). data/signals.json is not refreshed until this is fixed (the app keeps the last good feed; the build refuses to publish scores it cannot verify)."
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+          fi
