@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 42; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -438,4 +438,12 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   First daily statements run on main: ~186 behind stocks × 6 pages + 60 history backfills ≈ 30 min (timeout 50).
   VERIFY NEXT SESSION: statements-data run log (coverage, "core x/y", no failure issue), backtest run after it (self-checks pass).
   NEXT: #26 signals.json + change events, #27 Android app.
+- 2026-12-03 (v20261203b, DEPLOYED): owner screenshots (2320 Al-Babtain: blank EBITDA/op. income/capex/FCF/ST debt in older + newest
+  quarters). Cause: Yahoo gives only ~6 recent quarters with all fields; StockAnalysis-filled periods carried only fields that passed the
+  STRICT rule (every shared quarter within 3%). Probe (30 stocks): same definition for gp/capex/fcf/dividends/interest/LT debt (median
+  ≤1% for 22–27 of 30) and op. income (≤3% for 21–22) — failures were one-off restated quarters; EBITDA (≤1% for 2/30) and ST debt
+  (SA often = current portion of LTD only) genuinely differ. New `agrees()`: strict OR robust (n≥3, median ≤ tol, ≥75% within 10%);
+  `SAME_DEF` fields Yahoo never reports for a stock taken ('no-overlap') when that statement's core verified; `SA_RULES_V = 2` →
+  every stock re-passed once (saCheck.v; SA_HIST_PER_RUN default 100) — only adds. Statement tables `.ft`: sticky first column.
+  VERIFY: statements run log "accepted fields by rule", 2320 quarterly capex/FCF/op. income filled after the re-pass.
 
