@@ -250,16 +250,24 @@ async function supplementFromStockAnalysis() {
   if (process.env.SA_SUPPLEMENT === '0') { console.log('StockAnalysis supplement: disabled'); return res; }
   const now = Date.now(), expQ = latestExpectedQuarter(now), expFY = expectedFiscalYear(now);
   const todo = [];
+  // One-time HISTORY backfill: every stock gets one full pass (quarterly + annual) that adds the older
+  // periods StockAnalysis has (≈ 20 quarters / 5 fiscal years) — at most HIST_PER_RUN stocks per run, so the
+  // whole list is done within a few daily runs. Only adds; never replaces (mergeInto).
+  const HIST_PER_RUN = +(process.env.SA_HIST_PER_RUN || 60);
+  let histBudget = HIST_PER_RUN;
   for (const t of tickers) {
     const e = statements[t] || {};
     const q = !e.quarterly || !(latestDate(e.quarterly) >= expQ) || hasRecentGap(e.quarterly, now);
     const aL = latestDate(e.annual); const a = !aL || +aL.slice(0, 4) < expFY;
-    if (!q && !a) continue;
+    const c = saCheck[t];
+    const histDue = !c?.hist;
     // Polite: a stock already checked recently waits — 18 h if the last check found something, 3 days if not.
-    const c = saCheck[t]; if (c && now - c.ts < (c.found ? 18 * 36e5 : 3 * 864e5)) continue;
-    todo.push({ t, periods: [q && 'quarterly', a && 'annual'].filter(Boolean) });
+    const recent = c && now - c.ts < (c.found ? 18 * 36e5 : 3 * 864e5);
+    if ((q || a) && !recent) { todo.push({ t, periods: histDue ? ['quarterly', 'annual'] : [q && 'quarterly', a && 'annual'].filter(Boolean), hist: histDue }); continue; }
+    if (histDue && histBudget > 0) { histBudget--; todo.push({ t, periods: ['quarterly', 'annual'], hist: true }); }
   }
-  console.log(`StockAnalysis supplement: latest due quarter ${expQ}, fiscal year ${expFY} · ${todo.length} stocks to check`);
+  const nHist = todo.filter(x => x.hist).length, histLeft = tickers.filter(t => !saCheck[t]?.hist).length - nHist;
+  console.log(`StockAnalysis supplement: latest due quarter ${expQ}, fiscal year ${expFY} · ${todo.length} stocks to check (${nHist} with the one-time history backfill; ${Math.max(0, histLeft)} left for later runs)`);
   if (!todo.length) return res;
 
   let consecFail = 0, lastReq = 0;
@@ -291,7 +299,7 @@ async function supplementFromStockAnalysis() {
     s[period] = [...new Set([...(s[period] || []), ...dates])].sort().reverse().slice(0, 12);
     s.ts = Date.now(); res.periodsAdded += dates.length; res.changed = true;
   };
-  for (const { t, periods } of todo) {
+  for (const { t, periods, hist } of todo) {
     if (res.aborted) break;
     const code = t.replace(/\.SR$/, ''); let found = false; res.checked++;
     for (const period of periods) {
@@ -316,18 +324,25 @@ async function supplementFromStockAnalysis() {
       }
       note(t, period, [...added]);
     }
-    saCheck[t] = { ts: Date.now(), found };
+    saCheck[t] = { ts: Date.now(), found, ...(saCheck[t]?.hist ? { hist: saCheck[t].hist } : {}) };
+    if (hist && !res.aborted) saCheck[t].hist = Date.now();
   }
 
   // Statements with no Yahoo rows at all: nothing to verify against. Use StockAnalysis only when the
   // verified comparisons agreed broadly this run (same units/definitions), first candidate key per field.
   const tot = Object.values(ver).reduce((a, v) => ({ ok: a.ok + v.ok, n: a.n + v.ok + v.mismatch }), { ok: 0, n: 0 });
-  const trust = tot.n >= 50 && tot.ok / tot.n >= 0.8;
+  // Trust is judged on the CORE figures only (definitions of EBITDA / operating income / FCF legitimately
+  // differ between providers and are verified per stock anyway), and unverified statements get core figures only.
+  const CORE = { is: ['revenue', 'net_income', 'eps'], bs: ['total_assets', 'total_liabilities', 'total_equity', 'cash_and_equivalents'], cf: ['operating_activities', 'investing_activities', 'financing_activities'] };
+  const coreF = new Set(Object.values(CORE).flat());
+  const core = Object.entries(ver).filter(([f]) => coreF.has(f)).reduce((a, [, v]) => ({ ok: a.ok + v.ok, n: a.n + v.ok + v.mismatch }), { ok: 0, n: 0 });
+  const trust = core.n >= 50 && core.ok / core.n >= 0.85;
   let unverifiedStocks = 0;
   if (deferred.length && trust) {
     const seen = new Set();
     for (const { t, period, kind, fd } of deferred) {
       const chosen = chooseKeys(fd, null, kind, true);
+      for (const f of Object.keys(chosen)) if (!CORE[kind].includes(f)) chosen[f] = { key: null, why: 'unverified, not a core figure' };
       const rows = rowsFromChosen(fd, chosen, kind); if (!rows.length) continue;
       const cap = period === 'quarterly' ? STMT_QTR_MAX : STMT_ANNUAL_MAX;
       statements[t] = statements[t] || {};
@@ -339,8 +354,8 @@ async function supplementFromStockAnalysis() {
     }
   }
   console.log(`StockAnalysis: checked ${res.checked} stocks · ${res.periodsAdded} periods added · ${res.fieldsFilled} empty fields filled` +
-    ` · ${unverifiedStocks} stocks without any Yahoo statements filled${deferred.length && !trust ? ` (SKIPPED ${deferred.length} statements: verification agreed on only ${tot.ok}/${tot.n} fields)` : ''}${res.aborted ? ' · STOPPED EARLY' : ''}`);
-  console.log(`StockAnalysis verification (fields agreeing with Yahoo on shared periods): ${tot.ok}/${tot.n} — ` +
+    ` · ${unverifiedStocks} stocks filled where Yahoo has no statement (core figures only)${deferred.length && !trust ? ` (SKIPPED ${deferred.length} statements: core figures agreed on only ${core.ok}/${core.n})` : ''}${res.aborted ? ' · STOPPED EARLY' : ''}`);
+  console.log(`StockAnalysis verification (fields agreeing with Yahoo on shared periods): ${tot.ok}/${tot.n}, core ${core.ok}/${core.n} — ` +
     Object.entries(ver).map(([f, v]) => `${f} ${v.ok}/${v.ok + v.mismatch}`).join(', '));
   const topR = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 10);
   if (topR.length) console.log('  most common mismatches: ' + topR.map(([r, n]) => `${r} ×${n}`).join(' · '));
