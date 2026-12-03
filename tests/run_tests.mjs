@@ -1198,6 +1198,8 @@ await import('./table_cols.test.mjs');
 await import('./panel_tabs.test.mjs');
 // server statements supplement (StockAnalysis): literal parser, per-field verification vs Yahoo, merge, due-quarter rules
 await import('./statements_supplement.test.mjs');
+// signals feed (data/signals.json): Combined / fair-value / signal-zone parity with the dashboard, event diff, 30-day list
+await import('./signals.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
