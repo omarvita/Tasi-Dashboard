@@ -68,8 +68,8 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
   '_btMktExpandingScores', '_btMktRows',
   '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf',
-  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratStatus', '_stratEvaluate', '_stratLabel'];
-{ const m = html.match(/^const _STRAT_LS_KEY = [^\n]+;$/m); if (!m) throw new Error('_STRAT_LS_KEY'); vm.runInContext(m[0], ctx); }
+  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratPct', '_stratStatus', '_stratEvaluate', '_stratLabel'];
+for (const re of [/^const _STRAT_LS_KEY = [^\n]+;$/m, /^const _STRAT_TREND_MODES = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const re of [/^const _betaCache = new Map\(\);$/m, /^const DCF_VER = \d+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
@@ -860,16 +860,22 @@ const DAY = 864e5;
 // ════════ 📋 Strategy card — hold while viable on the live rank (synthetic portfolio only) ════════
 {
   const norm = G('_stratCfgNorm'), ev = G('_stratEvaluate'), lab = G('_stratLabel'), st = G('_stratStatus');
-  eq(norm(null), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false }, 'defaults 25 / 65 / 10, Main Market off');
-  eq(norm({ keepRank: '30', keepScore: 70, slots: 8, mainOnly: true }), { keepRank: 30, keepScore: 70, slots: 8, mainOnly: true }, 'valid settings kept (numbers from inputs as strings)');
+  eq(norm(null), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false, trend: 'entry' }, 'defaults 25 / 65 / 10, Main Market off, trend rule: buy only above the 200-day average');
+  eq(norm({ keepRank: '30', keepScore: 70, slots: 8, mainOnly: true, trend: 'entryExit' }), { keepRank: 30, keepScore: 70, slots: 8, mainOnly: true, trend: 'entryExit' }, 'valid settings kept (numbers from inputs as strings)');
+  eq(norm({ keepRank: 25, keepScore: 65, slots: 10, mainOnly: false }).trend, 'entry', 'LEGACY settings saved before the trend rule (no trend key) → the default \'entry\'');
+  eq([norm({ trend: 'off' }).trend, norm({ trend: 'exit' }).trend, norm({ trend: 1 }).trend, norm({ trend: null }).trend], ['off', 'entry', 'entry', 'entry'], 'trend: off kept; unknown values → entry');
   eq(norm({ keepRank: 5, slots: 10 }).keepRank, 10, 'keep-rank below the number of positions is raised to it (a fresh buy must not be a sell signal)');
-  eq(norm({ keepRank: -1, keepScore: 'x', slots: 0, mainOnly: 'yes' }), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false }, 'invalid values → defaults; Main Market only needs a real true');
+  eq(norm({ keepRank: -1, keepScore: 'x', slots: 0, mainOnly: 'yes' }), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false, trend: 'entry' }, 'invalid values → defaults; Main Market only needs a real true');
   eq(norm({ keepRank: '', keepScore: null }), norm(null), 'empty inputs → defaults (not 0)');
   // persistence (localStorage stub)
   vm.runInContext(`var __ls = {}; localStorage = { getItem: k => (k in __ls ? __ls[k] : null), setItem: (k, v) => { __ls[k] = String(v); }, removeItem: k => { delete __ls[k]; } };`, ctx);
   eq(G('_stratCfg')(), norm(null), 'nothing stored → defaults');
   G('_stratCfgSave')({ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true });
-  eq([JSON.parse(G('__ls')['tasi_strategy_cfg']), G('_stratCfg')()], [{ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true }, { keepRank: 20, keepScore: 60, slots: 8, mainOnly: true }], 'settings saved to localStorage tasi_strategy_cfg and read back');
+  eq([JSON.parse(G('__ls')['tasi_strategy_cfg']), G('_stratCfg')()], [{ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true, trend: 'entry' }, { keepRank: 20, keepScore: 60, slots: 8, mainOnly: true, trend: 'entry' }], 'settings saved to localStorage tasi_strategy_cfg and read back (trend default added)');
+  G('_stratCfgSave')({ keepRank: 25, keepScore: 65, slots: 10, trend: 'off' });
+  eq(G('_stratCfg')().trend, 'off', 'trend mode saved and read back');
+  vm.runInContext(`__ls['tasi_strategy_cfg'] = JSON.stringify({ keepRank: 30, keepScore: 60, slots: 10, mainOnly: false });`, ctx);
+  eq(G('_stratCfg')(), { keepRank: 30, keepScore: 60, slots: 10, mainOnly: false, trend: 'entry' }, 'a config stored by the previous version keeps its thresholds and gets trend \'entry\'');
   vm.runInContext(`__ls['tasi_strategy_cfg'] = '{oops';`, ctx);
   eq(G('_stratCfg')(), norm(null), 'unreadable stored settings → defaults');
   vm.runInContext(`localStorage = { getItem: () => null, setItem() {}, removeItem() {} };`, ctx);
@@ -884,12 +890,13 @@ const DAY = 864e5;
   const rOf = tk => ranked.find(r => r.tk === tk);
   const at = rk => ranked[rk - 1].tk;
   const H = (id, tk, kind) => ({ id, name: 'H ' + id, ticker: tk || '', kind: kind || 'stock' });
+  const OFF = { trend: 'off' };   // the rule without the trend check = the lab's _btHoldPick (scenarios below)
   // scenario 1 (strong market — 26+ stocks score ≥ 65, so "out of the top 25" can happen with a good score):
   // one keep, a rank-only and a rank+score sell signal, gold + fund outside, an unknown ticker
   const R2 = ranked;
   eq([rOf(at(31)).c >= 65, rOf(at(40)).c < 65], [true, true], '(set-up: rank 31 still scores ≥ 65, rank 40 does not)');
   const hold1 = [H('a', at(3)), H('b', at(31)), H('d', at(40)), H('g', '', 'gold'), H('f', '', 'fund'), H('x', '7777.SR')];
-  const E1 = ev(R2, hold1, null, tk => uni.find(d => d.ticker === tk));
+  const E1 = ev(R2, hold1, OFF, tk => uni.find(d => d.ticker === tk));
   eq(E1.keep.map(s => s.id), ['a'], 'keep: the rank-3 stock with a high score');
   eq(E1.sell.map(s => [s.id, s.fails.map(f => f.k)]), [['b', ['rank']], ['d', ['rank', 'score']]], 'sell signals in rank order, each saying WHICH condition failed');
   eq(lab(E1.byId.get('b'), null), `⚠ Sell signal — rank 31 > 25 (score ${rOf(at(31)).c} is still a Buy; the rule keeps only the top 25)`, 'label: out of the top 25 — and says the score itself is still a Buy');
@@ -902,7 +909,7 @@ const DAY = 864e5;
   // the SAME decisions as the backtest's _btHoldPick (hold65 variant) on the same ranking
   const holdPick = G('_btHoldPick');
   const sameAsBacktest = (R, held, label) => {
-    const E = ev(R, held, null, () => null);
+    const E = ev(R, held, OFF, () => null);
     const w = new Map(held.filter(h => h.kind === 'stock' && R.some(r => r.tk === h.ticker)).map(h => [h.ticker, 0.1]));
     const tgt = holdPick(R.map(r => ({ k: r.tk, c: r.c })), w, 10, 25, 65);
     eq([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort(), [...tgt.keys()].sort(), label);
@@ -912,7 +919,7 @@ const DAY = 864e5;
   const weak = uni.map((d, i) => ({ ...d, combined: 64 - Math.floor(i * 0.5) }));
   const RW = G('_liveRankList')(weak);
   const hold2 = [H('e', RW[1].tk), H('y', RW[19].tk), H('z', RW[30].tk)];
-  const E2 = ev(RW, hold2, null, () => null);
+  const E2 = ev(RW, hold2, OFF, () => null);
   eq([E2.byId.get('e').status, E2.byId.get('e').requal, E2.byId.get('y').status, E2.byId.get('z').status], ['keep', true, 'sell', 'sell'], 'score < 65 but still among the best-ranked picks → kept (re-qualifies); rank-20 and rank-31 holdings get sell signals');
   ok(/^✅ Keep · rank #2 — score \d+ < 65, but still one of the best-ranked stocks for a free slot$/.test(lab(E2.byId.get('e'), null)), 'requalify label explains why');
   eq(lab(E2.byId.get('y'), null), `⚠ Sell signal — score ${RW[19].c} < 65`, 'label: inside the top 25 but below 65 (weak market)');
@@ -920,7 +927,7 @@ const DAY = 864e5;
   sameAsBacktest(RW, hold2, 'same as the backtest rule in a weak market');
   // scenario 3: 12 viable holdings → only the 10 best-ranked kept; no free slot; next in line listed
   const hold3 = Array.from({ length: 12 }, (_, i) => H('h' + i, at(i + 1)));
-  const E3 = ev(ranked, hold3, null, () => null);
+  const E3 = ev(ranked, hold3, OFF, () => null);
   eq([E3.kept, E3.free, E3.buys.length, E3.sell.map(s => s.rank), E3.sell.every(s => s.over)], [10, 0, 0, [11, 12], true], 'over the 10-position limit: ranks 11 and 12 get a sell signal');
   eq(E3.next.map(r => r.rank), [13, 14, 15], 'no free slot → the next 3 best-ranked stocks not held are shown');
   ok(lab(E3.byId.get('h10'), null).startsWith('⚠ Sell signal — over 10 positions'), 'over-limit label');
@@ -932,20 +939,86 @@ const DAY = 864e5;
     const u = tks.map(tk => ({ ticker: tk, combined: 40 + Math.floor(rnd() * 45) }));
     const R = G('_liveRankList')(u);
     const held = tks.filter(() => rnd() < 0.25).map((tk, i) => H('r' + i, tk));
-    const E = ev(R, held, null, () => null);
+    const E = ev(R, held, OFF, () => null);
     const tgt = holdPick(R.map(r => ({ k: r.tk, c: r.c })), new Map(held.map(h => [h.ticker, 1 / Math.max(1, held.length)])), 10, 25, 65);
     if (JSON.stringify([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort()) === JSON.stringify([...tgt.keys()].sort())) agree++;
   }
   eq(agree, 40, '40 random portfolios: the card\'s keep + buy list always equals the backtest rule\'s portfolio');
   // Main Market only: Nomu skipped as buy candidates (and as next in line); keep rule unchanged
-  const E4 = ev(ranked, [H('n', '9502.SR')], { mainOnly: true }, () => null);
+  const E4 = ev(ranked, [H('n', '9502.SR')], { mainOnly: true, trend: 'off' }, () => null);
   eq([E4.byId.get('n').status, E4.buys.some(r => /^9\d{3}\.SR$/.test(r.tk)), E4.buys.length], ['keep', false, 9], 'Main Market only: no Nomu buy suggestions; a held Nomu stock is still judged by the same keep rule');
-  eq(ev(ranked, [], { mainOnly: false }, () => null).buys.slice(0, 2).map(r => r.tk), [at(1), at(2)], 'without the toggle the Nomu #2 is suggested');
-  ok(at(2) === '9501.SR' && !ev(ranked, [], { mainOnly: true }, () => null).buys.some(r => r.tk === '9501.SR'), '… and with it, it is not');
+  eq(ev(ranked, [], { mainOnly: false, trend: 'off' }, () => null).buys.slice(0, 2).map(r => r.tk), [at(1), at(2)], 'without the toggle the Nomu #2 is suggested');
+  ok(at(2) === '9501.SR' && !ev(ranked, [], { mainOnly: true, trend: 'off' }, () => null).buys.some(r => r.tk === '9501.SR'), '… and with it, it is not');
   // duplicates and a delisted stock
-  const E5 = ev(ranked, [H('p', at(2)), H('q', at(2))], null, tk => ({ ticker: tk, _delisted: tk === '8888.SR' }));
+  const E5 = ev(ranked, [H('p', at(2)), H('q', at(2))], OFF, tk => ({ ticker: tk, _delisted: tk === '8888.SR' }));
   eq([E5.byId.get('p').status, E5.byId.get('q').status, E5.kept], ['keep', 'dup', 1], 'the same ticker held twice counts as one position');
   eq(ev(ranked, [H('s', '8888.SR')], null, tk => ({ ticker: tk, _delisted: true })).noScore[0].why, 'suspended / no recent quote', 'delisted holding → no score with the reason');
+  // ── trend rule (default 'entry'; 'entryExit'; 'off') ──
+  // uptrend (above its 200-day average) for every 3rd rank: ranks 1, 4, 7, …; rank 2 has NO reading (< 200 closes)
+  const trOf = r => r.rank === 2 ? { above: null, pct: null, sma: null } : { above: (r.rank - 1) % 3 === 0, pct: (r.rank - 1) % 3 === 0 ? 0.06 : -0.12, sma: 10 };
+  const ranked3 = ranked.map(r => Object.assign({}, r, { trend: trOf(r) }));
+  const up = r => r.trend && r.trend.above === true;
+  // entry: buy candidates = top-25 stocks above their average; the keep rule is unchanged
+  const ET = ev(ranked3, [H('a', at(3)), H('b', at(5))], null, () => null);
+  eq(ET.cfg.trend, 'entry', 'default trend mode: entry');
+  eq([ET.byId.get('a').status, ET.byId.get('b').status], ['keep', 'keep'], 'entry: holdings below their 200-day average are KEPT (the rule only gates new buys)');
+  eq(lab(ET.byId.get('a'), ET.cfg), '✅ Keep · rank #3 — below its 200-day average (−12%), but the trend rule only decides new buys', 'keep label says it is below its average but kept');
+  eq(ET.buys.map(r => r.rank), [1, 4, 7, 10, 13, 16, 19, 22], 'entry: the 8 free slots get only top-25 stocks ABOVE their average (ranks 1, 4, 7 … 22)');
+  ok(ET.buys.every(r => r.trend && r.trend.above === true), '… each buy carries its trend reading');
+  eq(ET.cashSlots, 0, '8 qualifying candidates for 8 free slots → none in cash');
+  eq(ET.waiting.map(r => r.rank), [2, 6, 8, 9, 11], 'waiting = the top-25 stocks skipped because they are not (yet) in an uptrend — rank 2 has no reading; the held 3 and 5 are not listed');
+  const ET2 = ev(ranked3, [], null, () => null);
+  eq([ET2.free, ET2.cashSlots, ET2.buys.map(r => r.rank)], [9, 1, [1, 4, 7, 10, 13, 16, 19, 22, 25]], 'empty portfolio: only 9 top-25 stocks are in an uptrend → 9 buys, 1 slot stays in cash');
+  eq(ET2.waiting.map(r => [r.rank, r.trend.above]), [[2, null], [3, false], [5, false], [6, false], [8, false]], 'waiting list: the best-ranked top-25 stocks NOT in an uptrend (no reading included), up to 5, with their reading');
+  // same decisions as the lab's gated rule (_btHoldPickGate, buyRank = keep rank) on the same ranking
+  const gatePick = G('_btHoldPickGate');
+  const sameAsGate = (R, held, cfg, label) => {
+    const E = ev(R, held, cfg, () => null);
+    const w = new Map(held.filter(h => h.kind === 'stock' && R.some(r => r.tk === h.ticker)).map(h => [h.ticker, 0.1]));
+    const g = r => r.trend && r.trend.above === true ? 1 : 0;
+    const rows = R.map(r => ({ k: r.tk, c: r.c, f: { above200: g(r) } }));
+    const okF = x => x.f.above200 === 1;
+    const tgt = gatePick(rows, w, 10, 25, 65, okF, cfg && cfg.trend === 'entryExit' ? okF : null, 25);
+    eq([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort(), [...tgt.keys()].sort(), label);
+    eq(E.cashSlots, 10 - tgt.size, label + ' — cash slots = slots the lab leaves in cash');
+  };
+  sameAsGate(ranked3, [H('a', at(3)), H('b', at(5))], null, 'entry: kept + bought = the lab\'s "buy only above the 200-day average" portfolio');
+  sameAsGate(ranked3, [], null, 'entry, empty portfolio: same as the lab rule (incl. the cash slot)');
+  // entryExit: a holding below its average gets a sell signal (and is not re-bought)
+  const EX = ev(ranked3, [H('a', at(3)), H('u', at(4)), H('n', at(2))], { trend: 'entryExit' }, () => null);
+  eq([EX.byId.get('a').status, EX.byId.get('u').status, EX.byId.get('n').status], ['sell', 'keep', 'keep'], 'entryExit: below its average → sell signal; above → keep; no reading (< 200 closes) is never a reason to sell');
+  eq(EX.byId.get('a').fails.map(f => f.k), ['trend'], '… the failed condition is the trend');
+  eq(lab(EX.byId.get('a'), EX.cfg), '⚠ Sell signal — below its 200-day average (−12%) — your rule buys and keeps only stocks in an uptrend', 'trend sell label');
+  eq(st(3, 80, { trend: 'entry' }, { above: false, pct: -0.1 }).viable, true, 'entry mode: a stock below its average stays viable');
+  eq(st(3, 80, { trend: 'entryExit' }, { above: false, pct: -0.1 }).fails.map(f => f.txt), ['below its 200-day average (−10%)'], 'entryExit: below its average → which condition: trend');
+  eq(st(3, 80, { trend: 'entryExit' }, { above: null }).viable, true, 'entryExit: no reading → still viable');
+  // the radar line for the same holding follows the same evaluation (byId)
+  ok(/^⚠ Sell signal — below its 200-day average/.test(lab(EX.byId.get('a'), { trend: 'entryExit' })), 'radar rows use the same label text');
+  // off: the old rule (buys whatever their trend; nothing in cash)
+  const EO = ev(ranked3, [], { trend: 'off' }, () => null);
+  eq([EO.buys.map(r => r.rank), EO.cashSlots, EO.waiting.length], [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0, 0], 'off: the 10 best-ranked stocks, no trend check, no cash, no waiting list');
+  // random portfolios with random trends: entry and entryExit always equal the lab's gated rule
+  let seed2 = 11; const rnd2 = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
+  let agreeE = 0, agreeX = 0;
+  for (let t = 0; t < 40; t++) {
+    const u = tks.map(tk => ({ ticker: tk, combined: 40 + Math.floor(rnd2() * 45) }));
+    const R = G('_liveRankList')(u).map(r => Object.assign({}, r, { trend: { above: rnd2() < 0.45, pct: 0, sma: 1 } }));
+    const held = tks.filter(() => rnd2() < 0.25).map((tk, i) => H('r' + i, tk));
+    for (const [mode, inc] of [['entry', () => agreeE++], ['entryExit', () => agreeX++]]) {
+      const E = ev(R, held, { trend: mode }, () => null);
+      const rows = R.map(r => ({ k: r.tk, c: r.c, f: { above200: r.trend.above ? 1 : 0 } }));
+      const okF = x => x.f.above200 === 1;
+      const tgt = gatePick(rows, new Map(held.map(h => [h.ticker, 0.1])), 10, 25, 65, okF, mode === 'entryExit' ? okF : null, 25);
+      if (JSON.stringify([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort()) === JSON.stringify([...tgt.keys()].sort()) && E.cashSlots === 10 - tgt.size) inc();
+    }
+  }
+  eq([agreeE, agreeX], [40, 40], '40 random portfolios × both trend modes: the card\'s keep + buy list (and cash slots) always equals the lab\'s gated rule');
+  // trendOf hook and the no-free-slot case
+  const E6 = ev(ranked, [], null, () => null, r => ({ above: r.rank > 30, pct: r.rank > 30 ? 0.02 : -0.05, sma: 1 }));
+  eq([E6.free, E6.cashSlots, E6.waiting.length], [0, 10, 5], 'trendOf hook: no top-25 stock in an uptrend → no buy, all 10 slots in cash, 5 waiting shown');
+  const hold7 = Array.from({ length: 10 }, (_, i) => H('k' + i, at(i + 1)));
+  const E7 = ev(ranked3, hold7, null, () => null);
+  eq([E7.free, E7.cashSlots, E7.next.map(r => r.rank)], [0, 0, [13, 16, 19]], 'no free slot: next in line = the next top-25 stocks in an uptrend');
 }
 
 // ════════ own beta vs TASI (fair value cost of equity; same for every stock, point-in-time) ════════
