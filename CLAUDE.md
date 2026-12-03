@@ -617,3 +617,16 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   = today); with since 2025-01-01 adds each ex-date once, manual entry 33 days after ex-date respected, deleted stays deleted, switch
   off adds nothing; tick → 0 stale; first tap → connectGoogleDrive({silent:true}). Guide §20 "What happens automatically" table.
 
+- 2026-12-03 BOTTOM-SIGNAL STUDY (owner: "can volume or something find a bottom? momentum loses gains on value stocks") — read-only,
+  scratchpad bottom.cjs (patches `_oppFactors` with point-in-time factors from `_oppSeries` cleaned/TR closes; captures `_btLabRun` X).
+  57 rebal. 2022-03→2026-11, split 2024-06-30, self-checks ok. NO daily volume history in data (only today's volume) → volume signals
+  untestable (option: backfill 5y daily volume once from Yahoo into a separate file). 3m rank IC H1/H2: mom12_1 .157/.090, mom3
+  .065/.051 (12m .165/.114), rev1m .015/.043 (NO short-term reversal in TASI — continuation), drawdown52 −.122/−.132, dist52low
+  .172/−.050 (unstable), bounce-off-52w-low .005/−.072, trend-turn (12-1<0 & 1m>0) −.085/−.024, SMA50 cross while <SMA200 −.035/.001,
+  RSI<30→>40 −.012/−.032, stabilising after −30% .025/−.049. Inside the VALUE group (top 40% by Combined without momentum), signal minus
+  rest, next 3m: turn −4.6/−0.4 pts, smaCross −4.7/0.0, bounce −5.3/−0.4, nearLow −6.2/−0.3, 12-1 momentum NEGATIVE −6.0/−2.0 (12m
+  −14.5/−3.5 = value traps), 3-month return > 0 +1.7/+1.7 (12m +10.8/+7.2 — the only "bottom confirmed" signal that worked).
+  Strategies (CAGR, H1/H2): default T10 8.7% (20.0/−0.8), hold65 11.0% (20.0/3.3); value-only (momentum 0) T10 3.4% (7.1/0.1),
+  hold65 6.9% (9.5/4.5); value + any bottom bonus (+10) all worse (−3…+4%); default + SMA-cross bonus hold65 12.7% (19.2/6.9) but T10
+  6.8%, hold60 and Main worse → not robust; default + turn hold65 11.4% (19.0/4.9) ≈ noise. VERDICT: keep momentum; no bottom signal
+  adopted. Offered: volume history backfill to test volume capitulation later.
