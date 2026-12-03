@@ -42,9 +42,13 @@ export async function runAlertCheck({ base, notify = false, registration = null 
   const stamped = alerts.map(a => ({ ...a, t: now }));
   if (stamped.length) await kvSet('alertLog', [...stamped, ...((await kvGet('alertLog')) || [])].slice(0, 200));
   await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify });
+  let notifyError = null;
   if (notify && registration && prefs.enabled && stamped.length) {
-    for (const n of notificationPlan(stamped, base))
-      await registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: `${base}icons/icon-192.png`, badge: `${base}icons/icon-192.png`, data: { url: n.url } });
+    // A blocked / unsupported notification must never lose the alert: it is already in the alert log above.
+    try {
+      for (const n of notificationPlan(stamped, base))
+        await registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: `${base}icons/icon-192.png`, badge: `${base}icons/icon-192.png`, data: { url: n.url } });
+    } catch (e) { notifyError = String((e && e.message) || e); }
   }
-  return { alerts: stamped, generated: sig.generatedISO || null, first: !!first };
+  return { alerts: stamped, generated: sig.generatedISO || null, first: !!first, notifyError };
 }
