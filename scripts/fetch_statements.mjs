@@ -22,9 +22,10 @@
 //   supplemented: { tk: { quarterly:[dates], annual:[dates], ts } },   periods added from StockAnalysis (additive)
 //   saCheck: { tk: { ts, found } } }                            last StockAnalysis check per stock (additive)
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V } from './lib/sa_supplement.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -195,9 +196,10 @@ const fetchErrors = {};
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
-// Previous snapshot — keep a ticker's last good statements when this run fails for it
-let prevSnap = null;
-try { prevSnap = JSON.parse(readFileSync(join(ROOT, 'data', 'statements_snapshot.json'), 'utf8')); } catch {}
+// Previous snapshot — keep a ticker's last good statements when this run fails for it. Plain JSON or, once data
+// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
+// file that cannot be opened STOPS the run (carried statements / StockAnalysis history must never be dropped).
+const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'statements_snapshot.json'));
 
 const statements = {};
 const carriedSince = {};   // ticker → ms since its statements stopped refreshing (additive field)
@@ -369,5 +371,6 @@ async function supplementFromStockAnalysis() {
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements, carriedSince, supplemented, saCheck };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
-writeFileSync(join(ROOT, 'data', 'statements_snapshot.json'), JSON.stringify(snapshot));
-console.log(`Wrote data/statements_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB)`);
+// Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
+const wr = writeDataJSON(join(ROOT, 'data', 'statements_snapshot.json'), snapshot);
+console.log(`Wrote data/statements_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB${wr.encrypted ? `, encrypted ${(wr.bytes / 1048576).toFixed(2)} MB` : ''})`);
