@@ -57,7 +57,7 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
   'applyDerivedMetrics', 'recomputeAllScores', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', '_median', '_sectorMedians',
-  'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', 'buildDCF', '_dcfRescore',
+  'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', '_betaVsTasi', 'buildDCF', '_dcfRescore',
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
@@ -70,6 +70,7 @@ const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime
   '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf',
   '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratStatus', '_stratEvaluate', '_stratLabel'];
 { const m = html.match(/^const _STRAT_LS_KEY = [^\n]+;$/m); if (!m) throw new Error('_STRAT_LS_KEY'); vm.runInContext(m[0], ctx); }
+for (const re of [/^const _betaCache = new Map\(\);$/m, /^const DCF_VER = \d+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 
@@ -827,6 +828,33 @@ const DAY = 864e5;
   const E5 = ev(ranked, [H('p', at(2)), H('q', at(2))], null, tk => ({ ticker: tk, _delisted: tk === '8888.SR' }));
   eq([E5.byId.get('p').status, E5.byId.get('q').status, E5.kept], ['keep', 'dup', 1], 'the same ticker held twice counts as one position');
   eq(ev(ranked, [H('s', '8888.SR')], null, tk => ({ ticker: tk, _delisted: true })).noScore[0].why, 'suspended / no recent quote', 'delisted holding → no score with the reason');
+}
+
+// ════════ own beta vs TASI (fair value cost of equity; same for every stock, point-in-time) ════════
+{
+  const N = 600, t0 = Date.UTC(2024, 0, 1) / 1000, ts = [], tc = [], sc = [], sc2 = [];
+  let m = 10000, s = 50, s2 = 50, seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let i = 0; i < N; i++) {
+    const rm = rnd() * 0.02, e = rnd() * 0.004;
+    m *= 1 + rm; s *= 1 + 1.5 * rm + e; s2 *= 1 + 0.5 * rm + e;
+    ts.push(t0 + i * 86400); tc.push(m); sc.push(s); sc2.push(s2);
+  }
+  vm.runInContext('tasiIndex = ' + JSON.stringify({ closes: tc, timestamps: ts }) + ';', ctx);
+  const B = G('_betaVsTasi');
+  const b1 = B({ ticker: 'BETA1', closes: sc, timestamps: ts }), b2 = B({ ticker: 'BETA2', closes: sc2, timestamps: ts });
+  ok(Math.abs(b1 - 1.5) < 0.1 && Math.abs(b2 - 0.5) < 0.1, `beta vs TASI recovers the true sensitivity (1.5 → ${b1 && b1.toFixed(2)}, 0.5 → ${b2 && b2.toFixed(2)})`);
+  const cut = 400, bCut = B({ ticker: 'BETA1', closes: sc.slice(0, cut), timestamps: ts.slice(0, cut) });
+  const tcFut = tc.slice(); for (let i = cut; i < N; i++) tcFut[i] = tc[i] * (1 + (i % 2 ? 0.3 : -0.3));   // wild index moves AFTER t
+  vm.runInContext('tasiIndex = ' + JSON.stringify({ closes: tcFut, timestamps: ts }) + ';', ctx);
+  eq(B({ ticker: 'BETA1-other-cache-key', closes: sc.slice(0, cut), timestamps: ts.slice(0, cut) }), bCut, 'NO LOOK-AHEAD: index moves after the stock\'s last date do not change its beta');
+  vm.runInContext('tasiIndex = ' + JSON.stringify({ closes: tc, timestamps: ts }) + ';', ctx);
+  const scJ = sc.map((v, i) => i >= 300 ? v / 4 : v);   // 1-for-4 split in RAW closes
+  const bJ = B({ ticker: 'SPLIT', closes: scJ, timestamps: ts });
+  ok(Math.abs(bJ - b1) < 0.15, `a split-like jump in raw closes is ignored (${bJ && bJ.toFixed(2)} vs ${b1.toFixed(2)})`);
+  eq(B({ ticker: 'SHORT', closes: sc.slice(0, 100), timestamps: ts.slice(0, 100) }), null, 'under ~6 months of history → no beta (sector default used)');
+  eq(G('DCF_VER') >= 2, true, 'cached fair values carry a method version (v2 = own beta vs TASI)');
+  vm.runInContext('tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null };', ctx);
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
