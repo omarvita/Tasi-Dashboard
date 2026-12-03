@@ -154,6 +154,17 @@ const strip = evs => evs.map(e => { const o = { ...e }; delete o.msg; delete o.t
   eq(strip(zv), [{ tk: 'GOLD', type: 'zone', asset: 'gold', from: 'hold', to: 'avoid', s0: 45, s1: 21 }, { tk: 'BTC', type: 'zone', asset: 'btc', from: 'accumulate', to: 'strong', s0: 70, s1: 76 }], 'gold and bitcoin zone changes');
   eq(zv[0].msg, 'Gold: radar zone Hold → Avoid (score 21)', 'zone message');
   eq(diffSignals(file({}, za(null, { score: 70, zone: 'accumulate' })), file({}, za({ score: 21, zone: 'avoid' }, { score: 72, zone: 'accumulate' }))), [], 'zone appearing / unchanged → no event');
+
+  // 200-day trend of top-25 stocks
+  eq(strip(one({ r: 8, ab: false, tr: -1.2 }, { r: 8, ab: true, tr: 0.4 })), [{ tk: 'X.SR', type: 'trend', dir: 'up', from: -1.2, to: 0.4, r: 8 }], 'top-25 stock back above its 200-day average → trend up');
+  eq(one({ r: 8, ab: false, tr: -1.2 }, { r: 8, ab: true, tr: 0.4 })[0].msg, 'X Stock: back above its 200-day average (+0.4%) — rank #8, a buy candidate under the uptrend rule', 'trend up message');
+  eq(one({ r: 40, ab: false, tr: -1 }, { r: 40, ab: true, tr: 1 }), [], 'outside the top 25 → no trend event');
+  eq(strip(one({ r: 20, ab: true, tr: 2 }, { r: 30, ab: false, tr: -0.5 })).map(e => e.type + ':' + (e.dir || '')), ['trend:down', 'rank:out'], 'fell below while leaving the top 25 → trend down (was top 25) + rank out');
+  eq(/fell below its 200-day average \(-0\.5%\) — rank #30/.test(one({ r: 20, ab: true, tr: 2 }, { r: 30, ab: false, tr: -0.5 })[0].msg), true, 'trend down message');
+  eq(one({ r: 8, ab: undefined }, { r: 8, ab: true, tr: 3 }), [], 'first trend reading (no previous) → no event');
+  eq(one({ r: 8, ab: true, tr: 1 }, { r: 8, ab: true, tr: 6 }), [], 'still above → no event');
+  const rsT = diffSignals(file({ 'X.SR': fix(st({ r: 5, ab: false, tr: -1 })) }), file({ 'X.SR': fix(st({ r: 5, ab: true, tr: 1 })) }, { weights: { ...W0, momentum: 0, technical: 25 } }));
+  eq(rsT.map(e => e.type), ['reset', 'trend'], 'trend events are price-based: still reported when the default weights change');
 }
 
 // ════════ rolling event list ════════

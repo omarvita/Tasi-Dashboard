@@ -97,6 +97,9 @@ function extractInPage() {
     const q = latestOf(d.rawTwelveData && d.rawTwelveData.quarterly), a = latestOf(d.rawTwelveData && d.rawTwelveData.annual);
     if (q) o.q = q;
     if (a) o.a = a;
+    // 200-day trend — the dashboard's own reading (Strategy card / radar / screener Trend column)
+    let tr = null; try { tr = _trend200(d); } catch (e) {}
+    if (tr && typeof tr.above === 'boolean' && Number.isFinite(tr.pct)) { o.tr = rnd(tr.pct * 100, 1); o.ab = tr.above; }
     stocks[d.ticker] = o;
   }
   // Gold / bitcoin: the radar's own models on the snapshot's long histories (scores are scale-free:
@@ -173,6 +176,10 @@ function validate(x, out) {
   if (ranked.length < 200) errs.push(`only ${ranked.length} ranked stocks`);
   const nFv = tks.filter(tk => fin(S[tk].fvUp)).length;
   if (nFv < 150) errs.push(`only ${nFv} fair values (fair-value pass did not run?)`);
+  const nTr = tks.filter(tk => typeof S[tk].ab === 'boolean').length;
+  const badTr = tks.filter(tk => (S[tk].ab !== undefined || S[tk].tr !== undefined) && (typeof S[tk].ab !== 'boolean' || !fin(S[tk].tr) || (S[tk].ab ? S[tk].tr < -0.05 : S[tk].tr > 0.05)));
+  if (badTr.length) errs.push(`${badTr.length} inconsistent 200-day trend readings (e.g. ${badTr.slice(0, 3).map(tk => `${tk} ab ${S[tk].ab} tr ${S[tk].tr}`).join(', ')})`);
+  if (nTr < 150) errs.push(`only ${nTr} stocks with a 200-day trend reading (_trend200 broken?)`);
   const nQ = tks.filter(tk => S[tk].q).length;
   if (nQ < 150) errs.push(`only ${nQ} stocks with quarterly statements`);
   if (!out.market.dial) warn.push('no market risk dial (breadth / TASI trend unavailable)');
@@ -258,6 +265,8 @@ try {
     log(`  top 10: ${top.map(([tk, s]) => `#${s.r} ${tk.replace('.SR', '')} ${s.c}`).join(' · ')}`);
     const bySig = {}; for (const s of S) if (s.sig) bySig[s.sig] = (bySig[s.sig] || 0) + 1;
     log(`  signals: ${Object.entries(bySig).map(([k, v]) => `${k} ${v}`).join(' · ')} · top ${TOP_N} = rank ≤ ${TOP_N}`);
+    const trK = S.filter(s => typeof s.ab === 'boolean'), topUp = S.filter(s => s.ab === true && s.r != null && s.r <= TOP_N).length;
+    log(`  200-day trend: ${trK.filter(s => s.ab).length} above / ${trK.filter(s => !s.ab).length} below / ${S.length - trK.length} no reading · ${topUp} of the top ${TOP_N} above`);
     log(`  events: ${fresh.length} new this update (${prev ? 'diff vs previous file' : 'first run'}), ${out.events.length} kept (30 days)`);
     for (const e of fresh.slice(0, 25)) log(`    ${e.type.padEnd(9)} ${e.msg}`);
     if (fresh.length > 25) log(`    … ${fresh.length - 25} more`);
@@ -274,6 +283,6 @@ process.exit(code);
 // Stable key order per stock (the file reads the same way for every stock).
 function reorder(s) {
   const o = {};
-  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a']) if (s[k] !== undefined) o[k] = s[k];
+  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a', 'tr', 'ab']) if (s[k] !== undefined) o[k] = s[k];
   return o;
 }

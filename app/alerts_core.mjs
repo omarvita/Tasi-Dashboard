@@ -18,8 +18,14 @@ export const DEFAULT_RULES = Object.freeze({
   myFv: true,           // one of my stocks' fair-value upside rose above +30%
   anyStrongBuy: true,   // ANY stock turned STRONG BUY
   anyTop25In: false,    // ANY stock entered the top 25 (noisier)
+  trendUp: true,        // a top-25 stock moved back above its 200-day average (Strategy card: new buy candidate)
+  myTrendDown: false,   // one of my stocks fell below its 200-day average (a sell signal only in "buy and keep only in an uptrend")
   assets: true,         // gold / Bitcoin radar zone changed
 });
+// The Strategy card's trend setting (tasi_strategy_cfg.trend), mirrored into prefs.trendMode by the page:
+// 'entry' (default) | 'entryExit' | 'off'. 'off' → no trend alerts and no "wait" notes.
+export const TREND_MODES = ['entry', 'entryExit', 'off'];
+export const TREND_REPEAT_DAYS = 7;   // the same stock crossing its 200-day average again within a week is not re-alerted
 
 const fin = x => typeof x === 'number' && Number.isFinite(x);
 const normTk = t => String(t || '').trim().toUpperCase();
@@ -38,7 +44,8 @@ export function compactSignals(sig) {
   for (const [tk, s] of Object.entries((sig && sig.stocks) || {})) {
     if (!s) continue;
     stocks[tk] = { n: s.n, nomu: !!s.nomu, dl: !!s.dl, comp: s.comp || null, c: fin(s.c) ? s.c : null, sig: s.sig || null,
-      r: fin(s.r) ? s.r : null, fvUp: fin(s.fvUp) ? s.fvUp : null, fvPE: !!s.fvPE, q: s.q || null, a: s.a || null };
+      r: fin(s.r) ? s.r : null, fvUp: fin(s.fvUp) ? s.fvUp : null, fvPE: !!s.fvPE, q: s.q || null, a: s.a || null,
+      tr: fin(s.tr) ? s.tr : null, ab: typeof s.ab === 'boolean' ? s.ab : null };
   }
   return { v: SIGNALS_SCHEMA, generated: sig && sig.generated || null, generatedISO: sig && sig.generatedISO || null,
     weights: (sig && sig.weights) || null, assets: (sig && sig.assets) || null, stocks };
@@ -67,31 +74,50 @@ export function wanted(e, mine, rules) {
     case 'signal': return (R.mySignals && own) || (R.anyStrongBuy && e.to === 'STRONG BUY');
     case 'rank': return (R.myTop25Out && own && e.dir === 'out') || (R.anyTop25In && e.dir === 'in');
     case 'fv': return R.myFv && own;
+    case 'trend': return (R.trendUp && e.dir === 'up') || (R.myTrendDown && own && e.dir === 'down');
     case 'zone': return !!R.assets;
     default: return false;   // init / reset / new: housekeeping, never notified
   }
 }
 
+const pctTxt = x => (x >= 0 ? '+' : '') + x.toFixed(1) + '%';
+// "Buy" news about a stock that is below its 200-day average: the Strategy card would say wait → say so in the alert.
+function waitNote(e, s) {
+  if (!s || s.ab !== false) return e;
+  const buyish = (e.type === 'signal' && (e.to === 'BUY' || e.to === 'STRONG BUY')) || (e.type === 'rank' && e.dir === 'in') || e.type === 'fv';
+  if (!buyish) return e;
+  return { ...e, wait: true, msg: `${e.msg} · ⏳ below its 200-day average${fin(s.tr) ? ` (${pctTxt(s.tr)})` : ''} — wait for the uptrend` };
+}
+
 // prevSnap: what this device saw at its last check (compactSignals) or null; sig: the new feed; prefs:
-// { myTickers:[…], weights, rules }. → { alerts:[{tk,type,msg,…}], snap: compact new feed, first }
-export function computeAlerts(prevSnap, sig, prefs) {
+// { myTickers:[…], weights, rules, trendMode }; opts: { log: recent alerts on this device (alertLog), nowMs } — a
+// stock that crossed its 200-day average in the same direction within TREND_REPEAT_DAYS is not alerted again (prices
+// hovering around the average). → { alerts:[{tk,type,msg,…}], snap: compact new feed, first }
+export function computeAlerts(prevSnap, sig, prefs, opts) {
   const snap = compactSignals(sig);
   if (!prevSnap || prevSnap.v !== SIGNALS_SCHEMA || !prevSnap.stocks) return { alerts: [], snap, first: true };
   if (snap.generated && prevSnap.generated && snap.generated <= prevSnap.generated) return { alerts: [], snap: prevSnap, first: false };
   const P = prefs || {};
   const W = cleanWeights(P.weights) || cleanWeights(snap.weights);
-  const evts = diffSignals(personalise(prevSnap, W), personalise(snap, W));
+  const nextP = personalise(snap, W);
+  const evts = diffSignals(personalise(prevSnap, W), nextP);
   const mine = new Set((P.myTickers || []).map(normTk));
+  const trendOff = P.trendMode === 'off';
+  const nowMs = (opts && fin(opts.nowMs)) ? opts.nowMs : Date.now();
+  const recent = new Set(((opts && opts.log) || []).filter(a => a && a.type === 'trend' && a.t && nowMs - Date.parse(a.t) < TREND_REPEAT_DAYS * 864e5)
+    .map(a => `${normTk(a.tk)}|${a.dir}`));
   const seen = new Set(), alerts = [];
-  for (const e of evts) {
+  for (let e of evts) {
+    if (e.type === 'trend' && (trendOff || recent.has(`${normTk(e.tk)}|${e.dir}`))) continue;
     if (!wanted(e, mine, P.rules)) continue;
     const k = `${e.tk}|${e.type}|${e.kind || ''}`;
     if (seen.has(k)) continue;
     seen.add(k);
+    if (!trendOff && e.tk) e = waitNote(e, nextP.stocks[e.tk]);
     alerts.push({ ...e, mine: !!(e.tk && mine.has(normTk(e.tk))) });
   }
   // Own stocks first, then statements, signals, …
-  const order = { statement: 0, signal: 1, rank: 2, fv: 3, zone: 4 };
+  const order = { statement: 0, signal: 1, trend: 2, rank: 3, fv: 4, zone: 5 };
   alerts.sort((a, b) => (b.mine - a.mine) || ((order[a.type] ?? 9) - (order[b.type] ?? 9)) || String(a.tk).localeCompare(String(b.tk)));
   return { alerts, snap, first: false };
 }
@@ -107,6 +133,7 @@ export function notificationPlan(alerts, baseUrl) {
 }
 function titleOf(a) {
   const t = { statement: '📄 New statement', signal: a.to === 'STRONG BUY' ? '🟢 Strong buy' : a.to === 'SELL' ? '🔴 Sell signal' : '📊 Signal change',
-    rank: a.dir === 'out' ? '⚠ Left the top 25' : '⬆ Entered the top 25', fv: '💰 Fair-value gap', zone: '🪙 Radar zone' }[a.type] || 'TASI alert';
-  return t;
+    rank: a.dir === 'out' ? '⚠ Left the top 25' : '⬆ Entered the top 25', fv: '💰 Fair-value gap', zone: '🪙 Radar zone',
+    trend: a.dir === 'up' ? '📈 Back in an uptrend' : '📉 Below its 200-day average' }[a.type] || 'TASI alert';
+  return a.wait ? `${t} · ⏳ wait` : t;
 }

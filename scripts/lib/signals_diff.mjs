@@ -28,7 +28,9 @@
 //          only the P/E estimate (then comp.fv is null — the dashboard never scores that estimate),
 //     mom?: 12-1 momentum score (= comp.m), mr?: raw 12-1 total return in % (0.1),
 //     pio?: Piotroski F (0–9, normalised to the tests available, 0.1), pioN?: tests available (of 9),
-//     q?: latest quarterly fiscal_date, a?: latest annual fiscal_date } },
+//     q?: latest quarterly fiscal_date, a?: latest annual fiscal_date,
+//     tr?: price vs its 200-day average in % (0.1), ab?: true when the price is ABOVE that average (the
+//          dashboard's _trend200: cleaned closes, strict >; both left out with < 200 closes) } },
 //   events: [ { t: ISO, tk: '1120.SR' | 'GOLD' | 'BTC' | null, type, msg, …fields } ]   newest first, ≤ 30 days, ≤ 500
 // }
 // Event types (diff vs the previous file; exact rules, no hysteresis):
@@ -38,6 +40,9 @@
 //   rank      { dir: 'in'|'out', from, to, n }   entered / left the top 25 by live rank (null rank counts as outside)
 //   fv        { from, to }                       fair-value upside rose from < +30% to ≥ +30% (both numbers; the
 //             new fair value not the P/E estimate)
+//   trend     { dir: 'up'|'down', from, to, r }   ab changed (both known) for a stock in the top 25: 'up' = back above
+//             its 200-day average while rank ≤ 25 (a new buy candidate under the Strategy card's uptrend rule), 'down' =
+//             fell below it while in the top 25 now or before (from / to = tr before / after; r = rank now)
 //   zone      { asset: 'gold'|'btc', from, to, s0, s1 }   gold / bitcoin radar zone changed (both non-null)
 //   new       { c, sig, r }                      a stock that was not in the previous file
 //   reset     { from, to }  (weights)           default weights changed → score-based events (signal, rank, fv, new)
@@ -146,6 +151,16 @@ export function diffSignals(prev, next) {
       if (isDate(s[kind]) && (!isDate(p[kind]) || s[kind] > p[kind]))
         out.push({ tk, type: 'statement', kind, period: s[kind], prev: isDate(p[kind]) ? p[kind] : null,
           msg: `${who(tk, s)}: new financial statement ${periodLabel(s[kind], kind)}` });
+    }
+    // 200-day trend of a top-25 stock (price-based; the top-25 test uses this file's ranks)
+    if (typeof p.ab === 'boolean' && typeof s.ab === 'boolean' && p.ab !== s.ab) {
+      const inN = fin(s.r) && s.r <= TOP_N, inP = fin(p.r) && p.r <= TOP_N, r = fin(s.r) ? s.r : null;
+      if (s.ab && inN)
+        out.push({ tk, type: 'trend', dir: 'up', from: fin(p.tr) ? p.tr : null, to: fin(s.tr) ? s.tr : null, r,
+          msg: `${who(tk, s)}: back above its 200-day average${fin(s.tr) ? ` (${pct1(s.tr)})` : ''} — rank #${s.r}, a buy candidate under the uptrend rule` });
+      else if (!s.ab && (inN || inP))
+        out.push({ tk, type: 'trend', dir: 'down', from: fin(p.tr) ? p.tr : null, to: fin(s.tr) ? s.tr : null, r,
+          msg: `${who(tk, s)}: fell below its 200-day average${fin(s.tr) ? ` (${pct1(s.tr)})` : ''}${r ? ` — rank #${r}` : ''}; under the uptrend rule wait before buying more` });
     }
     if (!scoresComparable) continue;
     // Signal change (65 / 75 are the BUY / STRONG BUY boundaries → the "Combined crossed 65 / 75" event)

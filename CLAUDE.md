@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (389 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75 + tests/app_alerts.test.mjs 18) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (389 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 27) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -272,14 +272,16 @@ Owner chose: INSTALLABLE WEB APP first (PWA: periodic background check + notific
 - Schema v1 (short): `{v:1, generated, generatedISO, src{market,statements}, weights{fundamental..momentum}, counts{stocks,scored,
   ranked,main,nomu,fv}, market{dial{state,breadth200,breadthN,tasi12m,text}|null, stmtLatestDueQuarter, stmtHaveDue},
   assets{gold,btc: {score,zone,model}|null}, stocks{tk: {n,s,nomu,dl?,c,sig,r,rm,comp{f,t,b,p,fv,m},fv?,fvUp?,fvPE?,mom?,mr?,pio?,
-  pioN?,q?,a?}}, events[{t,tk,type,msg,…}]}`. comp keys follow WEIGHT_KEYS order (f=fundamental t=technical b=buffett p=peg fv=dcf
+  pioN?,q?,a?,tr?,ab?}}, events[{t,tk,type,msg,…}]}`. tr = price vs 200-day average in % (0.1), ab = above (the page's `_trend200`;
+  builder refuses < 150 readings or ab/tr inconsistent). comp keys follow WEIGHT_KEYS order (f=fundamental t=technical b=buffett p=peg fv=dcf
   m=momentum); null = no data → left out of the blend. sig: STRONG BUY ≥75 / BUY 65–74 / HOLD 45–64 / SELL <45. fv = fair value per
   share (SAR), fvUp in % (0.1), fvPE = only the P/E estimate (comp.fv null, as the dashboard never scores it). NO prices, NO statement
   figures, NO portfolio. ~64 KB.
 - Events (diff vs the previous file, exact rules, no hysteresis): `statement` (q/a moved LATER; regressions ignored), `signal` (sig
   changed, both scores non-null; `cross` lists 65/75 — those ARE the BUY / STRONG BUY boundaries, so the requested "Combined crossed
   65/75" event is folded into it: no double notification), `rank` (top-25 in/out; null rank = outside), `fv` (upside < 30 → ≥ 30, both
-  numbers, new one not P/E-only), `zone` (gold/BTC radar zone, tk 'GOLD'/'BTC'), `new` (stock not in previous file), `reset` (default
+  numbers, new one not P/E-only), `trend` (ab flipped, both known: 'up' only while rank ≤ 25 now = Strategy-card buy candidate;
+  'down' when in the top 25 now or before; price-based → still reported on a weights `reset`), `zone` (gold/BTC radar zone, tk 'GOLD'/'BTC'), `new` (stock not in previous file), `reset` (default
   weights changed → signal/rank/fv/new suppressed for that update; statements still reported), `init` (first / unreadable / other-
   version previous file). Dedupe: a fresh event identical (all fields but t) to the LATEST kept event of its group (tk+type+kind/asset)
   is dropped (statement flapping Q3→Q2→Q3); alternating up/down/up is kept. 30 days, newest first, cap 500.
@@ -684,3 +686,16 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Smoke 390px (scratchpad trend_smoke.cjs / trend_shots2.cjs, made-up portfolio): 0 page errors, no horizontal overflow; today 47 stocks
   above / 195 below / 5 no reading, 11 of the top 25 above. NOT done (follow-ups): signals.json/PWA alerts know nothing about the trend
   (a BUY alert can fire for a stock the card says to wait on) — consider a `tr` field + "back above 200-day" event.
+- 2026-12-03 (v20261203i, DEPLOYED): owner: "yes add trend to alerts" + asked for a GROWTH vs VALUE study first (agent running,
+  read-only; owner prefers growth stocks over value/dividend stocks — decide after the study). TREND IN ALERTS: signals.json stocks
+  gain `tr`/`ab` + event `trend` (see SIGNALS FEED). App (`app/alerts_core.mjs`): rules `trendUp` (default ON: a top-25 stock — own
+  weights/ranks via personalise — back above its 200-day average) and `myTrendDown` (default off); `prefs.trendMode` = the Strategy
+  card's `tasi_strategy_cfg.trend` (page `_appPrefsPatch`, synced by `_stratCfgSave` → `_appSyncPrefs`); 'off' → no trend alerts, no
+  wait notes; `waitNote`: BUY/STRONG BUY signal, top-25 entry and fv alerts for stocks with ab === false get "⏳ below its 200-day
+  average (x%) — wait for the uptrend" + `wait:true` (notification title "· ⏳ wait"); repeat guard: same tk+dir trend alert within
+  `TREND_REPEAT_DAYS` 7 (computeAlerts 4th arg {log, nowMs}; runAlertCheck passes alertLog). FIX: `getPrefs` now merges stored
+  rules OVER DEFAULT_RULES (stored prefs carried a full rules object → rules added later were missing/unchecked). sw.js CACHE
+  tasi-app-v2 (app/*.mjs + signals_diff.mjs are cache-first → bump CACHE whenever they change). Verified: builder on today's data
+  (47 above / 195 below / 5 none; 11 of the top 25 above), doctored previous file → 4030 trend up + 1060 trend down events; browser
+  smoke (scratchpad trendalerts.cjs): prefs trendMode entry, 4030 crossing → alert, card trend off → synced, no alert, rules UI,
+  0 page errors. Guide v2.7 (§20 alerts table + uptrend paragraph).
