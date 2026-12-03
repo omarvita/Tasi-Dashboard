@@ -3983,7 +3983,10 @@ function _pv3RadarRank(items) {
   const rest = items.filter(it => !isRank(it) && !steady.includes(it));
   // A holding scored from its OWN history beats a market-proxy fund for "best" (proxy only when nothing else is in a buy zone).
   const own = ranked.filter(it => !it.res.proxy);
-  const inZone = (own.some(it => it.res.score >= 60) ? own : ranked).filter(it => it.res.score >= 60);
+  // a stock in a Buy zone that is still below its 200-day average waits (res.wait) — not a "buy now" pick
+  const buyNow = it => it.res.score >= 60 && !it.res.wait;
+  const inZone = (own.some(buyNow) ? own : ranked).filter(buyNow);
+  const waiting = ranked.filter(it => it.res.score >= 60 && it.res.wait);
   const best = inZone[0] || ranked[0] || null;
   let next = null, nextWhy = '';
   if (inZone.length) {
@@ -3995,7 +3998,7 @@ function _pv3RadarRank(items) {
                                                  : `within ${_RADAR_TIE} points of the top score and furthest below its target allocation`)
                        : 'highest buy-timing score';
   }
-  return { ordered: [...ranked, ...steady, ...rest], best, next, nextWhy, cash: steady.filter(it => it.res.cashLike), steady, anyBuy: inZone.length > 0 };
+  return { ordered: [...ranked, ...steady, ...rest], best, next, nextWhy, cash: steady.filter(it => it.res.cashLike), steady, anyBuy: inZone.length > 0, waiting };
 }
 
 // Saudi market Valuation Score / Trend Gauge (Market Valuation panel) — the proxy for equity funds
@@ -4037,6 +4040,8 @@ function _pv3RadarItems() {
           if (typeof _stockOpportunity === 'function') {
             try { res = _stockOpportunity(d, window._btResults); } catch (e) { console.warn('[Radar] _stockOpportunity', a.ticker, e); res = null; }
             if (res && res.score != null && !_AT_ZONES[res.zone]) res = { ...res, zone: _atZone(res.score) };   // same zone scale everywhere
+            // "Wait — below its 200-day average" follows the 📋 Strategy card's trend setting (off → no wait)
+            if (res && res.wait) { let tm = 'entry'; try { tm = _stratCfg().trend; } catch (e) {} if (tm === 'off') res = { ...res, wait: null }; }
           }
           if (!res) {
             let timing = null;
@@ -4148,13 +4153,17 @@ function _pv3RadarHTML() {
 
   // ── Headline: answer the owner's question directly ──
   let head;
-  if (rk.best && rk.best.res.score >= 60) {
+  if (rk.best && rk.best.res.score >= 60 && !rk.best.res.wait) {
     const b = rk.best.res;
     head = `🎯 Best buy-timing right now: <b>${escapeHTML(nm(rk.best))}</b> — ${b.score}/100, <span style="color:${zl(b).col}">${escapeHTML(zl(b).label)}</span>${b.upside != null ? `, upside ${pctTxt(b.upside)} <span style="color:var(--tx3)">(${escapeHTML(b.upsideBasis)})</span>` : ''}${b.proxy ? ' <span style="color:var(--tx3)">(* based on the Saudi market\'s valuation — the fund has too little NAV history of its own)</span>' : ''}.`;
   } else {
     const cf = rk.cash[0];
-    head = `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
+    head = rk.waiting.length
+      ? `🎯 <b>No holding is a buy right now</b> — the best-scored ${rk.waiting.length === 1 ? 'one is' : 'ones are'} still below ${rk.waiting.length === 1 ? 'its' : 'their'} 200-day average (see ⏳ below). Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until the trend turns.`
+      : `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches the Accumulate zone (60+).`;
   }
+  // Buy-zone stocks still below their 200-day average (trend entry rule — same reading as the Strategy card)
+  if (rk.waiting.length) head += `<br><span style="color:var(--amb)">⏳ Wait: <b>${rk.waiting.map(it => `${escapeHTML(nm(it))} <span style="font-weight:400">(${escapeHTML(zl(it.res).short || '')} ${it.res.score}, ${_stratPct(it.res.wait.pct)} vs its 200-day average)</span>`).join(', ')}</b> — ${rk.waiting.length === 1 ? 'scores as a Buy but is' : 'score as Buys but are'} still below the 200-day average; in the backtest good-value stocks bought while still falling did worse than ones bought after the price was back above it.</span>`;
   // ── Market risk dial (_pv3MarketDial — shared with the 📋 Strategy card) ──
   try {
     const dl = _pv3MarketDial();
@@ -4188,6 +4197,8 @@ function _pv3RadarHTML() {
     return `<div style="${T};margin-top:2px;color:${col};overflow-wrap:anywhere">📋 ${escapeHTML(_stratLabel(s, strat.cfg))}${s.rank ? ` <span style="color:var(--tx3)">· of ${strat.n}</span>` : ''}</div>`;
   };
 
+  // "⏳ Wait — below its 200-day average (−x%)" under a stock whose zone would be Buy / Strong buy
+  const waitLine = res => res.wait ? `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — below its 200-day average (${_stratPct(res.wait.pct)})${res.wait.sma > 0 ? ` · a buy once it closes back above ≈ ${res.wait.sma.toFixed(2)} SAR` : ''}</div>` : '';
   // ── One expandable row per holding ──
   const rowsHtml = rk.ordered.map(it => {
     const res = it.res;
@@ -4212,7 +4223,7 @@ function _pv3RadarHTML() {
     const mt = mTag(res);
     const body = `<div style="padding:4px 2px 8px">
         ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
-        ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>` : ''}
+        ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}${it.kind === 'stock' && res.trend && res.trend.above != null ? `<li ${T('trend200')}>${res.trend.above ? '📈' : '📉'} Price ${_stratPct(res.trend.pct)} vs its 200-day average (${res.trend.sma.toFixed(2)} SAR) — ${res.trend.above ? 'in an uptrend: OK to buy under the trend rule' : res.wait ? 'still below it: wait until the price is back above (trend entry rule)' : 'below it'}</li>` : ''}</ul>` : ''}
         ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
         ${comp ? `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:44%"><col style="width:26%"><col style="width:30%"></colgroup>
           <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
@@ -4230,6 +4241,7 @@ function _pv3RadarHTML() {
           ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
         ${mt ? `<div style="${T};margin-top:2px;color:${mt.col};overflow-wrap:anywhere">${mt.icon} ${escapeHTML(res.modelTag)}${res.model === 'bitcoin' && it.a.ticker ? ` <span style="color:var(--tx3)">· ${escapeHTML(String(it.a.ticker))} analysed through bitcoin's own history</span>` : ''}</div>` : ''}
+        ${waitLine(res)}
         ${stratLine(it)}
         ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
@@ -21257,7 +21269,8 @@ function _oppUniverse() {
   return _oppUniCache;
 }
 // _stockOpportunity(d, bt, universe?) → { score 0–100|null, zone, upside, upsideBasis, reasons[],
-// evidence|null, factors, weightsBasis ('backtest'|'default'), trap }
+// evidence|null, factors, weightsBasis ('backtest'|'default'), trap, trend (_trend200 reading), wait ({ pct, sma } when
+// the zone is a Buy but the price is below its 200-day average — the radar's "Wait" action; else null) }
 //   score  weighted blend of each factor's cross-sectional percentile vs today's universe (factors
 //          with no data leave the blend; null when < 30 % of the weight has data)
 //   zone   ≥ 75 strong · 60–75 accumulate · 40–60 hold · 25–40 expensive · < 25 avoid ('hold' when
@@ -21306,7 +21319,12 @@ function _stockOpportunity(d, bt, universe) {
     if (b && b.n12 > 0) evidence = { kind: 'stockBucket', label: b.label, fwd12Mean: b.fwd12Mean, fwd12Median: b.fwd12Median, hitRate: b.hitRate,
                                      excess12: b.excess12, n: b.n12, from: bt.period && bt.period.start, to: bt.period && bt.period.end };
   }
-  return { score: c, zone, signal: sig, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: 'dashboard Combined score', trap };
+  // Trend entry rule (2026-12-03): a Buy / Strong buy whose price is still BELOW its 200-day average is a
+  // "wait" — good-value stocks bought while falling did worse in the backtest. A SEPARATE flag: score, zone
+  // and signal stay exactly the dashboard's (the signals feed checks the zones against signalOf).
+  let trend = null; try { trend = _trend200(d); } catch (e) { trend = null; }
+  const wait = (zone === 'strong' || zone === 'accumulate') && trend && trend.above === false ? { pct: trend.pct, sma: trend.sma } : null;
+  return { score: c, zone, signal: sig, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: 'dashboard Combined score', trap, trend, wait };
 }
 
 // ── 🧪 BACKTEST PANEL (UI) ───────────────────────────────────────────────────────────────────

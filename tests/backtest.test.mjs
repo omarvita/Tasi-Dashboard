@@ -270,6 +270,19 @@ const DAY = 864e5;
   eq([so(63).score, so(63).signal], [63, 'HOLD'], 'radar score = the dashboard Combined score (Al Rajhi REIT case: 63 → HOLD, not "Accumulate 70")');
   eq(so(80).weightsBasis, 'dashboard Combined score', 'basis = the dashboard score, not a second blend');
   eq(G('_stockOpportunity')({ sector: 'Industrial' }, null, uni).score, null, 'no factor data → score null (zone hold)');
+  // trend entry rule: a Buy whose price is below its 200-day average gets the separate "wait" flag — score / zone / signal untouched
+  {
+    const days = []; for (let s0 = D('2024-01-01T07:00:00Z') / 1000, i = 0; i < 230; i++) days.push(s0 + i * 86400);
+    const cl = days.map((_, i) => 60 - i * 0.05);   // falling: last close 48.55, 200-day average ≈ 50.0
+    const stk = (c, px) => G('_stockOpportunity')({ ticker: 'W.SR', combined: c, sector: 'Industrial', closes: cl, timestamps: days, price: px }, null, uni);
+    const w = stk(78, 0), t = G('_trend200')({ ticker: 'W.SR', closes: cl, timestamps: days, price: 0 });
+    eq([w.score, w.zone, w.signal], [78, 'strong', 'BUY'], 'below its 200-day average: score, zone and signal stay the dashboard\'s (the signals feed checks the zones)');
+    eq([w.wait && +w.wait.pct.toFixed(9), w.wait && +w.wait.sma.toFixed(9)], [+t.pct.toFixed(9), +t.sma.toFixed(9)], '… and the separate wait flag carries how far below (−x%) and the average');
+    eq(stk(66, 0).wait != null, true, 'Buy (65–74) below the average → wait');
+    eq([stk(60, 0).wait, stk(40, 0).wait], [null, null], 'Hold / Sell zones never get a wait flag');
+    eq(stk(78, 60).wait, null, 'live price above the average → no wait (uptrend)');
+    eq(so(80).wait, null, 'no price history (no reading) → no wait');
+  }
   // weak Piotroski (0 of 8 tests passed) caps a strong score at Hold
   const weak = { sector: 'Industrial', combined: 95, rawTwelveData: { annual: {
     is: [{ fiscal_date: '2023-12-31', revenue: 900, gross_profit: 200, net_income: -50 }, { fiscal_date: '2022-12-31', revenue: 1000, gross_profit: 300, net_income: 100 }],
