@@ -3931,7 +3931,7 @@ function _pv3StockOppFallback(d, timing) {
   const parts = [];
   if (d.combined != null && isFinite(d.combined)) parts.push({ w: 0.40, v: d.combined, label: 'Combined score', value: `${Math.round(d.combined)}/100`, note: 'The screener\'s combined score (fundamental, technical, Buffett, PEG, DCF).' });
   const weakFV = d.dcfMethod === 'P/E Est.';
-  if (d.dcfUpside != null && isFinite(d.dcfUpside)) parts.push({ w: weakFV ? 0.15 : 0.30, v: dcfUpsideToScore(d.dcfUpside), label: 'Fair-value upside', value: _atPct(d.dcfUpside) + (d.dcfMethod ? ` · ${d.dcfMethod}` : ''), note: '+50% upside or more scores 100, 0% scores 50, −50% scores 0.' + (weakFV ? ' Only the P/E estimate is available, so it counts half.' : '') });
+  if (d.dcfUpside != null && isFinite(d.dcfUpside)) parts.push({ w: weakFV ? 0.15 : 0.30, v: dcfUpsideToScore(d.dcfUpside), label: 'Fair-value upside', value: _atPct(d.dcfUpside) + (d.dcfMethod ? ` · ${d.dcfMethod}` : ''), note: _FV_SCORE_RULE + (weakFV ? ' Only the P/E estimate is available, so it counts half.' : '') });
   if (timing && timing.score != null) parts.push({ w: 0.30, v: timing.score, label: 'Price timing (own history)', value: `${timing.score}/100`, note: 'The stock\'s total-return price vs its own 3-year average, 5-year high and trend — the same engine as gold and ETFs.' });
   else if (d.technical != null && isFinite(d.technical)) parts.push({ w: 0.15, v: d.technical, label: 'Technical score', value: `${Math.round(d.technical)}/100`, note: 'Used because the price history is too short for the timing engine.' });
   if (!parts.length) return { score: null, zone: null, insufficient: true, kind: 'stock', upside: null, upsideBasis: '', evidence: null, components: [], reasons: ['Scores are still loading for this stock.'] };
@@ -9027,6 +9027,12 @@ const WEIGHT_LABELS = {fundamental:'Fund',technical:'Tech',buffett:'Buffett',peg
 // Market) — not the single best set (selection luck). Rev. 1 was 30/0/0/30/20/20 (guide §19). It is what a fresh
 // profile (and the weekly server backtest) uses; weights a user SAVED are never overwritten (Settings shows a one-line
 // hint when they differ). Classic = the defaults before 2026-12-02.
+// RE-CHECKED 2026-12-03 (57 month-ends 2022-03 → 2026-11, halves split 2024-06-30, after the smooth fair-value
+// mapping in dcfUpsideToScore): 78 sets around it (F 20–30, B 5–20, P 15–30, FV 10–20, M 20–30) + a 297-set wider
+// grid. No set beat it on all five robustness measures (min half-CAGR of Top-10/hold ≥ 65/≥ 60 all & Main; min
+// half-CAGR of Top-20/top fifth; min half 3- and 12-month rank IC of Combined; weight-search OOS); the "robust
+// centre" moved ±5 points around it depending on the measure (min half-CAGR alone → 30/0/15/20/10/25, mixed
+// measures → 26/0/7/23/16/29) — differences within luck — so it was KEPT. See CLAUDE.md session log 2026-12-03.
 const _DEFAULT_SCORE_WEIGHTS = {fundamental:25,technical:0,buffett:10,peg:25,dcf:15,momentum:25};
 const _CLASSIC_SCORE_WEIGHTS = {fundamental:30,technical:20,buffett:35,peg:15,dcf:0,momentum:0};
 // Stored weights (JSON string or null) → a full weight object: every WEIGHT_KEYS entry present,
@@ -9040,8 +9046,6 @@ function _parseScoreWeights(str) {
   return out;
 }
 let SCORE_WEIGHTS = _parseScoreWeights((() => { try { return localStorage.getItem('tasi_score_weights'); } catch (e) { return null; } })());
-// Experiment switches (removed once decided).
-let _SCORE_CONT = { fund: false, buff: false, peg: false, fv: false };
 
 // ── FINANCIAL TERMS GLOSSARY — shown as tooltips on hover ──
 const TIPS = {
@@ -9150,9 +9154,9 @@ const TIPS = {
   combined:       'Weighted blend of Fundamental, Technical, Buffett, PEG, Fair value (DCF/DDM) and Momentum (12-1) scores, with the weights in ⚙ Settings (default = Recommended: 25/0/10/25/15/25). The overall ranking signal used to sort the dashboard; the live rank (#1 = best) orders all scored stocks by it, ties by ticker — exactly as the backtest does.',
   hold_viable:    'Hold while viable: own the 10 best-ranked stocks by Combined score, then KEEP each one while it stays in the top 25 with a score of 65 or more; sell only when it drops out of the top 25 or below 65, and put the money into the best-ranked stock you do not own. Compared with re-buying the Top-10 every month it trades far less, and in the backtest with the Recommended weights it did better in both halves of the period — but those thresholds were chosen after seeing that same data.',
   live_rank:      'Live rank: where this stock stands among all scored stocks by Combined score (#1 = best). Ties are broken by ticker, exactly as in the backtest, so the Top-10 and the “rank ≤ 25” rule of the portfolio’s 📋 Strategy card mean the same stocks here as in the backtested results. Changes when scores or your Settings weights change.',
-  momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 20% (Recommended weights).',
+  momentum_w:     'Momentum (12-1): how much a stock rose over the past year, skipping the last month (dividends included) — winners tended to keep winning in the backtest. Scored 0–100 as its rank among all listed stocks (100 = rose the most, 50 = middle). Stocks with less than a year of prices have no momentum score; their Combined score leaves it out. Default weight 25% (Recommended weights).',
   momentum_preset:'Moves Technical’s weight to Momentum (Technical → 0) and applies it. If Technical is already 0, it loads the Classic weights with Technical’s 20% on Momentum (30/0/35/15/0/20).',
-  weights_rec:    'Recommended (backtest) = the default: Fundamental 25 · Technical 0 · Buffett 10 · PEG 25 · Fair value 15 · Momentum 25. Of 66 weight mixes tested (Apr 2023 – today, point-in-time data), 17 made more than 3%/yr in BOTH halves for the Top-10 and for every “hold while viable” rule (rank ≤ 25 & score ≥ 65 or 60); this is the middle of that group (not the single best, which is partly luck), with the smallest worst falls. It was chosen after seeing this same data, so expect less in future.',
+  weights_rec:    'Recommended (backtest) = the default: Fundamental 25 · Technical 0 · Buffett 10 · PEG 25 · Fair value 15 · Momentum 25. Of 66 weight mixes tested (Apr 2023 – today, point-in-time data), 17 made more than 3%/yr in BOTH halves for the Top-10 and for every “hold while viable” rule (rank ≤ 25 & score ≥ 65 or 60); this is the middle of that group (not the single best, which is partly luck), with the smallest worst falls. Re-checked 3 Dec 2026 on longer data (Mar 2022 – Nov 2026) with the new fair-value scoring: of 78 nearby mixes none beat it on every robustness test (both halves for Top-10, Top-20, top fifth and the hold rules; rank correlation with later returns; out-of-sample test) — the differences were within luck — so it was kept. It was chosen after seeing this same data, so expect less in future.',
   weights_classic:'Classic = the defaults before 2 Dec 2026: Fundamental 30 · Technical 20 · Buffett 35 · PEG 15 · Fair value 0 · Momentum 0.',
   mom_score:      'Momentum score (0–100): the stock’s rank among all listed stocks by its total return from 12 months ago to 1 month ago (dividends reinvested, the last month skipped). 100 = rose the most, 50 = middle, 0 = fell the most. It counts in the Combined score only if Momentum has weight in Settings. The 12-1 figure under it is the return itself.',
   mom_col:        'Momentum (12-1): how much the stock rose over the past 12 months, skipping the latest month, ranked against all stocks (100 = strongest). The backtest\'s strongest single signal — winners tended to keep winning for several months. The small figure is the 12-1 return itself (dividends included); — = less than a year of prices. Tap the header to sort.',
@@ -9195,18 +9199,21 @@ function normalizeScoreWeights() {
   return Object.fromEntries(WEIGHT_KEYS.map(k => [k, (W[k]||0)/total]));
 }
 
+// Fair-value upside (fair value ÷ price − 1) → 0–100 score (the Combined score's Fair value component).
+// Scored on the LOG ratio ln(fair value ÷ price), squashed smoothly: 50 + 50 × tanh(ln(FV/P) ÷ ln 2).
+// Fair value = price → 50 · 1.5× → 76 · 2× → 88 · 4× → 98 · ⅔× → 24 · ½× → 12 · ¼× → 2 · fair value ≤ 0 → 0.
+// Symmetric in ratio terms (2× under- and over-valued are equally far from 50), never flat: until
+// 2026-12-03 the score was linear in the upside and clamped at ±50 % (55 of 230 stocks sat at 100 and 31
+// at 0, so +60 % and +300 % looked identical); the backtest's rank IC of the component rose in both
+// halves (3-month 0.058 → 0.066) once the clamp's ties were gone. Extreme model outputs still cannot
+// dominate: the last points above 90 need a fair value over 2.4× the price. null / non-finite → 50.
 function dcfUpsideToScore(upside) {
-  if (_SCORE_CONT.fv) {
-    if (upside == null || !Number.isFinite(upside)) return 50;
-    if (upside <= -1) return 0;
-    return Math.round(50 + 50 * Math.tanh(Math.log(1 + upside) / Math.LN2));
-  }
-  if (upside == null) return 50;
-  if (upside >= 0.50) return 100;
-  if (upside >= 0)    return Math.round(50 + (upside / 0.50) * 50);
-  if (upside >= -0.50) return Math.max(0, Math.round(50 + (upside / 0.50) * 50));
-  return 0;
+  if (upside == null || typeof upside !== 'number' || !Number.isFinite(upside)) return 50;
+  if (upside <= -1) return 0;
+  return Math.round(50 + 50 * Math.tanh(Math.log(1 + upside) / Math.LN2));
 }
+// One-line explanation of that mapping (stock page, radar).
+const _FV_SCORE_RULE = 'Score = 50 + 50 × tanh(ln(fair value ÷ price) ÷ ln 2): fair value = price → 50 · 1.5× (+50%) → 76 · 2× (+100%) → 88 · 4× → 98 · ⅔× (−33%) → 24 · ½× (−50%) → 12 · ¼× → 2. Smooth and never flat, so a bigger gap always scores a little more, but extreme model outputs add only a few points.';
 
 function calcCombined(d) {
   const nW = normalizeScoreWeights();
@@ -9525,41 +9532,6 @@ function _withholdCheapCredit(steps, label, reason){
   s.detail = `Withheld +${removed} points: ${reason}. This reading is not reliable evidence on its own, so it is scored neutral (a poor reading would still count against the stock). ` + (s.detail || '');
   return removed;
 }
-// ── Continuous band scoring (2026-12-03) ──
-// The criteria are written as step bands: edges e1 < … < ek, vals[0] for x < e1, vals[i] for
-// e_i ≤ x < e_(i+1), vals[k] for x ≥ ek. A value just across an edge used to jump by a whole step
-// (P/E 11.9 → +22, P/E 12.1 → +14). _bandLerp scores the SAME bands without cliffs: anchors = the
-// centre of every interior band (scoring that band's points) and the inner edge of the two open-ended
-// bands (their points); linear in between, flat beyond. So a value in the middle of a band scores
-// exactly what it did, the open-ended bands are unchanged, and only values near an edge move a
-// little. Needs ≥ 2 edges. null for a non-finite x.
-function _bandLerp(x, edges, vals){
-  const k = Array.isArray(edges) ? edges.length : 0;
-  if (typeof x !== 'number' || !Number.isFinite(x) || k < 2 || !Array.isArray(vals) || vals.length !== k + 1) return null;
-  const P = [[edges[0], vals[0]]];
-  for (let i = 1; i < k; i++) P.push([(edges[i - 1] + edges[i]) / 2, vals[i]]);
-  P.push([edges[k - 1], vals[k]]);
-  if (x <= P[0][0]) return P[0][1];
-  for (let i = 1; i < P.length; i++) {
-    if (x <= P[i][0]) { const [x0, y0] = P[i - 1], [x1, y1] = P[i]; return x1 > x0 ? y0 + (y1 - y0) * (x - x0) / (x1 - x0) : y1; }
-  }
-  return P[P.length - 1][1];
-}
-// Replace the band points of the step labelled `label` (scores' add() steps) by the continuous points
-// (_bandLerp, rounded). The band's own points stay in step.band; the step text keeps the band's wording.
-// Returns the change the caller adds to its running total. Call BEFORE _withholdCheapCredit.
-function _contStep(steps, label, x, edges, vals){
-  const s = steps.slice().reverse().find(z => z.label === label);
-  const v = _bandLerp(x, edges, vals);
-  if (!s || v == null) return 0;
-  const nv = Math.round(v), diff = nv - s.delta;
-  s.band = s.delta;
-  if (diff) {
-    s.delta = nv;
-    s.detail = (s.detail || '') + ` Points ${nv > 0 ? '+' : ''}${nv} (this band alone: ${s.band > 0 ? '+' : ''}${s.band}): scored continuously between the band scores — each band's middle earns that band's points and values in between are interpolated, so a value just across a band edge no longer jumps by a whole step.`;
-  }
-  return diff;
-}
 function _normalizedEarnings(d){
   const aIS = d?.rawTwelveData?.annual?.is;
   if (!Array.isArray(aIS)) return null;
@@ -9836,7 +9808,6 @@ function scoreFundamental(d){
       else if(relPE<1.1)add("P/E Ratio",pe.toFixed(1)+'x'+_sfx,0,`In-line with sector (P/E ${(relPE*100).toFixed(0)}% of ${medLabel})`,`Fairly valued relative to ${d.sector} peers. ${medLabel}. No valuation edge or disadvantage vs sector. Decision hinges on relative quality of earnings, margins, and growth.`+_xn);
       else if(relPE<1.3)add("P/E Ratio",pe.toFixed(1)+'x'+_sfx,-8,`Slightly expensive vs sector (P/E ${(relPE*100).toFixed(0)}% of ${medLabel})`,`Trading at a 10–30% premium to ${d.sector} sector peers (median ${secMed.toFixed(1)}x). Requires demonstrably superior growth or margins to justify. Watch for sector rotation that could compress the premium.`+_xn);
       else add("P/E Ratio",pe.toFixed(1)+'x'+_sfx,-15,`Expensive vs sector (P/E ${(relPE*100).toFixed(0)}% of ${medLabel})`,`Trading at a 30%+ premium to ${d.sector} sector peers (median ${secMed.toFixed(1)}x). Speculative premium that requires sustained superior growth. High risk of de-rating if expectations disappoint.`+_xn);
-      if (_SCORE_CONT.fund) p += _contStep(steps, "P/E Ratio", relPE, [0.7, 0.9, 1.1, 1.3], [20, 10, 0, -8, -15]);
     } else {
       // Absolute P/E scoring — anchored to TASI historical average of 17–20x.
       if(pe<12)add("P/E Ratio",pe.toFixed(1)+_sfx,+22,"Very cheap (P/E < 12)","A P/E below 12 is well below the TASI historical average of 17–20x — deep value territory. Verify earnings are real and not a one-time event. Rare for quality Saudi stocks and worth investigating carefully."+_xn);
@@ -9845,7 +9816,6 @@ function scoreFundamental(d){
       else if(pe<28)add("P/E Ratio",pe.toFixed(1)+_sfx,+3,"Slightly premium (P/E 23–28)","Above TASI average. You are paying for expected growth. Requires 10–15% annual earnings growth to deliver good returns. One disappointing quarter can cause a 15–20% correction."+_xn);
       else if(pe<=40)add("P/E Ratio",pe.toFixed(1)+_sfx,-5,"Premium valuation (P/E 28–40)","Expensive by most standards. The market has priced in strong growth already. You need consistent 15%+ earnings growth just to keep the stock flat. Any earnings miss triggers a sharp correction."+_xn);
       else add("P/E Ratio",pe.toFixed(1)+_sfx,-18,"Very expensive (P/E > 40)","Speculative valuation. You would need 25%+ annual earnings growth sustained for many years to justify this price. Most companies fail at this. On TASI this signals either a high-growth tech/healthcare company or a bubble. Treat with extreme caution."+_xn);
-      if (_SCORE_CONT.fund) p += _contStep(steps, "P/E Ratio", pe, [12, 18, 23, 28, 40], [22, 14, 8, 3, -5, -18]);
     }
   } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
   else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
@@ -9857,7 +9827,6 @@ function scoreFundamental(d){
     else if(pb<3)add("P/B Ratio",pb.toFixed(2),+5,"Reasonable book premium","Normal for profitable companies. You pay a modest premium for the earnings power that exceeds book value. Acceptable when ROE is above 12%. Calculate justified P/B = ROE ÷ Cost of Equity (typically 10–12%). If ROE is 18% and cost of equity is 10%, justified P/B = 1.8.");
     else if(pb<=6)add("P/B Ratio",pb.toFixed(2),-5,"High premium to book value","Most of what you pay is intangible — brand, customer relationships, licenses. Only justified with consistently high ROE above 18%. If profitability drops even briefly, both book value and the stock can fall sharply as investors re-rate the premium away.");
     else add("P/B Ratio",pb.toFixed(2),-12,"Very high book premium above 6x","Extreme intangible premium. Over 80% of what you pay is goodwill or intangible assets. Sustainable only for world-class franchises with 20%+ ROE that have demonstrated it for 5+ years. One regulatory change or competitive disruption and the premium evaporates rapidly.");
-    if (_SCORE_CONT.fund) p += _contStep(steps, "P/B Ratio", pb, [1, 1.5, 3, 6], [16, 10, 5, -5, -12]);
   }
 
   // Cyclical sectors are scored on the through-cycle median ROE so a trough/peak year
@@ -9874,7 +9843,6 @@ function scoreFundamental(d){
     else if(roeEff>0.06)add("ROE",R,+3,"Average ROE 6–12%","Earns roughly at or slightly above the cost of equity. The company is barely creating value above the opportunity cost of the capital. Needs to be compensated by a low P/E or clearly improving trend. Not a business Buffett would get excited about."+_rc);
     else if(roeEff>0)add("ROE",R,-5,"Low ROE below 6%","Earns less than the cost of equity. Management is not generating adequate returns on shareholder capital. Shareholders would be better off if the company paid out more dividends and let them invest elsewhere. Unless there is a clear structural turnaround, this is value-destroying."+_rc);
     else add("ROE",R,-18,"Negative ROE — destroying value","Net losses actively erode equity. Each quarter without a turnaround the book value shrinks further. Combined with high debt this is a distress signal. Requires a specific, credible recovery plan — new management, restructuring, or a major industry tailwind — before considering any position."+_rc);
-    if (_SCORE_CONT.fund) p += _contStep(steps, "ROE", roeEff, [0, 0.06, 0.12, 0.18, 0.25], [-18, -5, 3, 9, 14, 20]);
   }
 
   const npmEff = (_cyc && _cyc.npm!=null) ? _cyc.npm : npm;
@@ -9887,7 +9855,6 @@ function scoreFundamental(d){
     else if(npmEff>0.08)add("Net Margin",N,+5,"Adequate net margins 8–15%","Solid profitability with some competitive protection. A 15% revenue decline in a bad year would cut profits by roughly half but the business survives. Healthcare, consumer, and industrial companies often operate here. Monitor for cost creep — energy, labor, and materials costs are the main margin risks."+_nc);
     else if(npmEff>0)add("Net Margin",N,-3,"Thin net margins below 8%","Low pricing power. Small revenue declines or cost increases wipe out most profit. Only acceptable if compensated by high asset turnover (revenue/assets above 1.5x). Supermarkets, distributors, and commodity processors often operate here — the business model depends on volume, not margin."+_nc);
     else add("Net Margin",N,-14,"Negative net margins — operating at a loss","Revenue does not cover operating costs. The business model is broken at current scale or pricing. Before writing it off check: is this a temporary commodity cycle downturn (will recover when petrochem or cement prices recover) or a permanent structural problem (pricing power permanently lost to competition)?"+_nc);
-    if (_SCORE_CONT.fund) p += _contStep(steps, "Net Margin", npmEff, [0, 0.08, 0.15, 0.25], [-14, -3, 5, 9, 14]);
   }
   { const _cr = _cycProfitUnreliable(d, _cyc); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
 
@@ -9907,10 +9874,6 @@ function scoreFundamental(d){
     else if(de<b3) ds=[+2,"Elevated debt","Manageable for stable regulated businesses (utilities, telecoms, REITs with long-term leases). Dangerous for cyclical businesses during downturns. Key metric: interest coverage ratio (EBIT ÷ interest expense). If it falls below 3x during a revenue decline, refinancing risk becomes real."];
     else if(de<b4) ds=[-8,"High debt","Interest payments consume a significant portion of operating profit. One credit rating downgrade and refinancing costs spike — potentially creating a vicious cycle. Particularly dangerous in rising rate environments. Monitor quarterly cash flow and upcoming debt maturities carefully."];
     else ds=[-14,"Very high debt","Red flag. Heavy leverage that magnifies losses in bad years. Even a small revenue decline can trigger covenant breaches, forced asset sales, or equity dilution. Acceptable only for regulated utilities with fully contracted, guaranteed revenue — and even then requires careful scrutiny of debt maturity schedule."];
-    if (_SCORE_CONT.fund) {
-      const c = _bandLerp(de, [b1, b2, b3, b4], [12, 7, 2, -8, -14]);
-      if (c != null && Math.round(c) !== ds[0]) { ds[2] += ` D/E points ${Math.round(c) > 0 ? '+' : ''}${Math.round(c)} (this band alone: ${ds[0] > 0 ? '+' : ''}${ds[0]}): scored continuously between the band scores, so a D/E just across a band edge no longer jumps by a whole step.`; ds[0] = Math.round(c); }
-    }
     if(_lev){
       // ONE leverage factor: average of the D/E band and the debt-capacity band (the weaker of
       // net debt/EBITDA and interest cover) — never both added on top of each other.
@@ -9972,7 +9935,6 @@ function scoreFundamental(d){
     else if(rg>=0)add("Revenue Growth",(rg*100).toFixed(1)+"%",0,"Flat revenue growth 0–3%","Barely keeping up with inflation. Real revenue is essentially flat or declining. In a growing Saudi economy this signals the company is losing real market share. Only manageable if operating leverage drives strong earnings growth despite flat revenue — otherwise a yellow flag to investigate further.");
     else if(rg>-0.05)add("Revenue Growth",(rg*100).toFixed(1)+"%",-5,"Slight revenue decline","Revenue falling despite a growing economy. Management must clearly explain whether it is a temporary cycle (petrochemical downturn, construction pause) with a visible recovery pathway, or a permanent structural issue (losing market share, disruption, or pricing power erosion). Requires investigation before any buy decision.");
     else add("Revenue Growth",(rg*100).toFixed(1)+"%",-10,"Significant revenue decline (more than 5%)","Major warning signal outside of well-understood commodity cycles. This level of decline typically means the business model is under structural threat. Companies rarely recover quickly from declines of this magnitude without major restructuring, new leadership, or a fundamental pivot in strategy.");
-    if (_SCORE_CONT.fund) p += _contStep(steps, "Revenue Growth", rg, [-0.05, 0, 0.03, 0.08, 0.15], [-10, -5, 0, 3, 6, 10]);
   }
 
   // ── Piotroski F-score as a VALUE-TRAP GUARD (not a 10th stacked factor) ──
@@ -10037,7 +9999,7 @@ function scoreBuffett(d){
   // ── ROE: most important criterion ── (isFinite guards a NaN from falling through to −22)
   crit.highROE=Number.isFinite(roeEff)&&roeEff>=roeT;
   if(!Number.isFinite(roeEff)){
-    add("ROE (Return on Equity)","Missing",_SCORE_CONT.buffMiss?0:-5,"No ROE data — cannot assess capital efficiency.",
+    add("ROE (Return on Equity)","Missing",-5,"No ROE data — cannot assess capital efficiency.",
       "Buffett's Book Chapter 4: 'We look for companies with consistently high returns on equity.' Without ROE data we cannot determine if management is a skilled allocator of capital. Treat as significant data gap and investigate company filings directly.",null);
   } else if(roeEff>0.30){
     add("ROE (Return on Equity)",(roeEff*100).toFixed(1)+"%"+_rtB,+22,"Outstanding ROE > 30%. Buffett's dream: a company printing money on equity.",
@@ -10064,13 +10026,11 @@ function scoreBuffett(d){
       "Buffett Book Chapter 8: 'Poor managers... are frequently wrong, they compound their errors.' Negative ROE means equity is shrinking. Each year of losses makes recovery harder. Buffett has never bought a loss-making company expecting a turnaround — he waits for demonstrated earnings recovery."+_rcB,
       "highROE");
   }
-  // Continuous points (_bandLerp); the pass/fail criteria flags stay on the band thresholds.
-  if (_SCORE_CONT.buff && Number.isFinite(roeEff)) p += _contStep(steps, "ROE (Return on Equity)", roeEff, [0, roeT * 0.5, roeT, 0.20, 0.30], [-22, -12, -5, 10, 16, 22]);
 
   // ── Net Margin: durable advantage test ── (isFinite guards a NaN from falling through to −18)
   crit.goodMargins=Number.isFinite(npmEff)&&npmEff>=npmT;
   if(!Number.isFinite(npmEff)){
-    add("Net Profit Margin","Missing",_SCORE_CONT.buffMiss?0:-5,"No margin data available.",
+    add("Net Profit Margin","Missing",-5,"No margin data available.",
       "Net margin reveals whether a company has pricing power. Buffett looks for margins that are consistently high — not just in one good year. A company that cannot consistently earn a high net margin likely lacks a durable competitive advantage.",null);
   } else if(npmEff>0.35){
     add("Net Profit Margin",(npmEff*100).toFixed(1)+"%"+_ntB,+18,"Exceptional margins > 35%. Near-monopoly pricing power.",
@@ -10097,10 +10057,6 @@ function scoreBuffett(d){
       "Buffett has never invested in a company with negative margins hoping for a turnaround. He says 'when a management with a reputation for brilliance tackles a business with a reputation for poor economics, the business's reputation remains intact.' A structurally loss-making business rarely recovers."+_ncB,
       "goodMargins");
   }
-  // REITs (margin bar 35%) never reach the "≥ bar" band in the chain above: 20–35% already scores +13.
-  if (_SCORE_CONT.buff && Number.isFinite(npmEff)) p += npmT > 0.20
-    ? _contStep(steps, "Net Profit Margin", npmEff, [0, 0.05, 0.20, 0.35], [-18, -12, -6, 13, 18])
-    : _contStep(steps, "Net Profit Margin", npmEff, [0, 0.05, npmT, 0.20, 0.35], [-18, -12, -6, 7, 13, 18]);
   { const _cr = _cycProfitUnreliable(d, _cycB);
     if (_cr) {
       const r1 = _withholdCheapCredit(steps, "ROE (Return on Equity)", _cr); if (r1) { p -= r1; crit.highROE = false; }
@@ -10143,19 +10099,12 @@ function scoreBuffett(d){
       "lowDebt");
   }
 
-  if(_dB && _SCORE_CONT.buff){
-    const c = _bandLerp(de, [20, deT * 0.5, deT, deT * 1.8], [16, 10, 4, -10, -18]);
-    if (c != null && Math.round(c) !== _dB.delta) {
-      _dB.detail += ` D/E points ${Math.round(c) > 0 ? '+' : ''}${Math.round(c)} (this band alone: ${_dB.delta > 0 ? '+' : ''}${_dB.delta}): scored continuously between the band scores, so a D/E just across a band edge no longer jumps by a whole step.`;
-      _dB.band = _dB.delta; _dB.delta = Math.round(c);
-    }
-  }
   if(_dB){
     if(_levB){
       const capD=_LEV_B[_levB.tier], bl=Math.round((_dB.delta+capD)/2);
       add("Leverage (D/E + capacity)",_dB.raw,bl,`${_dB.why} · ${_levCapText(_levB)}`,_dB.detail+_levCapDetail(_levB,_dB.delta,capD,d.sector),null);
       crit.lowDebt = bl>0;
-    } else { add(_dB.label,_dB.raw,_dB.delta,_dB.why,_dB.detail,_dB.key); if (_dB.key && _dB.band != null) crit[_dB.key] = _dB.band > 0; }
+    } else add(_dB.label,_dB.raw,_dB.delta,_dB.why,_dB.detail,_dB.key);
   }
 
   // ── P/E: price discipline ──
@@ -10196,7 +10145,6 @@ function scoreBuffett(d){
       "P/E above 50 is speculative territory. Even Buffett's best investments (See's Candies, Coca-Cola) were bought at reasonable multiples. At P/E 50+, you need 25%+ annual earnings growth for a decade just to justify the price. Very few companies achieve this. 'Risk comes from not knowing what you're doing.'"+_pbN,
       "reasonablePE");
   }
-  if (_SCORE_CONT.buff && peB != null && peB > 0) p += _contStep(steps, "P/E Ratio (Price Discipline)", peB, [10, 16, 22, 32, 50], [14, 10, 5, -7, -14, -20]);
   { const _pr = _peUnreliable(d, peB, _nB); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
 
   // ── P/B ──
@@ -10219,7 +10167,6 @@ function scoreBuffett(d){
         "P/B above 5 means most of what you own is intangible: brand, relationships, regulatory licenses. If any of these erode, book value collapses and so does the stock. Buffett: even See's Candies wasn't bought at P/B above 5. Requires extraordinary franchise proof.",
         "belowBook");
     }
-    if (_SCORE_CONT.buff) p += _contStep(steps, "P/B Ratio", pb, [0.8, pbT, 5], [12, 6, -5, -12]);
   }
 
   // ── Dividend ──
@@ -10247,7 +10194,6 @@ function scoreBuffett(d){
       "Almost no dividend return. Buffett wants to see capital returned — either via dividends or meaningful buybacks. If not paying dividends, the company must be able to demonstrate it reinvests at high ROE. Otherwise retained earnings destroy value.",
       "paysDividend");
   }
-  if (_SCORE_CONT.buff && dy > 0) p += _contStep(steps, "Dividend & Capital Return", dy, [dyT, dyT * 2], [-3, 7, 12]);
 
   // ── FCF ──
   // Banks/insurers: FCF swings with deposit, loan and float flows — not an owner-earnings
@@ -10295,7 +10241,6 @@ function scoreBuffett(d){
       "Current ratio below 1 means the company owes more in the next 12 months than it holds in liquid assets. This is a serious operational risk. Unless the company has a guaranteed credit line or strong parent support, this could lead to working capital distress. Buffett would demand very high returns to compensate for this risk.",
       "goodLiquidity");
   }
-  if (_SCORE_CONT.buff && cr != null) p += _contStep(steps, "Liquidity (Current Ratio)", cr, [0.9, 1.3, 2.5], [-10, -5, 4, 7]);
 
   // ── Revenue Growth ──
   crit.revenueGrowth=(rg!=null&&rg>0.05);
@@ -10323,7 +10268,6 @@ function scoreBuffett(d){
       "Buffett Book: 'If a company doesn't have a competitive advantage, eventually it will lose business to competitors.' Revenue decline is the most visible symptom of a weakening moat. For cyclical businesses (cement, petrochem) this may be temporary. For consumer/service businesses, declining revenue is a serious structural warning.",
       "revenueGrowth");
   }
-  if (_SCORE_CONT.buff && rg != null) p += _contStep(steps, "Revenue Growth Trend", rg, [0, 0.03, 0.08, 0.18], [-14, -6, 2, 7, 12]);
 
   // ── Earnings Growth ──
   crit.earningsGrowth=(eg!=null&&eg>0.05);
@@ -10349,7 +10293,6 @@ function scoreBuffett(d){
         "Buffett Book: 'We want good businesses, not cheap businesses.' A business with rapidly declining earnings is NOT a good business regardless of price. The market P/E will contract AND earnings are falling — a double compression that creates severe stock losses.",
         "earningsGrowth");
     }
-    if (_SCORE_CONT.buff) p += _contStep(steps, "Earnings Growth", eg, [-0.05, 0.03, 0.10, 0.20], [-15, -8, 2, 6, 10]);
   }
 
   // FCF is not applicable to banks/insurers — don't let its neutral (null) status block the
@@ -10444,7 +10387,12 @@ function scorePEG(pe,eg,annIS,sector){
   if (pegGrowthRate != null) pegGrowthRate = Math.min(pegGrowthRate, 0.25);
   const peg = (pe != null && pegGrowthRate != null && pegGrowthRate > 0)
     ? pe / (pegGrowthRate * 100) : null;
-  if(pe==null||pe<=0||!pegGrowthRate||pegGrowthRate<=0||peg==null||peg<=0)return{score:50,peg:null,steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why:"Cannot calculate — need positive P/E and EG"}]};
+  // Flat or falling earnings (growth ≤ 0) and loss-makers have no PEG → neutral 50. Tested 2026-12-03 (backtest,
+  // 57 month-ends): a graded penalty for falling earnings (25 → 0 as growth falls to −25 %) or a flat 25 cut the
+  // component's 3-month rank IC in the second half from 0.072 to 0.016–0.018 (falling earnings tended to recover),
+  // and PEGY (P/E ÷ (growth + dividend yield)) lowered it in the first half (0.089 → 0.073); continuous
+  // interpolation of these bands changed nothing measurable. So the bands and the neutral case stay.
+  if(pe==null||pe<=0||!pegGrowthRate||pegGrowthRate<=0||peg==null||peg<=0)return{score:50,peg:null,steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why:(pe!=null&&pe>0&&pegGrowthRate!=null&&pegGrowthRate<=0)?"No PEG — earnings flat or falling (growth ≤ 0); scored neutral":"Cannot calculate — need positive P/E and EG"}]};
   // Saudi market thresholds — wider "fair" band than US norms:
   // TASI growth stocks (Healthcare, Tech, Vision 2030 plays) trade at PEG 1.5–2.5
   let p=50,delta=0,why="";
@@ -10454,7 +10402,6 @@ function scorePEG(pe,eg,annIS,sector){
   else if(peg<3.0){delta=-8;why="Slightly expensive: PEG 2.0–3.0 — growth priced in";}
   else if(peg<4.0){delta=-18;why="Expensive: PEG 3.0–4.0 — significant growth premium";}
   else{delta=-25;why="Very expensive: PEG > 4.0 — speculative growth priced in";}
-  if (_SCORE_CONT.peg) delta = Math.round(_bandLerp(peg, [0.5, 1, 2, 3, 4], [75, 68, 58, 42, 32, 25])) - 50;
   p+=delta;
   return{score:Math.min(100,Math.max(0,Math.round(p))),peg:parseFloat(peg.toFixed(2)),steps:[{label:"PEG Ratio",raw:peg.toFixed(2),delta,why}]};
 }
@@ -13168,7 +13115,8 @@ function buildBreakdown(d){
     {key:'technical',   label:'Technical',   value:d.technical},
     {key:'buffett',     label:'Buffett',      value:d.buffett},
     {key:'peg',         label:'PEG Score',   value:pegScore},
-    {key:'dcf',         label:'Fair Value',  value:dcfScore},
+    // Same rule as _combinedWith: no upside, or only the P/E estimate → left out (not a neutral 50).
+    {key:'dcf',         label:'Fair Value',  value:(d.dcfUpside!=null && d.dcfMethod!=='P/E Est.') ? dcfScore : null},
   ];
   let momS=null, momRaw=null;
   try{ momS=_momScoreOf(d); momRaw=_momRawFor(d); }catch(e){}
@@ -13200,7 +13148,7 @@ function buildBreakdown(d){
       raw:`${upside>=0?'+':''}${(upside*100).toFixed(1)}%`,
       why:upside>0.10?'Strong upside vs fair value':upside>-0.10?'Near fair value':'Overvalued vs DCF estimate',
       delta:Math.round(dcfScore-50),
-      detail:`DCF/DDM upside of ${(upside*100).toFixed(1)}% maps to a score of ${dcfScore}/100.<br>Scoring: 50 base + (upside ÷ 50%) × 50, clamped 0–100.<br>+50% upside → 100 · 0% → 50 · −50% → 0.`
+      detail:`DCF/DDM upside of ${(upside*100).toFixed(1)}% (fair value ${upside>-1?(1+upside).toFixed(2)+'×':'≤ 0 ×'} the price) maps to a score of ${dcfScore}/100.<br>${_FV_SCORE_RULE}${d.dcfMethod==='P/E Est.'?'<br>This is only the P/E estimate (sector P/E ÷ own P/E), so it is left out of the Combined score — P/E cheapness is already scored in Fundamental, Buffett and PEG.':''}`
     }]:[{label:'DCF/DDM',raw:'—',why:'DCF not yet calculated — open DCF tab first',delta:0,detail:'Open the Fair Value tab to run the valuation model and populate this score.'}];
     dcfStepsHtml=renderSteps(dcfSteps,upside!=null?dcfScore:50,'Fair Value Score','#00d4aa',50);
   }

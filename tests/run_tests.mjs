@@ -62,7 +62,8 @@ for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'sco
 }
 // Opportunity Radar (portfolio buy-timing) — consts first, then the pure functions.
 for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\};/m, /^const _atCache = [^;\n]+;/m, /^const _RADAR_TIE = [^;\n]+;/m,
-                  /^const _GOLD_INFL = [^;\n]+;/m, /^const _BTC_HALVINGS = [^;\n]+;/m, /^const _BTC_HALVING_GAP_D = [^;\n]+;/m, /^const _BTC_ETF = \{[\s\S]*?\};/m]) {
+                  /^const _GOLD_INFL = [^;\n]+;/m, /^const _BTC_HALVINGS = [^;\n]+;/m, /^const _BTC_HALVING_GAP_D = [^;\n]+;/m, /^const _BTC_ETF = \{[\s\S]*?\};/m,
+                  /^const _FV_SCORE_RULE = '[^\n]+';$/m]) {
   const m = html.match(re); if (!m) throw new Error(`${re} not found in TASI_Dashboard.html`);
   vm.runInContext(m[0], ctx);
 }
@@ -253,12 +254,43 @@ eq(_num('abc'), null, '_num(non-numeric) → null');
 }
 eq(scorePEG(15, -0.10).peg, null, 'negative growth → PEG null');
 eq(scorePEG(15, -0.10).score, 50, 'negative growth → neutral score 50');
+eq(/flat or falling/.test(scorePEG(15, -0.10).steps[0].why), true, 'falling earnings: PEG step says why it is neutral (not "cannot calculate")');
+eq(/Cannot calculate/.test(scorePEG(-5, 0.10).steps[0].why), true, 'loss-maker (P/E ≤ 0): PEG step keeps "cannot calculate"');
 eq(scorePEG(null, 0.15).peg, null, 'missing P/E → PEG null');
 eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
 {
   const r = scorePEG(10, 0.25);
   eq(r.peg, 0.4, 'PEG below 0.5');
   eq(r.score, 75, 'PEG < 0.5 → exceptional band (+25)');
+}
+
+{
+  const st = scoreFundamental({ sector: 'Consumer', rg: -0.06 }).steps.find(s => s.label === 'Revenue Growth');
+  eq(st.delta === -10 && /more than 5%/.test(st.why), true, 'fundamental: revenue decline > 5% → −10, label matches the −5% threshold');
+}
+
+// ════════ dcfUpsideToScore — smooth log-ratio fair-value score (2026-12-03) ════════
+{
+  const f = ctx.dcfUpsideToScore;
+  eq(f(null), 50, 'fair value: no upside → neutral 50');
+  eq(f(NaN), 50, 'fair value: non-finite upside → neutral 50');
+  eq(f(0), 50, 'fair value = price → 50');
+  eq(f(0.5), 76, 'fair value 1.5× price (+50%) → 76');
+  eq(f(1), 88, 'fair value 2× price (+100%) → 88');
+  eq(f(3), 98, 'fair value 4× price (+300%) → 98');
+  eq(f(-1 / 3), 24, 'fair value ⅔ of price (−33%) → 24');
+  eq(f(-0.5), 12, 'fair value ½ of price (−50%) → 12');
+  eq(f(-0.75), 2, 'fair value ¼ of price (−75%) → 2');
+  eq(f(-1), 0, 'fair value ≤ 0 → 0');
+  eq(f(-1.4), 0, 'negative fair value (upside < −100%) → 0');
+  eq([0.5, 1, 3].every(u => f(u) + f(1 / (1 + u) - 1) === 100), true, 'symmetric in ratio terms: 1.5×/⅔×, 2×/½×, 4×/¼× sum to 100');
+  eq(f(0.6) < f(3) && f(3) < 100, true, 'no clamp: +60% (80) and +300% (98) no longer both score 100');
+  eq(f(0.6), 80, '+60% → 80');
+  eq(f(-0.6) > 0 && f(-0.6) < f(-0.5), true, 'no clamp below: −60% scores above 0 and below −50%');
+  let mono = true, prev = -1;
+  for (let u = -0.99; u <= 10; u += 0.01) { const s = f(u); if (s < prev) mono = false; prev = s; }
+  eq(mono, true, 'fair-value score never falls as the upside rises (−99% … +1000%)');
+  eq(Math.abs(f(0.1) - 50 - 50 * Math.tanh(Math.log(1.1) / Math.LN2)) <= 0.5, true, 'formula 50 + 50·tanh(ln(1+u)/ln 2), rounded');
 }
 
 // ════════ gdpAt — mid-year-anchored interpolation ════════
@@ -989,7 +1021,8 @@ const pioStock = (over = {}) => ({
   // 8) stock fallback + Piotroski value-trap cap
   const timing = { score: 60, reasons: ['Close to its 3-year average price'], upside: 0.1, upsideBasis: 'x', evidence: null };
   const sf = _pv3StockOppFallback({ sector: 'Industrial', combined: 70, dcfUpside: 0.3, dcfMethod: 'Composite (FCF-DCF+P/E)' }, timing);
-  eq(sf.score, 70, 'radar: stock fallback = 40% combined + 30% fair value + 30% price timing');
+  // fair value +30% → 68 on the smooth log-ratio mapping (dcfUpsideToScore): 0.4×70 + 0.3×68 + 0.3×60 = 66.4
+  eq(sf.score, 66, 'radar: stock fallback = 40% combined + 30% fair value + 30% price timing');
   eq(sf.upside, 0.3, 'radar: stock upside = composite fair value');
   const weak = { sector: 'Industrial', combined: 80, dcfUpside: 0.4, dcfMethod: 'Composite (FCF-DCF)', rawTwelveData: { annual: {
     is: [ { fiscal_date: '2024-12-31', revenue: 80, gross_profit: 16, net_income: -10 }, { fiscal_date: '2023-12-31', revenue: 100, gross_profit: 30, net_income: 5 } ],
