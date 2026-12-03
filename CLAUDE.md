@@ -716,3 +716,15 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   quote EPS 11.88, P/E 3.02 consistent with it; price barely moved (35.0 → 35.9 since Sep) → asked owner to verify vs the Tadawul report
   (sandbox cannot reach StockAnalysis/Argaam). Bahri is #1 (Combined 84).
   OWNER DECISION (2026-12-03): keep the dashboard as is — no Growth component, no growth filter, no Growth column for now.
+- 2026-12-03 PROFIT-SPIKE RULE STUDY (owner: "per-stock changes aren't systematic — how to fix Bahri?"; agent, read-only; scratchpad
+  profitspike.cjs / profitspike_out.json / profitspike_report.log / spike_site/). Rule tested: treat a stock as cyclical when TTM NI ≥
+  k × `_normalizedEarnings(d).ni` (≥3 annual yrs, avg > 0) — `_isCycFor(d)` at every stock-scoring `_CYCLICAL_SCORE.has` site + PEG guard
+  + P/E fair value + `_sectorMedians` normPE (all sectors). 13 variants (k 3/2.5/2 × full / P/E-only / +DCF / margin-led), self-checks
+  0 diff. Rule only active from 2024-03 (needs 3 FYs from FY2021) → judged on W1 2024-03→2025-07 / W2 2025-07→2026-11. Event study:
+  spikes ARE peak traps on average (k=3 12m −14.0% vs same-score peers, t −2.0; both windows negative) but NOT inside the top 25 (3m
+  −4.4% t −0.9 at k=3, ≈0 at k=2): traps caught (8300, 2120, 8200, 4020, 6010) ≈ growers penalised (EIC 1303 +44…+201%, Al-Babtain 2320,
+  Bahri 2024–25, MESC). Combined IC up slightly in all variants, but strategies: card rule worse in W2 in 12/13, Top-10 worse in W2 in
+  11/13; paired t < 2 everywhere; unstable across k (a2.5 card 16.7% vs base 14.6%, a3 14.4%). Cause: short history makes steady
+  growers look like spikes (k=2 ≈ 40%/yr growth, k=3 ≈ 65%/yr). Today k=3 full: Bahri 84→71 (#19; FV upside +38%→−22%), Al Akaria
+  #10→#69. VERDICT: NOT adopted; re-run when 5 full annual years exist (6–12 months). Implementation recipe (if ever): `_profitSpikeRatio`,
+  `_isCyclicalFor`, call sites 9660/9667/9925/9928/10138/10260/10559, scorePEG cycX, 13025, 14562, 17137 (normPE medians all sectors).
