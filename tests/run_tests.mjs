@@ -1202,6 +1202,8 @@ await import('./statements_supplement.test.mjs');
 await import('./data_crypto.test.mjs');
 // signals feed (data/signals.json): Combined / fair-value / signal-zone parity with the dashboard, event diff, 30-day list
 await import('./signals.test.mjs');
+// installable app: alerts from the signals feed with the owner's own list / weights / rules
+await import('./app_alerts.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

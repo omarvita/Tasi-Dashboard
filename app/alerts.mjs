@@ -1,0 +1,50 @@
+// Installable-app alerts — device glue: IndexedDB store, fetching the public feed, showing notifications.
+// Used by the service worker (sw.js: background check, "check now" message) and by the page (check on open,
+// ⚙ Settings → 📲 App & alerts). The owner's list / weights / rules / alert history stay in this browser only.
+import { computeAlerts, notificationPlan, DEFAULT_RULES } from './alerts_core.mjs';
+
+const DB = 'tasi-app', STORE = 'kv';
+function idb() {
+  return new Promise((ok, bad) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => bad(r.error);
+  });
+}
+export async function kvGet(key) {
+  const db = await idb();
+  try {
+    return await new Promise((ok, bad) => { const q = db.transaction(STORE, 'readonly').objectStore(STORE).get(key); q.onsuccess = () => ok(q.result); q.onerror = () => bad(q.error); });
+  } finally { db.close(); }
+}
+export async function kvSet(key, val) {
+  const db = await idb();
+  try {
+    await new Promise((ok, bad) => { const tx = db.transaction(STORE, 'readwrite'); tx.objectStore(STORE).put(val, key); tx.oncomplete = () => ok(); tx.onerror = () => bad(tx.error); });
+  } finally { db.close(); }
+}
+
+export async function getPrefs() { return { rules: { ...DEFAULT_RULES }, enabled: false, myTickers: [], weights: null, ...((await kvGet('prefs')) || {}) }; }
+export async function setPrefs(patch) { const p = await getPrefs(); const n = { ...p, ...patch, rules: { ...p.rules, ...((patch && patch.rules) || {}) } }; await kvSet('prefs', n); return n; }
+
+// One check: fetch the feed, diff against what this device saw last time, store, optionally notify.
+// base = the app's scope URL (ends with '/'). Returns { alerts, generated, first }.
+export async function runAlertCheck({ base, notify = false, registration = null } = {}) {
+  const prefs = await getPrefs();
+  const res = await fetch(`${base}data/signals.json?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`signals feed HTTP ${res.status}`);
+  const sig = await res.json();
+  const prev = await kvGet('lastSnap');
+  const { alerts, snap, first } = computeAlerts(prev, sig, prefs);
+  await kvSet('lastSnap', snap);
+  const now = new Date().toISOString();
+  const stamped = alerts.map(a => ({ ...a, t: now }));
+  if (stamped.length) await kvSet('alertLog', [...stamped, ...((await kvGet('alertLog')) || [])].slice(0, 200));
+  await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify });
+  if (notify && registration && prefs.enabled && stamped.length) {
+    for (const n of notificationPlan(stamped, base))
+      await registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: `${base}icons/icon-192.png`, badge: `${base}icons/icon-192.png`, data: { url: n.url } });
+  }
+  return { alerts: stamped, generated: sig.generatedISO || null, first: !!first };
+}
