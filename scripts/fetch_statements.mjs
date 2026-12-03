@@ -25,7 +25,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap } from './lib/sa_supplement.mjs';
+import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V } from './lib/sa_supplement.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -253,20 +253,20 @@ async function supplementFromStockAnalysis() {
   // One-time HISTORY backfill: every stock gets one full pass (quarterly + annual) that adds the older
   // periods StockAnalysis has (≈ 20 quarters / 5 fiscal years) — at most HIST_PER_RUN stocks per run, so the
   // whole list is done within a few daily runs. Only adds; never replaces (mergeInto).
-  const HIST_PER_RUN = +(process.env.SA_HIST_PER_RUN || 60);
+  const HIST_PER_RUN = +(process.env.SA_HIST_PER_RUN || 100);
   let histBudget = HIST_PER_RUN;
   for (const t of tickers) {
     const e = statements[t] || {};
     const q = !e.quarterly || !(latestDate(e.quarterly) >= expQ) || hasRecentGap(e.quarterly, now);
     const aL = latestDate(e.annual); const a = !aL || +aL.slice(0, 4) < expFY;
     const c = saCheck[t];
-    const histDue = !c?.hist;
+    const histDue = !c?.hist || (c.v || 1) < SA_RULES_V;   // never done, or done under an older verification rule
     // Polite: a stock already checked recently waits — 18 h if the last check found something, 3 days if not.
     const recent = c && now - c.ts < (c.found ? 18 * 36e5 : 3 * 864e5);
     if ((q || a) && !recent) { todo.push({ t, periods: histDue ? ['quarterly', 'annual'] : [q && 'quarterly', a && 'annual'].filter(Boolean), hist: histDue }); continue; }
     if (histDue && histBudget > 0) { histBudget--; todo.push({ t, periods: ['quarterly', 'annual'], hist: true }); }
   }
-  const nHist = todo.filter(x => x.hist).length, histLeft = tickers.filter(t => !saCheck[t]?.hist).length - nHist;
+  const nHist = todo.filter(x => x.hist).length, histLeft = tickers.filter(t => !saCheck[t]?.hist || (saCheck[t].v || 1) < SA_RULES_V).length - nHist;
   console.log(`StockAnalysis supplement: latest due quarter ${expQ}, fiscal year ${expFY} · ${todo.length} stocks to check (${nHist} with the one-time history backfill; ${Math.max(0, histLeft)} left for later runs)`);
   if (!todo.length) return res;
 
@@ -291,6 +291,7 @@ async function supplementFromStockAnalysis() {
   }
 
   const ver = {};           // field → {ok, mismatch}
+  const howN = {};          // how fields were accepted: strict / robust / no-overlap
   const reasons = {};       // mismatch reason (key-level) → count
   const deferred = [];      // statements with NO Yahoo rows — used only if verification broadly agrees
   const note = (t, period, dates) => {
@@ -311,8 +312,9 @@ async function supplementFromStockAnalysis() {
         const yArr = statements[t]?.[period]?.[kind];
         if (!yArr?.length) { deferred.push({ t, period, kind, fd }); continue; }
         const chosen = chooseKeys(fd, yArr, kind);
+        for (const [f, v] of Object.entries(chosen)) { if (v.how) howN[v.how] = (howN[v.how] || 0) + 1; }
         for (const [f, v] of Object.entries(chosen)) {
-          if (v.why === 'absent' || v.why === 'no shared values') continue;
+          if (v.why === 'absent' || v.why === 'no shared values' || v.how === 'no-overlap') continue;
           const s = ver[f] || (ver[f] = { ok: 0, mismatch: 0 }); v.key ? s.ok++ : s.mismatch++;
           if (!v.key) { const r = `${f}: ${String(v.why).replace(/\(.*\)/, '').trim()}`; reasons[r] = (reasons[r] || 0) + 1; }
         }
@@ -324,8 +326,8 @@ async function supplementFromStockAnalysis() {
       }
       note(t, period, [...added]);
     }
-    saCheck[t] = { ts: Date.now(), found, ...(saCheck[t]?.hist ? { hist: saCheck[t].hist } : {}) };
-    if (hist && !res.aborted) saCheck[t].hist = Date.now();
+    saCheck[t] = { ts: Date.now(), found, ...(saCheck[t]?.hist ? { hist: saCheck[t].hist, v: saCheck[t].v } : {}) };
+    if (hist && !res.aborted) { saCheck[t].hist = Date.now(); saCheck[t].v = SA_RULES_V; }
   }
 
   // Statements with no Yahoo rows at all: nothing to verify against. Use StockAnalysis only when the
@@ -357,6 +359,7 @@ async function supplementFromStockAnalysis() {
     ` · ${unverifiedStocks} stocks filled where Yahoo has no statement (core figures only)${deferred.length && !trust ? ` (SKIPPED ${deferred.length} statements: core figures agreed on only ${core.ok}/${core.n})` : ''}${res.aborted ? ' · STOPPED EARLY' : ''}`);
   console.log(`StockAnalysis verification (fields agreeing with Yahoo on shared periods): ${tot.ok}/${tot.n}, core ${core.ok}/${core.n} — ` +
     Object.entries(ver).map(([f, v]) => `${f} ${v.ok}/${v.ok + v.mismatch}`).join(', '));
+  console.log(`  accepted fields by rule: ${JSON.stringify(howN)}`);
   const topR = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 10);
   if (topR.length) console.log('  most common mismatches: ' + topR.map(([r, n]) => `${r} ×${n}`).join(' · '));
   const behind = tickers.filter(t => !(latestDate(statements[t]?.quarterly) >= expQ));

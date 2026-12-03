@@ -69,6 +69,35 @@ const Y = (rows) => rows.map(([d, f]) => ({ fiscal_date: d, ...f }));
   eq(chH.net_income.key, null, 'verify: half-year flows are not accepted as quarters');
 }
 
+// ── robust agreement (one restated quarter) + figures Yahoo never reports ──
+{
+  const ds = ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-09-30'];
+  const yA = (f, vals) => Y(ds.slice(1).map((d, i) => [d, { revenue: 1000 + i, net_income: 100 + i, [f]: vals[i] }]));
+  const base = { datekey: ds, revenue: [999, 1000, 1001, 1002, 1003], netinccmn: [99, 100, 101, 102, 103] };
+  // capex: 4 shared quarters, one 14% off (restatement) → robust
+  const fd1 = { ...base, capex: [-50, -40, -30, -20, -10] };
+  const y1 = Y(ds.slice(1).map((d, i) => [d, { capital_expenditure: [-40, -30, -20 * 1.14, -10][i] }]));
+  const c1 = chooseKeys(fd1, y1, 'cf');
+  eq([c1.capital_expenditure.key, c1.capital_expenditure.how], ['capex', 'robust'], 'robust: one restated quarter (14% off) no longer rejects a matching field');
+  // systematic 15% difference → rejected
+  const y2 = Y(ds.slice(1).map((d, i) => [d, { capital_expenditure: [-40, -30, -20, -10][i] * 1.15 }]));
+  eq(chooseKeys(fd1, y2, 'cf').capital_expenditure.key, null, 'robust: a systematic 15% difference (another definition) is still rejected');
+  // 2 of 4 quarters off → rejected (needs ≥ 75% within 10%)
+  const y3 = Y(ds.slice(1).map((d, i) => [d, { capital_expenditure: [-40, -30 * 1.2, -20 * 1.2, -10][i] }]));
+  eq(chooseKeys(fd1, y3, 'cf').capital_expenditure.key, null, 'robust: half the quarters disagreeing → rejected');
+  // only 2 shared values, one off → strict rule applies → rejected
+  const y4 = Y(ds.slice(1, 3).map((d, i) => [d, { capital_expenditure: [-40, -30 * 1.2][i] }]));
+  eq(chooseKeys(fd1, y4, 'cf').capital_expenditure.key, null, 'robust needs ≥ 3 shared values; with 2, every one must agree');
+  // Yahoo never reports gross profit / EBITDA for this stock: gross profit (same definition) taken once revenue/NI verified; EBITDA not
+  const fd5 = { ...base, gp: [300, 310, 320, 330, 340], ebitda: [200, 210, 220, 230, 240] };
+  const y5 = yA('gross_profit', [null, null, null, null]);
+  const c5 = chooseKeys(fd5, y5, 'is');
+  eq([c5.gross_profit.key, c5.gross_profit.how, c5.ebitda.key], ['gp', 'no-overlap', null], 'figure Yahoo never reports: same-definition field taken (core verified), EBITDA not');
+  // …but not when the stock's core figures did not verify
+  const fd6 = { ...fd5, revenue: [2000, 2000, 2000, 2000, 2000], netinccmn: [500, 500, 500, 500, 500] };
+  eq(chooseKeys(fd6, y5, 'is').gross_profit.key, null, 'figure Yahoo never reports: NOT taken when revenue / net income disagree for this stock');
+}
+
 // ── merge ──
 {
   const yArr = Y([['2026-06-30', { revenue: 9e9, net_income: 4e9, gross_profit: null }], ['2026-03-31', { revenue: 8e9, net_income: 3e9, gross_profit: 1e9 }]]);
