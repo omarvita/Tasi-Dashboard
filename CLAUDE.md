@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 42; backtest.test.mjs now 278) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (367 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 42; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -36,7 +36,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   `_mpeCalc`, `_marketConditions`, `_buildMktValHistory`, `_capeSeriesFromRecon`,
   `_computeOverallScore` (~12950–14300).
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day).
-- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY on the branch; main still weekly until deploy) — Yahoo,
+- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY 03:00 UTC; backtest.yml re-runs after it via workflow_run) — Yahoo,
   then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
 - `docs/guide.html` user guide (update when behaviour changes).
 - `TASI_Dashboard_test.html` is a stale copy on the same origin (shares storage keys). Owner decided (2026-12-01)
@@ -429,4 +429,13 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
       guide §17 bullet "Statements only ever build up / opening a stock does not change its score" still to add (python insert failed on
       an assertion — text near "how many stocks have the latest quarter."). Then fetch/merge origin/main, push branch + main.
   NEXT after deploy: #26 signals.json + change events, #27 Android app (owner wants an APP, not Telegram; plan in ANDROID section).
+- 2026-12-03 (v20261203a, DEPLOYED): all of the IN-PROGRESS items above shipped. Look-ahead BLOCKER FIXED: `_btFilterStmts` derived
+  fiscal year-end months from the annual rows it could see (fallback '12') → a March-year-end company (7040) with no annual published
+  yet got the 90-day lag on its December quarter only on the second (pre-filtered) pass. Year-end months now carried as non-enumerable
+  `_yeMonths` metadata (idempotent; test added). Supplemented-snapshot backtest: 49 rebalances 2022-11-30→2026-12-02, Top-10 20.3%/yr,
+  hold≥65 21.9% (H1 42.0/H2 5.9), Main hold≥65 17.9%, all self-checks 0 diff. data/backtest.json on deploy = main's Yahoo-only
+  snapshot + beta change (Top-10 14.6%); it refreshes automatically after the first daily statements run. Probe files removed.
+  First daily statements run on main: ~186 behind stocks × 6 pages + 60 history backfills ≈ 30 min (timeout 50).
+  VERIFY NEXT SESSION: statements-data run log (coverage, "core x/y", no failure issue), backtest run after it (self-checks pass).
+  NEXT: #26 signals.json + change events, #27 Android app.
 
