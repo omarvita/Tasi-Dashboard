@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261203f'; // bump this string on every deploy that matters
+  var V='20261203g'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -506,7 +506,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203f · 📲 Install the dashboard as a phone app: Chrome menu ⋮ → Install app — own icon, full screen, opens with the last data even offline. New ⚙ Settings → 📲 App & alerts: turn on alerts for the stocks you hold or ★ watch (new statements, signal changes, leaving the top 25, fair value above +30%), any stock turning STRONG BUY, and gold/Bitcoin zone changes — using your own score weights; checked about once a day in the background (Android decides when) and every time you open the app. Tap an alert to open that stock · v20261203e · Groundwork for the phone app: the server now publishes a small “signals” file after every data update (each stock’s score, rank, signal and fair value, plus a list of what changed — new statements, signal changes, top-25 entries/exits, big fair-value gaps, gold/Bitcoin zones). Also ready but switched off: optional encryption of the data files with your own passphrase (⚙ Settings → Privacy → Data passphrase — only needed after you switch encryption on) · v20261203d · Simpler Settings: Data status, Google Drive (Connect / Disconnect — the Client ID setup is folded away once saved), Score weights and Password stay on top; the buttons the automatic updates replaced (Retrieve All Statements, Load from Drive, Recalculate, Validate Tickers, Clear Cache), fair-value assumptions, adding a stock and the scheduled refresh moved into a folded “Advanced & troubleshooting” section</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203g · More automatic: (1) while the app is open during market hours (Sun–Thu 10:00–15:20), prices refresh every 15 minutes and every score, fair value and rank recalculates; (2) dividends of TASI stocks you hold are recorded by themselves on the ex-date from today on (shares held the day before × amount; your past entries are untouched; switch in Portfolio → Tools); (3) Google Drive reconnects by itself on your first tap after opening the app · v20261203f · 📲 Install the dashboard as a phone app: Chrome menu ⋮ → Install app — own icon, full screen, opens with the last data even offline. New ⚙ Settings → 📲 App & alerts: turn on alerts for the stocks you hold or ★ watch (new statements, signal changes, leaving the top 25, fair value above +30%), any stock turning STRONG BUY, and gold/Bitcoin zone changes — using your own score weights; checked about once a day in the background (Android decides when) and every time you open the app. Tap an alert to open that stock · v20261203e · Groundwork for the phone app: the server now publishes a small “signals” file after every data update (each stock’s score, rank, signal and fair value, plus a list of what changed — new statements, signal changes, top-25 entries/exits, big fair-value gaps, gold/Bitcoin zones). Also ready but switched off: optional encryption of the data files with your own passphrase (⚙ Settings → Privacy → Data passphrase — only needed after you switch encryption on)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -6541,7 +6541,7 @@ async function gdLoadBulkPrices(onProgress) {
       // knows why Drive data is missing and the UI can say "reconnect" explicitly.
       GD_TOKEN = null; sessionStorage.removeItem('TASI_gd_token');
       try { updateGDStatus(); } catch(e){}
-      showToast('⚠ Google Drive token expired — reconnect in Settings to restore cached data');
+      showToast('Google Drive session ended — it reconnects on your next tap'); try { _gdArmAutoReconnect(); } catch (e) {}
       return 0;
     }
     const sd = await _bodyJson(sr, 7000);
@@ -6662,7 +6662,7 @@ async function gdSaveBulkPrices() {
       }
     } else if (res.status === 401) {
       GD_TOKEN = null; sessionStorage.removeItem('TASI_gd_token'); updateGDStatus();
-      showToast('⚠ Google Drive token expired — please reconnect in Settings');
+      showToast('Google Drive session ended — it reconnects on your next tap'); try { _gdArmAutoReconnect(); } catch (e) {}
     } else if (res.status === 404 || res.status === 410) {
       // File was deleted externally — clear stale ID so next save creates a fresh file
       _gdBulkPriceFileId = null;
@@ -6674,7 +6674,8 @@ async function gdSaveBulkPrices() {
 function getGDClientId() { return localStorage.getItem('TASI_gd_clientid') || ''; }
 function initGDToken() { const t = sessionStorage.getItem('TASI_gd_token'); if (t) GD_TOKEN = t; }
 
-function connectGoogleDrive() {
+function connectGoogleDrive(opts) {
+  const silent = !!(opts && opts.silent);   // automatic reconnect on the first tap (no consent screen if already granted)
   const cid = getGDClientId();
   const logEl = document.getElementById('td-log');
   if (!cid) { if (logEl) logEl.innerHTML = '<span style="color:var(--red)">Enter your Google Client ID first, then click Save.</span>'; return; }
@@ -6689,8 +6690,9 @@ function connectGoogleDrive() {
         if (resp.error) { if (logEl) logEl.innerHTML = `<span style="color:var(--red)">✗ ${escapeHTML(resp.error)}: ${escapeHTML(resp.error_description || '')}</span>`; return; }
         GD_TOKEN = resp.access_token;
         sessionStorage.setItem('TASI_gd_token', GD_TOKEN);
+        try { localStorage.setItem('TASI_gd_wanted', '1'); } catch (e) {}   // reconnect by itself next time (_gdArmAutoReconnect)
         updateGDStatus();
-        showToast('✓ Google Drive connected');
+        showToast(silent ? '✓ Google Drive reconnected' : '✓ Google Drive connected');
         gdLoadPortfolio(); // pull portfolio from Drive on first connect
         gdLoadWatchlist(); // pull watchlist + alerts from Drive on first connect
         _portV3GdLoad();   // pull portfolio v3 from Drive if available
@@ -6705,11 +6707,28 @@ function connectGoogleDrive() {
         try { gdSaveBulkPrices(); } catch(e){} // persist any prices fetched before connecting
         if (logEl) logEl.innerHTML = '<span style="color:var(--green)">✓ Connected — all stock data (statements + fundamentals) will be cached in your Drive.</span>';
       }
-    }).requestAccessToken();
+    }).requestAccessToken(silent ? { prompt: '' } : undefined);
   } catch(e) { if (logEl) logEl.innerHTML = `<span style="color:var(--red)">✗ ${escapeHTML(String(e.message||e))}</span>`; }
+}
+// Drive reconnects by itself: the access token lives only for the app session (~1 h, sessionStorage), so after the app
+// is reopened or the token expires, the FIRST TAP anywhere silently asks Google for a new one (Google requires a user
+// gesture; no consent screen when it was granted before). Only when Drive was connected before (TASI_gd_wanted) and
+// not disconnected on purpose.
+var _gdAutoArmed = false;
+function _gdArmAutoReconnect() {
+  try { if (GD_TOKEN || !getGDClientId() || localStorage.getItem('TASI_gd_wanted') !== '1' || _gdAutoArmed) return; } catch (e) { return; }
+  _gdAutoArmed = true;
+  const fire = function () {
+    _gdAutoArmed = false;
+    if (GD_TOKEN) return;
+    if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) { setTimeout(_gdArmAutoReconnect, 1500); return; }
+    try { connectGoogleDrive({ silent: true }); } catch (e) {}
+  };
+  document.addEventListener('pointerdown', fire, { once: true, capture: true });
 }
 
 function disconnectGoogleDrive() {
+  try { localStorage.removeItem('TASI_gd_wanted'); } catch (e) {}   // disconnected on purpose → no automatic reconnect
   GD_TOKEN = null;
   sessionStorage.removeItem('TASI_gd_token');
   updateGDStatus();
@@ -7070,7 +7089,7 @@ async function gdSaveStatementsBulk() {
       }
     } else if (res.status === 401) {
       GD_TOKEN = null; sessionStorage.removeItem('TASI_gd_token'); updateGDStatus();
-      showToast('⚠ Google Drive token expired — please reconnect in Settings');
+      showToast('Google Drive session ended — it reconnects on your next tap'); try { _gdArmAutoReconnect(); } catch (e) {}
     } else if (res.status === 404 || res.status === 410) {
       // File was deleted externally — clear stale ID so next save creates a fresh file
       _stmtBulkFileId = null;
@@ -8250,6 +8269,7 @@ function renderPortfolioV3HTML() {
       : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`,
       gdConnected ? 'Save the portfolio to your Google Drive now.' : 'Connect Google Drive in ⚙ Settings to enable cloud save.')}
     ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding).'):''}
+    ${tool(`<label style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${_pv3AutoDivOn() ? 'checked' : ''} onchange="_pv3SetAutoDiv(this.checked)"> 💰 Record dividends automatically</label>`, 'When a TASI stock you hold goes ex-dividend, the dividend is added from the server\'s daily dividend data (shares held the day before the ex-date × amount per share). Starts from the day it is switched on (dividends you recorded before, per payment or as lump sums, are left alone — use ⚡ Fill All Dividends for history). Never duplicates an entry you made from 15 days before to 50 days after the ex-date; a dividend you delete stays deleted. Turn off if you prefer to record them yourself.')}
     ${tool(`<button onclick="_portV3ExportCSV()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⬇ Export CSV</button>`, 'Download your holdings (units, cost, value, P&amp;L, CAGR) as a spreadsheet.')}
     ${tool(`<button onclick="_portV3ExportJSON()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Download full portfolio JSON for backup">⬇ Export JSON</button>`, 'Download the full portfolio JSON for backup.')}
     ${tool(`<button onclick="_portV3PrintSnapshot()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Open a dated point-in-time snapshot of your portfolio (value, P&amp;L, metrics, calendar) in a new tab — print to PDF to keep a timestamped record">📸 Snapshot</button>`, 'Open a dated point-in-time snapshot (value, P&amp;L, metrics, calendar) in a new tab — print to PDF to keep a timestamped record.')}
@@ -22547,6 +22567,91 @@ function _appRoute(href) {
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.type === 'open') _appRoute(e.data.url); });
 window.addEventListener('hashchange', function () { _appRoute(); });
+// ── Automatic dividends (server's daily dividend data = market snapshot events) ──
+function _pv3AutoDivOn() { try { return localStorage.getItem('tasi_auto_div') !== '0'; } catch (e) { return true; } }
+function _pv3SetAutoDiv(on) {
+  try { localStorage.setItem('tasi_auto_div', on ? '1' : '0'); if (on) localStorage.setItem('tasi_auto_div_since', _pv3LocalISO()); } catch (e) {}
+  if (on) _pv3AutoDivFromEvents();
+}
+// Automatic recording covers ex-dates from the day it was switched on (first run = today): dividends you recorded
+// before — per payment or as yearly lump sums — are never duplicated. History: ⚡ Fill All Dividends (asks first).
+function _pv3AutoDivSince() {
+  try { let s = localStorage.getItem('tasi_auto_div_since'); if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) { s = _pv3LocalISO(); localStorage.setItem('tasi_auto_div_since', s); } return s; }
+  catch (e) { return _pv3LocalISO(); }
+}
+// For each TASI holding: every ex-date (≤ today) since the first buy → shares held the DAY BEFORE × amount per share.
+// Deterministic id 'ad' + YYYYMMDD per asset: Drive merges by id (no duplicates across devices) and a deleted one
+// stays deleted (tombstone delDivs). An entry recorded by hand from 15 days before to 50 days after the ex-date counts as
+// the same dividend. Only ex-dates on/after the day automatic recording started (_pv3AutoDivSince).
+function _pv3AutoDivFromEvents() {
+  const res = { n: 0, sar: 0 };
+  if (!_pv3AutoDivOn() || typeof portfolioV3 === 'undefined' || !portfolioV3 || !portfolioV3.assets || typeof _divsFor !== 'function') return res;
+  const today = _pv3LocalISO(), since = _pv3AutoDivSince();
+  for (const a of Object.values(portfolioV3.assets)) {
+    if (!a || a.type !== 'tasi' || !a.ticker || !/\.SR$/i.test(a.ticker)) continue;
+    const ev = _divsFor(a.ticker) || []; if (!ev.length) continue;
+    const dead = new Set(a.delDivs || []), ids = new Set((a.dividends || []).map(function (d) { return d && d.id; }));
+    const haveDays = (a.dividends || []).map(function (d) { return Date.parse(String(d.d || '').slice(0, 10) + 'T00:00:00Z') / 864e5; }).filter(isFinite);
+    const firstBuy = (a.history || []).map(function (h) { return h.d; }).filter(Boolean).sort()[0] || null;
+    const fx = _pv3Fx(a); let added = 0;
+    for (const e of ev) {
+      const exSec = Number(e[0]), amt = Number(e[1]);
+      if (!(exSec > 0) || !(amt > 0)) continue;
+      const exDate = new Date(exSec < 1e12 ? exSec * 1000 : exSec).toISOString().slice(0, 10);
+      if (exDate > today || exDate < since || (firstBuy && exDate <= firstBuy)) continue;
+      const id = 'ad' + exDate.replace(/-/g, '');
+      if (dead.has(id) || ids.has(id)) continue;
+      const x = Date.parse(exDate + 'T00:00:00Z') / 864e5;
+      if (haveDays.some(function (y) { return y - x >= -15 && y - x <= 50; })) continue;   // same dividend recorded by hand (often on the payment date, up to ~7 weeks later)
+      const dayBefore = new Date(Date.parse(exDate + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
+      const sh = _portV3SharesAt(a, dayBefore);
+      if (!(sh > 0)) continue;
+      const per = amt * fx, total = per * sh;
+      if (!(total > 0)) continue;
+      (a.dividends = a.dividends || []).push({ id: id, ts: Date.now(), d: exDate, amount: +total.toFixed(2), perUnit: +per.toFixed(4), auto: true,
+        note: 'Auto · server dividend data (' + sh + ' sh × ' + amt.toFixed(4) + ')' });
+      ids.add(id); haveDays.push(x); added++; res.n++; res.sar += total;
+    }
+    if (added) a.dividends.sort(function (p, q) { return String(p.d || '').localeCompare(String(q.d || '')); });
+  }
+  if (res.n) {
+    try { _portV3PersistLS(); } catch (e) {}
+    try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
+    if (typeof showToast === 'function') showToast('💰 Added ' + res.n + ' dividend' + (res.n > 1 ? 's' : '') + ' automatically (+' + Math.round(res.sar).toLocaleString() + ' SAR) — Portfolio → Income', 6000);
+  }
+  return res;
+}
+// ── Prices refresh while open during market hours ──
+// Tadawul trades Sun–Thu 10:00–15:00 Riyadh (UTC+3; +20 min for the closing auction). While the app is visible in that
+// window, every 15 minutes: the newest server snapshot + live quotes → every score, fair-value upside and rank is
+// recalculated (_rescoreAll). Also when you come back to the app after ≥ 15 minutes.
+var _appPxLast = Date.now(), _appPxBusy = false;
+function _appMarketOpen(now) {
+  const r = new Date((now || Date.now()) + 3 * 3600e3);   // Riyadh wall clock in UTC fields
+  const dow = r.getUTCDay(), mins = r.getUTCHours() * 60 + r.getUTCMinutes();
+  return dow >= 0 && dow <= 4 && mins >= 600 && mins <= 920;
+}
+async function _appPriceTick(force) {
+  if (_appPxBusy || document.hidden) return;
+  if (!force && (!_appMarketOpen() || Date.now() - _appPxLast < 15 * 60e3)) return;
+  if ((typeof _refreshInFlight !== 'undefined' && _refreshInFlight) || (typeof _btRunning !== 'undefined' && _btRunning)) return;
+  _appPxBusy = true; _appPxLast = Date.now();
+  try {
+    if (typeof loadRepoSnapshot === 'function') await loadRepoSnapshot();          // newer server snapshot (re-read after 10 min)
+    if (typeof _fetchTVQuotes === 'function' && typeof allData !== 'undefined') {
+      allData.forEach(function (d) { if (d && d._livePrice) d._livePrice = false; });   // allow a fresh live quote for every stock
+      try { await _fetchTVQuotes(); } catch (e) {}
+    }
+    try { computeSectorMedianPE(); } catch (e) {}
+    try { _rescoreAll(); } catch (e) {}
+    try { scheduleRender(); updateMetrics(); } catch (e) {}
+    try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
+    try { _pv3AutoDivFromEvents(); } catch (e) {}
+  } finally { _appPxBusy = false; }
+}
+setInterval(function () { _appPriceTick(false); }, 60 * 1000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden && _appMarketOpen() && Date.now() - _appPxLast >= 15 * 60e3) _appPriceTick(true); });
+
 // After the data is ready: register the worker, sync the list, check what changed since this phone last looked.
 async function _appOnReady() {
   if (_appReadyDone) return; _appReadyDone = true;
@@ -22558,6 +22663,8 @@ async function _appOnReady() {
     if (r.alerts.length && typeof showToast === 'function') showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit — see ⚙ Settings → 📲 App & alerts', 6000);
   } catch (e) { console.warn('[App] alert check:', e); }
   try { _appRenderSettings(); } catch (e) {}
+  try { _pv3AutoDivFromEvents(); } catch (e) {}
+  try { _gdArmAutoReconnect(); } catch (e) {}
   _appRoute();
 }
 (function () {
