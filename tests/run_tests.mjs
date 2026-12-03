@@ -57,9 +57,11 @@ for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'sco
                   '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit',
                   '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
                   '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth',
-                  '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge']) {
+                  '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge', '_profitSpike', '_profitSpikeWhy']) {
   vm.runInContext(extractFunction(fn), ctx);
 }
+// profit-spike note (information only) — its threshold + cache
+{ const m = html.match(/^const _PROFIT_SPIKE_X = [^;\n]+;/m); if (m) vm.runInContext(m[0].replace('const ', 'globalThis.'), ctx); vm.runInContext('globalThis._spikeCache = new WeakMap();', ctx); }
 // Opportunity Radar (portfolio buy-timing) — consts first, then the pure functions.
 for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\};/m, /^const _atCache = [^;\n]+;/m, /^const _RADAR_TIE = [^;\n]+;/m,
                   /^const _GOLD_INFL = [^;\n]+;/m, /^const _BTC_HALVINGS = [^;\n]+;/m, /^const _BTC_HALVING_GAP_D = [^;\n]+;/m, /^const _BTC_ETF = \{[\s\S]*?\};/m,
@@ -110,7 +112,8 @@ const { _num, deriveMetricsFromStatements, scorePEG, gdpAt, applyGdpFromSnapshot
         _shareFactorAt, scoreTechnicalWithSteps,
         _yearsBetween, _sameQtrLastYearIdx, _ttmSum, _cagrRows, _histGrowth, _normalizedEarnings, _peUnreliable, _piotroski, _debtMetrics,
         _ndEbitdaTier, _coverTier, _leverageCapacity, _dcfProject, _reverseDCF, _impliedGrowthVerdict, _impliedROE,
-        scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed, _prevPeriodIdx, _isSemiAnnualRows, _stmtFillGaps, mergeStatements, _mergeStmtByAge } = ctx;
+        scorePEGFor, computeRiskRating, yoyGrowth, __setNormMed, _prevPeriodIdx, _isSemiAnnualRows, _stmtFillGaps, mergeStatements, _mergeStmtByAge,
+        _profitSpike, _profitSpikeWhy } = ctx;
 
 // ── tiny assertion harness ──
 let passed = 0, failed = 0;
@@ -696,6 +699,24 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   // PEG 2-yr CAGR with a missing fiscal year: annIS[2] is 3 years back → exponent 1/3.
   const annIS = [ { fiscal_date:'2025-12-31', eps:'1.331' }, { fiscal_date:'2024-12-31', eps:'1.21' }, { fiscal_date:'2022-12-31', eps:'1.00' } ];
   eq(scorePEG(20, 0.05, annIS).peg, 2.0, 'PEG growth = 10%/yr over the real 3-year span (20 / 10 = 2.0)');
+}
+
+// ════════ Profit-spike NOTE (information only — not used in any score) ════════
+{
+  const ann = { is: [2025, 2024, 2023].map(y => ({ fiscal_date: `${y}-12-31`, net_income: 100, revenue: 1000 })) };
+  const qtr = (ni, rev, dates) => ({ is: (dates || ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31']).map(fd => ({ fiscal_date: fd, net_income: ni, revenue: rev })) });
+  const mk = (q, a) => ({ rawTwelveData: { quarterly: q, annual: a || ann }, sharesOutstanding: 100, price: 10 });
+  const s = _profitSpike(mk(qtr(100, 300)));
+  eq([s.ratio, s.flag, s.avg, s.years, s.from, s.to, +s.revRatio.toFixed(2)], [4, true, 100, 3, 2023, 2025, 1.2], 'TTM profit 400 vs 3-yr average 100 → 4× → flagged; revenue only 1.2×');
+  eq(/higher margins or a one-off gain/.test(_profitSpikeWhy(s)), true, 'revenue barely up → margin jump / one-off gain wording');
+  const boom = _profitSpike(mk(qtr(100, 900)));
+  eq([+boom.revRatio.toFixed(2), /sales boom/.test(_profitSpikeWhy(boom))], [3.6, true], 'revenue up 3.6× too → sales boom wording');
+  eq(/cyclical boom/.test(_profitSpikeWhy(_profitSpike(mk(qtr(100, 550))))), true, 'revenue 2.2× while profit 4× → cyclical-boom wording (margins widened more than sales)');
+  eq(_profitSpike(mk(qtr(50, 300))).flag, false, '2× its average → no note (threshold 3×)');
+  eq(_profitSpike(mk(qtr(100, 300, ['2026-06-30', '2025-12-31', '2025-06-30', '2024-12-31']))), null, 'half-year rows (not 4 consecutive quarters) → no reading');
+  eq(_profitSpike(mk(qtr(100, 300), { is: ann.is.slice(0, 2) })), null, 'fewer than 3 annual years → no reading');
+  eq(_profitSpike(mk(qtr(100, 300), { is: ann.is.map(r => ({ ...r, net_income: -50 })) })), null, 'average profit ≤ 0 → no reading');
+  eq(_profitSpike({ ticker: 'X' }), null, 'no statements → null (never throws)');
 }
 
 // ════════ Normalized earnings (cyclicals) ════════
