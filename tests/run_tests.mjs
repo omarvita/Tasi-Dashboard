@@ -1200,6 +1200,8 @@ await import('./panel_tabs.test.mjs');
 await import('./statements_supplement.test.mjs');
 // optional data-snapshot encryption (dormant): Node envelope ↔ the dashboard's WebCrypto decrypt, plain passthrough
 await import('./data_crypto.test.mjs');
+// signals feed (data/signals.json): Combined / fair-value / signal-zone parity with the dashboard, event diff, 30-day list
+await import('./signals.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
