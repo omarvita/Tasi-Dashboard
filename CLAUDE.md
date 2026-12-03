@@ -699,3 +699,19 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   (47 above / 195 below / 5 none; 11 of the top 25 above), doctored previous file → 4030 trend up + 1060 trend down events; browser
   smoke (scratchpad trendalerts.cjs): prefs trendMode entry, 4030 crossing → alert, card trend off → synced, no alert, rules UI,
   0 page errors. Guide v2.7 (§20 alerts table + uptrend paragraph).
+- 2026-12-03 GROWTH vs VALUE STUDY (agent, read-only; scratchpad growthvalue.cjs / growthvalue_out.json / growthvalue_data.json,
+  `node growthvalue.cjs --refresh` to re-run). Point-in-time growth (TTM revenue / net-income YoY from 8 consecutive quarters else
+  2 fiscal years, 2–3y revenue CAGR, latest-quarter YoY + acceleration; composites Growth A–D) and value (earnings yield, book/price,
+  dividend yield; Value A–C) added to the engine's factor list → self-checks incl. look-ahead 0 diff. Growth data from 2023-04 (H1 only
+  14 months). Factor ICs 3m H1/H2: Growth A .291/.025, 12m .305/−.022; Value A .025/.159, 12m −.029/.308; G−V flips (.208/−.098);
+  Combined .126/.148 (12m .116/.222); only latest-quarter revenue YoY and annual NI growth pass the both-halves rule (weak in H2);
+  earnings yield passes. Style portfolios 2023-04→2026-12 (CAGR H1/H2, DD): Growth top-30% 3.3% (49.7/−13.7) DD37; Value top-30%
+  −1.6% (12.0/−7.6) DD24; EW −5.3%; dashboard Top-10 12.0% (43.6/−0.7) DD13; growth bottom third −14.1% (shrinking companies lag every
+  year). Calendar: growth +33.7/+24.2/−22.6/−12.5% (2023–26) vs value +8.6/+7.2/−13.8/−5.9%. Score tilt: Top-10 avg Growth 68 / Value 80
+  (score leans value; growth enters via momentum/PEG); today's top-10 balanced (G74/V75). Growth as 7th weight (18 variants, A/B/C defs):
+  H1 up / H2 down in 18/18, H2 IC lower 18/18, card rule H2 < +5.0% in 18/18 → NOT adopted; replacing momentum with growth 5.8% (bad);
+  growth filter on new buys ≈ no change (t ≤ 1.2). Least harmful tilt: Growth 10% scaled (card rule 15.2% (29.7/+3.2), Main 16.3%).
+  RECOMMENDATION to owner: keep weights + card rule; offer Growth column/badge (info) + "shrinking" flag (growth bottom third).
+  DATA FLAG: 4030 Bahri Q3-2026 (Yahoo) revenue 14.8 bn / NI 5.1 bn vs 2.5 bn / 0.5 bn a year earlier (Q1 5.0 bn, Q2 6.3 bn); Yahoo
+  quote EPS 11.88, P/E 3.02 consistent with it; price barely moved (35.0 → 35.9 since Sep) → asked owner to verify vs the Tadawul report
+  (sandbox cannot reach StockAnalysis/Argaam). Bahri is #1 (Combined 84).
