@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (387 assertions + imports tests/backtest.test.mjs 273 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 80 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75 + tests/app_alerts.test.mjs 18; backtest.test.mjs now 281) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (389 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 75 + tests/app_alerts.test.mjs 18) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -644,3 +644,41 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Today's top-10: only 9634, 2283, 1030, 4030 above their 200-day average. VERDICT: for value stocks, don't buy near the bottom — buy
   once the price is back above its 200-day average. PROPOSED to owner (not implemented yet): trend entry rule in 📋 Strategy card +
   radar + stock-page trend badge + screener Trend column + permanent lab variants for weekly re-checks.
+- 2026-12-03 TREND ENTRY RULE (agent branch, NOT deployed — no V bump/changelog; coordinator merges). Owner chose BUY-ONLY default.
+  ONE definition `_trend200(d)` / pure core `_trend200Of(c, px)` (next to `_momRawFor`): sma = mean of the last 200 closes of the CLEANED
+  raw series (`_oppSeries(d).c`, live via `_btCleanFor`), price = d.price > 0 else last close (clone: close at t → point-in-time),
+  above = price > sma (strict), pct = price/sma − 1; all null with < 200 closes or a non-positive close in the window.
+  BACKTEST: factor `above200` (1/0/null) in `_OPP_KEYS`/`_OPP_LABELS` ("Above 200-day average", Signals tab IC; look-ahead self-check
+  covers it). `_btSimulate` returns `invs` (share invested per period, additive). `_btHoldPickGate(ranked, w, n, keepRank, keepScore,
+  entryOk, exitOk, buyRank)` = SLOT weights (every position 1/n, kept ones reset to 1/n like the study; unfilled slots = cash);
+  `_btAbove200(row)`; `_btHoldPick` unchanged. Lab group 'trend' (hindsight, permanent): `top10t200` (gated Top-10, any rank — study
+  rule), `hold65t200` (= the card's default: new buys only rank ≤ 25 AND above; buyRank = keepRank), `hold65t200x` (buy & keep),
+  `top10t200Main`, `hold65t200Main`; excluded from the best2 hindsight Main picks; variant field `avgInvested`; lab field `trendFrom`.
+  FIX vs the study: the snapshot's price history starts 2021-12, so NO stock had 200 closes at the first 6 month-ends (2022-03…08) —
+  the study's variants sat in cash there (market fell, flattered H1 ≈ +1 pt/yr). Now the gate applies only on dates where ≥ 50% of the
+  ranked stocks have a reading (`gateAt`); earlier months follow the rule without the gate. Buys limited to the top 25 for hold rules
+  (a buy must be keepable) — measured: identical result for buy-only (15.2% both), 18 of 95 unrestricted buys were rank > 25.
+  RESULTS (data/backtest.json regenerated, 57 rebal. 2022-03-31→2026-12-03, split 2024-06-30, self-checks 0 diff; CAGR (H1/H2) DD):
+  Top-10 8.7% (20.0/−0.8) 17%; hold65 11.0% (20.0/+3.3) 17%; top10t200 15.0% (31.8/+1.5) 15%; hold65t200 15.2% (27.3/+5.1) 13%,
+  turnover 15%, ~4% cash; hold65t200x 15.1% (38.2/−2.8) 12%, turn 25%, ~11% cash; top10t200Main 16.0% (29.2/+4.9) 15%;
+  hold65t200Main 15.2% (24.8/+6.9) 13%. All trend variants "both halves" vs Top-10, t 1.4–1.7. above200 IC 3m 0.058 (t 2.0 works), 12m 0.108.
+  STRATEGY CARD: `tasi_strategy_cfg.trend` 'entry' (default, also for legacy configs) | 'entryExit' | 'off' (`_STRAT_TREND_MODES`,
+  `_stratCfgNorm`); `_stratStatus(rank, c, cfg, trend)` adds fail k:'trend' only in entryExit and only when above === false;
+  `_stratEvaluate(ranked, holdings, cfg, lookup, trendOf?)` (trend from trendOf / row.trend / `_trend200(row.d)`): candidates rank ≤
+  keepRank AND above === true, returns `cashSlots`, `waiting` (≤ 5 top-ranked not-held stocks not in an uptrend, with .trend), buys/next
+  carry .trend; 'off' = old `_btHoldPick` behaviour. Tests: card ≡ `_btHoldPickGate(…, buyRank 25)` on 40 random portfolios × both
+  modes (incl. cash slots); old scenarios run with {trend:'off'}. Card UI: rule line, headline "⏳ N in cash", buy-row trend, "keep
+  the rest in cash for now" + ⏳ waiting rows (−x%, "a buy once it closes back above ≈ sma SAR"), "Skipped" line, 3-way radio in ⚙
+  Rule settings, evidence picks hold65t200 / hold65t200x / hold65|hold60 and compares with the rule without the trend check.
+  `_stratPct` formats ±x%. RADAR: `_stockOpportunity` returns `trend` + separate `wait` {pct, sma} (Buy/Strong zone & below) — score/
+  zone/signal unchanged (build_signals zone probe safe); `_pv3RadarItems` drops wait when cfg.trend 'off'; `_pv3RadarRank` excludes
+  waiting items from best/next, returns `waiting`; row line "⏳ Wait — below its 200-day average (−x%)", headline ⏳ Wait list.
+  NOTE `_pv3RadarHTML` has a LOCAL `T` (style string) shadowing the global `T()` tip helper — use TIPS.x directly there.
+  STOCK PAGE: `_trendChip(d)` in the header (after the rank chip), `_trendRuleLine(d)` ("📋 Buy rule: …") in the Combined formula box;
+  TIPS.trend200 / trend_col. SCREENER: column key 'trd' (class col-trd), sort key `trendPct` (`_trendPctRefresh`; VALID_SORT_KEYS; sort
+  menu), phone card = own full-width row 4 ("TREND · ▲ +6% above 200-day avg · uptrend"), ⊞ All Columns, CSV "Trend vs 200-day avg",
+  JSON trend_vs_200d_avg. Tests: run_tests 389, backtest 368, table_cols 97 (others unchanged), ledger 82. Guide v2.6 (screener Trend
+  column, stock-page chip, radar Wait, strategy-card trend rule + #trend-evidence callout, §19 lab rows + #trend-lab callout).
+  Smoke 390px (scratchpad trend_smoke.cjs / trend_shots2.cjs, made-up portfolio): 0 page errors, no horizontal overflow; today 47 stocks
+  above / 195 below / 5 no reading, 11 of the top 25 above. NOT done (follow-ups): signals.json/PWA alerts know nothing about the trend
+  (a BUY alert can fire for a stock the card says to wait on) — consider a `tr` field + "back above 200-day" event.
