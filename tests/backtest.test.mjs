@@ -406,6 +406,11 @@ const DAY = 864e5;
   // buy & keep: a holding below its average is sold too
   const hx = gate(ranked, w, 10, 25, 65, up, up);
   eq([...hx.keys()].sort((a, b) => a - b), [0, 3, 6, 9, 12, 15, 18, 21, 24, 27], 'buy & keep: holdings below their average are sold as well');
+  // buyRank: new buys only among the first buyRank rows (the hold rules use the keep rank, 25)
+  const deep = ranked.map(r => Object.assign({}, r, { f: { above200: r.k >= 20 ? 1 : 0 } }));   // uptrend only from rank 21 on
+  eq([...gate(deep, null, 10, 25, 65, up, null, 25).keys()], [20, 21, 22, 23, 24], 'buyRank 25: only ranks 21–25 qualify → 5 slots filled, 5 in cash');
+  eq(gate(deep, null, 10, 25, 65, up).size, 10, 'without buyRank the gate digs as deep as needed (ranks 21–30)');
+  eq([...gate(deep, new Map([[1, 0.1]]), 10, 25, 65, up, null, 25).keys()], [1, 20, 21, 22, 23, 24], 'a kept holding is unaffected by buyRank');
   // at most n kept, best-ranked first
   const many = new Map(Array.from({ length: 12 }, (_, i) => [i, 1 / 12]));
   eq([...gate(ranked, many, 10, 25, 65, up).keys()].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], '12 viable holdings → the 10 best-ranked kept');
@@ -537,7 +542,8 @@ const DAY = 864e5;
   eq(L.objective, null, 'no forward returns supplied → no weight yardstick');
   // trend-rule variants are permanent members (no stock passes the gate here: no above200 factor → all cash)
   eq(['top10t200', 'hold65t200', 'hold65t200x', 'top10t200Main', 'hold65t200Main'].every(id => byId[id] && byId[id].group === 'trend' && byId[id].hindsight), true, 'the five 200-day trend variants are always in the lab (hindsight: chosen after a 20-signal study)');
-  eq([byId.top10t200.cashMonths, byId.top10t200.avgInvested], [P, 0], 'no stock with an above-200 reading → nothing bought (all months in cash)');
+  eq([byId.top10t200.cashMonths, byId.top10t200.avgInvested, byId.top10t200.avgHoldings, L.trendFrom], [0, 1, 10, null], 'no 200-day reading for any stock (price history too short) → the gate is not applied: plain Top-10 on slots, never cash by accident');
+  eq(byId.top10t200.h1.cagr, byId.top10.h1.cagr, '… which then returns the same as the plain Top-10 (equal weights)');
   ok(L.variants.filter(v => v.group === 'main').every(v => !/t200/.test(v.id)), 'trend variants are not re-added as hindsight "Main Market" picks (their Main versions are fixed)');
   eq(new Set(L.variants.map(v => v.id)).size, L.variants.length, 'variant ids are unique');
   ok(L.notes.some(n => /200 closes/.test(n) && /1\/10/.test(n)), 'notes explain the trend rule (200 closes, slots of 1/10, cash)');
@@ -562,9 +568,19 @@ const DAY = 864e5;
   eq([V.top10t200Main.avgHoldings, V.top10t200Main.avgInvested], [9, 0.9], 'Main Market only: Nomu 27 dropped → 9 slots filled, 10% in cash (not spread over the 9)');
   eq(V.hold65t200Main.avgInvested, 0.9, 'hold rule, Main Market only: the same empty slot waits in cash');
   ok(/10% of the money waited in cash/.test(V.top10t200Main.verdict), 'verdict mentions the average cash share');
-  ok(V.hold65t200.turnover > 0 && V.hold65t200.turnover < 0.02 && V.hold65t200.avgHoldings === 10, 'unchanged rankings and trends: the same 10 stocks all along — only the small monthly reset of each position to 1/10 trades');
+  ok(V.hold65t200.turnover > 0 && V.hold65t200.turnover < 0.02, 'unchanged rankings and trends: the same stocks all along — only the small monthly reset of each position to 1/10 trades');
+  eq([V.hold65t200.avgHoldings, V.hold65t200.avgInvested], [9, 0.9], 'hold rule buys only within the top 25: the 10th uptrend stock (rank 28) is not bought → that slot waits in cash');
   eq(V.hold65t200x.cagr, V.hold65t200.cagr, 'buy & keep = buy only when no holding ever falls below its average');
   ok(V.top10.avgInvested === 1 && V.hold65.avgInvested === 1, 'existing variants: fully invested (avgInvested 1)');
+  eq(L.trendFrom, new Date(recs[0].day * DAY).toISOString().slice(0, 10), 'every stock has a reading from the first date → the gate applies from the start (trendFrom)');
+  // readings only from month 4 on (history too short before): ungated slots before, gated after
+  const recs2 = recs.map((r, i) => Object.assign({}, r, { ranked: r.ranked.map(x => Object.assign({}, x, { f: { mom12_1: 0.1, above200: i < 4 ? null : x.f.above200 } })) }));
+  const L2 = G('_btLabRun')({ recs: recs2, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, ewRets: ew, tasiRets: ew.map(() => 0), costPerSide: 0.00155,
+    curW: [0.3, 0.2, 0.35, 0.15, 0], isNomuK: k => k >= 25, iso: d => new Date(d * DAY).toISOString().slice(0, 10), tk: Array.from({ length: 30 }, (_, k) => 'S' + k), splitISO: null, minN: 20 });
+  const V2 = Object.fromEntries(L2.variants.map(v => [v.id, v]));
+  const exp2 = G('_btSimulate')(P, i => recs2[i], pret, rec => new Map((rec.j < 4 ? rec.ranked.slice(0, 10) : gT(rec)).map(r => [r.k, 0.1])), 1, 0.00155);
+  eq([L2.trendFrom, V2.top10t200.cagr], [new Date(recs[4].day * DAY).toISOString().slice(0, 10), cagr(exp2)], 'readings start at month 5 → plain Top-10 slots for 4 months, the trend gate afterwards (trendFrom = that date)');
+  ok(L2.notes.some(n => /fewer than half of the stocks had 200 closes/.test(n)), 'the notes say why the first months are not gated');
 }
 
 // ════════ 12-1 MOMENTUM — one definition (window, cleaned total return, short history) ════════
