@@ -14,9 +14,10 @@
 //   crypto: { BTC: { closes: [usd..], timestamps: [sec..], sym: 'BTC-USD', fetched } }       // daily since ~2014
 // }
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -438,9 +439,10 @@ async function fetchEvents(tickers, prev) {
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
-// Previous snapshot — fundamentals fallback if this run's crumb flow breaks
-let prevSnap = null;
-try { prevSnap = JSON.parse(readFileSync(join(ROOT, 'data', 'market_snapshot.json'), 'utf8')); } catch {}
+// Previous snapshot — fundamentals fallback if this run's crumb flow breaks. Plain JSON or, once data
+// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
+// file that cannot be opened STOPS the run (it carries TASI/gold/BTC histories that must never be dropped).
+const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'market_snapshot.json'));
 
 const auth = await getCrumb();
 console.log(auth ? 'Yahoo crumb OK' : 'No crumb — falling back to spark-derived quotes');
@@ -764,5 +766,6 @@ catch (e) { console.warn(`Events: ${e.message} — previous block carried forwar
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
                    ...(events ? { events } : {}), ...(crypto ? { crypto } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
-writeFileSync(join(ROOT, 'data', 'market_snapshot.json'), JSON.stringify(snapshot));
-console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB)`);
+// Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
+const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
+console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB${wr.encrypted ? `, encrypted ${(wr.bytes / 1048576).toFixed(2)} MB` : ''})`);
