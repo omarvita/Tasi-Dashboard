@@ -3,6 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+<!-- Installable app (PWA): manifest + icons; sw.js is registered by _appRegister() -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#111418">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -840,6 +845,7 @@ function toggleWatch(ticker, e) {
   else watchlist.add(ticker);
   try { localStorage.setItem('TASI_watchlist', JSON.stringify([...watchlist])); } catch(e){ showToast('⚠ Could not save locally — browser storage may be full'); }
   gdScheduleWatchlistSave(); // sync to Drive so it follows you across devices
+  try { _appSyncPrefs(); } catch (e) {}   // the app's alert list follows the ★ watchlist
   scheduleRender();
   // Update star icon if modal open
   const starEl = document.getElementById('star-'+ticker);
@@ -1285,6 +1291,7 @@ function _portV3LoadLS() {
 }
 
 function _portV3PersistLS() {
+  try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts: list / weights follow (debounced)
   if (!portfolioV3) return;
   _pv3NormalizeAll(portfolioV3, { backup: true });   // derive qty/cost/holding from the transactions
   portfolioV3.savedAt = Date.now();   // lets the Drive merge know which copy is newer
@@ -5892,6 +5899,7 @@ function showSettings() {
   if (fmpInp) fmpInp.value = getFMPKey();
   const gdInp = document.getElementById('gd-clientid-input');
   if (gdInp) gdInp.value = getGDClientId();
+  try { _appRenderSettings(); } catch (e) {}
   const gdSetup = document.getElementById('gd-setup');
   if (gdSetup) gdSetup.open = !getGDClientId();
   document.getElementById('td-log').innerHTML = '';
@@ -6018,6 +6026,7 @@ function updateWeightTotal() {
 }
 
 function saveScoreWeights() {
+  try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts: list / weights follow (debounced)
   WEIGHT_KEYS.forEach(k => { SCORE_WEIGHTS[k] = +(document.getElementById('ws-'+k)?.value||0); });
   try { localStorage.setItem('tasi_score_weights', JSON.stringify(SCORE_WEIGHTS)); } catch (e) {}
   allData.forEach(d => { d.combined = calcCombined(d); });
@@ -22405,6 +22414,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
 
     <hr class="sp-divider">
 
+    <!-- Installable app + background alerts (filled by _appRenderSettings) -->
+    <div class="sp-h" id="app-sec">📲 App &amp; alerts</div>
+    <div id="app-settings" class="sp-desc">Loading…</div>
+
+    <hr class="sp-divider">
+
     <!-- Rarely needed: the server now updates prices (several times a day) and statements (daily) by itself -->
     <details class="sp-adv" id="sp-advanced">
       <summary>Advanced &amp; troubleshooting <span style="color:var(--tx3)">— rarely needed</span></summary>
@@ -22485,6 +22500,157 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
 </div>
 
 <div id="tt"></div>
+<script>
+// ════════ Installable app (PWA): service worker, alerts, ⚙ Settings → 📲 App & alerts ════════
+// sw.js caches the app for offline use and runs the background check (Periodic Background Sync, ~daily, browser's
+// choice); app/alerts.mjs holds the shared logic (also used here for the check on open). The owner's list (holdings
+// + ★ watchlist), weights, rules and alert history live in this browser's IndexedDB only.
+var _appInstallEvt = null, _appReg = null, _appReadyDone = false;
+window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); _appInstallEvt = e; try { _appRenderSettings(); } catch (x) {} });
+window.addEventListener('appinstalled', function () { _appInstallEvt = null; try { _appRenderSettings(); } catch (x) {} });
+function _appBase() { return new URL('./', location.href).href; }
+function _appStandalone() { return !!((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone); }
+function _appMod() { return import('./app/alerts.mjs'); }
+async function _appRegister() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return null;
+  try { _appReg = await navigator.serviceWorker.register('sw.js', { type: 'module', scope: './' }); }
+  catch (e) { console.warn('[App] service worker not registered:', e); _appReg = null; }
+  return _appReg;
+}
+// TASI stocks held (qty > 0) + the ★ watchlist; gold / Bitcoin when held. Never leaves this browser.
+function _appMyList() {
+  const tks = new Set(Array.from((typeof watchlist !== 'undefined' && watchlist) || []).map(function (t) { return String(t).toUpperCase(); }));
+  let gold = false, btc = false;
+  const A = (typeof portfolioV3 !== 'undefined' && portfolioV3 && portfolioV3.assets) || {};
+  Object.values(A).forEach(function (a) {
+    if (!a || !(a.holding && a.holding.qty > 0)) return;
+    if (a.ticker && /\.SR$/i.test(a.ticker)) tks.add(String(a.ticker).toUpperCase());
+    if (a.type === 'gold') gold = true;
+    if (typeof _isSpotBitcoinETF === 'function' && _isSpotBitcoinETF(a.ticker, a.name)) btc = true;
+  });
+  return { myTickers: Array.from(tks).filter(function (t) { return /\.SR$/.test(t); }), myAssets: { gold: gold, btc: btc } };
+}
+var _appSyncT = null;
+function _appSyncPrefs() {   // debounced; called after portfolio / watchlist / weights changes
+  clearTimeout(_appSyncT);
+  _appSyncT = setTimeout(async function () {
+    try { const m = await _appMod(); await m.setPrefs(Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null })); } catch (e) {}
+  }, 400);
+}
+// Open a stock / the alerts list from an alert link (#stock=1120.SR or #alerts)
+function _appRoute(href) {
+  let h = '';
+  try { h = new URL(href || location.href).hash || ''; } catch (e) { h = location.hash || ''; }
+  const m = /^#stock=([^&]+)/.exec(h);
+  if (m && typeof openModalByTicker === 'function') { try { openModalByTicker(decodeURIComponent(m[1])); } catch (e) {} return; }
+  if (h === '#alerts') { try { showSettings(); const s = document.getElementById('app-sec'); if (s) s.scrollIntoView({ block: 'start' }); } catch (e) {} }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.type === 'open') _appRoute(e.data.url); });
+window.addEventListener('hashchange', function () { _appRoute(); });
+// After the data is ready: register the worker, sync the list, check what changed since this phone last looked.
+async function _appOnReady() {
+  if (_appReadyDone) return; _appReadyDone = true;
+  await _appRegister();
+  try {
+    const m = await _appMod();
+    await m.setPrefs(Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null }));
+    const r = await m.runAlertCheck({ base: _appBase(), notify: false });
+    if (r.alerts.length && typeof showToast === 'function') showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit — see ⚙ Settings → 📲 App & alerts', 6000);
+  } catch (e) { console.warn('[App] alert check:', e); }
+  try { _appRenderSettings(); } catch (e) {}
+  _appRoute();
+}
+(function () {
+  let n = 0;
+  const t = setInterval(function () {
+    n++;
+    const ready = typeof allData !== 'undefined' && allData && allData.some && allData.some(function (d) { return d && d.liveRank > 0; });
+    if (ready || n > 120) { clearInterval(t); _appOnReady(); }
+  }, 1000);
+})();
+const _APP_RULES = [
+  ['myStatements', 'New financial statement — my stocks'], ['mySignals', 'Signal change — my stocks'],
+  ['myTop25Out', 'Left the top 25 (sell hint) — my stocks'], ['myFv', 'Fair-value upside above +30% — my stocks'],
+  ['anyStrongBuy', 'Any stock turned STRONG BUY'], ['anyTop25In', 'Any stock entered the top 25'], ['assets', 'Gold / Bitcoin radar zone changed']];
+async function _appRenderSettings() {
+  const el = document.getElementById('app-settings'); if (!el) return;
+  let P = null, last = null, log = [], tags = null;
+  try { const m = await _appMod(); P = await m.getPrefs(); last = await m.kvGet('lastCheck'); log = (await m.kvGet('alertLog')) || []; } catch (e) {}
+  try { if (_appReg && _appReg.periodicSync) tags = await _appReg.periodicSync.getTags(); } catch (e) {}
+  const perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+  const bgSupported = !!(_appReg && 'periodicSync' in _appReg);
+  const on = !!(P && P.enabled && perm === 'granted');
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : function (s) { return String(s); };
+  const L = _appMyList();
+  const installed = _appStandalone();
+  const row = function (a) { return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">' + a + '</div>'; };
+  let h = '';
+  h += '<div style="margin-bottom:6px">' + (installed ? '✅ Running as an installed app.' : (_appInstallEvt
+      ? 'Install the dashboard as an app (own icon, full screen, works offline).'
+      : 'To install: Chrome menu <b>⋮</b> → <b>Add to Home screen</b> / <b>Install app</b>.')) + '</div>';
+  if (!installed && _appInstallEvt) h += row('<button class="sp-btn" onclick="_appInstall()">📲 Install app</button>');
+  h += row((on ? '<button class="sp-btn sp-btn-sec" onclick="_appEnable(false)">🔕 Turn off alerts</button>'
+              : '<button class="sp-btn" onclick="_appEnable(true)">🔔 Turn on alerts</button>')
+      + '<button class="sp-btn sp-btn-sec" onclick="_appCheckNow()">↻ Check now</button>'
+      + (perm === 'granted' ? '<button class="sp-btn sp-btn-sec" onclick="_appTest()">Test notification</button>' : ''));
+  h += '<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6">'
+     + 'Notifications: ' + (perm === 'granted' ? 'allowed' : perm === 'denied' ? 'blocked (allow them in the browser/app settings)' : perm === 'unsupported' ? 'not supported here' : 'not asked yet')
+     + ' · Background check: ' + (!bgSupported ? 'not available in this browser — alerts are checked whenever you open the app' : (tags && tags.indexOf('tasi-alerts') >= 0 ? 'on (about once a day — Android decides the timing)' : (installed ? 'off' : 'needs the installed app')))
+     + (last ? ' · Last check: ' + esc(new Date(last.t).toLocaleString()) + (last.first ? ' (first check — alerts start from the next update)' : ' — ' + last.n + ' new') : '')
+     + '<br>Your list: ' + L.myTickers.length + ' stocks (holdings + ★ watchlist)' + (L.myAssets.gold ? ' + gold' : '') + (L.myAssets.btc ? ' + Bitcoin ETF' : '') + ' — kept on this device only.</div>';
+  const R = (P && P.rules) || {};
+  h += '<div style="margin:8px 0 4px;display:grid;gap:4px">' + _APP_RULES.map(function (r) {
+    return '<label style="font-size:10px;color:var(--tx2);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ' + (R[r[0]] ? 'checked ' : '') + 'onchange="_appRule(\'' + r[0] + '\',this.checked)"> ' + r[1] + '</label>';
+  }).join('') + '</div>';
+  if (log.length) {
+    h += '<div style="font-family:var(--mono);font-size:9px;color:var(--acc);margin-top:8px">RECENT ALERTS</div><div style="max-height:220px;overflow:auto">' + log.slice(0, 20).map(function (a) {
+      const open = a.tk && /\.SR$/.test(a.tk) ? ' style="cursor:pointer" onclick="hideSettings();openModalByTicker(\'' + esc(a.tk) + '\')"' : '';
+      return '<div' + open + ' class="sp-desc" style="margin:3px 0;padding:4px 0;border-bottom:1px solid var(--b1)">' + esc(a.msg || '') + ' <span style="color:var(--tx3);font-size:9px">' + esc(new Date(a.t).toLocaleDateString()) + '</span></div>';
+    }).join('') + '</div>';
+  } else h += '<div class="sp-desc" style="color:var(--tx3);margin-top:6px">No alerts yet. They appear here (and as notifications when alerts are on) after the server data changes.</div>';
+  el.innerHTML = h;
+}
+async function _appInstall() { if (!_appInstallEvt) return; _appInstallEvt.prompt(); try { await _appInstallEvt.userChoice; } catch (e) {} _appInstallEvt = null; _appRenderSettings(); }
+async function _appEnable(on) {
+  try {
+    const m = await _appMod();
+    if (on) {
+      if (typeof Notification === 'undefined') { showToast('Notifications are not supported in this browser'); return; }
+      const p = await Notification.requestPermission();
+      if (p !== 'granted') { showToast('Notifications were not allowed'); _appRenderSettings(); return; }
+      if (!_appReg) await _appRegister();
+      try { if (_appReg && _appReg.periodicSync) await _appReg.periodicSync.register('tasi-alerts', { minInterval: 12 * 3600 * 1000 }); } catch (e) { console.warn('[App] periodic sync:', e); }
+      await m.setPrefs({ enabled: true });
+      showToast('🔔 Alerts are on');
+    } else {
+      try { if (_appReg && _appReg.periodicSync) await _appReg.periodicSync.unregister('tasi-alerts'); } catch (e) {}
+      await m.setPrefs({ enabled: false });
+      showToast('🔕 Alerts are off');
+    }
+  } catch (e) { showToast('Could not change alerts: ' + (e && e.message || e)); }
+  _appRenderSettings();
+}
+async function _appRule(k, v) { try { const m = await _appMod(); const r = {}; r[k] = !!v; await m.setPrefs({ rules: r }); } catch (e) {} }
+function _appAsk(type) {   // message the active service worker and wait for its reply
+  return new Promise(function (ok, bad) {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (!sw) { bad(new Error('no active service worker')); return; }
+    const ch = new MessageChannel(); const t = setTimeout(function () { bad(new Error('timeout')); }, 30000);
+    ch.port1.onmessage = function (e) { clearTimeout(t); ok(e.data); };
+    sw.postMessage({ type: type }, [ch.port2]);
+  });
+}
+async function _appCheckNow() {
+  try {
+    _appSyncPrefs(); await new Promise(function (r) { setTimeout(r, 450); });
+    let r;
+    try { r = await _appAsk('check'); } catch (e) { const m = await _appMod(); const x = await m.runAlertCheck({ base: _appBase(), notify: false }); r = { ok: true, n: x.alerts.length, first: x.first }; }
+    showToast(r && r.ok ? (r.first ? 'First check done — alerts start from the next server update' : (r.n ? '🔔 ' + r.n + ' new alert' + (r.n > 1 ? 's' : '') : 'No new alerts')) : 'Check failed: ' + (r && r.error));
+  } catch (e) { showToast('Check failed: ' + (e && e.message || e)); }
+  _appRenderSettings();
+}
+async function _appTest() { try { await _appAsk('test'); } catch (e) { if (_appReg) _appReg.showNotification('TASI alerts are on', { body: 'This is how alerts will look.', icon: 'icons/icon-192.png' }); } }
+</script>
 <script>
 // Populate the auto-refresh controls from saved config (runs after the settings HTML exists)
 (function(){
