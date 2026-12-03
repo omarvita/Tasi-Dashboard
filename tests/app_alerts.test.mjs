@@ -11,7 +11,7 @@ const eq = (got, want, msg) => { const g = JSON.stringify(got), w = JSON.stringi
 const W0 = { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 };
 const mk = (gen, stocks, assets) => {
   const S = {};
-  for (const [tk, s] of Object.entries(stocks)) { const c = combinedFrom(s.comp, W0); S[tk] = { n: s.n || tk, comp: s.comp, c, sig: signalOf(c), q: s.q || '2026-06-30', a: s.a || '2025-12-31', fvUp: s.fvUp ?? 10, nomu: false }; }
+  for (const [tk, s] of Object.entries(stocks)) { const c = combinedFrom(s.comp, W0); S[tk] = { n: s.n || tk, comp: s.comp, c, sig: signalOf(c), q: s.q || '2026-06-30', a: s.a || '2025-12-31', fvUp: s.fvUp ?? 10, nomu: false, ...(typeof s.ab === 'boolean' ? { ab: s.ab, tr: s.tr } : {}) }; }
   const order = Object.keys(S).sort((a, b) => (S[b].c - S[a].c) || (a < b ? -1 : 1)); order.forEach((tk, i) => { S[tk].r = i + 1; });
   return { v: 1, generated: gen, generatedISO: new Date(gen).toISOString(), weights: W0, assets: assets || { gold: { score: 40, zone: 'hold' }, btc: { score: 70, zone: 'accumulate' } }, stocks: S };
 };
@@ -79,6 +79,33 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   const p2 = notificationPlan(many, 'https://x/T/');
   eq([p2.length, p2[0].title, p2[0].url.endsWith('#alerts'), /and 2 more/.test(p2[0].body)], [1, 'TASI: 7 alerts', true, true], 'many alerts → one summary notification opening the alerts list');
   eq(notificationPlan([], 'x'), [], 'nothing to show → no notification');
+}
+// 200-day trend: buy candidates, "wait" notes on buy news below the average, Strategy card switched off, repeats
+{
+  const t0 = JSON.parse(JSON.stringify(base));
+  t0['B.SR'].ab = false; t0['B.SR'].tr = -2.0;                  // B: rank 1, below its average
+  t0['A.SR'].ab = true; t0['A.SR'].tr = 3.0;                    // A: mine, above
+  const prev = compactSignals(mk(1000, t0));
+  eq([prev.stocks['B.SR'].ab, prev.stocks['B.SR'].tr], [false, -2], 'compact feed keeps the trend reading (ab / tr)');
+  const t1 = JSON.parse(JSON.stringify(t0));
+  t1['B.SR'].ab = true; t1['B.SR'].tr = 0.6;                    // B back above → buy candidate (not mine: "any top-25" rule)
+  t1['A.SR'].ab = false; t1['A.SR'].tr = -0.8;                  // A fell below (mine)
+  const feed = mk(2000, t1);
+  const r = computeAlerts(prev, feed, { myTickers: ['A.SR'] }, { log: [], nowMs: 3000 });
+  const k = r.alerts.map(a => `${a.tk}:${a.type}:${a.dir || ''}`);
+  eq([k.includes('B.SR:trend:up'), k.includes('A.SR:trend:down')], [true, false], 'top-25 stock back above → alert; my stock falling below → off by default');
+  eq(computeAlerts(prev, feed, { myTickers: ['A.SR'], rules: { myTrendDown: true } }, { nowMs: 3000 }).alerts.some(a => a.tk === 'A.SR' && a.type === 'trend' && a.dir === 'down'), true, 'myTrendDown switched on → my stock falling below is alerted');
+  eq(computeAlerts(prev, feed, { myTickers: ['A.SR'], trendMode: 'off' }, { nowMs: 3000 }).alerts.filter(a => a.type === 'trend').length, 0, 'Strategy card trend rule off → no trend alerts');
+  const log = [{ tk: 'B.SR', type: 'trend', dir: 'up', t: new Date(Date.parse('2026-12-01T00:00:00Z')).toISOString() }];
+  eq(computeAlerts(prev, feed, { myTickers: [] }, { log, nowMs: Date.parse('2026-12-04T00:00:00Z') }).alerts.filter(a => a.type === 'trend').length, 0, 'same stock crossed up 3 days ago → not alerted again');
+  eq(computeAlerts(prev, feed, { myTickers: [] }, { log, nowMs: Date.parse('2026-12-09T00:00:00Z') }).alerts.filter(a => a.type === 'trend').length, 1, 'crossed up 8 days ago → alerted again');
+  // A (mine) turns BUY while below its average → the alert says wait
+  const t2 = JSON.parse(JSON.stringify(t1)); t2['A.SR'].comp = comp(70, 70, 70, 70, 70);
+  const prev2 = compactSignals(mk(1000, t1)), feed2 = mk(2000, t2);
+  const sigA = computeAlerts(prev2, feed2, { myTickers: ['A.SR'] }).alerts.find(a => a.tk === 'A.SR' && a.type === 'signal');
+  eq([sigA.wait, /⏳ below its 200-day average \(-0\.8%\) — wait for the uptrend$/.test(sigA.msg)], [true, true], 'BUY signal below the 200-day average → "wait for the uptrend" note');
+  eq(notificationPlan([sigA], 'https://x/T/')[0].title, '📊 Signal change · ⏳ wait', 'notification title says wait');
+  eq(computeAlerts(prev2, feed2, { myTickers: ['A.SR'], trendMode: 'off' }).alerts.find(a => a.tk === 'A.SR' && a.type === 'signal').wait, undefined, 'trend rule off → no wait note');
 }
 // an older or identical feed never produces alerts (e.g. a cached copy)
 {
