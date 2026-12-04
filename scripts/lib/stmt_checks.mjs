@@ -333,6 +333,38 @@ export async function verifyFlags(flagsByTk, { prevFlags = null, getFd = null, n
   for (const arr of Object.values(res)) for (const f of arr) { stats.flags++; stats[f.verdict] = (stats[f.verdict] || 0) + 1; }
   return { flags: res, stats };
 }
+// Where a stored figure came from: 'yahoo' = this run's Yahoo download has it; 'sa' = StockAnalysis supplied the
+// period (or filled the field into a Yahoo period); 'carried' = an earlier snapshot. yahooEntry = this run's Yahoo
+// {annual,quarterly} for the stock (before merging), suppEntry = snapshot `supplemented[tk]`.
+export function figureSource(f, yahooEntry, suppEntry) {
+  const period = f.kind === 'q' ? 'quarterly' : 'annual', stmt = CHECK_FIELDS[f.field], ym = String(f.period).slice(0, 7);
+  const y = (yahooEntry?.[period]?.[stmt] || []).find(r => String(r?.fiscal_date || '').slice(0, 7) === ym);
+  if (y && num(y[f.field]) != null) return 'yahoo';
+  if (y) return 'sa';
+  if ((suppEntry?.[period] || []).some(d => String(d).slice(0, 7) === ym)) return 'sa';
+  return 'carried';
+}
+// getFd for verifyFlags on top of a page cache (I/O injected, so it is testable with fixtures):
+//   cache: Map "code|period" → { is?, bs?, cf? } parsed pages (null = fetched, no data) — the supplement fills it;
+//   status: Map url → 'ok' | '404' | 'fail'; fetchText(url) → html | null (records status);
+//   pageUrl(code, period, stmt); parse(html) → fd | null; rowsOf(tk, period, stmt) → our stored rows;
+//   enabled: false → never fetch (StockAnalysis switched off); blocked() → true once StockAnalysis stopped answering.
+// A page already in the cache costs nothing; a failed fetch is 'pending' (tried again next run), a missing page 'no-page'.
+export function makePageGetter({ cache, status = new Map(), fetchText, pageUrl, parse, rowsOf, enabled = true, blocked = () => false }) {
+  return async (tk, kind, stmt, mayFetch) => {
+    const code = String(tk).replace(/\.SR$/i, ''), period = kind === 'q' ? 'quarterly' : 'annual';
+    const rows = rowsOf(tk, period, stmt), key = `${code}|${period}`, url = pageUrl(code, period, stmt);
+    const c = cache.get(key);
+    if (c && c[stmt]) return { fd: c[stmt], rows };
+    if (c && stmt in c && status.get(url) !== 'fail') return { fd: null, rows, why: 'no-page' };
+    if (!enabled || !mayFetch || blocked()) return { fd: null, rows, why: 'pending' };
+    const html = await fetchText(url);
+    const fd = html ? parse(html) : null;
+    if (!cache.has(key)) cache.set(key, {});
+    cache.get(key)[stmt] = fd;
+    return { fd, rows, fetched: true, ...(fd ? {} : { why: status.get(url) === 'fail' ? 'pending' : 'no-page' }) };
+  };
+}
 // Badge level of one stock's flags (the dashboard mirrors this): 'red' when the second source disagrees with any
 // figure; 'amber' when a hard flag is unverified / unclear (or a soft one unclear); 'ok' when every flag was
 // confirmed (neutral "✓ 2nd source agrees" note only); '' when there is nothing to show in the screener.
