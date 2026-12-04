@@ -16744,9 +16744,15 @@ async function loadRepoSnapshot() {
     // cached price a stock currently has (the per-ticker timestamp comparison below decides).
     // Discarding week-old snapshots outright silently fell back to even older Drive caches.
     const snapDate = new Date(snap.generated).toISOString().slice(0, 10);
-    // Saudi GDP from the World Bank (written by the Action) — merge over the hardcoded
-    // seed table so the Buffett indicator/breakdown track official figures automatically.
-    if (snap.gdp) applyGdpFromSnapshot(snap.gdp);
+    // Saudi GDP (written by the Action): World Bank annual actuals, IMF WEO annual forecasts and IMF
+    // quarterly national accounts — the Buffett indicator divides by the last 4 quarters known each day.
+    // A change rebuilds the market history (its Buffett line) and re-renders an open market panel.
+    let gdpChanged = 0;
+    try { gdpChanged = applyGdpFromSnapshot(snap.gdp, snap.gdpQ, snap.gdpF); } catch(e) { console.warn('[Snapshot] GDP ignored', e); }
+    if (gdpChanged) {
+      _mktValHistCache = null;
+      if (marketPEChartVisible) { try { _renderMarketConditions(); _renderMPEChart(); } catch(e) {} }
+    }
     // Dividend + split events (added 2026-12; older snapshots have none → price-only as before).
     // Applied BEFORE the closes loop so every technical score below is computed on total return.
     let evChanged = false;
@@ -18761,48 +18767,147 @@ function _mpeCalc() {
 // Apr-2026 for 2025 (matches GASTAT's SAR 4,789bn) and the 2026 forecast. GASTAT rebased
 // the series in 2025, so pre-2022 levels carry minor vintage uncertainty.
 //   data.worldbank.org/indicator/NY.GDP.MKTP.CD?locations=SA · imf.org/external/datamapper/NGDPD@WEO/SAU
-// AUTO-UPDATE: the nightly GitHub Action (fetch_market_data.mjs) pulls the World Bank
-// series NY.GDP.MKTP.CN (GDP in current SAR) into market_snapshot.json. loadRepoSnapshot()
-// then merges those authoritative actuals over this table. This hardcoded table is the
-// seed/fallback and supplies the forward years the World Bank hasn't published yet
-// (WB actuals lag ~1y), so keep its newest 1–2 entries as IMF-WEO forecasts.
+// AUTO-UPDATE: the market-data GitHub Action (fetch_market_data.mjs) writes three GDP blocks into
+// market_snapshot.json, and loadRepoSnapshot() → applyGdpFromSnapshot() takes all three:
+//   gdp  — World Bank NY.GDP.MKTP.CN annual actuals (SAR; ~1 year in arrears),
+//   gdpF — IMF WEO annual GDP incl. estimates/forecasts (SAR) for years the World Bank lacks,
+//   gdpQ — IMF Quarterly National Accounts (QNEA, compiled from GASTAT), SAU.B1GQ.V.NSA.XDC.Q:
+//          nominal GDP, current prices, NOT seasonally adjusted, SAR, per quarter.
+// The Buffett denominator is the SUM OF THE LAST 4 QUARTERS known on each day (gdpForBuffett); the
+// annual table below (World Bank > IMF WEO > this hardcoded seed) is only the fallback. The seed
+// stays as the offline fallback (old snapshot / IMF unreachable); its 2026 entry is a typed-in IMF
+// forecast, replaced by gdpF where available.
 const SAUDI_GDP_BY_YEAR = {
   2019: 3.145e12, 2020: 2.754e12, 2021: 3.278e12, 2022: 4.646e12,
   2023: 4.570e12, 2024: 4.641e12, 2025: 4.789e12, 2026: 5.208e12,
 };
-// GDP for a given instant — each annual figure is anchored at MID-YEAR (it represents the
-// whole year, ≈ the mid-point run-rate), and we linearly interpolate between consecutive
-// mid-year anchors so the Buffett denominator moves smoothly. Clamps to the table ends.
-function gdpAt(tMs) {
+// GDP sources and the provenance of every annual figure. seed = the hardcoded table above (frozen copy;
+// years ≥ seedFcstFrom are typed-in IMF forecasts); wb / weo = annual SAR by year from the snapshot;
+// q = quarterly figures [{ key 'YYYY-Qn', i (year·4 + quarter − 1), endMs, availMs, v }] ascending;
+// meta[year] = { kind 'actual'|'forecast', src } for the effective annual table (SAUDI_GDP_BY_YEAR).
+const _GDP = { seed: Object.freeze({ ...SAUDI_GDP_BY_YEAR }), seedFcstFrom: 2026, wb: {}, weo: {}, qMap: {}, q: [], meta: {},
+               qSrc: null, qSeries: null, qFetched: 0, weoFetched: 0 };
+// POINT-IN-TIME rule for quarterly GDP: a quarter counts from 100 days after it ends. GASTAT's flash
+// estimate appears ~40 days after the quarter and its full quarterly national accounts ~90 days after;
+// the IMF copy we read appears later still. 100 days ≈ the full GASTAT release, so the history never
+// divides by a quarter before it was public (it may use the revised figure published later).
+const _GDPQ_LAG_MS = 100 * 864e5;
+// A latest known quarter older than this (from its quarter end) means the quarterly feed has stopped —
+// fall back to annual GDP (normal age: 100 days to ~9 months, the IMF lagging GASTAT by 1–2 quarters).
+const _GDPQ_STALE_MS = 400 * 864e5;
+const _GDPQ_SRC_TXT = 'IMF Quarterly National Accounts (source: GASTAT)';
+// Annual GDP at an instant from the effective table: each annual figure anchored at MID-YEAR (it
+// represents the whole year, ≈ the mid-point run-rate), linear between consecutive anchors, clamped to
+// the table ends. Returns { value, y0, y1, w } (w = weight of y1; 0 at an anchor / when clamped).
+function _gdpAnnualAt(tMs) {
   const yrs = Object.keys(SAUDI_GDP_BY_YEAR).map(Number).sort((a, b) => a - b);
   const anchor = y => Date.UTC(y, 6, 1); // ≈ July 1
   const firstY = yrs[0], lastY = yrs[yrs.length - 1];
-  if (tMs <= anchor(firstY)) return SAUDI_GDP_BY_YEAR[firstY];
-  if (tMs >= anchor(lastY))  return SAUDI_GDP_BY_YEAR[lastY];
+  if (tMs <= anchor(firstY)) return { value: SAUDI_GDP_BY_YEAR[firstY], y0: firstY, y1: firstY, w: 0 };
+  if (tMs >= anchor(lastY))  return { value: SAUDI_GDP_BY_YEAR[lastY], y0: lastY, y1: lastY, w: 0 };
   for (let i = 0; i < yrs.length - 1; i++) {
     const a0 = anchor(yrs[i]), a1 = anchor(yrs[i + 1]);
     if (tMs >= a0 && tMs <= a1) {
-      const g0 = SAUDI_GDP_BY_YEAR[yrs[i]], g1 = SAUDI_GDP_BY_YEAR[yrs[i + 1]];
-      return g0 + (g1 - g0) * ((tMs - a0) / (a1 - a0));
+      const g0 = SAUDI_GDP_BY_YEAR[yrs[i]], g1 = SAUDI_GDP_BY_YEAR[yrs[i + 1]], w = (tMs - a0) / (a1 - a0);
+      return { value: g0 + (g1 - g0) * w, y0: yrs[i], y1: yrs[i + 1], w };
     }
   }
-  return SAUDI_GDP_BY_YEAR[lastY];
+  return { value: SAUDI_GDP_BY_YEAR[lastY], y0: lastY, y1: lastY, w: 0 };
 }
-// Current GDP — used for the live Buffett tile and label text. `let` so the snapshot
-// merge (applyGdpFromSnapshot) can refresh it after World Bank data arrives.
-let SAUDI_GDP_SAR = gdpAt(Date.now());
-// Merge the Action's World Bank GDP series over the hardcoded table. WB actuals are
-// authoritative; the hardcoded forecast years it lacks are left untouched. Returns the
-// number of years changed so callers can decide whether to re-render Buffett views.
-function applyGdpFromSnapshot(gdp) {
-  if (!gdp || typeof gdp !== 'object') return 0;
-  let changed = 0;
-  for (const [y, v] of Object.entries(gdp)) {
-    const yr = +y, val = +v;
-    if (!Number.isInteger(yr) || !(val > 0)) continue;
-    if (SAUDI_GDP_BY_YEAR[yr] !== val) { SAUDI_GDP_BY_YEAR[yr] = val; changed++; }
+// Annual GDP for an instant (the fallback path; kept for callers/tests of the old interface).
+function gdpAt(tMs) { return _gdpAnnualAt(tMs).value; }
+// Trailing-4-quarter GDP KNOWN at tMs: the latest quarter with availMs ≤ tMs and the 3 before it, all
+// consecutive. { value, basis 'ttm4q', label, src, q0, q1, endMs } or { why } when it cannot be used.
+function _gdpQAt(tMs) {
+  const q = _GDP.q;
+  if (!q.length) return { why: 'no quarterly GDP in the data' };
+  let i = -1;
+  for (let k = 0; k < q.length; k++) { if (q[k].availMs <= tMs) i = k; else break; }  // q ascending → availMs ascending
+  if (i < 3) return { why: 'not 4 quarters known yet on that date' };
+  if (tMs - q[i].endMs > _GDPQ_STALE_MS) return { why: `latest quarter (${q[i].key}) too old` };
+  if (q[i].i - q[i - 3].i !== 3) return { why: `a quarter missing before ${q[i].key}` };
+  const value = q[i].v + q[i - 1].v + q[i - 2].v + q[i - 3].v;
+  const lab = o => `Q${o.key.slice(6)} ${o.key.slice(0, 4)}`;
+  return { value, basis: 'ttm4q', label: `4 quarters to ${lab(q[i])}`, src: _GDPQ_SRC_TXT, q0: q[i - 3].key, q1: q[i].key, endMs: q[i].endMs };
+}
+// THE Buffett denominator for an instant: { value (SAR), basis 'ttm4q'|'annual'|'forecast', label, src, why? }.
+// 1. ttm4q — sum of the latest 4 consecutive quarters known at tMs (point-in-time: _GDPQ_LAG_MS after
+//    each quarter end; four NSA quarters = a full year, so no seasonal swing);
+// 2. otherwise annual GDP interpolated at mid-year anchors (as before): World Bank actuals, then IMF WEO
+//    for years without actuals, then the hardcoded table — basis 'forecast' when a forecast year carries
+//    weight. `why` says why the quarterly figure was not used. opts.quarterly === false forces 2.
+function gdpForBuffett(tMs, opts) {
+  let why = 'quarterly GDP switched off';
+  if (!opts || opts.quarterly !== false) {
+    const r = _gdpQAt(tMs);
+    if (r.value > 0) return r;
+    why = r.why;
   }
-  if (changed) SAUDI_GDP_SAR = gdpAt(Date.now());
+  const a = _gdpAnnualAt(tMs);
+  const yrs = a.w > 0 && a.w < 1 ? [a.y0, a.y1] : [a.w >= 1 ? a.y1 : a.y0];
+  const metas = yrs.map(y => _GDP.meta[y] || { kind: y >= _GDP.seedFcstFrom ? 'forecast' : 'actual', src: 'built-in table' });
+  const fc = metas.some(m => m.kind === 'forecast');
+  const srcs = [...new Set(metas.map(m => m.src + (m.kind === 'forecast' ? ' (forecast)' : '')))];
+  const label = yrs.length === 2 ? `annual GDP ${yrs[0]}–${yrs[1]}, interpolated` : `${yrs[0]} annual GDP`;
+  return { value: a.value, basis: fc ? 'forecast' : 'annual', label, src: srcs.join(' / '), why };
+}
+// One line for tooltips / notes: "last 4 quarters to Q1 2026, SAR 4.85 tn — IMF Quarterly National
+// Accounts (source: GASTAT); a quarter counts from 100 days after it ends".
+function _gdpInfoTxt(info) {
+  if (!info || !(info.value > 0)) return '';
+  const tn = `SAR ${(info.value / 1e12).toFixed(2)} tn`;
+  if (info.basis === 'ttm4q') return `GDP: last ${info.label}, ${tn} — ${info.src}; a quarter counts from ${Math.round(_GDPQ_LAG_MS / 864e5)} days after it ends`;
+  return `GDP: ${info.label}${info.basis === 'forecast' ? ' (includes an IMF forecast)' : ''}, ${tn} — ${info.src}` +
+         (info.why ? ` · quarterly GDP not used: ${info.why}` : '');
+}
+// Current GDP — used for the live Buffett tile and texts. `let` so the snapshot merge
+// (applyGdpFromSnapshot) can refresh them once the server's GDP blocks arrive.
+let SAUDI_GDP_INFO = gdpForBuffett(Date.now());
+let SAUDI_GDP_SAR = SAUDI_GDP_INFO.value;
+// Rebuild the effective annual table in place: World Bank actual > IMF WEO > hardcoded seed, with each
+// year's provenance in _GDP.meta. Returns the number of years whose value changed.
+function _gdpRebuildAnnual() {
+  const ys = new Set([..._gdpYears(_GDP.seed), ..._gdpYears(_GDP.weo), ..._gdpYears(_GDP.wb)]);
+  let changed = 0;
+  for (const y of ys) {
+    let v, meta;
+    if (_GDP.wb[y] > 0)       { v = _GDP.wb[y];   meta = { kind: 'actual', src: 'World Bank' }; }
+    else if (_GDP.weo[y] > 0) { v = _GDP.weo[y];  meta = { kind: 'forecast', src: 'IMF WEO' }; }   // estimate/forecast (WB not published yet)
+    else                      { v = _GDP.seed[y]; meta = { kind: y >= _GDP.seedFcstFrom ? 'forecast' : 'actual', src: 'built-in table' }; }
+    if (SAUDI_GDP_BY_YEAR[y] !== v) { SAUDI_GDP_BY_YEAR[y] = v; changed++; }
+    _GDP.meta[y] = meta;
+  }
+  return changed;
+}
+function _gdpYears(o) { return Object.keys(o || {}).map(Number).filter(y => Number.isInteger(y)); }
+// Take the server's GDP blocks from the market snapshot: gdp (World Bank {year: SAR}), gdpQ (IMF QNEA
+// {src, series, fetched, q: {'YYYY-Qn': SAR}}) and gdpF (IMF WEO {src, fetched, y: {year: SAR}}). All
+// merge (a later snapshot's value for the same year / quarter replaces the earlier one = revision;
+// nothing is dropped). Returns the number of annual years + quarters that changed, so callers know
+// whether to rebuild the Buffett history and re-render.
+function applyGdpFromSnapshot(gdp, gdpQ, gdpF) {
+  let changed = 0, annualIn = false;
+  const take = (dst, src) => { for (const [y, v] of Object.entries(src || {})) { const yr = +y, val = +v; if (Number.isInteger(yr) && val > 0) { dst[yr] = val; annualIn = true; } } };
+  if (gdp && typeof gdp === 'object') take(_GDP.wb, gdp);
+  if (gdpF && typeof gdpF === 'object' && gdpF.y && typeof gdpF.y === 'object') { take(_GDP.weo, gdpF.y); _GDP.weoFetched = +gdpF.fetched || _GDP.weoFetched; }
+  if (annualIn) changed += _gdpRebuildAnnual();
+  if (gdpQ && typeof gdpQ === 'object' && gdpQ.q && typeof gdpQ.q === 'object') {
+    let qCh = 0;
+    for (const [k, v] of Object.entries(gdpQ.q)) {
+      const m = /^(\d{4})-Q([1-4])$/.exec(k), val = +v;
+      if (!m || !(val > 0)) continue;
+      if (_GDP.qMap[k] !== val) { _GDP.qMap[k] = val; qCh++; }
+    }
+    if (qCh) {
+      _GDP.q = Object.entries(_GDP.qMap).map(([key, v]) => {
+        const y = +key.slice(0, 4), n = +key.slice(6), endMs = Date.UTC(y, n * 3, 0);   // last day of the quarter (UTC)
+        return { key, i: y * 4 + n - 1, endMs, availMs: endMs + _GDPQ_LAG_MS, v };
+      }).sort((a, b) => a.i - b.i);
+      changed += qCh;
+    }
+    _GDP.qSrc = gdpQ.src || _GDP.qSrc; _GDP.qSeries = gdpQ.series || _GDP.qSeries; _GDP.qFetched = +gdpQ.fetched || _GDP.qFetched;
+  }
+  if (changed) { SAUDI_GDP_INFO = gdpForBuffett(Date.now()); SAUDI_GDP_SAR = SAUDI_GDP_INFO.value; }
   return changed;
 }
 const SAUDI_RF = 0.055;
@@ -18842,6 +18947,9 @@ function _marketConditions() {
   const totalMC = withMC.reduce((s,d)=>s+d.mktCap, 0);
   // Aramco (2222.SR) has ~2% free float and dominates cap — show an ex-Aramco view too
   const exAramcoMC = withMC.filter(d=>d.ticker!=='2222.SR').reduce((s,d)=>s+d.mktCap,0);
+  // GDP known TODAY (same point-in-time rule as the history's last point; refreshed here so a tab left
+  // open past a quarter's 100-day mark picks it up)
+  SAUDI_GDP_INFO = gdpForBuffett(Date.now()); SAUDI_GDP_SAR = SAUDI_GDP_INFO.value;
   const buffettInd = totalMC > 0 ? totalMC / SAUDI_GDP_SAR : null;
   const buffettExAramco = exAramcoMC > 0 ? exAramcoMC / SAUDI_GDP_SAR : null;
 
@@ -19035,7 +19143,7 @@ const _MKT_IND_DESC = {
   get pe() { return 'Market P/E — total market cap ÷ total trailing-12-month net income of all listed companies except Aramco and REITs, loss-makers INCLUDED (their losses reduce total earnings, as in an index P/E). How many riyals investors pay per riyal of annual earnings. The tile also shows the median company P/E (profitable companies only). The history, percentile and chart use exactly the same definition, with each quarter\'s results counted only from 45 days after quarter end (90 for annual reports) — the filing deadlines, i.e. when the market could know them at the latest. The history therefore starts on ' + _mktPEStartTxt() + ' (the first full year of results in the free statement sources counts from then) — see the note under the chart.'; },
   overall: 'Valuation Score — a 0–100 gauge of how expensive the market is, from four valuation ratios only: P/E, dividend yield, P/B and P/S (equal weight). Each ratio is scored by where it sits within its OWN reconstructed history (0 = cheapest reading seen, 100 = richest) once ≥60 history points exist, otherwise by fixed TASI anchors. Market trend (breadth, 52-week highs/lows) is NOT part of it — see the separate Trend Gauge. CAPE and ERP are excluded because both are transforms of the same earnings signal as P/E. The history is only ~4–5 years (from 2022), so "cheap" means cheap versus that window; the history LINE ranks each past day against the whole window (hindsight).',
   trend:   'Trend Gauge — a 0–100 reading of market momentum, separate from valuation: breadth >SMA-50, breadth >SMA-200 and the 52-week high/low ratio (equal weight), each scored by its percentile within its own history once ≥60 points exist (else fixed anchors). 0 = weak, narrow, falling market; 100 = strong, broad uptrend. A cheap market in a weak trend can stay cheap; use it for timing, not for value. Its history LINE ranks each past day against the whole window (hindsight) — it is not what the gauge said on that day.',
-  buffett: `Buffett Indicator — total stock-market value ÷ GDP (ex-Aramco). Warren Buffett's favourite gauge of whether a whole market is cheap or rich. <80% undervalued, 80–110% fair, 110–150% modestly rich, >150% overvalued (Saudi-calibrated). Uses contemporaneous nominal GDP each year (≈ SAR ${(SAUDI_GDP_SAR/1e12).toFixed(2)}T now); the history divides by the GDP of that date, not a flat figure.`,
+  get buffett() { return `Buffett Indicator — total stock-market value (ex-Aramco) ÷ Saudi nominal GDP. Warren Buffett's favourite gauge of whether a whole market is cheap or rich. <80% undervalued, 80–110% fair, 110–150% modestly rich, >150% overvalued (Saudi-calibrated). GDP = the sum of the last four quarters (current prices, not seasonally adjusted) from the IMF Quarterly National Accounts, compiled from GASTAT figures; a quarter counts only from 100 days after it ends, so each day of the history divides by the GDP that was public then (today's revised figures). Without quarterly data it falls back to annual GDP (World Bank actuals, IMF WEO forecasts). Now: ${_gdpInfoTxt(SAUDI_GDP_INFO)}. Data: IMF, World Bank (CC BY 4.0).`; },
   ey:      'Earnings Yield — the inverse of the market P/E (1 ÷ P/E). The percentage of earnings the market produces per riyal invested. Directly comparable to bond yields: higher than the risk-free rate means equities are attractive.',
   get erp() { const rf = _mktRiskFree(); return `Equity Risk Premium — earnings yield minus the risk-free rate (${(rf*100).toFixed(1)}%: ${rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting'} — change it in Settings → WACC assumptions; the history uses the same rate). The extra reward you get for holding stocks instead of government bonds. Above +2% = equities attractive vs bonds; negative = equities expensive vs bonds.`; },
   get dy() { return 'Dividend Yield — total trailing-12-month dividends paid (cash-flow statements) ÷ total market cap of the dividend-paying companies, ex-Aramco (REITs included). Higher yields usually accompany cheaper markets. The verdict is the percentile within its own history' + _mktRangeTxt('dy', v => (v*100).toFixed(1)+'%') + '.'; },
@@ -19180,6 +19288,8 @@ function _stmtTimeline(qRows, aRows, field, isFlow) {
 //   CAPE  — Σcap(t) ÷ Σ avg inflation-adjusted earnings, per stock over its own ≤10y window
 //           (≥250 trading days), i.e. numerator and denominator over the SAME stocks.
 //   P/S, P/B, DY — each gated by ITS OWN field coverage (≥ _MKT_MIN_COV of listed non-Aramco cap).
+//   Buffett — Σcap (ex-Aramco) ÷ the GDP KNOWN that day (gdpForBuffett: sum of the last 4 quarters
+//           published ≥ 100 days after their quarter end; annual fallback) — rows carry gdp / gdpBasis.
 // Coverage is measured in today's-cap units (time-invariant weights).
 //   overall (Valuation Score) / trend (Trend Gauge) — second pass, percentile-scored within
 //           the full reconstructed series (same rule as the live tile). NOTE: for PAST days this ranks
@@ -19381,9 +19491,11 @@ function _buildMktValHistory() {
     const br200 = A.v200 >= 20 ? A.a200 / A.v200 : null;
     const hl52N = A.nh + A.nl;
     const hl52  = hl52N > 0 ? A.nh / hl52N : null;
-    // Buffett (total market cap / GDP) is price-measured — always emit. GDP is the
-    // contemporaneous (date-appropriate) figure, not a flat constant.
-    const buffett = A.capExA > 0 ? A.capExA / gdpAt(A.t) : null;
+    // Buffett (total market cap / GDP) is price-measured — always emit. GDP = the figure KNOWN on that
+    // day (gdpForBuffett: last 4 quarters published by then, point-in-time; annual fallback), kept on the
+    // row (gdp, gdpBasis) for the breakdown chart and the history note.
+    const g = gdpForBuffett(A.t);
+    const buffett = A.capExA > 0 && g.value > 0 ? A.capExA / g.value : null;
     // Raw component aggregates for the breakdown chart (all ex-Aramco, raw SAR):
     //   mcap  = total market cap (price-measured, every date) — Buffett numerator
     //   peCap = cap of the P/E basket stocks with known earnings, earn = their Σ TTM net income
@@ -19395,6 +19507,7 @@ function _buildMktValHistory() {
                  capeMaxYrs: capeOK ? A.capeMaxSpan / YR : null, capeN: A.capeN,
                  overall: null, trend: null,
                  mcap: A.capExA > 0 ? A.capExA : null,
+                 gdp: g.value > 0 ? g.value : null, gdpBasis: g.basis || null,
                  peCap: peOK ? A.peMC : null,
                  earn: peOK ? A.niSum : null,
                  rev: ps != null ? A.revSum : null,
@@ -19448,6 +19561,22 @@ function _capeSeriesFromRecon() {
 // deadline (_MKT_Q_LAG_MS 45 d / _MKT_A_LAG_MS 90 d); FY2020 and the early-2021 quarters are missing
 // from the free sources for almost every company, and FY2021 (period end 31 Dec 2021) counts from
 // 31 Mar 2022. Using FY2021 earlier would be look-ahead.
+// The GDP part of the Buffett history note: which GDP each day divides by (from the rows' gdpBasis).
+function _gdpHistTxt() {
+  let n = 0, nq = 0, last = null;
+  for (const v of _mktValHist().values()) {
+    if (!(v.gdp > 0)) continue;
+    n++; if (v.gdpBasis === 'ttm4q') nq++;
+    if (!last || v.t > last.t) last = v;
+  }
+  if (!n) return '';
+  const li = gdpForBuffett(last.t), lag = Math.round(_GDPQ_LAG_MS / 864e5);
+  if (!nq) return `GDP: annual figures (World Bank actuals, IMF forecasts for years not yet published), interpolated between mid-years — quarterly GDP not used (${li.why || 'not available'}); the last point uses ${li.label} (SAR ${(li.value / 1e12).toFixed(2)} tn).`;
+  let s = `GDP on each day = the last 4 quarters public on that day (a quarter counts from ${lag} days after it ends — ${_GDPQ_SRC_TXT}), so the line never divides by GDP that was not out yet` +
+          (li.basis === 'ttm4q' ? `; the last point uses ${li.label} (SAR ${(li.value / 1e12).toFixed(2)} tn)` : '') + '. The GDP figure steps when a new quarter starts to count; past quarters carry today\'s revised figures.';
+  if (nq < n) s += ` ${n - nq} of ${n} days use annual GDP instead (4 known quarters not available for them).`;
+  return s;
+}
 function _mktHistNote(ind) {
   const key = _mktHistKey(ind), s = _mktHistStats(key);
   if (!s) return '';
@@ -19468,7 +19597,7 @@ function _mktHistNote(ind) {
     return `📅 Starts on ${day}: each company needs a year (250 trading days) of earnings history, and earnings start on ${pe ? _mktMonTxt(pe.first, 'day') : 'the first P/E date'}. ` +
       `Each company's earnings are averaged over its own history${cy ? ` — at most ${cy.max.toFixed(1)} years here` : ''}, far short of Shiller's 10. ${window}.`;
   }
-  if (ind === 'buffett') return `📅 Price-based: daily stock prices in our data start in ${pxStart}; GDP is the World Bank / IMF figure for each year. ${window}.`;
+  if (ind === 'buffett') return `📅 Price-based: daily stock prices in our data start in ${pxStart}. ${_gdpHistTxt()} ${window}.`;
   if (ind === 'br50') return `📅 Each stock needs 50 trading days of prices (ours start in ${pxStart}), so the line starts on ${day}. Percentiles compare with these ${yrs} years only.`;
   if (ind === 'br200' || ind === 'hl52') return `📅 Each stock needs 200 trading days of prices (ours start in ${pxStart}), so the line starts on ${day}. Percentiles compare with these ${yrs} years only.`;
   if (ind === 'overall' || ind === 'trend') return `📅 Hindsight line: each past day is ranked against the WHOLE history (${_mktMonTxt(s.first)} → today), so early points already "know" later readings — it shows where each day sits within this ${yrs}-year window, not what the gauge said on that day. Today's value is ranked the same way, against these ${yrs} years only.`;
@@ -19633,9 +19762,11 @@ function _renderMarketConditions() {
     const b = m.buffettExAramco;
     const { col, verdict } = relVerdict('buffett', b, 'richHigh', () => b < 0.80
       ? { col:'#2ed573', verdict:'Undervalued' } : b < 1.1 ? { col:'#7bed9f', verdict:'Fair' } : b < 1.5 ? { col:'#f5a623', verdict:'Modestly rich' } : { col:'#e74c3c', verdict:'Overvalued' });
+    // GDP basis shown on the tile only when it is NOT the normal trailing-4-quarter figure.
+    const gi = SAUDI_GDP_INFO, gFall = gi && gi.basis !== 'ttm4q' ? ` · ⚠ ${gi.basis === 'forecast' ? 'GDP forecast' : 'annual GDP'}` : '';
     tiles.push(tile('buffett', 'Buffett Indicator', (b*100).toFixed(0)+'%',
-      `${verdict} · incl. Aramco ${(m.buffettInd*100).toFixed(0)}%`, col,
-      `Liquid market cap (ex-Aramco) ÷ GDP. Verdict is the current reading's percentile within its reconstructed history. Uses contemporaneous nominal GDP (≈ SAR ${(SAUDI_GDP_SAR/1e12).toFixed(2)}T now).`));
+      `${verdict} · incl. Aramco ${(m.buffettInd*100).toFixed(0)}%${gFall}`, col,
+      `Liquid market cap (ex-Aramco) ÷ Saudi nominal GDP. ${_gdpInfoTxt(gi)}. Verdict is the current reading's percentile within its reconstructed history, which divides each day by the GDP public on that day.`));
   }
 
   // 2. Earnings Yield (a HIGH yield is cheap → richLow)
@@ -20128,10 +20259,11 @@ function _renderBreakdownChart() {
   const axTitle = t => ({ display:true, text:t, color:'#4a5568', font:fontOpts });
   let datasets, tooltipLabel, yScales;
   if (isBuf) {
-    // Absolute trillions: total Market Cap (ex-Aramco) against GDP. GDP is the date-appropriate
-    // nominal figure (rising over time), so the gap between the lines IS the Buffett Indicator.
+    // Absolute trillions: total Market Cap (ex-Aramco) against GDP. GDP is the figure KNOWN on each day
+    // (the row's gdp = last 4 quarters published by then — it steps when a new quarter starts to count),
+    // so the gap between the lines IS the Buffett Indicator.
     const mcT  = _rollingMedian(rows.map(r => r[1].mcap ?? null), win).map(v => v != null ? +(v/1e12).toFixed(3) : null);
-    const gdpT = rows.map(r => +(gdpAt(r[1].t)/1e12).toFixed(3));
+    const gdpT = rows.map(r => +((r[1].gdp > 0 ? r[1].gdp : gdpForBuffett(r[1].t).value)/1e12).toFixed(3));
     datasets = [
       { label:'Market Cap (ex-Aramco)', data:mcT, borderColor:'#4f9cf9', backgroundColor:'rgba(79,156,249,0.07)', fill:true, pointRadius:0, borderWidth:2, tension:0.2, spanGaps:true },
       { label:'Saudi GDP', data:gdpT, borderColor:'#f59e0b', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:1.5, borderDash:[5,4] },
@@ -20139,12 +20271,14 @@ function _renderBreakdownChart() {
     tooltipLabel = c => c.raw != null ? `${c.dataset.label}: ${c.raw}T` : null;
     yScales = { y:{ title:axTitle('SAR (trillions)'), ticks:{font:fontOpts, color:'#4a5568', callback:v=>(+(+v).toFixed(2))+'T'},
                     grid:{color:'rgba(255,255,255,0.03)'}, border:{color:'#232830'} } };
-    if (titleEl) titleEl.textContent = 'Market Cap vs GDP (nominal, by year) — the Buffett Indicator is their ratio';
+    if (titleEl) titleEl.textContent = 'Market Cap vs Saudi GDP (nominal, last 4 quarters known on each day) — the Buffett Indicator is their ratio';
     const lMCraw = lastRaw('mcap'), lMC = lMCraw != null ? lMCraw / 1e12 : last(mcT), lGDP = gdpT.length ? gdpT[gdpT.length-1] : (SAUDI_GDP_SAR/1e12);
+    const lInfo = gdpForBuffett(rows[rows.length - 1][1].t);
     if (legendEl) legendEl.innerHTML =
         `<span style="color:#4f9cf9">■ Market Cap: ${lMC!=null?lMC.toFixed(2)+'T':'—'} SAR</span>`
-      + `<span style="color:#f59e0b">■ Saudi GDP: ${lGDP.toFixed(2)}T SAR</span>`
-      + `<span style="color:var(--tx3)">▸ Ratio: ${lMC!=null?((lMC/lGDP)*100).toFixed(0)+'%':'—'}</span>`;
+      + `<span style="color:#f59e0b">■ Saudi GDP: ${lGDP.toFixed(2)}T SAR (${escapeHTML(lInfo.label)}${lInfo.basis === 'forecast' ? ', incl. IMF forecast' : ''})</span>`
+      + `<span style="color:var(--tx3)">▸ Ratio: ${lMC!=null?((lMC/lGDP)*100).toFixed(0)+'%':'—'}</span>`
+      + `<span style="flex-basis:100%;color:var(--tx3);font-size:8px;line-height:1.45">GDP: ${escapeHTML(lInfo.basis === 'ttm4q' ? lInfo.src : lInfo.src + (lInfo.why ? ' — quarterly GDP not used: ' + lInfo.why : ''))}; a quarter counts from ${Math.round(_GDPQ_LAG_MS / 864e5)} days after it ends, so each day uses the GDP public then. Data: IMF, World Bank (CC BY 4.0).</span>`;
   } else {
     // P/E and P/S both decompose into Market Cap (left, trillions) over a billions-scale
     // aggregate (right). Real SAR values — no indexing. P/S uses the revenue-matched cap
