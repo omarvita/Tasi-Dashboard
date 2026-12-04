@@ -68,7 +68,7 @@ function validate(r) {
   else {
     if (!(L.variants?.length >= 10) || L.variants.some(v => !fin(v.cagr) || !fin(v.maxDD))) errs.push('strategy lab: missing variants or non-finite stats');
     const C = L.checks || {};
-    for (const k of ['ic', 'dividends', 'lookahead', 'combined', 'momentum']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] ? Object.assign({}, C[k], { dates: undefined }) : null).slice(0, 2500)}`);
+    for (const k of ['ic', 'dividends', 'lookahead', 'beta', 'combined', 'momentum']) if (!C[k] || !C[k].ok) errs.push(`self-check ${k} failed: ${JSON.stringify(C[k] ? Object.assign({}, C[k], { dates: undefined }) : null).slice(0, 2500)}`);
   }
   return errs;
 }
@@ -144,7 +144,7 @@ try {
     log(`  Strategy lab (ranked by 2nd-half CAGR; halves ${L.h1Range.join('→')} | ${L.h2Range.join('→')}):`);
     for (const id of L.order) { const v = V[id]; log(`    ${(v.label + (v.hindsight ? ' [H]' : '')).slice(0, 58).padEnd(58)} CAGR ${pc(v.cagr).padStart(7)} · DD ${pc(v.maxDD).padStart(6)} · 1st ${pc(v.h1?.cagr).padStart(7)} · 2nd ${pc(v.h2?.cagr).padStart(7)} · turn ${pc(v.turnover).padStart(6)} · held ${String(v.avgHoldings).padStart(5)} · cash ${v.cashMonths}`); }
     const C = L.checks;
-    log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · Combined ${C.combined.mismatches} mismatches · momentum ${C.momentum.withMomentum} scores, ${C.momentum.mismatches} mismatches`);
+    log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · beta (point-in-time, repaired) ${C.beta ? `${C.beta.compared} stock-months, ${C.beta.mismatches} differences (later-price repair would change ${C.beta.avoided})` : '—'} · Combined ${C.combined.mismatches} mismatches · momentum ${C.momentum.withMomentum} scores, ${C.momentum.mismatches} mismatches`);
     const W = res.weights;
     if (W) log(`  Weights ${JSON.stringify(res.params.weights)} · search ${W.combos} sets in ${(W.searchMs / 1000).toFixed(1)} s · current IS ${pc(W.current.is)} OOS ${pc(W.current.oos)} · best ${JSON.stringify(W.best.w)} IS ${pc(W.best.is)} OOS ${pc(W.best.oos)}`);
     const MO = res.marketOverlay;
