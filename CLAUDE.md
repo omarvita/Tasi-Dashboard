@@ -779,3 +779,6 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   read-outs, change-log wording). Smoke 390 px (scratchpad dispclean/smoke.mjs): 2001/8010/6050/1213/1120 overview + chart + TR/RSI/MACD/BB,
   0 page errors, no horizontal overflow, chart last point = last close. Guide v2.9 (§10 Overview 52W/volatility + 🔧 note rows, Chart tab
   "Repaired prices", §17 bullet).
+- 2026-12-04 (v20261204b, DEPLOYED): cleaned price DISPLAYS merged (agent entry above): `_displaySeries` etc.; coordinator re-checked:
+  signals builder all 246 Combined reproduced, top 10 as before; 2001.SR chart screenshot OK. Open owner decision: 6050.SR one-day spike
+  (2026-09-20, came back −5.8%, just outside the cleaner's 5% tolerance) still shows — widening the tolerance would change backtest/momentum.
