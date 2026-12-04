@@ -1043,3 +1043,6 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   SAU.B1GQ.V.NSA.XDC.Q and IMF DataMapper NGDP/SAU answer from GitHub runners; World Bank GEM "quarterly" = annual only; GASTAT / Saudi
   open-data / SAMA / FRED not usable. Guide v3.3. VERIFY: the market-data run triggered by this push logs "GDP quarterly: … quarters …"
   and the snapshot gets `gdpQ`/`gdpF`.
+  VERIFIED (market-data run after v20261204h): gdpQ 65 quarters 2010-Q1 → 2026-Q1, last 4 = 4.851 tn SAR ("2025 four quarters = 99.7%
+  of the World Bank year"). gdpF FAILED ("IMF WEO reply had no usable NGDP/SAU series" — the DataMapper has no NGDP for SAU) → fixed:
+  fallback to NGDPD (US$ bn) × 3.75 peg (`GDPF_URL_USD`, `parseWeoNgdp(j, key, toSar)`; gdp tests 85). Server-only change (no V bump).
