@@ -6618,8 +6618,9 @@ const GD_STMT_TTL  = 30 * 24 * 60 * 60 * 1000;  // 30 days TTL for financial sta
 const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with statements; same 30d TTL
 // Method version of a cached DCF result (additive field dcfResult.ver). v2 (2026-12-02): cost of equity
 // uses the stock's own beta vs TASI for EVERY stock (was Yahoo's S&P-500 beta only for stocks that had been
-// opened) — results cached under an older method are recomputed, never reused.
-const DCF_VER = 2;
+// opened) — results cached under an older method are recomputed, never reused. v3 (2026-12-04): that beta is
+// read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed).
+const DCF_VER = 3;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
@@ -9232,7 +9233,7 @@ const TIPS = {
   cr:             'Current Ratio — short-term liquidity. Formula: Current Assets ÷ Current Liabilities. Below 1.0 may signal difficulty meeting near-term obligations.',
   dy:             'Dividend Yield — annual dividend as % of share price. Formula: DPS ÷ Price. Verify sustainability by checking if dividends are covered by free cash flow.',
   peg:            'Price/Earnings-to-Growth — adjusts P/E for expected growth. Formula: P/E ÷ Earnings Growth %. Below 1.0 often indicates undervaluation relative to growth.',
-  beta:           'How strongly the stock moves with the TASI index, measured from its own last 2 years of weekly prices (same method for every stock). Beta > 1 = moves more than the market; < 1 = calmer. Blended 50/50 with its sector average, it sets the cost of equity in the fair-value (DCF) calculation. (Yahoo’s beta is measured against the US S&P 500, where Saudi stocks correlate little, so it is not used.)',
+  beta:           'How strongly the stock moves with the TASI index, measured from its own last 2 years of weekly prices (same method for every stock; Yahoo price errors and splits Yahoo had not applied are repaired first, as on the price chart). Beta > 1 = moves more than the market; < 1 = calmer. Blended 50/50 with its sector average, it sets the cost of equity in the fair-value (DCF) calculation. (Yahoo’s beta is measured against the US S&P 500, where Saudi stocks correlate little, so it is not used.)',
   mktcap:         'Market Capitalisation — total market value of all shares. Formula: Price × Shares Outstanding. Determines Large/Mid/Small-cap classification.',
   wacc:           'Weighted Average Cost of Capital — the minimum return needed to create value. Formula: ke × E/(D+E) + kd×(1−t) × D/(D+E). TASI range: 9–13%.',
   ke:             'Cost of Equity — the return shareholders require. Calculated via CAPM: Risk-Free Rate + Beta × Equity Risk Premium.',
@@ -13834,14 +13835,34 @@ function _growth3y(d) {
 }
 
 // Beta vs the TASI index from the stock's OWN price history: non-overlapping 5-trading-day returns over
-// the last ~2 years (≥ 52 weeks), matched by date. Only the stock's own dates are used, so a backtest
-// clone (closes ≤ t) gets a point-in-time beta. Weekly moves beyond ±35% (splits / rights issues in the
-// raw closes) are dropped. null when the history is too short.
+// the last ~2 years (≥ 52 weeks), matched by date. Read on the REPAIRED closes (_betaCloses): Yahoo bad
+// ticks replaced and splits / consolidations Yahoo lists but did not apply divided out — the same repair
+// 12-1 momentum, the 200-day trend, the radar and the backtest use (_btCleanCloses) — so e.g. 2001.SR's
+// unapplied 1-for-4.5 consolidation (July 2026) or a one-day bad tick no longer bends beta → WACC → fair
+// value. Only the stock's own dates are used, so a backtest clone gets a point-in-time beta (its repaired
+// closes are cleaned from the raw closes ≤ t: _btStockAt). Weekly moves beyond ±35% (rights issues /
+// capital changes the repair keeps as traded prices) are dropped. The TASI side is the index's own
+// closes. null when the history is too short.
 const _betaCache = new Map();
+// The close series beta reads: a backtest clone's point-in-time repaired closes (h.betaCloses, set by
+// _btStockAt; without them its own closes, which the backtest has already repaired), a live stock's
+// repaired closes (_btCleanFor — the stored raw d.closes are never changed). null when unusable.
+function _betaCloses(d) {
+  const t = d && d.timestamps, n = Array.isArray(t) ? t.length : -1;
+  if (!d || !Array.isArray(d.closes) || d.closes.length !== n) return null;
+  if (d._bt) return Array.isArray(d.betaCloses) && d.betaCloses.length === n ? d.betaCloses : d.closes;
+  let cl = null;
+  try { cl = _btCleanFor(d); } catch (e) { cl = null; }
+  return cl && Array.isArray(cl.c) && cl.c.length === n ? cl.c : d.closes;
+}
 function _betaVsTasi(d) {
-  const c = d && d.closes, t = d && d.timestamps, T = typeof tasiIndex !== 'undefined' ? tasiIndex : null;
+  const c = _betaCloses(d), t = d && d.timestamps, T = typeof tasiIndex !== 'undefined' ? tasiIndex : null;
   if (!Array.isArray(c) || !Array.isArray(t) || c.length < 120 || t.length !== c.length || !T || !Array.isArray(T.closes) || T.closes.length < 120) return null;
-  const key = `${d.ticker}|${t[t.length - 1]}|${c.length}|${c[c.length - 1]}|${T.closes.length}|${T.timestamps[T.timestamps.length - 1]}|${T.closes[T.closes.length - 1]}`;
+  // Cache key: the series' content (a repair changes closes in the middle or at the start, never the last
+  // one), not only its ends — a split arriving later must give a fresh beta.
+  let cs = 0;
+  for (let i = 0; i < c.length; i++) cs += (c[i] || 0) * (1 + (i % 7));
+  const key = `${d.ticker}|${t[t.length - 1]}|${c.length}|${c[c.length - 1]}|${cs}|${T.closes.length}|${T.timestamps[T.timestamps.length - 1]}|${T.closes[T.closes.length - 1]}`;
   if (_betaCache.has(key)) return _betaCache.get(key);
   const day = s => Math.floor(_btMs(s) / 864e5);
   const tm = new Map();
@@ -14562,8 +14583,8 @@ async function buildDCF(d, _opts={}) {
     'Consumer':0.95,'Utilities':0.75,'Transportation':0.95,'Industrial':1.00,
   };
   const sectorBeta = SECTOR_BETA[d.sector] || 1.0;
-  // The stock's OWN beta vs the TASI index (2-yr weekly returns, _betaVsTasi) — the same for every stock
-  // and point-in-time in the backtest. (Yahoo's beta is measured against the S&P 500, where Tadawul
+  // The stock's OWN beta vs the TASI index (2-yr weekly returns on the repaired price series, _betaVsTasi)
+  // — the same for every stock and point-in-time in the backtest. (Yahoo's beta is measured against the S&P 500, where Tadawul
   // stocks correlate little, so it read structurally low — and it was only present for stocks that had
   // been opened, so opening a stock changed its fair value.) Blended 50/50 with the Damodaran-calibrated
   // sector beta (single-stock betas are noisy) and floored at 0.65.
@@ -14610,7 +14631,7 @@ async function buildDCF(d, _opts={}) {
   const betaUnlev = _finCo ? betaBlend : betaBlend / (1 + (1 - taxRate) * _deSector);
   const beta = _finCo ? betaBlend
     : Math.min(3.0, Math.max(0.65, betaUnlev * (1 + (1 - taxRate) * deRatio)));
-  const betaSource = (_yBetaOk ? `own beta vs TASI ${_ownBeta.toFixed(2)} (2-yr weekly) blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
+  const betaSource = (_yBetaOk ? `own beta vs TASI ${_ownBeta.toFixed(2)} (2-yr weekly, repaired prices) blended with sector → ${betaBlend.toFixed(2)}` : `sector default ${betaBlend.toFixed(2)} (${d.sector||'unknown'})`)
     + (_finCo ? '' : `; relevered: βu ${betaUnlev.toFixed(2)} @ sector D/E ${(_deSector*100).toFixed(0)}% → D/E ${(deRatio*100).toFixed(0)}%`);
   const ke = rfRate + beta * erp;
   const eWeight = 1 / (1 + deRatio);
@@ -19937,8 +19958,8 @@ function _btCleanFor(d) {
 // ── DISPLAY PRICE SERIES — what the STOCK PAGE shows (display only, never a score input) ─────────
 // The stored d.closes stay RAW Yahoo closes on purpose: the by-date merges, market caps
 // (_buildMktValHistory), breadth, the portfolio's month-end prices (_pv3MonthEndCloses + its 8 % check)
-// and every SCORE input keep reading them exactly as before (the Technical score via _techFor,
-// _betaVsTasi …). The stock page's price chart (+ its total-return toggle, SMA/Bollinger/RSI/MACD), the
+// and every SCORE input keep reading them exactly as before (the Technical score via _techFor …; the
+// fair value's beta _betaVsTasi reads the repaired c below since 2026-12-04). The stock page's price chart (+ its total-return toggle, SMA/Bollinger/RSI/MACD), the
 // 1M–5Y return strip, the 52-week range, volatility, the MACD/Bollinger/RSI/SMA read-outs and the
 // compare panel show the REPAIRED series that 12-1 momentum, the 200-day trend, the radar and the
 // backtest already use (_btCleanFor → _btCleanCloses / _btFixSplitDivs / _btTRSeries):
@@ -20185,6 +20206,20 @@ function _btStockAt(d, tMs, ctx) {
   const pNow = d.price > 0 ? d.price : d.closes[d.closes.length - 1];
   const raw = d.rawTwelveData || {};
   const splits = ctx.splits !== undefined ? ctx.splits : ((_corpEv[d.ticker] && _corpEv[d.ticker].s) || null);
+  // Beta's closes (fair value → cost of equity), repaired POINT-IN-TIME: the RAW closes ≤ t (d.rawCloses —
+  // the backtest's bases keep them next to the repaired d.closes) cleaned with only the splits listed by t.
+  // Cutting the fully repaired series at t would use later prices — a bad tick is recognised only once it
+  // reverses, up to 10 sessions later (3 of 491 repaired-stock month-ends got a different beta that way,
+  // 2026-12-04 data). Without a repair (rawCloses === closes) both are identical: nothing is recomputed.
+  // Without d.rawCloses, d.closes is taken as the raw series.
+  let betaCloses = null;
+  {
+    const rawC = Array.isArray(d.rawCloses) && d.rawCloses.length === d.closes.length ? d.rawCloses : null;
+    if (!rawC || rawC !== d.closes) {
+      const spT = Array.isArray(splits) ? splits.filter(s => _btMs(Number(s[0])) <= tMs) : null;
+      betaCloses = _btCleanCloses((rawC || d.closes).slice(0, i + 1), timestamps, spT, d.isNomu).c;
+    }
+  }
   const sfTl = ctx.sfTl !== undefined ? ctx.sfTl : _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits);
   const stm = _btFilterStmts(raw, tMs);
   let mktCap = null, shares = null;
@@ -20197,7 +20232,7 @@ function _btStockAt(d, tMs, ctx) {
   }
   const h = {
     ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
-    price, change: null, closes, timestamps, priceLoaded: true, noHardcodedData: false, livepeLoaded: false,
+    price, change: null, closes, timestamps, betaCloses, priceLoaded: true, noHardcodedData: false, livepeLoaded: false,
     mktCap, sharesOutstanding: shares, rawTwelveData: stm,
     pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null,
     rev: null, ni: null, assets: null, eps: null, ttmRev: null, ttmNI: null, beta: null,
@@ -20896,7 +20931,7 @@ async function _btRunInner(opts, onProgress) {
     const dv = _btFixSplitDivs(_divsFor(d.ticker), splits, cl.c, t), divs = dv.divs;
     if (cl.fixes.length || dv.fixes.length) dataFixes.push({ tk: d.ticker, fixes: cl.fixes.concat(dv.fixes) });
     const dd = { ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
-                 closes: cl.c, timestamps: t, price: d.price, mktCap: d.mktCap,
+                 closes: cl.c, rawCloses: c, timestamps: t, price: d.price, mktCap: d.mktCap,   // rawCloses: beta's point-in-time repair (_btStockAt)
                  rawTwelveData: { annual: raw.annual, quarterly: raw.quarterly } };
     bases.push({ k: bases.length, d: dd, divs, splits, steps: cl.steps,
                  sfTl: _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits),
@@ -20950,7 +20985,8 @@ async function _btRunInner(opts, onProgress) {
       const dScore = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null;
       // comps in WEIGHT_KEYS order; momScore = this date's 12-1 momentum percentile (_btScoreDate)
       rows.push({ k, s: h._hasStmt && h.combined != null, c: h.combined, f, pe: h.pe, px: h.price,
-                  comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore, h.momScore != null ? h.momScore : null] });
+                  comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore, h.momScore != null ? h.momScore : null],
+                  bt: _betaVsTasi(h) });   // own beta vs TASI the fair value used (cached) — checked by _btSelfChecks
     }
     // Combined desc, ties by ticker — the SAME comparator as the live rank (_liveRankList)
     const ranked = rows.filter(r => r.s).sort((a, b) => _combinedOrder(a.c, tk[a.k], b.c, tk[b.k]));
@@ -21625,7 +21661,9 @@ function _btSelfChecks(X) {
       for (const b of bases) {
         const ii = _btIdxAt(b.d.timestamps, t);
         if (ii < 0) continue;
-        const dT = Object.assign({}, b.d, { closes: b.d.closes.slice(0, ii + 1), timestamps: b.d.timestamps.slice(0, ii + 1), rawTwelveData: _btFilterStmts(b.d.rawTwelveData, t) });
+        const cT = b.d.closes.slice(0, ii + 1);
+        const dT = Object.assign({}, b.d, { closes: cT, timestamps: b.d.timestamps.slice(0, ii + 1), rawTwelveData: _btFilterStmts(b.d.rawTwelveData, t),
+                                            rawCloses: !Array.isArray(b.d.rawCloses) || b.d.rawCloses === b.d.closes ? cT : b.d.rawCloses.slice(0, ii + 1) });
         basesT.push({ k: b.k, d: dT, divs: (b.divs || []).filter(e => _btMs(Number(e[0])) <= t), splits: b.splits ? b.splits.filter(x => _btMs(Number(x[0])) <= t) : null,
                       steps: (b.steps || []).filter(x => x.i <= ii), sfTl: b.sfTl });
       }
@@ -21639,7 +21677,7 @@ function _btSelfChecks(X) {
         h.valPctile = _btCheapPctile(_btValueAt(bT.d, t, ctx), past);
         const f = _oppFactors(h);
         const dS = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null;
-        const cmp = [['combined', r.c, h.combined], ['pe', r.pe, h.pe], ['price', r.px, h.price]];
+        const cmp = [['combined', r.c, h.combined], ['pe', r.pe, h.pe], ['price', r.px, h.price], ['beta', r.bt, _betaVsTasi(h)]];
         ['fundamental', 'technical', 'buffett', 'peg', 'dcfScore', 'momentum'].forEach((nm, q) => cmp.push([nm, r.comps[q], [h.fundamental, h.technical, h.buffett, h.pegScore, dS, h.momScore != null ? h.momScore : null][q]]));
         for (const key of _OPP_KEYS) cmp.push(['f.' + key, r.f[key], f[key]]);
         stocks++;
@@ -21654,6 +21692,33 @@ function _btSelfChecks(X) {
     }
     out.lookahead = { dates: idx.map(i => iso(recs[i].day)), stocks, fields, mismatches: nMis, stocksAffected: tks.size, byField, examples: mism, ok: stocks > 0 && nMis === 0 };
   }
+  // (3b) fair-value beta point-in-time, on EVERY rebalance date: for each priced stock whose history the
+  //      backtest repairs (raw ≠ repaired closes), beta is recomputed from the RAW closes ≤ t cleaned with only
+  //      the splits listed by t (_btCleanCloses) and must equal the beta the engine used. `avoided` counts the
+  //      stock-dates where cutting the FULLY repaired series at t would have given another beta — the
+  //      look-ahead (a bad tick recognised only after t) this rule keeps out. Stocks without a repair read
+  //      the same closes either way.
+  {
+    const same = (a, b) => (a == null && b == null) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)));
+    let n = 0, bad = 0, avoided = 0; const ex = [], tks = new Set();
+    for (const rec of recs) {
+      const t = tOf(ME[rec.j]);
+      for (const r of rec.rows) {
+        const b = bases[r.k], d = b && b.d;
+        if (!d || !Array.isArray(d.rawCloses) || d.rawCloses === d.closes) continue;
+        const ii = _btIdxAt(d.timestamps, t);
+        if (ii < 0) continue;
+        const ts = d.timestamps.slice(0, ii + 1);
+        const sp = Array.isArray(b.splits) ? b.splits.filter(s => _btMs(Number(s[0])) <= t) : null;
+        const on = c => _betaVsTasi({ ticker: d.ticker, closes: c, timestamps: ts, _bt: { tMs: t } });
+        const want = on(_btCleanCloses(d.rawCloses.slice(0, ii + 1), ts, sp, d.isNomu).c);
+        n++; tks.add(d.ticker);
+        if (!same(r.bt, want)) { bad++; if (ex.length < 12) ex.push({ d: iso(ME[rec.j]), tk: d.ticker, engine: r6(r.bt), pointInTime: r6(want) }); }
+        if (!same(on(d.closes.slice(0, ii + 1)), want)) avoided++;
+      }
+    }
+    out.beta = { compared: n, stocks: tks.size, mismatches: bad, avoided, examples: ex, ok: bad === 0 };
+  }
   // (4) fast Combined (weight search / lab) ≡ live Combined rule — all six components, momentum included
   {
     let n = 0, bad = 0, withMom = 0;
@@ -21663,7 +21728,7 @@ function _btSelfChecks(X) {
   }
   // (5) the momentum component recomputed independently from the factor table's raw 12-1 momentum
   out.momentum = _btCheckMomentum(recs, _MOM_MIN_N);
-  out.ok = !!(out.ic.ok && out.dividends.ok && out.lookahead.ok && out.combined.ok && out.momentum.ok);
+  out.ok = !!(out.ic.ok && out.dividends.ok && out.lookahead.ok && out.beta.ok && out.combined.ok && out.momentum.ok);
   return out;
 }
 // Self-check of the momentum component: on every rebalance date, each priced stock's momentum score
@@ -22352,6 +22417,7 @@ function _btLabHTML(res) {
       const la = C.lookahead;
       lines.push(`${mark(la.ok)} <b>No look-ahead</b>: ${la.dates.length} rebalance date(s) re-scored from data cut at that date (later prices, unpublished statements and later dividends removed): ${n(la.stocks)} stock-dates, ${n(la.fields)} values — ${la.mismatches ? `<b style="color:var(--amb)">${n(la.mismatches)} differences</b> (${escapeHTML(Object.entries(la.byField || {}).map(([k, v]) => k + ' ' + v).join(', '))})` : '0 differences'}.`);
     }
+    if (C.beta) lines.push(`${mark(C.beta.ok)} <b>Fair-value beta on repaired prices, point-in-time</b>: ${n(C.beta.compared)} stock-months of ${n(C.beta.stocks)} stocks whose Yahoo prices are repaired — beta recomputed from the raw prices up to that date, repaired with only what was known then — ${C.beta.mismatches ? `<b style="color:var(--amb)">${n(C.beta.mismatches)} differences</b>` : '0 differences'}${C.beta.avoided ? ` (repairing with later prices would have changed ${n(C.beta.avoided)})` : ''}.`);
     if (C.combined) lines.push(`${mark(C.combined.ok)} <b>Score arithmetic</b>: the fast Combined used by the weight search and this lab equals the dashboard's own rule for ${n(C.combined.compared)} stock-months${C.combined.withMomentum != null ? ` (all components incl. momentum; ${n(C.combined.withMomentum)} with a momentum score)` : ''}${C.combined.mismatches ? ` (${C.combined.mismatches} mismatches)` : ''}.`);
     if (C.momentum) lines.push(`${mark(C.momentum.ok)} <b>Momentum score</b>: ${n(C.momentum.withMomentum)} stock-month momentum scores re-ranked by hand among that month's priced stocks (never today's market) — ${C.momentum.mismatches ? `<b style="color:var(--amb)">${n(C.momentum.mismatches)} differences</b>` : '0 differences'}.`);
     h += `<div class="bt-box" ${T('bt_checks')}><div class="bt-small" style="margin-bottom:4px">SELF-CHECKS OF THE EVALUATION</div><div class="bt-note" style="margin:0;line-height:1.7">${lines.join('<br>')}</div></div>`;
@@ -22750,6 +22816,7 @@ function _btCSV(res) {
       if (C.ic) row(['IC recomputed by brute force', C.ic.ok, C.ic.compared, C.ic.maxDiff, C.ic.nullMismatch, `published means within ${C.ic.publishedMeanMaxDiff}`]);
       if (C.dividends) { const e = C.dividends.example; row(['forward returns include dividends', C.dividends.ok, C.dividends.compared, C.dividends.maxDiff, '', e ? `${e.tk} ${e.from}..${e.to}: price ${e.priceRet}, cash dividend ${e.cashRet}, reinvested ${e.exactRet}, engine ${e.engineRet}` : '']); }
       if (C.lookahead) row(['no look-ahead (re-scored from data cut at t)', C.lookahead.ok, C.lookahead.fields, '', C.lookahead.mismatches, `${C.lookahead.stocks} stock-dates on ${(C.lookahead.dates || []).length} dates`]);
+      if (C.beta) row(['fair-value beta = repaired raw prices up to t (point-in-time)', C.beta.ok, C.beta.compared, '', C.beta.mismatches, `${C.beta.stocks} repaired stocks; repairing with later prices would have changed ${C.beta.avoided}`]);
       if (C.combined) row(['fast Combined = live rule (all components incl. momentum)', C.combined.ok, C.combined.compared, '', C.combined.mismatches, C.combined.withMomentum != null ? `${C.combined.withMomentum} with a momentum score; momentum weight ${C.combined.momentumWeight}` : '']);
       if (C.momentum) row(['momentum score = percentile among that date\'s priced stocks', C.momentum.ok, C.momentum.compared, '', C.momentum.mismatches, `${C.momentum.withMomentum} with momentum`]);
     }
