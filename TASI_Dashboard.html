@@ -13276,10 +13276,10 @@ function buildOverview(d){
   ${(()=>{ // 52-week range: Yahoo's figures, or the repaired closes when Yahoo's rest on broken data (_display52w)
     const w=_display52w(d);
     if(!(w.hi||w.lo)) return '';
-    const adj=w.src==='repaired'?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w))}">adj.</span>`:'';
+    const adj=side=>(side==='lo'?w.loAdj:w.hiAdj)?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w,side))}">adj.</span>`:'';
     return `<div class="mgrid" style="margin-bottom:8px">
-    <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w.hi?.toFixed(2)||'—'} SAR${adj}</div></div>
-    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w.lo?.toFixed(2)||'—'} SAR${adj}</div></div>
+    <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w.hi?.toFixed(2)||'—'} SAR${adj('hi')}</div></div>
+    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w.lo?.toFixed(2)||'—'} SAR${adj('lo')}</div></div>
     <div class="mi"><div class="mil" ${T('w52range')}>52W Range</div><div class="miv" style="font-size:10px">${w.lo?.toFixed(2)||'?'} – ${w.hi?.toFixed(2)||'?'}</div></div>
   </div>`;
   })()}
@@ -15450,9 +15450,9 @@ function buildChartPanel(d){
     <div class="mi"><div class="mil" ${T('momentum')}>1M Momentum</div><div class="miv ${dt.momentum!=null?(dt.momentum>=0?'pos':'neg'):''}">${dt.momentum!=null?(dt.momentum>=0?"+":"")+(dt.momentum*100).toFixed(1)+"%":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('atr')}>ATR (14-day)</div><div class="miv">${atrVal!=null?atrVal.toFixed(2)+" SAR":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('vol_ratio')}>Vol / Avg</div><div class="miv" style="color:${volRatio!=null?(volRatio>1.5?"var(--green)":volRatio<0.5?"var(--red)":"var(--tx)"):"var(--tx3)"}">${volRatio!=null?volRatio.toFixed(2)+"x":"—"}</div></div>
-    ${(()=>{const adj=w52.src==='repaired'?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w52))}">adj.</span>`:'';
-      return `<div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w52.hi!=null?w52.hi.toFixed(2)+" SAR"+adj:"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w52.lo!=null?w52.lo.toFixed(2)+" SAR"+adj:"—"}</div></div>`;})()}
+    ${(()=>{const adj=side=>(side==='lo'?w52.loAdj:w52.hiAdj)?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w52,side))}">adj.</span>`:'';
+      return `<div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w52.hi!=null?w52.hi.toFixed(2)+" SAR"+adj('hi'):"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w52.lo!=null?w52.lo.toFixed(2)+" SAR"+adj('lo'):"—"}</div></div>`;})()}
     <div class="mi"><div class="mil" ${T('beta')}>Beta (vs TASI)</div><div class="miv"${d.beta!=null?` title="Yahoo's beta (measured against the US S&amp;P 500): ${d.beta.toFixed(2)} — not used"`:''}>${(()=>{const b=_betaVsTasi(d);return b!=null?b.toFixed(2):"—";})()}</div></div>
     <div class="mi"><div class="mil" ${T('vol_profile')}>Volatility (Ann.)</div><div class="miv">${volPct!=null?volPct.toFixed(1)+"%":"—"}</div></div>
   </div>
@@ -19849,22 +19849,28 @@ function _dispTouches(S, i0) {
   const k = Math.max(0, Math.min(S.n - 1, i0));
   return S.lastFixMs >= _btMs(S.ts[k]) - _BT_DAY;
 }
-// Volatility (annualised %, computeVolatility = last ~6 months) for DISPLAY: Yahoo-based d.volatility,
-// unless a repair or a corporate-action jump lies inside its window — then measured on the repaired
-// total-return series (a fake crash or a rights-issue step is not market risk).
+// Volatility (annualised %, computeVolatility = last ~6 months) for DISPLAY: d.volatility (computed
+// from Yahoo's closes when the stock was opened), unless a repair or a corporate-action jump lies
+// inside its window — then measured on the repaired total-return series (a fake crash or a
+// rights-issue step is not market risk). Without d.volatility (no Yahoo download, e.g. snapshot
+// only): the same formula on the stored closes, so the tile is not missing only on clean stocks.
 function _displayVol(d) {
   const S = _displaySeries(d);
   if (S && S.n >= 20 && _dispTouches(S, S.n - 127)) { const v = computeVolatility(S.tr); if (v != null) return v; }
-  return d && d.volatility != null && Number.isFinite(+d.volatility) ? +d.volatility : null;
+  if (d && d.volatility != null && Number.isFinite(+d.volatility)) return +d.volatility;
+  return S && S.n >= 20 ? computeVolatility(S.c) : null;
 }
 // 52-week high / low for DISPLAY: Yahoo's quote figures (intraday) unless the repaired price series
-// differs from the raw one inside the last 365 days (Yahoo computes them from the same broken data —
-// e.g. 2001.SR's unapplied 1-for-4.5 consolidation gave "high 39.88 / low 5.88" around a 20 SAR price);
-// then the highest / lowest repaired CLOSE of the last 365 days, today's price included.
-// → { hi, lo, src: 'quote' | 'repaired', yHi, yLo }
+// differs from the raw one inside the last 365 days AND a Yahoo figure no longer fits the repaired
+// closes (Yahoo computes them from the same broken data — e.g. 2001.SR's unapplied 1-for-4.5
+// consolidation gave "high 39.88 / low 5.88" around a 20 SAR price). A figure fits when it lies on the
+// right side of the highest / lowest repaired close, at most one daily price limit (±11.5 %, NOMU
+// ±31 %) beyond it — an intraday extreme. A side that does not fit shows the highest / lowest repaired
+// CLOSE of the last 365 days, today's price included; the other side keeps Yahoo's figure.
+// → { hi, lo, src: 'quote' | 'repaired', hiAdj, loAdj, yHi, yLo }
 function _display52w(d) {
   const yHi = d && d.w52high > 0 ? +d.w52high : null, yLo = d && d.w52low > 0 ? +d.w52low : null;
-  const out = { hi: yHi, lo: yLo, src: 'quote', yHi, yLo };
+  const out = { hi: yHi, lo: yLo, src: 'quote', hiAdj: false, loAdj: false, yHi, yLo };
   const S = _displaySeries(d);
   if (!S || S.lastDiff < 0) return out;
   const endMs = _btMs(S.ts[S.n - 1]), fromMs = endMs - 365 * _BT_DAY;
@@ -19874,11 +19880,16 @@ function _display52w(d) {
   const p = d.price > 0 ? +d.price : null;
   if (p != null) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
   if (!Number.isFinite(hi) || !Number.isFinite(lo)) return out;
-  return { hi, lo, src: 'repaired', yHi, yLo };
+  const lim = d.isNomu ? 1.31 : 1.115;
+  const hiOk = yHi != null && yHi >= hi * 0.9999 && yHi <= hi * lim;
+  const loOk = yLo != null && yLo <= lo * 1.0001 && yLo >= lo / lim;
+  if (hiOk && loOk) return out;
+  return { hi: hiOk ? yHi : hi, lo: loOk ? yLo : lo, src: 'repaired', hiAdj: !hiOk, loAdj: !loOk, yHi, yLo };
 }
-function _w52RepairTip(w) {
-  const y = w && (w.yHi || w.yLo) ? ` Yahoo's own figures (high ${w.yHi ? w.yHi.toFixed(2) : '—'} / low ${w.yLo ? w.yLo.toFixed(2) : '—'} SAR) rest on the broken data.` : '';
-  return `Adjusted: highest / lowest daily CLOSE of the last 365 days (today's price included) on the repaired price series — Yahoo's raw closes in this window contain a bad tick or a split it had not applied.${y}`;
+function _w52RepairTip(w, side) {
+  const y = side === 'lo' ? w && w.yLo : w && w.yHi;
+  const yTxt = y ? ` Yahoo's own figure, ${(+y).toFixed(2)} SAR, rests on that broken data.` : '';
+  return `Adjusted: ${side === 'lo' ? 'lowest' : 'highest'} daily CLOSE of the last 365 days (today's price included) on the repaired price series — Yahoo's raw closes in this window contain a bad tick or a split it had not applied.${yTxt}`;
 }
 // RSI / SMA-20 / SMA-50 / 1-month momentum for the chart tab's read-outs: the Technical score's own
 // inputs (d.rsi …, from the raw total-return series via _techFor — scores unchanged) unless a repair or

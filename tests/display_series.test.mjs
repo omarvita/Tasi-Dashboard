@@ -83,11 +83,20 @@ const _displaySeries = G('_displaySeries'), _btCleanFor = G('_btCleanFor');
   // ── 52-week range: repaired closes (incl. today's price), not Yahoo's broken figures
   const w = G('_display52w')(d);
   let hi = -Infinity, lo = Infinity; for (let i = 0; i < N; i++) if (ts[i] * 1000 >= ts[N - 1] * 1000 - 365 * DAY * 1000) { hi = Math.max(hi, S.c[i]); lo = Math.min(lo, S.c[i]); }
-  eq([w.src, w.hi, w.lo, w.yHi, w.yLo], ['repaired', hi, lo, 39.88, 5.88], '52W from repaired closes of the last 365 days; Yahoo figures kept for the tooltip');
+  eq([w.src, w.hi, w.lo, w.hiAdj, w.loAdj, w.yHi, w.yLo], ['repaired', hi, lo, true, true, 39.88, 5.88], '52W from repaired closes of the last 365 days when Yahoo\'s figures do not fit them; Yahoo figures kept for the tooltip');
   d.price = hi * 1.01;
   eq(G('_display52w')(d).hi, hi * 1.01, 'a live price above every close becomes the 52-week high');
   d.price = raw[N - 1];
-  eq(/rest on the broken data/.test(G('_w52RepairTip')(w)), true, '52W tooltip names Yahoo\'s own figures');
+  eq([/rests on that broken data/.test(G('_w52RepairTip')(w, 'lo')), /lowest daily CLOSE/.test(G('_w52RepairTip')(w, 'lo')), /highest/.test(G('_w52RepairTip')(w, 'hi'))], [true, true, true], '52W tooltip per side names Yahoo\'s own figure');
+  // Yahoo figures that FIT the repaired closes (intraday extremes ≤ one daily limit beyond them) are kept, per side
+  d.w52high = +(hi * 1.03).toFixed(2); d.w52low = 5.88;
+  const w2 = G('_display52w')(d);
+  eq([w2.src, w2.hi, w2.hiAdj, w2.lo, w2.loAdj], ['repaired', d.w52high, false, lo, true], 'consistent Yahoo high kept (intraday), broken low replaced');
+  d.w52low = +(lo * 0.97).toFixed(2);
+  eq(G('_display52w')(d).src, 'quote', 'both Yahoo figures fit the repaired closes → Yahoo\'s figures unchanged');
+  d.w52high = +(hi * 0.98).toFixed(2);
+  eq(G('_display52w')(d).hiAdj, true, 'a Yahoo high BELOW a repaired close (pre-split prices scaled up) does not fit → adjusted');
+  d.w52high = 39.88; d.w52low = 5.88;
 
   // ── volatility: repaired total-return series when a repair sits in its 6-month window
   const v = G('_displayVol')(d), vRaw = G('computeVolatility')(raw);
@@ -133,8 +142,9 @@ const _displaySeries = G('_displaySeries'), _btCleanFor = G('_btCleanFor');
   eq([S.c === raw, S.repaired, S.lastDiff, S.fixes.length, S.lastFixMs], [true, false, -1, 0, 0], 'clean stock: display price series IS the stored array, no change log');
   const trOld = G('_trSeriesFor')('1010.SR', raw, ts).c;
   eq(S.tr.every((v, i) => v === trOld[i]), true, 'clean stock: total-return line identical to the old one (_trSeriesFor)');
-  eq(G('_display52w')(d), { hi: 30.5, lo: 15.25, src: 'quote', yHi: 30.5, yLo: 15.25 }, 'clean stock: Yahoo 52-week figures unchanged');
+  eq(G('_display52w')(d), { hi: 30.5, lo: 15.25, src: 'quote', hiAdj: false, loAdj: false, yHi: 30.5, yLo: 15.25 }, 'clean stock: Yahoo 52-week figures unchanged');
   eq([G('_displayVol')(d), G('_displayTech')(d)], [21.3, { rsi: 44, sma20: 21, sma50: 22, momentum: 0.01, repaired: false }], 'clean stock: volatility and RSI/SMA read-outs = the stored values');
+  eq(G('_displayVol')(Object.assign({}, d, { volatility: null })), G('computeVolatility')(raw), 'no Yahoo volatility → the same formula on the stored closes');
   eq([G('_priceRepairSummary')(d), G('_priceRepairNoteHTML')(d)], [null, ''], 'clean stock: no note');
   const r = G('_stockReturns')(d), rOld = G('_periodReturns')(raw, trOld, ts);
   eq(['1M', '3M', '6M', 'YTD', '1Y'].every(k => r[k].px === rOld[k].px && r[k].tr === rOld[k].tr), true, 'clean stock: return strip identical');
