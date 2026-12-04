@@ -11278,6 +11278,13 @@ function _dcVerdictText(f){
   }
 }
 function _dcLine(f){ return `${f.msg} — ${_dcVerdictText(f)}.`; }
+// Compact form for the Settings list: the figure + a few words on the second source.
+function _dcShort(f){
+  const sa = f.sa != null ? `StockAnalysis ${_dcAmt(f.sa)}` : '';
+  const v = f.verdict === 'confirmed' ? `${sa} ✓ agrees` : f.verdict === 'unclear' ? `${sa} (${Math.round((f.diff || 0) * 100)}% apart)` : f.verdict === 'disagree' ? `${sa} — DISAGREE` :
+    ({ 'sa-only': 'only StockAnalysis has it so far', 'no-period': 'not at StockAnalysis yet', 'no-page': 'no 2nd source for this stock', 'no-mapping': 'no matching 2nd-source line', 'no-value': '2nd source blank' })[f.why] || 'not checked yet';
+  return `${f.msg} — ${v}`;
+}
 function _dcTip(flags){
   return `Automatic data check: ${flags.map(_dcLine).join(' · ')} This is information only — it never changes a score, rank or signal.`;
 }
@@ -11329,7 +11336,7 @@ function _dcStatusHTML(){
   const when = _dataChecksTs ? new Date(_dataChecksTs).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
   if (!rows.length) return `<div id="dc-status" style="margin-top:4px">🔎 <b>Data checks:</b> no surprising new figures${when ? ` (${escapeHTML(when)})` : ''}.</div>`;
   const icon = lv => lv === 'red' ? '<span style="color:#fca5a5">⚠</span>' : lv === 'amber' ? '<span style="color:#f5a623">⚠</span>' : lv === 'ok' ? '<span style="color:var(--green)">✓</span>' : '<span style="color:var(--tx3)">·</span>';
-  const li = rows.map(r => `<li style="margin:3px 0;cursor:pointer" onclick="openModalByTicker(${_jsArg(r.d.ticker)})">${icon(r.lv)} <b>${escapeHTML(r.d.ticker.replace('.SR', ''))}</b> ${escapeHTML(getStockName(r.d))}: <span style="color:var(--tx3)">${escapeHTML(r.fl.map(_dcLine).join(' · '))}</span></li>`).join('');
+  const li = rows.map(r => `<li style="margin:3px 0;cursor:pointer" onclick="openModalByTicker(${_jsArg(r.d.ticker)})">${icon(r.lv)} <b>${escapeHTML(r.d.ticker.replace('.SR', ''))}</b> ${escapeHTML(getStockName(r.d))}: <span style="color:var(--tx3)">${escapeHTML(r.fl.map(_dcShort).join(' · '))}</span></li>`).join('');
   return `<details id="dc-status" style="margin-top:4px"><summary style="cursor:pointer">🔎 <b>Data checks:</b> ${rows.length} stock${rows.length === 1 ? '' : 's'} flagged (${nDis} where the sources disagree${nAmb ? `, ${nAmb} not confirmed` : ''}${nOk ? `, ${nOk} confirmed by StockAnalysis` : ''})${when ? ` · ${escapeHTML(when)}` : ''}</summary>` +
     `<div style="color:var(--tx3);margin:3px 0">Surprising new figures in the latest statements, checked against StockAnalysis. Information only — never used in scores. Tap a stock to open it.</div><ul style="margin:2px 0 0 14px;padding:0">${li}</ul></details>`;
 }
