@@ -166,6 +166,16 @@ const _displaySeries = G('_displaySeries'), _btCleanFor = G('_btCleanFor');
 }
 
 {
+  // SPIKE the cleaner leaves (−50 %, next day back to −10 % of the old level: not within its 5 %): described as a suspect spike
+  const ts = mkTs(), tp = truePath(), J = N - 40;
+  const raw = tp.map((v, i) => i < J ? v : i === J ? +(v * 0.5).toFixed(4) : +(v * 0.9).toFixed(4));
+  G('__ev')('6050.SR', { d: [], s: [] });
+  const d = { ticker: '6050.SR', isNomu: false, closes: raw, timestamps: ts, price: raw[N - 1] };
+  const s = G('_priceRepairSummary')(d);
+  eq([s.short, s.items.length, /near-reversal/.test(s.items[0])], ['1 suspect spike left in the price line (0% in total return)', 1, true], 'jump + near-reversal → one suspect spike, not two corporate actions');
+}
+
+{
   // BONUS ISSUE Yahoo lists (7 for 6) but did not apply: plain wording
   const ts = mkTs(), tp = truePath(), S0 = N - 100;
   const raw = tp.map((v, i) => i < S0 ? v * 7 / 6 : v);
