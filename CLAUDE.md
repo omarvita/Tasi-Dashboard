@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -208,7 +208,8 @@ Phase-1 results (data 2023-04-27→2026-12-01, 44 rebalances): Top-10 monthly +3
 TASI+div +0.5%; quintiles Q1..Q5 12m −5.7/−4.1/−4.7/−5.0/−1.7% (only top fifth stands out); 3m rank-IC works:
 mom12_1 0.131 (t3.1), peg 0.059, fvUpside 0.056, piotroski 0.062; no evidence: technical, valPctile; drawdown52
 NEGATIVE (−0.122, buying pullbacks lost). Weight grid search (100% PEG in-sample) did NOT beat current weights OOS.
-Phase-2 TODO: (a) apply `_btCleanCloses` (bad ticks, Yahoo splits not applied e.g. 2001.SR 2026 1-for-4.5,
+Phase-2 TODO: (a) [~ DISPLAY part done 2026-12-04: stock page via `_displaySeries`; still open: Technical score (_techFor),
+`_betaVsTasi`, breadth, market-cap history] apply `_btCleanCloses` (bad ticks, Yahoo splits not applied e.g. 2001.SR 2026 1-for-4.5,
 rights-issue steps) to LIVE closes/TR/technical/returns + market-cap history (today only backtest/radar use it —
 careful: portfolio `_pv3MonthEndCloses` 8% check, `_buildMktValHistory` split consistency); (b) `_stockOpportunity`
 weights double-count combined + its components (use components OR combined); lowVol dominates reasons;
@@ -749,3 +750,32 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   ranks Main only (Nomu r = null → no rank/trend events); `computeAlerts` drops Nomu events unless the ticker is on my list (app_alerts 31);
   sw.js CACHE tasi-app-v3. Smoke: 1150 (overall #29 → Main #25) kept, Adeer outside, buys Main-ranked, prefs.mainOnly true, 0 errors.
   Owner must tick "Main Market only" once on each device (localStorage `tasi_strategy_cfg`, not synced).
+- 2026-12-04 (agent branch, NOT deployed — no V bump/changelog) CLEANED PRICE DISPLAYS (owner item 4). ONE helper `_displaySeries(d)` (after
+  `_btCleanFor`): reuses `_btCleanFor(d)` (same arrays momentum / 200-day trend / backtest use) → { raw, ts, c (bad ticks + unapplied
+  splits repaired; corporate-action jumps KEPT as traded prices), tr (dividends + split-day dividend fix, jumps 0%), fixes (the cleaner's
+  own log — cleaner NOT changed), repaired, lastDiff, lastFixMs }; memo WeakMap `_dispMemo` on the closes array + key (events ver, n,
+  first/last day, last close); closes edited IN PLACE (stale `_btCleanFor` memo) are caught by length / last-close checks and recomputed
+  directly (the scoring memo is never touched); last point = stored last close for c AND tr; d.closes never mutated. Read-outs:
+  `_stockReturns` (return strip, "vs TASI (1Y)", compare 1Y) on S.c/S.tr; `_display52w` (Yahoo's intraday 52W unless a repair lies in
+  the last 365 days AND a Yahoo side no longer fits the repaired closes — must lie on the right side of the max/min close and ≤ one daily
+  limit (11.5% / Nomu 31%) beyond it; that side → repaired close incl. live price, "adj." marker + tip); `_displayVol` (repaired TR when a
+  fix/jump is in its 126-close window; else d.volatility; else computeVolatility(stored closes) — FIXED chart-tab Volatility tile + profile
+  showing ×100 (d.volatility is already %)); `_displayTech` (RSI/SMA-20/50/1M tiles + RSI/SMA-cross cards: d.* score inputs unless a fix
+  is in the last ~51 closes → scoreTechnicalWithSteps(S.tr)); MACD/Bollinger cards + price chart line/TR toggle/SMA/BB/RSI/MACD overlays/
+  volume colours on S; stochastic + ATR stay raw (paired with Yahoo highs/lows). Note `_priceRepairSummary`/`_priceRepairNoteHTML(d,
+  withinDays)` (`.px-fix-note`, chart tab always, overview when a fix ≤ 365 days): "1-for-4.5 share consolidation on … applied to earlier
+  prices", "N bad price ticks removed", "N corporate-action jumps counted as 0% in total return", "N suspect spikes left in the price line"
+  (two opposite over-limit jumps ≤ 15 days apart netting −15%…+18% = a bad tick the cleaner's 5% reversal rule missed — wording only),
+  "split-day dividend corrected"; bonus issues worded "1 new share for every k". NOT changed: stored closes, every score (Technical still
+  `_techFor` on raw TR), `_betaVsTasi`, breadth, `_pv3MonthEndCloses`, `_buildMktValHistory`, backtest/cleaner code. PROOF: signals builder
+  before vs after — 247/247 stock objects identical (c, comp, sig, r, fv, tr/ab), all 246 Combined reproduced; Playwright old page vs new:
+  combined/fundamental/technical/buffett/peg/dcfUpside/momScore/rsi/sma/momentum/liveRank/trend200 0 of 247 differ. TODAY: 51 stocks get a
+  note (9 with repaired traded prices, 42 total-return-only from jumps); 2001.SR 52W 39.88/5.88 → 41.28/19.08 adj., 1Y price +128.8% →
+  −49.1%; 8010.SR 52W high 137.5 → 106.93 (low 71 kept), vol 68.9 → 37.1; 1213 1Y TR −75.9 → −65.0; 6050 −22.6 → −17.8; 4040 −2.6 →
+  −19.3 (capital-change +21% step no longer a gain); 1302 −52.2 → −46.2; 2360 −35 → −43.8; 4324 −20.4 → −29.2. KNOWN LEFT: 6050.SR
+  2026-09-20 one-day drop to 20.24 (back to 61.3 vs 65.05 = −5.8%, outside the cleaner's 5%) stays in the price line/52W low ("suspect
+  spike") — widening the cleaner's tolerance would change backtest/momentum numbers (owner decision). Tests: tests/display_series.test.mjs
+  (47; raw untouched, last point = price, cache invalidation on merge / in-place push / last-close edit / events, clean stock ≡ old
+  read-outs, change-log wording). Smoke 390 px (scratchpad dispclean/smoke.mjs): 2001/8010/6050/1213/1120 overview + chart + TR/RSI/MACD/BB,
+  0 page errors, no horizontal overflow, chart last point = last close. Guide v2.9 (§10 Overview 52W/volatility + 🔧 note rows, Chart tab
+  "Repaired prices", §17 bullet).
