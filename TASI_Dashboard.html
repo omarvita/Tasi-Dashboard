@@ -3855,6 +3855,390 @@ function _amVerdict(r) {
   return { tone, text: head + '.', short, lines };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// RSI FULL FORECAST — the owner's own TradingView strategy ("RSI Full Forecast [Titans_Invest] —
+// Gold", Pine Script v5, GitHub issue #2) tested on the snapshot's daily gold (GC=F, since 2000)
+// and bitcoin (BTC-USD, since 2014) histories. Pure, public prices only; run in _btAssetModels
+// (→ backtest.json `assets.rsiForecast`) and in the 🧪 Backtest panel when a result lacks it.
+//   INDICATOR (as in the Pine script): base line = Ichimoku Kijun-sen = (highest high + lowest low)
+//     ÷ 2 over baseLen bars. The data holds daily CLOSES only (no highs / lows anywhere in the
+//     snapshot), so here the Kijun = (highest close + lowest close) ÷ 2 over baseLen days — a little
+//     narrower than TradingView's. RSI(rsiLen) is computed ON THE BASE LINE (not on the close) with
+//     Pine's ta.rma (Wilder): averages seeded with the simple mean of the first rsiLen gains / losses,
+//     then avg = α·x + (1 − α)·avg, α = 1/rsiLen; average loss 0 → RSI 100. Signal line = WMA(wmaLen)
+//     of that RSI (Pine ta.wma: weights 1…wmaLen, the newest heaviest).
+//   SIGNALS: BUY when the WMA-RSI crosses above lvl (now > lvl, previous ≤ lvl = ta.crossover); EXIT
+//     to cash when it crosses below (now < lvl, previous ≥ lvl = ta.crossunder); flat until the first
+//     cross, as the Pine strategy. 100% of the money, long only.
+//   TRADES: the signal on day t's close is traded at day t+1's CLOSE (the dashboard convention, no
+//     look-ahead; TradingView fills at the next bar's OPEN — not in the data). Cost per trade side:
+//     0.05% (the Pine script's commission) and 0.25% (the asset-model backtest's cost per switch).
+//     Cash earns 0% (conservative) or a flat 3%/yr. Buy-and-hold = one buy on the first test day.
+//   TEST PERIOD: from the first day on which EVERY combination of the robustness grid has a signal
+//     (the 81 variants and buy-and-hold share the same days; an account starting then takes the
+//     strategy's position of that day) to the latest close. First / second half split by trading
+//     days (the second half starts with the position held at the split). Max drawdown from daily
+//     values; volatility from daily returns; Sharpe = (CAGR − SAUDI_RF) ÷ volatility (the dashboard's
+//     portfolio definition); MAR = CAGR ÷ max drawdown.
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+const _RSIF_DEF = { baseLen: 26, rsiLen: 14, wmaLen: 9, lvl: 50 };
+const _RSIF_GRID = { baseLen: [20, 26, 34], rsiLen: [10, 14, 21], wmaLen: [5, 9, 14], lvl: [45, 50, 55] };
+const _RSIF_COST = 0.0005, _RSIF_COST2 = 0.0025, _RSIF_CASH2 = 0.03, _RSIF_ROLL = 5;
+// grid row columns: base / RSI / WMA length, level, CAGR, max DD, Sharpe, MAR, 1st / 2nd-half CAGR and
+// Sharpe, share of days in the market, closed trades (all at 0.05%), CAGR and Sharpe at 0.25%
+const _RSIF_GRID_COLS = ['b', 'r', 'w', 'l', 'cagr', 'dd', 'sh', 'mar', 'h1', 'h2', 'sh1', 'sh2', 'in', 'tr', 'cagr2', 'sh2c'];
+// Kijun-sen on closes: (highest + lowest of the last L values) ÷ 2; null for the first L − 1 days.
+function _rsiFKijun(c, L) {
+  const n = c.length, out = new Array(n).fill(null);
+  for (let i = L - 1; i < n; i++) {
+    let hi = -Infinity, lo = Infinity;
+    for (let j = i - L + 1; j <= i; j++) { const x = c[j]; if (x > hi) hi = x; if (x < lo) lo = x; }
+    out[i] = (hi + lo) / 2;
+  }
+  return out;
+}
+// RSI(R) of a series with Pine's ta.rma: changes x[i] − x[i−1] once both exist; the averages start as
+// the simple mean of the first R gains / losses (the ta.sma seed), then α·now + (1 − α)·avg, α = 1/R.
+// RSI = 100 when the average loss is 0 (as the Pine script); null before the seed.
+function _rsiFRsi(x, R) {
+  const n = x.length, out = new Array(n).fill(null), a = 1 / R;
+  let ag = null, al = null, sg = 0, sl = 0, k = 0;
+  for (let i = 1; i < n; i++) {
+    if (x[i] == null || x[i - 1] == null) continue;
+    const d = x[i] - x[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+    if (ag == null) { sg += g; sl += l; if (++k < R) continue; ag = sg / R; al = sl / R; }
+    else { ag = a * g + (1 - a) * ag; al = a * l + (1 - a) * al; }
+    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return out;
+}
+// WMA(W) = Σ x[i−k]·(W − k) ÷ Σ (W − k), k = 0…W−1 (Pine ta.wma); null until W values in a row.
+function _rsiFWma(x, W) {
+  const n = x.length, out = new Array(n).fill(null), den = W * (W + 1) / 2;
+  let run = 0;
+  for (let i = 0; i < n; i++) {
+    if (x[i] == null) { run = 0; continue; }
+    if (++run < W) continue;
+    let s = 0; for (let k = 0; k < W; k++) s += x[i - k] * (W - k);
+    out[i] = s / den;
+  }
+  return out;
+}
+// In/out state from the crosses of lvl: crossover → 1, crossunder → 0, otherwise unchanged; 0 until
+// the first cross. → { sig (position wanted after each close, 0/1), cross (+1 up / −1 down / 0) }
+function _rsiFCross(w, lvl) {
+  const n = w.length, sig = new Array(n).fill(0), cross = new Array(n).fill(0);
+  let p = 0;
+  for (let i = 1; i < n; i++) {
+    const a = w[i - 1], b = w[i];
+    if (a != null && b != null) {
+      if (b > lvl && a <= lvl) { p = 1; cross[i] = 1; }
+      else if (b < lvl && a >= lvl) { p = 0; cross[i] = -1; }
+    }
+    sig[i] = p;
+  }
+  return { sig, cross };
+}
+// closes (oldest → newest) → { base, rsi, wma, sig, cross, first (index of the first WMA-RSI), params }
+function _rsiForecastSignal(closes, opts) {
+  const o = Object.assign({}, _RSIF_DEF, opts || {});
+  const base = _rsiFKijun(closes, o.baseLen), rsi = _rsiFRsi(base, o.rsiLen), wma = _rsiFWma(rsi, o.wmaLen);
+  const { sig, cross } = _rsiFCross(wma, o.lvl);
+  let first = -1; for (let i = 0; i < wma.length; i++) if (wma[i] != null) { first = i; break; }
+  return { base, rsi, wma, sig, cross, first, params: o };
+}
+// Daily account value of an in/out strategy on P = {t, c} from day A (value 1 before any cost) to the
+// last day. sig[j] = position wanted after day j's close, traded `lag` days later at that day's close.
+// On day A the account takes the position held then (paying the cost if invested, like buy-and-hold's
+// first buy). o: { cost (per trade side), cash (yearly rate), lag (default 1) }.
+// → { v (values A…end), pos (position after each close), trades [{i, j, ret}] (closed, after both
+//    costs), open ({i, ret} after the entry cost | null), switches }
+function _rsiFSim(P, sig, A, o) {
+  o = o || {};
+  const cost = o.cost || 0, cash = o.cash || 0, lag = o.lag == null ? 1 : o.lag, end = P.c.length - 1;
+  const want = j => (j - lag >= 0 && sig[j - lag] ? 1 : 0);
+  const v = new Array(end - A + 1), pos = new Array(end - A + 1), trades = [];
+  let val = 1, p = want(A), entry = -1, switches = 0;
+  if (p) { val *= 1 - cost; switches++; entry = A; }
+  v[0] = val; pos[0] = p;
+  for (let j = A + 1; j <= end; j++) {
+    val *= p ? P.c[j] / P.c[j - 1] : (cash ? Math.pow(1 + cash, (P.t[j] - P.t[j - 1]) / _AT_YR) : 1);
+    const q = want(j);
+    if (q !== p) {
+      val *= 1 - cost; switches++;
+      if (q) entry = j; else { trades.push({ i: entry, j, ret: P.c[j] / P.c[entry] * (1 - cost) * (1 - cost) - 1 }); entry = -1; }
+      p = q;
+    }
+    v[j - A] = val; pos[j - A] = p;
+  }
+  return { v, pos, trades, open: entry >= 0 ? { i: entry, ret: P.c[end] / P.c[entry] * (1 - cost) - 1 } : null, switches };
+}
+// Statistics of a daily value path v (v[0] = day A) between days a < b (absolute indices). Start value
+// = 1 on day A (before the first cost), v[a − A] later. pos (optional) → inMkt = share of the days
+// a+1…b on which the position held into that day was 1.
+function _rsiFStats(P, v, A, a, b, rf, pos) {
+  const v0 = a === A ? 1 : v[a - A], years = (P.t[b] - P.t[a]) / _AT_YR;
+  let peak = v0, mdd = 0, s = 0, ss = 0, m = 0, prev = v0, inD = 0;
+  for (let j = a; j <= b; j++) {
+    const x = v[j - A];
+    if (x > peak) peak = x; else if (peak > 0) mdd = Math.max(mdd, 1 - x / peak);
+    if (j > a) { const r = x / prev - 1; s += r; ss += r * r; m++; if (pos && pos[j - 1 - A]) inD++; }
+    prev = x;
+  }
+  const cum = v[b - A] / v0 - 1, cagr = years > 0 && cum > -1 ? Math.pow(1 + cum, 1 / years) - 1 : null;
+  const vol = m > 2 && years > 0 ? Math.sqrt(Math.max(0, (ss - s * s / m) / (m - 1)) * (m / years)) : null;
+  return { cagr, cum, maxDD: mdd, vol, sharpe: vol > 0 && cagr != null ? (cagr - rf) / vol : null,
+           mar: mdd > 0 && cagr != null ? cagr / mdd : null, years, inMkt: pos && m ? inD / m : null };
+}
+// Closed-trade statistics (returns after both costs, as TradingView's list of trades).
+function _rsiFTradeStats(P, sim, years) {
+  const T = sim.trades, n = T.length, w = T.filter(x => x.ret > 0), l = T.filter(x => !(x.ret > 0));
+  const mean = a => a.length ? a.reduce((s, x) => s + x.ret, 0) / a.length : null;
+  return { trades: n, wins: w.length, winRate: n ? w.length / n : null, avgGain: mean(w), avgLoss: mean(l), avgTrade: mean(T),
+           best: n ? Math.max(...T.map(x => x.ret)) : null, worst: n ? Math.min(...T.map(x => x.ret)) : null,
+           avgDays: n ? T.reduce((s, x) => s + (P.t[x.j] - P.t[x.i]) / 864e5, 0) / n : null,
+           perYear: years > 0 ? n / years : null, switches: sim.switches };
+}
+// Same average exposure WITHOUT timing: a constant share w in the asset (rest in cash), rebalanced back
+// to w at every month-end close (cost on the traded part, the first buy included) — daily values.
+function _rsiFMix(P, A, w, cost, cash) {
+  const end = P.c.length - 1, v = new Array(end - A + 1), mk = x => { const d = new Date(x); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  let val = 1 - cost * w, f = w;
+  v[0] = val;
+  for (let j = A + 1; j <= end; j++) {
+    const gA = P.c[j] / P.c[j - 1], gC = cash ? Math.pow(1 + cash, (P.t[j] - P.t[j - 1]) / _AT_YR) : 1;
+    const g = f * gA + (1 - f) * gC; val *= g; f = g > 0 ? f * gA / g : 0;
+    if (j < end && mk(P.t[j]) !== mk(P.t[j + 1])) { val *= 1 - cost * Math.abs(w - f); f = w; }
+    v[j - A] = val;
+  }
+  return v;
+}
+// Windows of `yrs` years starting at every month-end close ≥ A (each ends on the first day ≥ start +
+// yrs): how often the strategy's value grew more than buy-and-hold's. nInd = windows that do not overlap.
+function _rsiFRolling(P, vS, vH, A, yrs) {
+  const end = P.c.length - 1, mk = x => { const d = new Date(x); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  const out = { years: yrs, n: 0, beat: 0, nInd: 0, medDiff: null, worstDiff: null, bestDiff: null }, diffs = [];
+  let b = A, lastEnd = -Infinity;
+  for (let a = A; a < end; a++) {
+    if (mk(P.t[a]) === mk(P.t[a + 1])) continue;
+    const tEnd = P.t[a] + yrs * _AT_YR;
+    while (b <= end && P.t[b] < tEnd) b++;
+    if (b > end) break;
+    const s = vS[b - A] / vS[a - A], h = vH[b - A] / vH[a - A];
+    out.n++; if (s > h) out.beat++;
+    diffs.push(Math.pow(s, 1 / yrs) - Math.pow(h, 1 / yrs));
+    if (P.t[a] >= lastEnd) { out.nInd++; lastEnd = tEnd; }
+  }
+  if (diffs.length) { out.medDiff = _median(diffs); out.worstDiff = Math.min(...diffs); out.bestDiff = Math.max(...diffs); }
+  return out;
+}
+// Calendar-year returns [[year, strategy, buy-and-hold, partial (1 = the first or the running year)]]
+// from the last close of the year before (day A's start value for the first year).
+function _rsiFYears(P, vS, vH, A) {
+  const end = P.c.length - 1, yOf = x => new Date(x).getUTCFullYear(), out = [];
+  let s0 = 1, h0 = 1;
+  for (let j = A; j <= end; j++) {
+    if (j < end && yOf(P.t[j + 1]) === yOf(P.t[j])) continue;
+    const y = yOf(P.t[j]), first = !out.length, d0 = new Date(P.t[A]);
+    const partial = (first && (d0.getUTCMonth() > 0 || d0.getUTCDate() > 7)) || (j === end && (new Date(P.t[end]).getUTCMonth() < 11 || new Date(P.t[end]).getUTCDate() < 24));
+    out.push([y, vS[j - A] / s0 - 1, vH[j - A] / h0 - 1, partial ? 1 : 0]);
+    s0 = vS[j - A]; h0 = vH[j - A];
+  }
+  return out;
+}
+// The robustness grid (_RSIF_GRID, 3⁴ = 81 sets) on the same days as the main test. Each row:
+// { b, r, w, l, cagr, dd, sh, mar, h1, h2, sh1, sh2, in, tr, cagr2, sh2c } (costs 0.05%; cagr2 / sh2c
+// at 0.25%) + how many beat buy-and-hold, where the chosen set ranks (1 = best) and the median set.
+function _rsiFGrid(P, A, mid, rf, hold, def) {
+  const G = _RSIF_GRID, end = P.c.length - 1, rows = [];
+  for (const L of G.baseLen) { const base = _rsiFKijun(P.c, L);
+    for (const R of G.rsiLen) { const rsi = _rsiFRsi(base, R);
+      for (const W of G.wmaLen) { const wma = _rsiFWma(rsi, W);
+        for (const lvl of G.lvl) {
+          const { sig } = _rsiFCross(wma, lvl);
+          const s1 = _rsiFSim(P, sig, A, { cost: _RSIF_COST }), s2 = _rsiFSim(P, sig, A, { cost: _RSIF_COST2 });
+          const f = _rsiFStats(P, s1.v, A, A, end, rf, s1.pos), a = _rsiFStats(P, s1.v, A, A, mid, rf), b = _rsiFStats(P, s1.v, A, mid, end, rf), f2 = _rsiFStats(P, s2.v, A, A, end, rf);
+          rows.push({ b: L, r: R, w: W, l: lvl, cagr: f.cagr, dd: f.maxDD, sh: f.sharpe, mar: f.mar, h1: a.cagr, h2: b.cagr, sh1: a.sharpe, sh2: b.sharpe,
+                      in: f.inMkt, tr: s1.trades.length, cagr2: f2.cagr, sh2c: f2.sharpe });
+        }
+      }
+    }
+  }
+  const H = hold, cnt = fn => rows.filter(fn).length, gt = (x, y) => x != null && y != null && x > y;
+  const isDef = x => x.b === def.baseLen && x.r === def.rsiLen && x.w === def.wmaLen && x.l === def.lvl;
+  const rank = k => { const d = rows.find(isDef); return d && d[k] != null ? 1 + rows.filter(x => x[k] != null && x[k] > d[k]).length : null; };
+  const med = k => { const v = rows.map(x => x[k]).filter(Number.isFinite); return v.length ? _median(v) : null; };
+  return { values: G, n: rows.length, cost: _RSIF_COST, cost2: _RSIF_COST2, rows,
+    count: { cagr: cnt(x => gt(x.cagr, H.cagr)), sharpe: cnt(x => gt(x.sh, H.sharpe)), mar: cnt(x => gt(x.mar, H.mar)),
+             halves: cnt(x => gt(x.h1, H.h1) && gt(x.h2, H.h2)), halvesSharpe: cnt(x => gt(x.sh1, H.sh1) && gt(x.sh2, H.sh2)),
+             cagr2: cnt(x => gt(x.cagr2, H.cagr)), sharpe2: cnt(x => gt(x.sh2c, H.sharpe)) },
+    rank: { cagr: rank('cagr'), sharpe: rank('sh'), mar: rank('mar') },
+    median: { cagr: med('cagr'), sharpe: med('sh'), mar: med('mar'), dd: med('dd'), in: med('in'), tr: med('tr') },
+    best: (() => { const v = rows.filter(x => x.cagr != null); return v.length ? v.reduce((p, x) => x.cagr > p.cagr ? x : p) : null; })(),
+    worst: (() => { const v = rows.filter(x => x.cagr != null); return v.length ? v.reduce((p, x) => x.cagr < p.cagr ? x : p) : null; })() };
+}
+// Today's reading of the indicator on P (the last close): WMA-RSI, position, the last cross and the
+// day it was (or will be) traded.
+function _rsiFNow(P, S, lag) {
+  const i = P.c.length - 1, iso = x => new Date(x).toISOString().slice(0, 10), r2 = x => x == null ? null : Math.round(x * 100) / 100;
+  let k = -1; for (let j = i; j >= 0; j--) if (S.cross[j]) { k = j; break; }
+  return { date: iso(P.t[i]), close: r2(P.c[i]), wma: r2(S.wma[i]), rsi: r2(S.rsi[i]), base: r2(S.base[i]), pos: S.sig[i] ? 1 : 0, lvl: S.params.lvl,
+           crossDate: k >= 0 ? iso(P.t[k]) : null, crossDir: k >= 0 ? S.cross[k] : 0,
+           execDate: k >= 0 && k + lag <= i ? iso(P.t[k + lag]) : null, pending: k >= 0 && k + lag > i };
+}
+// series: daily {t|timestamps, c|closes}; kind 'gold' | 'btc' (_AM_KIND: label, source, despike).
+// opts: { params (default _RSIF_DEF), rf, lag (1), grid (false = skip the 81-set grid; the test
+// period then starts when the chosen set has a signal), despike (false = raw closes) }.
+function _rsiForecastBacktest(series, kind, opts) {
+  opts = opts || {};
+  const K0 = _AM_KIND[kind]; if (!K0) return null;
+  const rf = opts.rf != null ? opts.rf : (typeof SAUDI_RF === 'number' ? SAUDI_RF : 0.055);
+  const prm = Object.assign({}, _RSIF_DEF, opts.params || {}), lag = opts.lag != null ? opts.lag : 1, useGrid = opts.grid !== false;
+  const raw = _atNormSeries(series || {});
+  if (raw.t.length < 300) return null;
+  const P = opts.despike === false ? { t: raw.t, c: raw.c } : _atDespike(raw, K0.despike[0], K0.despike[1]), end = P.t.length - 1;
+  const warm = (b, r, w) => b + r + w - 2;     // index of the first WMA-RSI
+  let A = warm(prm.baseLen, prm.rsiLen, prm.wmaLen);
+  if (useGrid) A = Math.max(A, warm(Math.max(..._RSIF_GRID.baseLen), Math.max(..._RSIF_GRID.rsiLen), Math.max(..._RSIF_GRID.wmaLen)));
+  A += lag;
+  if (end - A < 250) return null;
+  const mid = A + Math.floor((end - A) / 2);
+  const iso = x => new Date(x).toISOString().slice(0, 10), r4 = x => Number.isFinite(x) ? Math.round(x * 1e4) / 1e4 : null;
+  const S = _rsiForecastSignal(P.c, prm);
+  const hold = _rsiFSim(P, P.c.map(() => 1), A, { cost: _RSIF_COST, lag });
+  const sims = { pine: _rsiFSim(P, S.sig, A, { cost: _RSIF_COST, lag }), cost2: _rsiFSim(P, S.sig, A, { cost: _RSIF_COST2, lag }),
+                 pineCash3: _rsiFSim(P, S.sig, A, { cost: _RSIF_COST, cash: _RSIF_CASH2, lag }), cost2Cash3: _rsiFSim(P, S.sig, A, { cost: _RSIF_COST2, cash: _RSIF_CASH2, lag }) };
+  const row = (v, pos, sim) => {
+    const f = _rsiFStats(P, v, A, A, end, rf, pos), h = [_rsiFStats(P, v, A, A, mid, rf, pos), _rsiFStats(P, v, A, mid, end, rf, pos)];
+    const o = { cagr: f.cagr, cum: f.cum, maxDD: f.maxDD, vol: f.vol, sharpe: f.sharpe, mar: f.mar, inMkt: f.inMkt,
+                halves: h.map(x => ({ cagr: r4(x.cagr), maxDD: r4(x.maxDD), sharpe: r4(x.sharpe), inMkt: r4(x.inMkt) })) };
+    if (sim) Object.assign(o, _rsiFTradeStats(P, sim, f.years), { openRet: sim.open ? sim.open.ret : null });
+    for (const k of Object.keys(o)) if (typeof o[k] === 'number') o[k] = k === 'trades' || k === 'wins' || k === 'switches' ? o[k] : r4(o[k]);
+    return o;
+  };
+  const LBL = { pine: 'RSI Full Forecast · 0.05% per trade side (as the Pine script) · cash 0%', cost2: 'RSI Full Forecast · 0.25% per trade side · cash 0%',
+                pineCash3: `RSI Full Forecast · 0.05% · cash ${Math.round(_RSIF_CASH2 * 100)}%/yr`, cost2Cash3: `RSI Full Forecast · 0.25% · cash ${Math.round(_RSIF_CASH2 * 100)}%/yr`, hold: 'Buy and hold (one buy, 0.05%)' };
+  const rows = {};
+  for (const k of Object.keys(sims)) rows[k] = { label: LBL[k], cost: k.startsWith('cost2') ? _RSIF_COST2 : _RSIF_COST, cash: /Cash3/.test(k) ? _RSIF_CASH2 : 0, ...row(sims[k].v, sims[k].pos, sims[k]) };
+  const holdRow = row(hold.v, hold.pos, null);
+  // same exposure as the Pine row, no timing (constant share, month-end rebalance, 0.05% on the traded part, cash 0%)
+  const w = rows.pine.inMkt || 0, mixV = _rsiFMix(P, A, w, _RSIF_COST, 0);
+  rows.mix = { label: `Same exposure, no timing (${Math.round(w * 100)}% always in, rebalanced monthly, cash 0%)`, cost: _RSIF_COST, cash: 0, w: r4(w), ...row(mixV, null, null) };
+  rows.hold = { label: LBL.hold, cost: _RSIF_COST, cash: 0, ...holdRow };
+  // grid (81 parameter sets), rolling 5-year windows, calendar years, curve, today
+  const hS = [_rsiFStats(P, hold.v, A, A, mid, rf), _rsiFStats(P, hold.v, A, mid, end, rf)];
+  const grid = useGrid ? _rsiFGrid(P, A, mid, rf, { cagr: rows.hold.cagr, sharpe: rows.hold.sharpe, mar: rows.hold.mar, h1: hS[0].cagr, h2: hS[1].cagr, sh1: hS[0].sharpe, sh2: hS[1].sharpe }, prm) : null;
+  if (grid) {   // compact: rows as arrays in the order of grid.cols
+    const rnd = x => { const o = {}; for (const k of Object.keys(x)) o[k] = ['b', 'r', 'w', 'l', 'tr'].includes(k) ? x[k] : r4(x[k]); return o; };
+    for (const q of Object.keys(grid.median)) grid.median[q] = r4(grid.median[q]);
+    for (const k of ['best', 'worst']) if (grid[k]) grid[k] = rnd(grid[k]);
+    grid.cols = _RSIF_GRID_COLS;
+    grid.rows = grid.rows.map(x => { const o = rnd(x); return grid.cols.map(k => o[k]); });
+  }
+  const rolling = _rsiFRolling(P, sims.pine.v, hold.v, A, _RSIF_ROLL);
+  for (const k of ['medDiff', 'worstDiff', 'bestDiff']) rolling[k] = r4(rolling[k]);
+  const calYears = _rsiFYears(P, sims.pine.v, hold.v, A).map(x => [x[0], r4(x[1]), r4(x[2]), x[3]]);
+  const full = calYears.filter(x => !x[3]);
+  const cyc = _amDeclines(P.c.slice(A, end + 1), K0.decline);
+  const mk = x => { const d = new Date(x); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  const curve = { dates: [], s: [], h: [], pos: [], inShare: [] };
+  let mDays = 0, mIn = 0;
+  for (let j = A; j <= end; j++) {
+    if (j > A) { mDays++; if (sims.pine.pos[j - 1 - A]) mIn++; }
+    if (j < end && mk(P.t[j]) === mk(P.t[j + 1]) && j !== A) continue;
+    curve.dates.push(iso(P.t[j])); curve.s.push(r4(sims.pine.v[j - A])); curve.h.push(r4(hold.v[j - A]));
+    curve.pos.push(sims.pine.pos[j - A]); curve.inShare.push(mDays ? Math.round(mIn / mDays * 100) / 100 : sims.pine.pos[0]);
+    mDays = 0; mIn = 0;
+  }
+  const lastTrades = sims.pine.trades.slice(-8).map(x => ({ in: iso(P.t[x.i]), out: iso(P.t[x.j]), ret: r4(x.ret) }));
+  const out = {
+    kind, label: K0.label, source: K0.src, histFrom: iso(raw.t[0]), from: iso(P.t[A]), to: iso(P.t[end]), days: end - A, years: r4((P.t[end] - P.t[A]) / _AT_YR),
+    params: { ...prm, lag, cost: _RSIF_COST, cost2: _RSIF_COST2, cash2: _RSIF_CASH2, rf, despiked: P.t.length < raw.t.length ? raw.t.length - P.t.length : 0,
+              kijun: 'closes', exec: 'next close' },
+    halves: [{ from: iso(P.t[A]), to: iso(P.t[mid]), days: mid - A }, { from: iso(P.t[mid]), to: iso(P.t[end]), days: end - mid }],
+    rows, grid, rolling, calYears, yearsBeat: full.filter(x => x[1] > x[2]).length, yearsFull: full.length, curve, lastTrades,
+    cycles: { declines: cyc.n, threshold: K0.decline, worst: r4(cyc.worst) },
+    openTrade: sims.pine.open ? { in: iso(P.t[sims.pine.open.i]), ret: r4(sims.pine.open.ret) } : null,
+    now: _rsiFNow(P, S, lag),
+  };
+  out.verdict = _rsiForecastVerdict(out);
+  return out;
+}
+// Plain-language verdict (fixed rules; ±0.5%/yr = "about the same" return).
+// → { tone 'good'|'risk'|'mixed'|'none', text, short, lines }
+//   good  = beat buy-and-hold on CAGR overall AND in both halves AND for ≥ 2/3 of the 81 sets ·
+//   risk  = a better Sharpe (by > 0.05) overall AND in both halves AND for ≥ 2/3 of the sets, and not
+//           worse than the same exposure without timing — better return per unit of risk (its return
+//           is then described separately: higher but not consistently / about the same / lower) ·
+//   mixed = better on return or Sharpe overall, but not in both halves or not across the sets ·
+//   none  = neither.
+function _rsiForecastVerdict(r) {
+  const R = r.rows || {}, P = R.pine, H = R.hold, M = R.mix, C2 = R.cost2, G = r.grid, nm = r.kind === 'gold' ? 'gold' : 'bitcoin';
+  if (!P || !H || P.cagr == null || H.cagr == null) return { tone: 'none', text: 'Not enough data for a verdict.', short: 'not enough data', lines: [] };
+  const p = (x, d) => x == null ? '—' : (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d == null ? 1 : d) + '%';
+  const dd = x => x == null ? '—' : '−' + (x * 100).toFixed(0) + '%', pc = x => Math.round((x || 0) * 100) + '%', f2 = x => x == null ? '—' : x.toFixed(2);
+  const ph = r.halves || [], yr = i => ph[i] ? `${String(ph[i].from).slice(0, 4)}–${String(ph[i].to).slice(0, 4)}` : (i ? 'second half' : 'first half');
+  const ok = (x, y, tol) => x != null && y != null && x - y >= -tol;
+  const PH = P.halves || [], HH = H.halves || [];
+  const hC = [0, 1].map(i => ok((PH[i] || {}).cagr, (HH[i] || {}).cagr, 0.005)), hS = [0, 1].map(i => ok((PH[i] || {}).sharpe, (HH[i] || {}).sharpe, 0));
+  const n = G ? G.n : 0, gC = G ? G.count.cagr : 0, gS = G ? G.count.sharpe : 0, robC = !!n && gC >= n * 2 / 3, robS = !!n && gS >= n * 2 / 3;
+  const dC = P.cagr - H.cagr, dS = (P.sharpe ?? -9) - (H.sharpe ?? -9), skill = M && M.cagr != null ? P.cagr - M.cagr : null;
+  const facts = `${p(P.cagr)}/yr vs ${p(H.cagr)}/yr, worst fall ${dd(P.maxDD)} vs ${dd(H.maxDD)}, Sharpe ${f2(P.sharpe)} vs ${f2(H.sharpe)}`;
+  const why = (halvesOk, rob, cnt) => [!halvesOk ? 'not in both halves' : '', !rob && n ? `only ${cnt} of ${n} parameter sets did` : ''].filter(Boolean).join(' and ');
+  let tone, head;
+  if (dC >= 0.005 && hC[0] && hC[1] && robC) { tone = 'good'; head = `Your RSI strategy beat holding ${nm} (${facts}) — in both halves and for ${gC} of the ${n} parameter sets tested`; }
+  else if (dS > 0.05 && hS[0] && hS[1] && robS && (skill == null || skill >= -0.005)) {
+    tone = 'risk';
+    const ret = dC >= 0.005 ? `. It also earned more overall (${p(P.cagr)} vs ${p(H.cagr)}/yr), but ${why(hC[0] && hC[1], robC, gC)} on return — count on the lower risk, not on a higher return`
+      : dC > -0.005 ? `, for about the same return (${p(P.cagr)} vs ${p(H.cagr)}/yr)` : ` but earned less (${p(P.cagr)} vs ${p(H.cagr)}/yr) — a risk reducer, not a return booster`;
+    head = `Your RSI strategy gave a better return per unit of risk than holding ${nm} (Sharpe ${f2(P.sharpe)} vs ${f2(H.sharpe)}, worst fall ${dd(P.maxDD)} vs ${dd(H.maxDD)}) — in both halves and for ${gS} of ${n} parameter sets${ret}`;
+  }
+  else if (dC >= 0.005 || dS > 0.05) { tone = 'mixed'; head = `Your RSI strategy beat holding ${nm} on ${dC >= 0.005 ? 'return' : 'return per unit of risk'} (${facts}), but ${dC >= 0.005 ? why(hC[0] && hC[1], robC, gC) : why(hS[0] && hS[1], robS, gS) || 'the timing itself did not beat holding the same share all the time'} — it may be luck`; }
+  else { tone = 'none'; head = `No evidence your RSI strategy beats holding ${nm}: ${facts}${n ? `; ${gC} of ${n} parameter sets beat holding on return, ${gS} on Sharpe` : ''}`; }
+  const lines = [];
+  if (PH.length === 2 && HH.length === 2) lines.push(`First half (${yr(0)}): ${p(PH[0].cagr)}/yr vs ${p(HH[0].cagr)}/yr for holding (Sharpe ${f2(PH[0].sharpe)} vs ${f2(HH[0].sharpe)}); second half (${yr(1)}): ${p(PH[1].cagr)}/yr vs ${p(HH[1].cagr)}/yr (Sharpe ${f2(PH[1].sharpe)} vs ${f2(HH[1].sharpe)}).`);
+  if (M && M.cagr != null) {
+    const sk = skill >= 0.005 ? `the timing itself added ${p(skill)}/yr` : skill <= -0.005 ? `the timing itself cost ${p(-skill).replace('+', '')}/yr` : 'the timing itself made almost no difference';
+    lines.push(`It was in ${nm} ${pc(P.inMkt)} of the days. Holding ${pc(M.w)} of the money in ${nm} all the time, with no timing, earned ${p(M.cagr)}/yr (worst fall ${dd(M.maxDD)}, Sharpe ${f2(M.sharpe)}) — ${sk}.`);
+  }
+  if (P.trades) lines.push(`${P.trades} closed trades (≈ ${(P.perYear || 0).toFixed(1)} a year, ${Math.round(P.avgDays || 0)} days on average): ${pc(P.winRate)} winners, average gain ${p(P.avgGain)}, average loss ${p(P.avgLoss)}${P.winRate < 0.5 && P.avgGain > -P.avgLoss ? ' — many small losses and fewer, bigger gains (typical of trend following)' : ''}.`);
+  if (C2 && C2.cagr != null) lines.push(`At 0.25% per trade side (the cost used for the radar models) it returned ${p(C2.cagr)}/yr (at 0.05%: ${p(P.cagr)}/yr); with cash earning ${Math.round(_RSIF_CASH2 * 100)}%/yr while out: ${p((R.pineCash3 || {}).cagr)}/yr.`);
+  const ro = r.rolling;
+  if (ro && ro.n) lines.push(`Rolling ${ro.years}-year windows (one starting every month): ahead of holding in ${ro.beat} of ${ro.n} (${pc(ro.beat / ro.n)}; only ≈ ${ro.nInd} of them do not overlap), median difference ${p(ro.medDiff)}/yr.`);
+  if (r.yearsFull) lines.push(`Calendar years: ahead of holding in ${r.yearsBeat} of ${r.yearsFull} full years.`);
+  if (G) {
+    const rk = G.rank.cagr, typ = rk == null ? '' : rk <= n * 0.2 ? ' — among the best, so partly a lucky choice' : rk > n * 0.8 ? ' — among the worst' : ' — a typical set, not a special one';
+    lines.push(`Robustness: ${gC} of the ${n} parameter sets (base ${G.values.baseLen.join('/')}, RSI ${G.values.rsiLen.join('/')}, WMA ${G.values.wmaLen.join('/')}, level ${G.values.lvl.join('/')}) beat holding on return, ${gS} on Sharpe, ${G.count.halves} on return in both halves; at 0.25% costs ${G.count.cagr2} on return. Your ${r.params.baseLen}/${r.params.rsiLen}/${r.params.wmaLen}/${r.params.lvl} ranks #${rk} of ${n} on return${typ} (median set ${p(G.median.cagr)}/yr).`);
+  }
+  const c = r.cycles;
+  if (c) lines.push(`${(r.years || 0).toFixed(r.kind === 'btc' ? 1 : 0)} years with ${c.declines} fall${c.declines === 1 ? '' : 's'} of ${Math.round(c.threshold * 100)}%+ in ${nm} — ${r.kind === 'btc' ? 'about three four-year cycles, a small sample: treat it as a rough guide' : 'only a handful of independent bull and bear markets, so treat it as indicative'}.`);
+  const short = tone === 'good' ? 'beat holding, in both halves and across settings'
+    : tone === 'risk' ? (dC <= -0.005 ? 'a risk reducer, not a return booster' : 'better return per unit of risk, in both halves and across settings')
+    : tone === 'mixed' ? 'better in parts, not consistently — may be luck' : `no evidence it beats holding ${nm}`;
+  return { tone, text: head + '.', short, lines };
+}
+// Snapshot gold / bitcoin → { version, generated, source (snapshot ms), runtimeMs, gold?, btc? } (null when neither).
+function _rsiForecastModels() {
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const ok = x => x && Array.isArray(x.closes) && Array.isArray(x.timestamps) && x.closes.length === x.timestamps.length && x.closes.length > 300;
+  const g = snap && snap.gold, b = snap && snap.crypto && snap.crypto.BTC, t0 = Date.now(), out = { version: 1 };
+  try { if (ok(g)) out.gold = _rsiForecastBacktest({ t: g.timestamps, c: g.closes }, 'gold'); } catch (e) { console.warn('[BT] RSI Full Forecast (gold)', e); }
+  try { if (ok(b)) out.btc = _rsiForecastBacktest({ t: b.timestamps, c: b.closes }, 'btc'); } catch (e) { console.warn('[BT] RSI Full Forecast (bitcoin)', e); }
+  if (!out.gold) delete out.gold; if (!out.btc) delete out.btc;
+  if (!out.gold && !out.btc) return null;
+  out.generated = Date.now(); out.source = (snap && snap.generated) || null; out.runtimeMs = Date.now() - t0;
+  return out;
+}
+// Today's signal from the LIVE snapshot (fresher than stored results): kind → _rsiFNow | null.
+function _rsiForecastLive(kind) {
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const s = kind === 'gold' ? snap && snap.gold : snap && snap.crypto && snap.crypto.BTC, K0 = _AM_KIND[kind];
+  if (!s || !K0 || !Array.isArray(s.closes) || !Array.isArray(s.timestamps) || s.closes.length < 100) return null;
+  const raw = _atNormSeries({ t: s.timestamps, c: s.closes }), P = _atDespike(raw, K0.despike[0], K0.despike[1]);
+  if (P.c.length < 100) return null;
+  return _rsiFNow(P, _rsiForecastSignal(P.c, _RSIF_DEF), 1);
+}
+
 // ── Funds: timing from the fund's OWN NAV observations (_pv3PriceObs + current NAV) ──
 // Order of checks: (1) NAV volatility < 2%/yr → CASH-LIKE (steady accrual, timing irrelevant);
 // (2) < 5%/yr → LOW-VOLATILITY income fund (NAV mostly drifts up; a "vs its average" signal would
