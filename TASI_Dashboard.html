@@ -20175,8 +20175,10 @@ function _renderIndicatorHistChart(ctx) {
 //              (price = that day's close on TODAY's share basis — Yahoo split-adjusts history)
 //   dataFixes  [{ tk, fixes [{type 'bad-tick'|'split'|'action', …}] }] — price repairs (_btCleanCloses)
 //   caveats    [plain-language strings]
-//   assets     (added later — may be absent) { version, generated, source, runtimeMs, gold?, btc? }: the radar's
-//              gold / bitcoin models backtested on their own histories — see _assetModelBacktest / _btAssetModels
+//   assets     (added later — may be absent) { version, generated, source, runtimeMs, gold?, btc?, rsiForecast? }: the
+//              radar's gold / bitcoin models backtested on their own histories — see _assetModelBacktest / _btAssetModels;
+//              rsiForecast (added 2026-12-04, may be absent) { version, generated, source, runtimeMs, gold?, btc? } = the
+//              owner's RSI Full Forecast TradingView strategy (issue #2) — see _rsiForecastBacktest
 // Returns are total returns (dividends reinvested on ex-dates, Yahoo adjclose method).
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 const _BT_DAY = 864e5;
@@ -22219,6 +22221,13 @@ Object.assign(TIPS, {
   bt_am_zone:   'What happened after each month-end, grouped by the score zone on that day: average / median return over the next 3 and 12 months (from the next day\'s close) and how often it was positive. Consecutive months overlap, so the separate-years column counts 12-month windows that do not overlap.',
   bt_am_ind:    'Number of non-overlapping 12-month windows in that zone — roughly the number of independent observations. Below ~5, the averages are anecdotes.',
   bt_am_ic:     'Spearman rank correlation between the month-end score and the asset\'s return over the following 3 or 12 months (+1 = higher score always meant higher return). t is divided by √horizon because consecutive windows overlap; |t| of 2 or more is reasonably reliable.',
+  bt_rsif:       'Your own TradingView strategy (RSI Full Forecast, GitHub issue #2) tested on the daily gold and bitcoin prices in the data: base line = Ichimoku Kijun (26 days), RSI(14) of that base line, smoothed by a 9-day weighted average; in the market after it crosses above 50, in cash after it crosses below. Trades at the next day\'s close.',
+  bt_rsif_now:   'The indicator on the latest close in the data: the smoothed RSI (WMA-RSI) and the position it calls for. A cross of 50 on today\'s close is traded at the next close.',
+  bt_rsif_sharpe:'Sharpe ratio = (yearly return − the Saudi risk-free rate) ÷ volatility of daily returns — return per unit of risk. Higher is better; it uses today\'s risk-free rate for every year.',
+  bt_rsif_mix:   'Same exposure, no timing: the same average share of the money in the asset as the strategy (its share of days in the market), held all the time and rebalanced monthly. Being out of a volatile asset part of the time always cuts drawdowns — the timing only shows skill if it beats this line.',
+  bt_rsif_grid:  'The same rule with every combination of base-line length 20/26/34, RSI length 10/14/21, WMA length 5/9/14 and level 45/50/55 (81 sets) over the same days. If most sets beat buy-and-hold, the idea is robust; if only a few do, a good result for one set is probably luck.',
+  bt_rsif_win:   'Closed trades (buy → sell) with a gain after both trade costs, as a share of all closed trades. Trend-following rules often win less than half the time but make more on the winners.',
+  bt_rsif_in:    'Share of the trading days the strategy held the asset (the rest in cash).',
 });
 const _btCharts = {};
 let _btLoadState = { loaded: false, loading: false, repo: false, local: false, err: null };
@@ -22422,6 +22431,7 @@ function _btRefreshPanel() {
   for (const k of Object.keys(_btCharts)) { try { _btCharts[k].destroy(); } catch (e) {} delete _btCharts[k]; }
   const res = _btShown();
   _btAssetsEnsure(res);   // older results: add the gold / bitcoin section once
+  _rsiFEnsure(res);       // … and the RSI Full Forecast block (results from before it existed)
   el.innerHTML = _btPanelHTML(res);
   _ptabSyncBar('bt', !!res);   // tabs only once there are results to show (panes keep the current tab)
   _btDrawCharts(res);
@@ -22613,7 +22623,7 @@ function _btPanelHTML(res) {
   }
   B.tm = h;
   // ── GOLD & BITCOIN: (6b) the radar's gold / bitcoin model backtest ──
-  B.assets = _btAssetSectionHTML(res);
+  B.assets = _btAssetSectionHTML(res) + _rsiFSectionHTML(res);   // + 📉 RSI Full Forecast (owner's strategy, issue #2)
   // ── DATA: export, caveats + price-data repairs, run controls, method ──
   // (7) export
   h = `<div class="bt-sec">Export &amp; share</div>
@@ -22873,6 +22883,7 @@ function _btDrawCharts(res) {
     });
   }
   try { _btDrawAssetCharts(res); } catch (e) { console.warn('[BT] gold/bitcoin charts', e); }
+  try { _rsiFDrawCharts(res); } catch (e) { console.warn('[BT] RSI Full Forecast charts', e); }
   try { _paperDrawChart(); } catch (e) { console.warn('[BT] live record chart', e); }
 }
 
@@ -23172,17 +23183,32 @@ function _btExportJSON() {
 }
 
 // ── Gold & bitcoin timing models (Opportunity Radar) — backtest section ─────────────────────
-// results.assets = { version, generated, source (snapshot ms), runtimeMs, gold?, btc? } where each
-// asset is _assetModelBacktest's result (see its header). Public prices only.
+// results.assets = { version, generated, source (snapshot ms), runtimeMs, gold?, btc?, rsiForecast? }
+// where gold / btc are _assetModelBacktest's results (see its header) and rsiForecast is
+// _rsiForecastModels' (the owner's RSI Full Forecast strategy, issue #2). Public prices only.
 function _btAssetModels() {
   const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
   const ok = x => x && Array.isArray(x.closes) && Array.isArray(x.timestamps) && x.closes.length === x.timestamps.length && x.closes.length > 300;
   const g = snap && snap.gold, b = snap && snap.crypto && snap.crypto.BTC, t0 = Date.now(), out = { version: 1 };
   try { if (ok(g)) out.gold = _assetModelBacktest({ t: g.timestamps, c: g.closes }, 'gold'); } catch (e) { console.warn('[BT] gold model backtest', e); }
   try { if (ok(b)) out.btc = _assetModelBacktest({ t: b.timestamps, c: b.closes }, 'btc'); } catch (e) { console.warn('[BT] bitcoin model backtest', e); }
-  if (!out.gold && !out.btc) return null;
+  try { const rf = _rsiForecastModels(); if (rf) out.rsiForecast = rf; } catch (e) { console.warn('[BT] RSI Full Forecast', e); }
+  if (!out.gold && !out.btc && !out.rsiForecast) return null;
   out.generated = Date.now(); out.source = (snap && snap.generated) || null; out.runtimeMs = Date.now() - t0;
   return out;
+}
+// Results from before the RSI Full Forecast block existed (incl. a server file older than this code):
+// compute it once in this browser from the loaded snapshot (≈ 0.3 s) and add it to those results.
+function _rsiFEnsure(res) {
+  if (!res || !res.assets || res.assets.rsiForecast || _rsiFEnsure._busy || _rsiFEnsure._tried === res) return;
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  if (!snap || !(snap.gold || (snap.crypto && snap.crypto.BTC))) return;
+  _rsiFEnsure._busy = true; _rsiFEnsure._tried = res;
+  setTimeout(() => {
+    try { const a = _rsiForecastModels(); if (a) { a.browser = true; res.assets.rsiForecast = a; } } catch (e) { console.warn('[BT] RSI Full Forecast', e); }
+    _rsiFEnsure._busy = false;
+    if (res.assets.rsiForecast && _btShown() === res) _btRefreshPanel();
+  }, 80);
 }
 // Older results (before this section existed): compute it once from the loaded snapshot.
 function _btAssetsEnsure(res) {
@@ -23297,6 +23323,136 @@ function _btAssetCSV(res, row, L) {
     const C = a.curve || {};
     row(['monthEnd', 'tradeDate', 'score', 'zone', 'timingPosition', 'price', 'timingValue', 'gradedValue', 'holdValue']);
     for (let i = 0; i < (C.dates || []).length; i++) row([C.decided[i] || '', C.dates[i], C.score[i], C.score[i] != null ? _atZone(C.score[i]) : '', C.pos[i], C.price[i], C.timing[i], C.graded[i], C.hold[i]]);
+  }
+  _rsiFCSV(res, row, L);
+}
+
+// ── 📉 RSI Full Forecast (the owner's TradingView strategy, issue #2) — section in the Gold & BTC tab ──
+// res.assets.rsiForecast = _rsiForecastModels() (server job; or _rsiFEnsure in this browser).
+const _RSIF_TONE = { good: 'var(--green)', risk: 'var(--blue)', mixed: 'var(--amb)', none: 'var(--red)' };
+// Grid row (array, rsiForecast.grid.cols order) → object.
+function _rsiFRow(G, a) { const o = {}; (G.cols || _RSIF_GRID_COLS).forEach((k, i) => { o[k] = a[i]; }); return o; }
+// "WMA-RSI 57.3 → in the market since 2026-10-14 (crossed above 50 on 2026-10-13)" from _rsiFNow.
+function _rsiFNowText(n) {
+  if (!n || n.wma == null) return 'No WMA-RSI reading yet.';
+  const v = `WMA-RSI ${n.wma.toFixed(1)}`, side = n.pos ? 'in the market' : 'in cash';
+  if (!n.crossDate) return `${v} → ${side} (no cross of ${n.lvl} yet)`;
+  const cr = `crossed ${n.crossDir > 0 ? 'above' : 'below'} ${n.lvl} on ${n.crossDate}`;
+  return n.pending ? `${v} → ${n.pos ? 'BUY' : 'SELL'} at the next close (${cr})` : `${v} → ${side} since ${n.execDate} (${cr})`;
+}
+function _rsiFSectionHTML(res) {
+  const A = res && res.assets, RF = A && A.rsiForecast;
+  let h = `<div class="bt-sec" id="bt-rsif" ${T('bt_rsif')}>📉 RSI Full Forecast (your strategy, issue #2)</div>`;
+  if (!RF || (!RF.gold && !RF.btc)) {
+    const busy = _rsiFEnsure._busy || _btAssetsEnsure._busy;
+    return h + `<div class="bt-note">${busy ? '<span class="spin"></span> Testing your RSI Full Forecast strategy on the gold and bitcoin price histories…' : `Not in these results yet — needs the long gold / bitcoin histories in the market data; re-run the backtest in the ${_btTabLink('data', 'Data')} tab.`}</div>`;
+  }
+  const a0 = RF.gold || RF.btc, pr = a0.params || {};
+  h += `<div class="bt-note">Your TradingView strategy, rule for rule: base line = Ichimoku Kijun (${pr.baseLen} days), RSI(${pr.rsiLen}) of that base line (Wilder's average, as Pine's <code>ta.rma</code>), smoothed by a ${pr.wmaLen}-day weighted average (WMA-RSI). <b>Buy</b> when the WMA-RSI crosses above ${pr.lvl}, <b>sell to cash</b> when it crosses below; 100% of the money, long only. Compared with simply holding over the same days, with the Pine script's 0.05% per trade and with the 0.25% used for the radar models.${RF.browser ? ' <span class="bt-small">(computed in this browser — the next server run stores it)</span>' : ''}</div>`;
+  const p = x => _btP(x), dd = x => x == null ? '—' : '−' + _btP(x, 0, false), f2 = x => x == null || !Number.isFinite(x) ? '—' : x.toFixed(2);
+  for (const [k, icon, col] of _BT_AM_ORDER) {
+    const a = RF[k]; if (!a) continue;
+    const R = a.rows || {}, P = R.pine || {}, H = R.hold || {}, v = a.verdict || {}, G = a.grid;
+    let live = null; try { live = _rsiForecastLive(k); } catch (e) {}
+    const now = live && live.date >= ((a.now && a.now.date) || '') ? live : a.now;
+    const hy = i => a.halves && a.halves[i] ? `${String(a.halves[i].from).slice(0, 4)}–${String(a.halves[i].to).slice(2, 4)}` : '';
+    const SHORT = { pine: 'Strategy · 0.05%', cost2: 'Strategy · 0.25%', pineCash3: 'Strategy · 0.05%, cash 3%', cost2Cash3: 'Strategy · 0.25%, cash 3%', mix: `${_btP(R.mix && R.mix.w, 0, false)} always in, no timing`, hold: 'Buy and hold' };
+    h += `<div class="bt-box" style="border-left:3px solid ${col}">
+      <div style="font-family:var(--mono);font-size:11px;font-weight:600;color:var(--tx)">${icon} ${escapeHTML(a.label)} <span class="bt-small" style="font-weight:400">· ${escapeHTML(String(a.from))} → ${escapeHTML(String(a.to))} · ${(a.years || 0).toFixed(1)} yrs · daily</span></div>
+      <div class="bt-note" style="margin:6px 0 4px" ${T('bt_rsif_now')}>📍 <b style="color:${now && now.pos ? 'var(--green)' : 'var(--tx)'}">Today: ${escapeHTML(_rsiFNowText(now))}</b>${now && now.close != null ? ` <span class="bt-small">· close ${escapeHTML(String(now.close))} on ${escapeHTML(now.date)}</span>` : ''}</div>
+      <div class="bt-note" style="margin:6px 0 4px"><b style="color:${_RSIF_TONE[v.tone] || 'var(--tx)'}">${escapeHTML(v.text || '')}</b></div>
+      <ul style="margin:0 0 6px 16px;padding:0;font-size:10px;color:var(--tx2);line-height:1.55">${(v.lines || []).map(x => `<li>${escapeHTML(x)}</li>`).join('')}</ul>
+      <div class="bt-cards">
+        <div class="bt-card" ${T('bt_rsif')}><div class="bt-cl">Your strategy (0.05%)</div><div class="bt-cv" style="color:${_btCol(P.cagr)}">${p(P.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">max DD ${dd(P.maxDD)} · Sharpe ${f2(P.sharpe)} · in ${_btP(P.inMkt, 0, false)} of days</div></div>
+        <div class="bt-card"><div class="bt-cl">Buy and hold</div><div class="bt-cv" style="color:${_btCol(H.cagr)}">${p(H.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">max DD ${dd(H.maxDD)} · Sharpe ${f2(H.sharpe)}</div></div>
+        <div class="bt-card" ${T('bt_rsif_win')}><div class="bt-cl">Trades</div><div class="bt-cv">${P.trades || 0}</div><div class="bt-cs">${_btP(P.winRate, 0, false)} winners · avg ${p(P.avgGain)} / ${p(P.avgLoss)} · ≈ ${(P.perYear || 0).toFixed(1)}/yr</div></div>
+        ${G ? `<div class="bt-card" ${T('bt_rsif_grid')}><div class="bt-cl">Other settings (${G.n})</div><div class="bt-cv">${G.count.cagr}<span style="font-size:9px;color:var(--tx3)">/${G.n}</span></div><div class="bt-cs">beat holding on return · ${G.count.sharpe}/${G.n} on Sharpe · yours #${G.rank.cagr}</div></div>` : ''}
+      </div>
+      <div class="bt-scroll" style="margin-top:8px"><table class="bt-t"><thead><tr><th>Strategy</th><th ${T('bt_cagr')}>CAGR</th><th class="bt-hide-m" ${T('bt_cum')}>Total</th><th ${T('bt_am_dd')}>Max DD</th><th ${T('bt_rsif_sharpe')}>Sharpe</th><th ${T('bt_rsif_in')}>In</th><th class="bt-hide-m">Trades</th><th class="bt-hide-m" ${T('bt_rsif_win')}>Win</th><th ${T('bt_am_half')}>${escapeHTML(hy(0)) || '1st half'}</th><th ${T('bt_am_half')}>${escapeHTML(hy(1)) || '2nd half'}</th></tr></thead><tbody>
+        ${['pine', 'cost2', 'pineCash3', 'cost2Cash3', 'mix', 'hold'].filter(x => R[x]).map(x => { const s = R[x], h0 = (s.halves || [])[0] || {}, h1 = (s.halves || [])[1] || {};
+          return `<tr${x === 'hold' ? ' class="bt-bench"' : ''}><td data-tip="${escapeHTML(s.label + (x === 'mix' ? ' — ' + (TIPS.bt_rsif_mix || '') : ''))}">${escapeHTML(SHORT[x] || s.label)}</td><td style="color:${_btCol(s.cagr)}">${p(s.cagr)}</td><td class="bt-hide-m">${p(s.cum)}</td><td>${dd(s.maxDD)}</td><td>${f2(s.sharpe)}</td><td>${_btP(s.inMkt != null ? s.inMkt : s.w, 0, false)}</td><td class="bt-hide-m">${s.trades != null ? s.trades : x === 'mix' ? 'monthly' : '1 buy'}</td><td class="bt-hide-m">${s.winRate != null ? _btP(s.winRate, 0, false) : '—'}</td><td style="color:${_btCol(h0.cagr)}">${p(h0.cagr)}</td><td style="color:${_btCol(h1.cagr)}">${p(h1.cagr)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="bt-small" style="margin-top:3px">Half columns: yearly return in each half of the trading days (the second half starts with the position held at the split). "In" = share of days in the market. Win = closed trades with a gain after both trade costs.${a.rolling && a.rolling.n ? ` Rolling ${a.rolling.years}-year windows: ahead of holding in ${a.rolling.beat} of ${a.rolling.n}.` : ''}${a.yearsFull ? ` Calendar years: ahead in ${a.yearsBeat} of ${a.yearsFull}.` : ''}</div>
+      <div style="position:relative;height:210px;margin-top:8px"><canvas id="bt-rsif-${k}"></canvas></div>
+      <div class="bt-small">Value of 100 (log scale), month-ends. Strategy line dashed = in cash for most of that month (0.05% costs, cash 0%).</div>
+      ${G ? _rsiFGridHTML(a) : ''}
+      ${_rsiFYearsHTML(a)}
+      ${(a.lastTrades || []).length ? `<details style="margin-top:6px"><summary>Last ${a.lastTrades.length} closed trades${a.openTrade ? ' + the open one' : ''}</summary><div class="bt-scroll"><table class="bt-t"><thead><tr><th>Bought (close)</th><th>Sold (close)</th><th>Return after costs</th></tr></thead><tbody>${a.lastTrades.slice().reverse().map(t => `<tr><td>${escapeHTML(t.in)}</td><td>${escapeHTML(t.out)}</td><td style="color:${_btCol(t.ret)}">${p(t.ret)}</td></tr>`).join('')}${a.openTrade ? `<tr><td>${escapeHTML(a.openTrade.in)}</td><td>open</td><td style="color:${_btCol(a.openTrade.ret)}">${p(a.openTrade.ret)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
+    </div>`;
+  }
+  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0"><b>⚠ How close is this to TradingView?</b></div><ul style="margin:4px 0 0 16px;padding:0;font-size:10px;color:var(--tx2);line-height:1.55">
+    <li>The data has daily <b>closing prices only</b> (no daily highs and lows), so the Kijun base line uses the highest and lowest <em>close</em> of the last ${pr.baseLen} days — slightly narrower than TradingView's high/low version; crosses can fall a day or two apart.</li>
+    <li>TradingView fills the order at the next day's <b>open</b>; here it is the next day's <b>close</b> (no opening prices in the data) — no look-ahead either way.</li>
+    <li>Gold = COMEX front-month futures (GC=F, like GC1!), within ~0.5% of spot XAUUSD; SAR returns equal USD returns (peg). Bitcoin = BTC-USD, 7 days a week.</li>
+    <li>The test starts once every one of the ${(a0.grid && a0.grid.n) || 81} parameter sets has a signal, so all of them and buy-and-hold cover the same days. Cash earns 0% (a 3%/yr line for context); Sharpe uses today's ${((pr.rf || 0.055) * 100).toFixed(1)}% Saudi risk-free rate for every year. No taxes, zakat or slippage beyond the trade cost.</li>
+    <li>A rule chosen after seeing a chart can look good by luck: trust it only if it holds in <b>both halves</b> and for <b>most of the other parameter sets</b>.</li>
+  </ul></div>`;
+  return h;
+}
+// The 81-set robustness table (sorted by CAGR; your set highlighted) inside a <details>.
+function _rsiFGridHTML(a) {
+  const G = a.grid, H = (a.rows || {}).hold || {}, pr = a.params || {}, p = x => _btP(x), f2 = x => x == null || !Number.isFinite(x) ? '—' : x.toFixed(2);
+  const rows = (G.rows || []).map(x => _rsiFRow(G, x)).sort((x, y) => (y.cagr ?? -9) - (x.cagr ?? -9));
+  const isDef = x => x.b === pr.baseLen && x.r === pr.rsiLen && x.w === pr.wmaLen && x.l === pr.lvl;
+  return `<details style="margin-top:6px"><summary ${T('bt_rsif_grid')}>All ${G.n} parameter sets — ${G.count.cagr} beat holding on return, ${G.count.sharpe} on Sharpe, ${G.count.halves} on return in both halves (median ${p(G.median.cagr)}/yr)</summary>
+    <div class="bt-small" style="margin:4px 0">Buy and hold over the same days: ${p(H.cagr)}/yr, Sharpe ${f2(H.sharpe)}, halves ${p((H.halves || [])[0] && H.halves[0].cagr)} / ${p((H.halves || [])[1] && H.halves[1].cagr)}. Costs 0.05% per trade side (last column: 0.25%). Your ${pr.baseLen}/${pr.rsiLen}/${pr.wmaLen}/${pr.lvl} is highlighted.</div>
+    <div class="bt-scroll" style="max-height:300px;overflow-y:auto"><table class="bt-t"><thead><tr><th>Base</th><th>RSI</th><th>WMA</th><th>Level</th><th>CAGR</th><th>Max DD</th><th>Sharpe</th><th class="bt-hide-m">1st half</th><th class="bt-hide-m">2nd half</th><th class="bt-hide-m">Trades</th><th class="bt-hide-m">CAGR 0.25%</th></tr></thead><tbody>
+    ${rows.map(x => `<tr${isDef(x) ? ' style="background:var(--adm)"' : ''}><td>${x.b}</td><td>${x.r}</td><td>${x.w}</td><td>${x.l}</td><td style="color:${(x.cagr ?? -9) > (H.cagr ?? 9) ? 'var(--green)' : 'var(--tx2)'}">${p(x.cagr)}</td><td>${x.dd == null ? '—' : '−' + _btP(x.dd, 0, false)}</td><td style="color:${(x.sh ?? -9) > (H.sharpe ?? 9) ? 'var(--green)' : 'var(--tx2)'}">${f2(x.sh)}</td><td class="bt-hide-m">${p(x.h1)}</td><td class="bt-hide-m">${p(x.h2)}</td><td class="bt-hide-m">${x.tr}</td><td class="bt-hide-m">${p(x.cagr2)}</td></tr>`).join('')}
+    </tbody></table></div><div class="bt-small" style="margin-top:3px">Green = better than buy-and-hold on that measure.</div></details>`;
+}
+// Calendar-year table inside a <details>.
+function _rsiFYearsHTML(a) {
+  const Y = a.calYears || []; if (!Y.length) return '';
+  const p = x => _btP(x);
+  return `<details style="margin-top:6px"><summary>Year by year — ahead of holding in ${a.yearsBeat} of ${a.yearsFull} full years</summary><div class="bt-scroll" style="max-height:260px;overflow-y:auto"><table class="bt-t"><thead><tr><th>Year</th><th>Strategy (0.05%)</th><th>Buy and hold</th><th>Ahead?</th></tr></thead><tbody>
+    ${Y.slice().reverse().map(y => `<tr><td>${y[0]}${y[3] ? ' <span class="bt-small">(part)</span>' : ''}</td><td style="color:${_btCol(y[1])}">${p(y[1])}</td><td style="color:${_btCol(y[2])}">${p(y[2])}</td><td>${y[1] > y[2] ? '✓' : ''}</td></tr>`).join('')}
+  </tbody></table></div></details>`;
+}
+function _rsiFDrawCharts(res) {
+  const RF = res && res.assets && res.assets.rsiForecast; if (!RF || typeof Chart === 'undefined') return;
+  const light = document.body.classList.contains('light');
+  const tick = light ? '#555' : '#9aa', grid = light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
+  const fmtV = v => v >= 1000 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+  for (const [k, , col] of _BT_AM_ORDER) {
+    const a = RF[k], cv = document.getElementById('bt-rsif-' + k);
+    if (!a || !cv || !a.curve || !(a.curve.dates || []).length) continue;
+    const C = a.curve, ins = C.inShare || [];
+    const ds = (label, data, color, extra) => Object.assign({ label, data: (data || []).map(v => v == null ? null : +(v * 100).toFixed(2)), borderColor: color, backgroundColor: color, borderWidth: 1.8, pointRadius: 0, pointHitRadius: 6, tension: 0.1, spanGaps: true }, extra || {});
+    _btCharts['rsif_' + k] = new Chart(cv, {
+      type: 'line',
+      data: { labels: C.dates, datasets: [
+        ds('Your RSI strategy', C.s, '#00d4aa', { borderWidth: 2.2, segment: { borderDash: c => (ins[c.p1DataIndex] ?? 1) >= 0.5 ? undefined : [4, 3] } }),
+        ds('Buy and hold', C.h, light ? '#64748b' : col),
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { color: tick, font: { size: 9 }, boxWidth: 10, padding: 6 } },
+          tooltip: { callbacks: {
+            title: it => { if (!it.length) return ''; const i = it[0].dataIndex; return `${it[0].label}${i > 0 && ins[i] != null ? ` · in the market ${Math.round(ins[i] * 100)}% of the month` : ''}`; },
+            label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : fmtV(c.parsed.y)} (${c.parsed.y >= 100 ? '+' : ''}${(c.parsed.y - 100).toFixed(0)}%)` } } },
+        scales: { x: { ticks: { color: tick, font: { size: 8 }, maxTicksLimit: 7, callback: function (v) { const l = this.getLabelForValue(v); return l ? l.slice(0, 4) : l; } }, grid: { display: false } },
+                  y: { type: 'logarithmic', ticks: { color: tick, font: { size: 8 }, callback: v => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return [1, 2, 5].some(x => Math.abs(m - x) < 1e-6) ? fmtV(v) : ''; } },
+                       grid: { color: grid }, title: { display: true, text: 'value of 100', color: tick, font: { size: 8 } } } } },
+    });
+  }
+}
+function _rsiFCSV(res, row, L) {
+  const RF = res && res.assets && res.assets.rsiForecast; if (!RF) return;
+  for (const [k] of _BT_AM_ORDER) {
+    const a = RF[k]; if (!a) continue; const pr = a.params || {};
+    L.push(''); row([`[RSI Full Forecast (issue #2) — ${a.label}, ${a.from}..${a.to}; base ${pr.baseLen} (Kijun from closes), RSI ${pr.rsiLen}, WMA ${pr.wmaLen}, level ${pr.lvl}; trade at the next close; cost per trade side ${pr.cost} / ${pr.cost2}]`]);
+    row(['verdict', a.verdict && a.verdict.text]); for (const x of (a.verdict && a.verdict.lines) || []) row(['', x]);
+    row(['today', _rsiFNowText(a.now)]);
+    row(['strategy', 'costPerSide', 'cash', 'cagr', 'total', 'maxDD', 'volatility', 'sharpe', 'mar', 'inMarket', 'closedTrades', 'winRate', 'avgGain', 'avgLoss', 'avgDays', 'cagrFirstHalf', 'sharpeFirstHalf', 'cagrSecondHalf', 'sharpeSecondHalf']);
+    for (const [key, s] of Object.entries(a.rows || {})) { const h = s.halves || []; row([s.label || key, s.cost, s.cash, s.cagr, s.cum, s.maxDD, s.vol, s.sharpe, s.mar, s.inMkt != null ? s.inMkt : s.w, s.trades, s.winRate, s.avgGain, s.avgLoss, s.avgDays, h[0] && h[0].cagr, h[0] && h[0].sharpe, h[1] && h[1].cagr, h[1] && h[1].sharpe]); }
+    row(['halves', ...(a.halves || []).map(x => `${x.from}..${x.to} (${x.days} days)`)]);
+    if (a.rolling) row(['rolling windows', `${a.rolling.years} years`, `ahead ${a.rolling.beat} of ${a.rolling.n}`, `non-overlapping ${a.rolling.nInd}`, `median diff ${a.rolling.medDiff}`]);
+    if (a.grid) { const G = a.grid;
+      row(['grid', `${G.n} sets`, `beat hold cagr ${G.count.cagr}`, `sharpe ${G.count.sharpe}`, `mar ${G.count.mar}`, `both halves ${G.count.halves}`, `cagr at 0.25% ${G.count.cagr2}`, `your rank cagr ${G.rank.cagr}`, `sharpe ${G.rank.sharpe}`]);
+      row(G.cols); for (const x of G.rows) row(x); }
+    row(['year', 'strategy', 'buyAndHold', 'partial']); for (const y of a.calYears || []) row(y);
+    const C = a.curve || {};
+    row(['date', 'strategyValue', 'holdValue', 'positionAtDate', 'shareOfMonthInMarket']);
+    for (let i = 0; i < (C.dates || []).length; i++) row([C.dates[i], C.s[i], C.h[i], C.pos[i], C.inShare[i]]);
   }
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('bt-modal')) _btClose(); });
