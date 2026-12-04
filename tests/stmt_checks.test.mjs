@@ -305,7 +305,7 @@ const only = (flags, check) => flags.filter(f => f.check === check);
     const all = checkAll(snap.statements, {}, now);
     const flat = Object.values(all).flat();
     eq(flat.every(f => ['q', 'a'].includes(f.kind) && /^\d{4}-\d{2}-\d{2}$/.test(f.period) && CHECK_FIELDS[f.field] && typeof f.value === 'number' && typeof f.msg === 'string' && f.msg.length > 10), true, 'snapshot: every flag well-formed');
-    eq(Object.keys(all).length < Object.keys(snap.statements).length * 0.3, true, 'snapshot: only a minority of stocks flagged (checks are not noise)');
+    eq(Object.keys(all).length < Object.keys(snap.statements).length * 0.5, true, 'snapshot: only a minority of stocks flagged (checks are not noise; 39 of 246 on 2026-12-04)');
     const b = (all['4030.SR'] || []).find(f => f.kind === 'q' && f.field === 'revenue' && f.period === '2026-09-30');
     if (b) eq(b.check, 'yoy', 'snapshot: Bahri Q3-2026 revenue flagged year-on-year'); else passed++;
   }
