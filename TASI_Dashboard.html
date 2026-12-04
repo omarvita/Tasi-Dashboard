@@ -18484,7 +18484,8 @@ function _marketConditions() {
   // Breadth — % of stocks trading above their 50-day SMA (trend participation). Measured on RAW
   // traded closes (market-breadth convention, and what the reconstructed history uses) — d.sma50
   // is the Technical Score's dividend-adjusted SMA and would not match the history.
-  const _rawSma50 = d => { const c = d.closes || []; if (c.length < 20) return null; const w = c.slice(-Math.min(50, c.length)); return w.reduce((a,b)=>a+b,0) / w.length; };
+  // 50 closes required, exactly as in the history (it needed only 20 here and averaged whatever there was).
+  const _rawSma50 = d => { const c = d.closes || []; if (c.length < 50) return null; const w = c.slice(-50); return w.reduce((a,b)=>a+b,0) / 50; };
   const brStocks = allData.filter(d=>d.priceLoaded && d.price>0 && _rawSma50(d)>0);
   const aboveSMA50 = brStocks.filter(d=>d.price>_rawSma50(d)).length;
   const breadth = brStocks.length>0 ? aboveSMA50/brStocks.length : null;
@@ -18726,12 +18727,23 @@ function _stmtTimeline(qRows, aRows, field, isFlow) {
 //   P/S, P/B, DY — each gated by ITS OWN field coverage (≥ _MKT_MIN_COV of listed non-Aramco cap).
 // Coverage is measured in today's-cap units (time-invariant weights).
 //   overall (Valuation Score) / trend (Trend Gauge) — second pass, percentile-scored within
-//           the full reconstructed series (same rule as the live tile).
+//           the full reconstructed series (same rule as the live tile). NOTE: for PAST days this ranks
+//           each day against the whole series (later days included) — a descriptive "where did this day
+//           sit within the window" line, NOT what the gauge said on that day (no timing use).
+// MARKET DAYS (2026-12-04): a day enters the history only when at least half of the listed stocks
+// have a close that day (Yahoo leaves holes: e.g. 2023-03-26 has 1 of 203 stocks — the Buffett line
+// had no coverage gate and dropped to ~0 there). On a market day a stock WITHOUT a close (no trade /
+// missing bar) keeps its last close if it is ≤ _MKT_FILL_DAYS old (the backtest's tradability rule; a
+// PAST price, so no look-ahead) — before, it simply dropped out of the day's basket, so cap, earnings
+// and revenue sums dipped for a day (Al Rajhi missing on 2026-06-30 = −25.6 bn earnings) and the
+// P/E moved > 3 % on 180 of 1,152 days. Breadth / 52-week high-low stay on real closes only.
+const _MKT_FILL_DAYS = 7;
 function _buildMktValHistory() {
   const RF = _mktRiskFree();
-  const YR = 365.25 * 864e5, T0 = Date.UTC(2020, 0, 1);
+  const YR = 365.25 * 864e5, T0 = Date.UTC(2020, 0, 1), DAYMS = 864e5;
   const infl = t => Math.pow(1 + _MKT_CPI, (t - T0) / YR); // CPI index (separable deflator)
   const CAPE_MIN_OBS = 250, CAPE_WIN = 10 * YR, MIN_N = 20;
+  const toMs = x => x < 1e12 ? x * 1000 : x;
   const agg = new Map();
   const getA = (d, t) => {
     let a = agg.get(d);
@@ -18742,16 +18754,43 @@ function _buildMktValHistory() {
                     a50:0, v50:0, a200:0, v200:0, nh:0, nl:0 }; agg.set(d, a); }
     return a;
   };
-  const listed = []; // per stock {f,l,mc,pe}: price-history span → coverage reference per date
+  // Pass 1 — which days are market days (≥ half of the stocks listed then have a real close)?
+  const usable = [], dayInfo = new Map();   // dateStr → { t (earliest close stamp), n (stocks with a close) }
   for (const s of allData) {
     const closes = s.closes || [], stamps = s.timestamps || [];
     const n = closes.length;
     if (n < 5 || stamps.length !== n || !(s.price > 0)) continue;
+    const ds = new Array(n);
+    let fD = null, lD = null;
+    for (let i = 0; i < n; i++) {
+      if (!(closes[i] > 0) || !stamps[i]) continue;
+      const tMs = toMs(stamps[i]), d = new Date(tMs).toISOString().slice(0, 10);
+      ds[i] = d; if (fD === null) fD = d; lD = d;
+      const o = dayInfo.get(d);
+      if (!o) dayInfo.set(d, { t: tMs, n: 1 }); else { o.n++; if (tMs < o.t) o.t = tMs; }
+    }
+    if (fD !== null) usable.push({ s, ds, fD, lD });
+  }
+  const days = [...dayInfo.keys()].sort();
+  const dayIx = new Map(days.map((d, i) => [d, i]));
+  const live = new Int32Array(days.length + 1);       // stocks listed (first..last close) per day
+  for (const u of usable) { live[dayIx.get(u.fD)]++; live[dayIx.get(u.lD) + 1]--; }
+  const mDays = [];                                   // ascending market days [{d, t, k}]
+  for (let k = 0, run = 0; k < days.length; k++) {
+    run += live[k];
+    const o = dayInfo.get(days[k]);
+    if (run > 0 && o.n >= 0.5 * run) mDays.push({ d: days[k], t: o.t, k: Math.round(Date.parse(days[k]) / DAYMS) });
+  }
+  const isMDay = new Set(mDays.map(m => m.d));
+  const listed = []; // per stock {f,l,mc,pe}: price-history span → coverage reference per date
+  for (const { s, ds } of usable) {
+    const closes = s.closes, stamps = s.timestamps;
+    const n = closes.length;
     const shares = s.sharesOutstanding || (s.mktCap > 0 ? s.mktCap / s.price : 0);
     const curMC  = s.mktCap > 0 ? s.mktCap : (shares > 0 ? s.price * shares : 0);
     const isAramco = s.ticker === '2222.SR';
     const peElig   = _mktPEEligible(s);
-    if (!isAramco && curMC > 0) listed.push({ f: stamps[0] * 1000, l: stamps[n - 1] * 1000, mc: curMC, pe: peElig });
+    if (!isAramco && curMC > 0) listed.push({ f: toMs(stamps[0]), l: toMs(stamps[n - 1]), mc: curMC, pe: peElig });
     // Real fundamental timelines from accumulated statements (raw SAR, same units as mktCap)
     const _st  = _stmtCache[s.ticker] || s.rawTwelveData || {};
     const niTL  = _stmtTimeline(_st.quarterly?.is, _st.annual?.is, 'net_income',     true);
@@ -18778,17 +18817,25 @@ function _buildMktValHistory() {
       if (v > blkMax[b]) blkMax[b] = v;
       if (v < blkMin[b]) blkMin[b] = v;
     }
-    for (let i = 0; i < n; i++) {
-      const c = closes[i], ts = stamps[i];
-      if (!(c > 0) || !ts) continue;
-      const tMs = ts * 1000;
-      const ratio  = c / s.price;
-      const dateStr = new Date(tMs).toISOString().slice(0, 10);
-      const A = getA(dateStr, tMs);
-      // Share factor in force at t (same step rule as _shareFactorAt; closes ascend → pointer walk)
-      if (shTL) while (shK + 1 < shTL.length && shTL[shK + 1].pMs <= tMs) shF = shTL[++shK].f;
-      const histMC = curMC > 0 ? curMC * ratio * shF : 0;
-      if (histMC > 0 && !isAramco) {
+    // Valuation aggregates (cap, earnings, revenue, equity, dividends, Buffett) on every MARKET day of
+    // this stock's price history: its close that day, else its last close if ≤ _MKT_FILL_DAYS old.
+    if (curMC > 0 && !isAramco) {
+      const vi = [];                                   // indices of the positive closes, ascending
+      for (let i = 0; i < n; i++) if (ds[i] !== undefined) vi.push(i);
+      const fD = ds[vi[0]], lD = ds[vi[vi.length - 1]];
+      let p = 0;
+      for (const md of mDays) {
+        if (md.d < fD) continue;
+        if (md.d > lD) break;                          // never past the stock's own last close
+        while (p + 1 < vi.length && ds[vi[p + 1]] <= md.d) p++;
+        const j = vi[p], own = ds[j] === md.d;
+        if (!own && md.k - Math.round(Date.parse(ds[j]) / DAYMS) > _MKT_FILL_DAYS) continue;
+        const tMs = own ? toMs(stamps[j]) : md.t;
+        const A = getA(md.d, md.t);
+        // Share factor in force at t (same step rule as _shareFactorAt; market days ascend → pointer walk)
+        if (shTL) while (shK + 1 < shTL.length && shTL[shK + 1].pMs <= tMs) shF = shTL[++shK].f;
+        const histMC = curMC * (closes[j] / s.price) * shF;
+        if (!(histMC > 0)) continue;
         // Buffett (total market cap / GDP) is price-measured — applies to every stock.
         A.capExA += histMC;
         // Valuation ratios use REAL reported fundamentals available at t — no estimates: a
@@ -18808,8 +18855,16 @@ function _buildMktValHistory() {
         const divV = _asof(divTL, tMs);
         if (divV != null) { A.dyCov += curMC; if (Math.abs(divV) > 0) { A.dyMC += histMC; A.divSum += Math.abs(divV); } }
       }
-      if (i >= 49)  { const sma = (pref[i + 1] - pref[i - 49])  / 50;  A.v50++;  if (c > sma) A.a50++; }
-      if (i >= 199) { const sma = (pref[i + 1] - pref[i - 199]) / 200; A.v200++; if (c > sma) A.a200++; }
+    }
+    // Breadth and 52-week highs/lows — on the stock's REAL closes, market days only.
+    for (let i = 0; i < n; i++) {
+      const c = closes[i];
+      if (!(c > 0) || ds[i] === undefined || !isMDay.has(ds[i])) continue;
+      const A = getA(ds[i], toMs(stamps[i]));
+      // Strictly above, like the live tile; the 1e-9 margin absorbs prefix-sum rounding (a close that
+      // EQUALS its average read 17.419999999999963 < 17.42 and counted as "above").
+      if (i >= 49)  { const sma = (pref[i + 1] - pref[i - 49])  / 50;  A.v50++;  if (c > sma * (1 + 1e-9)) A.a50++; }
+      if (i >= 199) { const sma = (pref[i + 1] - pref[i - 199]) / 200; A.v200++; if (c > sma * (1 + 1e-9)) A.a200++; }
       const lo = Math.max(0, i - W + 1);
       const bLo = (lo / BLK) | 0, bHi = (i / BLK) | 0;
       let hi = -Infinity, low = Infinity;
@@ -18820,7 +18875,10 @@ function _buildMktValHistory() {
         for (let b = bLo + 1; b < bHi; b++) { if (blkMax[b] > hi) hi = blkMax[b]; if (blkMin[b] < low) low = blkMin[b]; }
         for (let j = bHi * BLK; j <= i; j++) { const v = closes[j]; if (v > 0) { if (v > hi) hi = v; if (v < low) low = v; } }
       }
-      if (hi > 0 && low > 0) { if (c >= hi * 0.95) A.nh++; else if (c <= low * 1.05) A.nl++; }
+      // ≥200 sessions, like the live tile: with a shorter history the "52-week" range is the stock's
+      // whole short life (every stock in the first year of our price data, which starts Dec 2021) and
+      // it sits near both extremes by construction.
+      if (i >= 199 && hi > 0 && low > 0) { if (c >= hi * 0.95) A.nh++; else if (c <= low * 1.05) A.nl++; }
     }
     // CAPE: this stock's cap at t over ITS average inflation-adjusted earnings in the ≤10y
     // window ending at t. The deflator is separable — E(u)·CPI(t)/CPI(u) — so one prefix sum
