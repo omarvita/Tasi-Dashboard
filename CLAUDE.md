@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -208,8 +208,8 @@ Phase-1 results (data 2023-04-27→2026-12-01, 44 rebalances): Top-10 monthly +3
 TASI+div +0.5%; quintiles Q1..Q5 12m −5.7/−4.1/−4.7/−5.0/−1.7% (only top fifth stands out); 3m rank-IC works:
 mom12_1 0.131 (t3.1), peg 0.059, fvUpside 0.056, piotroski 0.062; no evidence: technical, valPctile; drawdown52
 NEGATIVE (−0.122, buying pullbacks lost). Weight grid search (100% PEG in-sample) did NOT beat current weights OOS.
-Phase-2 TODO: (a) [~ DISPLAY part done 2026-12-04: stock page via `_displaySeries`; still open: Technical score (_techFor),
-`_betaVsTasi`, breadth, market-cap history] apply `_btCleanCloses` (bad ticks, Yahoo splits not applied e.g. 2001.SR 2026 1-for-4.5,
+Phase-2 TODO: (a) [~ DISPLAY part done 2026-12-04: stock page via `_displaySeries`; fair-value BETA done 2026-12-04 (`_betaCloses`,
+see session log); still open: Technical score (_techFor), breadth, market-cap history] apply `_btCleanCloses` (bad ticks, Yahoo splits not applied e.g. 2001.SR 2026 1-for-4.5,
 rights-issue steps) to LIVE closes/TR/technical/returns + market-cap history (today only backtest/radar use it —
 careful: portfolio `_pv3MonthEndCloses` 8% check, `_buildMktValHistory` split consistency); (b) `_stockOpportunity`
 weights double-count combined + its components (use components OR combined); lowVol dominates reasons;
@@ -897,3 +897,30 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   unverified (14 sa-only, 17 pending → next daily runs, 30-page cap). 4030 Bahri Q3-2026 revenue 14,826,781,000 and NI 5,085,631,000
   CONFIRMED by StockAnalysis (diff 0) → the Bahri figures are real (closes the 2026-12-03 DATA FLAG). Live record: data/paper.json
   created by the Signals-feed push run (start 2026-12-03, main track 10 positions incl. 4030/2283/1030/1050/8280…, 100,000 SAR).
+- 2026-12-04 (agent branch, NOT deployed — no V bump/changelog) FAIR-VALUE BETA ON REPAIRED PRICES (Phase-2 TODO (a), beta part; owner
+  approved "if the backtest does not get worse"). `_betaVsTasi(d)` now reads `_betaCloses(d)`: live = `_btCleanFor(d).c` (same array as
+  momentum / 200-day trend / `_displaySeries`; length or last-close mismatch = closes edited in place → `_btCleanCloses` afresh; raw d.closes
+  never changed); backtest clone (`d._bt`) = `h.betaCloses` else its closes. Algorithm unchanged (2-yr weekly, |weekly| > 35% dropped, ≥ 52
+  weeks, TASI side unchanged); steps (rights issues) stay in c as before — a "drop weeks with a corporate-action step" variant was measured
+  (4325 0.61 → 0.96 from one +14% step) and NOT adopted (not a Yahoo error; out of scope). Cache key now includes a content checksum (a split
+  arriving later refreshes beta). `DCF_VER = 3` (cached Drive fair values recomputed). FINDING: the backtest ALREADY used repaired closes for
+  beta (clones get `bases[].d.closes = cl.c`) — only live read raw; but cutting the FULLY repaired series at t is look-ahead for bad ticks whose
+  reversal lies after t (3 of 491 repaired-stock month-ends, max Δβ 0.039). POINT-IN-TIME FIX: bases keep `rawCloses`; `_btStockAt` sets
+  `h.betaCloses = _btCleanCloses(raw ≤ t, splits listed ≤ t)` only when raw ≠ repaired (proved: no repair in the full series ⇒ none in any
+  prefix → identical, no work). The other price factors (momentum, trend200, technical) still read the cut of the full repair (same tiny
+  look-ahead, unchanged — possible follow-up). Self-checks: look-ahead audit compares `beta` (row field `bt`; audit cut bases carry
+  rawCloses cut); new `lab.checks.beta` on EVERY rebalance date (raw ≤ t re-repaired vs engine; `avoided` = stock-dates the full-repair cut
+  would have changed) — in `out.ok`, run_backtest.mjs validation, panel self-check line, CSV row. Results: today only 3 betas change — 2001.SR
+  1.319 → 1.264 (FV 24.05 → 24.23, upside +19.9 → +20.8%), 1213.SR 1.203 → 1.252 (FV 0.66 unchanged), 6050.SR 1.522 → 1.510 (FV 13.32 → 13.35);
+  no Combined score, signal or rank changes (8010/1211/4050/4323/4324/7040 repairs lie outside the 2-yr window or off the weekly sampling days).
+  Backtest (scratch, 57 rebal. 2022-03-31→2026-12-02, split 2024-06-30): regenerated baseline ≡ production byte-for-byte (except runtimes);
+  new code ≡ production (every published number identical; checks.beta 506 stock-months / 9 stocks, 0 diff, avoided 3); counterfactual
+  "clone beta on RAW closes" (the old live definition): card rules identical (Top-10 8.4 (22.0/−2.9) DD 17.3, hold65 12.0 (23.6/2.2),
+  hold65t200 14.6 (25.5/5.3) DD 13.3, hold65t200Main 15.9 (25.8/7.4), top10t200Main 15.6 (29.5/4.0)); only thr70/mom/top10t200/momMain move, all
+  +0.07…+0.24 pts in H2 with repaired; fvUpside IC 3m H1/H2 .0395/.1002 raw vs .0394/.1001, 12m .0803/.1952 both — noise. VERDICT: KEPT.
+  Signals parity: all 246 Combined reproduced; only 2001 / 6050 fv/fvUp differ; paper record identical. Tests: backtest.test 371 → 386
+  (unapplied 6-for-5 bonus / 1-for-4.5 consolidation / bad tick ≈ clean beta, raw untouched, same array as `_btCleanFor`, late split refreshes
+  cache, in-place extension, clone PIT: tick before its reversal not repaired, split listed after t not applied, no-repair fast path). Guide
+  §7 beta bullet, §10 Beta row + repaired-prices paragraph + 🔧 note row ("the note itself changes nothing"), §17 🔧 bullet, §19 caveat,
+  glossary (guide version line NOT bumped — coordinator). data/backtest.json NOT regenerated on the branch (identical numbers; the next run adds
+  `lab.checks.beta`, which run_backtest.mjs now REQUIRES).
