@@ -1039,3 +1039,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   lines (≥ 8 quarters, "four quarters = ~100% of the World Bank year") and "GDP forecast (IMF WEO)"; a rejection/failure only logs a
   warning (tile keeps "⚠ GDP forecast" until it works). OPEN: real IMF reply shape only probed, not fixture-identical (decoder is
   id-based + tolerant); revisions vintage not tracked (latest figures for past quarters).
+- 2026-12-04 (v20261204h, DEPLOYED): QUARTERLY GDP merged (agent entry above). Source probe (temporary workflow, removed): IMF SDMX QNEA
+  SAU.B1GQ.V.NSA.XDC.Q and IMF DataMapper NGDP/SAU answer from GitHub runners; World Bank GEM "quarterly" = annual only; GASTAT / Saudi
+  open-data / SAMA / FRED not usable. Guide v3.3. VERIFY: the market-data run triggered by this push logs "GDP quarterly: … quarters …"
+  and the snapshot gets `gdpQ`/`gdpF`.
