@@ -12,6 +12,9 @@
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
 //   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // daily since ~2000
 //   crypto: { BTC: { closes: [usd..], timestamps: [sec..], sym: 'BTC-USD', fetched } }       // daily since ~2014
+//   gdp:    { "2025": SAR, … }                                    // World Bank annual nominal GDP (actuals)
+//   gdpQ:   { src, series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched, q: { "2026-Q1": SAR, … } }   // IMF QNEA quarterly GDP
+//   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
 // }
 
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -339,6 +342,174 @@ async function fetchGDP() {
   } catch (e) { console.warn(`GDP: ${e.message}`); return null; }
 }
 
+// ── 6b. QUARTERLY Saudi nominal GDP (the Buffett denominator = sum of the last 4 quarters) ──────────
+// Source: IMF SDMX 2.1 API, dataflow QNEA (Quarterly National Accounts, compiled from GASTAT). Free, no
+// key, reachable from GitHub runners (probe 2026-12-04; GASTAT / Saudi open-data portals are not). The
+// IMF copy lags GASTAT by ~1–2 quarters. Series SAU.B1GQ.V.NSA.XDC.Q = GDP (B1GQ), current prices (V),
+// NOT seasonally adjusted (NSA — four NSA quarters sum to the calendar year exactly), domestic currency
+// SAR (XDC), quarterly. Stored ADDITIVELY in the snapshot (old dashboards ignore it):
+//   gdpQ: { src: 'IMF QNEA (GASTAT)', series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched: <ms of the last good fetch>,
+//           q: { '2025-Q1': 1198648000000, … } }            // SAR, oldest → newest
+// Merged with the previous snapshot's quarters (a failed fetch never loses quarters; a newer value for the
+// same quarter replaces the old one = a revision). The dashboard counts a quarter from 100 days after it
+// ends (point-in-time) — see gdpForBuffett in TASI_Dashboard.html.
+const GDPQ_SRC = 'IMF QNEA (GASTAT)';
+const GDPQ_SERIES = 'SAU.B1GQ.V.NSA.XDC.Q';
+const GDPQ_WANT = { COUNTRY: 'SAU', INDICATOR: 'B1GQ', PRICE_TYPE: 'V', S_ADJUSTMENT: 'NSA', TYPE_OF_TRANSFORMATION: 'XDC', FREQUENCY: 'Q' };
+const GDPQ_URL = 'https://api.imf.org/external/sdmx/2.1/data/QNEA/SAU..?startPeriod=2010';
+const GDPQ_MIN = 8;                          // fewer quarters than this → treat the reply as broken
+const GDPQ_PLAUSIBLE = [1e11, 1e13];         // SAR per quarter (≈ 1.2 tn in 2025) — catches unit mix-ups
+const GDP_KEY_RE = /^(\d{4})-Q([1-4])$/;
+const gdpQIndex = k => { const m = GDP_KEY_RE.exec(k); return m ? +m[1] * 4 + (+m[2] - 1) : null; };
+const gdpQKey = i => `${Math.floor(i / 4)}-Q${(i % 4) + 1}`;
+
+// SDMX-JSON (1.0 `{dataSets, structure}` or 2.0 `{data:{dataSets, structure(s)}}`) → { 'YYYY-Qn': SAR } for the
+// ONE series whose dimension ids equal `want`, or null. Decoded by dimension/value IDS from
+// structure.dimensions.series / .observation — never by assumed positions. Observation values are strings.
+// A UNIT_MULT attribute (10^k) is applied only when the raw figures are implausible and the scaled ones fit.
+function parseImfQnea(j, want = GDPQ_WANT) {
+  const data = j?.data && (j.data.dataSets || j.data.structure || j.data.structures) ? j.data : j;
+  const st = data?.structure || (Array.isArray(data?.structures) ? data.structures[0] : null);
+  const ds = Array.isArray(data?.dataSets) ? data.dataSets[0] : null;
+  const sd = st?.dimensions?.series, od = st?.dimensions?.observation;
+  if (!Array.isArray(sd) || !Array.isArray(od) || !ds?.series) return null;
+  const tDim = od.find(d => d.id === 'TIME_PERIOD') || od[0];
+  const tPos = od.indexOf(tDim);
+  const times = (tDim?.values || []).map(v => v?.id);
+  // Position of each wanted value inside its dimension (by id) → the series key we are looking for.
+  const keyIdx = sd.map(d => {
+    if (!(d.id in want)) return null;                       // a dimension we do not filter on
+    const k = (d.values || []).findIndex(v => v?.id === want[d.id]);
+    return k;
+  });
+  if (keyIdx.some(k => k === -1)) return null;              // a wanted value is not in this reply
+  // The four dimensions that tell GDP / current prices / NSA / SAR apart must be there (COUNTRY and
+  // FREQUENCY are fixed by the query and the 'YYYY-Qn' periods).
+  for (const id of ['INDICATOR', 'PRICE_TYPE', 'S_ADJUSTMENT', 'TYPE_OF_TRANSFORMATION']) if (id in want && !sd.some(d => d.id === id)) return null;
+  const sAttr = st?.attributes?.series || [];
+  for (const [key, s] of Object.entries(ds.series)) {
+    const idx = key.split(':').map(Number);
+    if (idx.length !== sd.length || idx.some((k, n) => keyIdx[n] != null && k !== keyIdx[n])) continue;
+    const raw = {};
+    for (const [ok, v] of Object.entries(s?.observations || {})) {
+      const t = times[Number(ok.split(':')[tPos] ?? ok)], x = Number(Array.isArray(v) ? v[0] : v);
+      if (typeof t === 'string' && GDP_KEY_RE.test(t) && Number.isFinite(x) && x > 0) raw[t] = x;
+    }
+    // UNIT_MULT (if the reply carries it) — series-level attribute index into its values list.
+    let mult = 1;
+    const uPos = sAttr.findIndex(a => a?.id === 'UNIT_MULT');
+    if (uPos >= 0 && Array.isArray(s.attributes)) {
+      const vi = s.attributes[uPos], val = vi != null ? sAttr[uPos].values?.[vi] : null;
+      const e = Number(val?.id ?? val?.name ?? val);
+      if (Number.isInteger(e) && e > 0 && e <= 12) mult = 10 ** e;
+    }
+    const vals = Object.values(raw).sort((a, b) => a - b);
+    if (!vals.length) return null;
+    const med = vals[vals.length >> 1], ok = v => v >= GDPQ_PLAUSIBLE[0] && v <= GDPQ_PLAUSIBLE[1];
+    const f = ok(med) ? 1 : ok(med * mult) ? mult : null;
+    if (f == null) return null;                              // neither raw nor scaled is a Saudi quarter
+    const out = {};
+    for (const k of Object.keys(raw).sort((a, b) => gdpQIndex(a) - gdpQIndex(b))) out[k] = Math.round(raw[k] * f);
+    return out;
+  }
+  return null;
+}
+
+// Validate a decoded quarter map: ≥ GDPQ_MIN quarters, every value > 0 and plausible; gaps are reported
+// (kept as-is — the dashboard needs 4 CONSECUTIVE quarters and falls back to annual GDP otherwise). When
+// the World Bank annual series is at hand, every complete calendar year must agree within −20%/+25%
+// (catches a seasonally-adjusted-annual-rate or USD series slipping in). Returns { ok, why, gaps, check }.
+function validateGdpQ(q, wbAnnual) {
+  const keys = Object.keys(q || {}).filter(k => GDP_KEY_RE.test(k)).sort((a, b) => gdpQIndex(a) - gdpQIndex(b));
+  if (keys.length < GDPQ_MIN) return { ok: false, why: `only ${keys.length} quarters (need ≥ ${GDPQ_MIN})` };
+  if (keys.some(k => !(q[k] >= GDPQ_PLAUSIBLE[0] && q[k] <= GDPQ_PLAUSIBLE[1]))) return { ok: false, why: 'a quarter outside SAR 0.1–10 tn' };
+  const gaps = [];
+  for (let i = 1; i < keys.length; i++) { const a = gdpQIndex(keys[i - 1]), b = gdpQIndex(keys[i]); if (b !== a + 1) gaps.push(`${gdpQKey(a + 1)}…${gdpQKey(b - 1)}`); }
+  const check = [];
+  for (const y of Object.keys(wbAnnual || {}).map(Number)) {
+    const qs = [1, 2, 3, 4].map(n => q[`${y}-Q${n}`]);
+    if (qs.some(v => !(v > 0)) || !(wbAnnual[y] > 0)) continue;
+    const r = qs.reduce((s, v) => s + v, 0) / wbAnnual[y];
+    check.push({ y, r });
+    if (r < 0.8 || r > 1.25) return { ok: false, why: `${y}: 4 quarters = ${(r * 100).toFixed(0)}% of the World Bank year`, gaps, check };
+  }
+  return { ok: true, gaps, check };
+}
+
+// Union of the previous and this run's quarters (fresh wins on the same quarter = IMF revision), oldest →
+// newest. fresh null (failed fetch) → the previous block unchanged. Returns { block, added, revised }.
+function mergeGdpQ(prev, fresh, nowMs = Date.now()) {
+  const pq = prev?.q && typeof prev.q === 'object' ? prev.q : {};
+  if (!fresh) return { block: prev && Object.keys(pq).length ? prev : null, added: 0, revised: 0 };
+  const map = new Map();
+  for (const [k, v] of Object.entries(pq)) if (GDP_KEY_RE.test(k) && v > 0) map.set(k, v);
+  let added = 0, revised = 0;
+  for (const [k, v] of Object.entries(fresh)) {
+    if (!GDP_KEY_RE.test(k) || !(v > 0)) continue;
+    if (!map.has(k)) added++; else if (map.get(k) !== v) revised++;
+    map.set(k, v);
+  }
+  const q = {};
+  for (const k of [...map.keys()].sort((a, b) => gdpQIndex(a) - gdpQIndex(b))) q[k] = map.get(k);
+  return { block: { src: GDPQ_SRC, series: GDPQ_SERIES, fetched: nowMs, q }, added, revised };
+}
+
+// Fetch + decode + validate. Returns { 'YYYY-Qn': SAR } or null (every failure logged; caller carries).
+async function fetchGDPQuarterly(get = fetchJSON, wbAnnual = null) {
+  try {
+    const j = await get(GDPQ_URL, { 'User-Agent': UA['User-Agent'], Accept: 'application/json' }, 2, 45000);
+    const q = parseImfQnea(j);
+    if (!q) { console.warn(`GDP quarterly: series ${GDPQ_SERIES} not found / not decodable in the IMF reply`); return null; }
+    const v = validateGdpQ(q, wbAnnual);
+    if (!v.ok) { console.warn(`GDP quarterly: rejected — ${v.why}`); return null; }
+    if (v.gaps.length) console.warn(`GDP quarterly: gaps in the IMF series (kept as reported): ${v.gaps.join(', ')}`);
+    const last = v.check[v.check.length - 1];
+    if (last) console.log(`GDP quarterly: ${last.y} four quarters = ${(last.r * 100).toFixed(1)}% of the World Bank year`);
+    return q;
+  } catch (e) { console.warn(`GDP quarterly: ${e.message}`); return null; }
+}
+
+// ── 6c. ANNUAL GDP incl. IMF forecasts (World Economic Outlook) — the fallback for years the World Bank has
+// not published yet (replaces the dashboard's typed-in forecast). IMF DataMapper API, indicator NGDP (GDP,
+// current prices, national currency, BILLIONS). Shape: { values: { NGDP: { SAU: { '2026': 5040.6, … } } } }.
+// Stored ADDITIVELY: gdpF: { src: 'IMF WEO', fetched, y: { '2026': SAR, … } } — merged like gdpQ.
+const GDPF_SRC = 'IMF WEO';
+const GDPF_URL = 'https://www.imf.org/external/datamapper/api/v1/NGDP/SAU';
+const GDPF_FIRST_YEAR = 2000;
+function parseWeoNgdp(j) {
+  const s = j?.values?.NGDP?.SAU;
+  if (!s || typeof s !== 'object') return null;
+  const out = {};
+  for (const [y, v] of Object.entries(s)) {
+    const yr = Number(y), x = Number(v);
+    if (Number.isInteger(yr) && yr >= GDPF_FIRST_YEAR && yr <= 2100 && Number.isFinite(x) && x > 0) out[yr] = Math.round(x * 1e9);
+  }
+  const ys = Object.keys(out).map(Number).sort((a, b) => a - b);
+  if (ys.length < 5) return null;
+  // Units check: a recent year must be SAR 1–20 tn (billions × 1e9) — anything else is not this series.
+  const recent = out[ys.find(y => y >= 2020) ?? ys[ys.length - 1]];
+  if (!(recent >= 1e12 && recent <= 2e13)) return null;
+  return out;
+}
+function mergeGdpF(prev, fresh, nowMs = Date.now()) {
+  const py = prev?.y && typeof prev.y === 'object' ? prev.y : {};
+  if (!fresh) return { block: prev && Object.keys(py).length ? prev : null, changed: 0 };
+  const y = {};
+  let changed = 0;
+  for (const [k, v] of Object.entries(py)) if (v > 0) y[k] = v;
+  for (const [k, v] of Object.entries(fresh)) { if (!(v > 0)) continue; if (y[k] !== v) changed++; y[k] = v; }
+  const out = {};
+  for (const k of Object.keys(y).map(Number).sort((a, b) => a - b)) out[k] = y[k];
+  return { block: { src: GDPF_SRC, fetched: nowMs, y: out }, changed };
+}
+async function fetchGDPForecast(get = fetchJSON) {
+  try {
+    const y = parseWeoNgdp(await get(GDPF_URL, { 'User-Agent': UA['User-Agent'], Accept: 'application/json' }, 2, 30000));
+    if (!y) { console.warn('GDP forecast: IMF WEO reply had no usable NGDP/SAU series'); return null; }
+    return y;
+  } catch (e) { console.warn(`GDP forecast: ${e.message}`); return null; }
+}
+
 // ── 7. Corporate events — cash dividends + splits/bonus issues per stock ──────
 // Stored ADDITIVELY in the snapshot (old dashboards ignore the field):
 //   events: { fetched: <ms of the last good fetch>,
@@ -458,6 +629,34 @@ let [quotes, closes, tasi] = [
 const gdp = (await fetchGDP()) || prevSnap?.gdp || null;
 if (gdp) console.log(`GDP: ${Object.keys(gdp).length} years (latest ${Math.max(...Object.keys(gdp).map(Number))})`);
 else console.warn('GDP: unavailable this run — dashboard will use its hardcoded table');
+
+// Quarterly GDP (IMF QNEA, the Buffett denominator) + IMF WEO annual incl. forecasts. Both merged with the
+// previous snapshot (never lose a known quarter/year; same quarter → the newer value = revision) and
+// carried forward unchanged on failure. Never fatal.
+let gdpQ = prevSnap?.gdpQ || null, gdpF = prevSnap?.gdpF || null;
+try {
+  const fq = await fetchGDPQuarterly(fetchJSON, gdp);
+  const mq = mergeGdpQ(prevSnap?.gdpQ, fq);
+  gdpQ = mq.block;
+  const ks = gdpQ ? Object.keys(gdpQ.q) : [];
+  if (ks.length) {
+    const lastK = ks[ks.length - 1], tail = ks.slice(-4), ttm = tail.reduce((s, k) => s + gdpQ.q[k], 0);
+    const consec = tail.length === 4 && gdpQIndex(tail[3]) - gdpQIndex(tail[0]) === 3;
+    console.log(`GDP quarterly: ${ks.length} quarters ${ks[0]} → ${lastK} (latest ${(gdpQ.q[lastK] / 1e12).toFixed(3)} tn SAR` +
+      (consec ? `; last 4 quarters ${tail[0]}…${lastK} = ${(ttm / 1e12).toFixed(3)} tn` : '; last 4 not consecutive') + ')' +
+      (fq ? ` · ${mq.added} new, ${mq.revised} revised` : ' — fetch failed, previous quarters carried forward'));
+  } else console.warn('GDP quarterly: unavailable (fetch failed and no previous quarters) — dashboard uses annual GDP');
+} catch (e) { console.warn(`GDP quarterly: ${e.message} — previous block carried forward`); }
+try {
+  const ff = await fetchGDPForecast();
+  const mf = mergeGdpF(prevSnap?.gdpF, ff);
+  gdpF = mf.block;
+  const ys = gdpF ? Object.keys(gdpF.y).map(Number) : [];
+  const cy = new Date().getUTCFullYear();
+  if (ys.length) console.log(`GDP forecast (IMF WEO): ${ys.length} years ${ys[0]}–${ys[ys.length - 1]}` +
+    (gdpF.y[cy] ? `, ${cy} = ${(gdpF.y[cy] / 1e12).toFixed(3)} tn SAR` : '') + (ff ? ` · ${mf.changed} changed` : ' — fetch failed, previous years carried forward'));
+  else console.warn('GDP forecast: unavailable (fetch failed and no previous years) — dashboard uses its built-in table for years without World Bank data');
+} catch (e) { console.warn(`GDP forecast: ${e.message} — previous block carried forward`); }
 
 // ── Non-Tadawul tickers (USD-quoted, e.g. US ETFs) priced from Yahoo so the dashboard's
 // portfolio view can value any asset whose ticker appears here. Kept separate from
@@ -764,7 +963,7 @@ try { events = await fetchEvents(tickers, prevSnap?.events); }
 catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}) };
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
