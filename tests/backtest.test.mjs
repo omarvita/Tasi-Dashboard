@@ -959,7 +959,27 @@ const DAY = 864e5;
   eq(agree, 40, '40 random portfolios: the card\'s keep + buy list always equals the backtest rule\'s portfolio');
   // Main Market only: Nomu skipped as buy candidates (and as next in line); keep rule unchanged
   const E4 = ev(ranked, [H('n', '9502.SR')], { mainOnly: true, trend: 'off' }, () => null);
-  eq([E4.byId.get('n').status, E4.buys.some(r => /^9\d{3}\.SR$/.test(r.tk)), E4.buys.length], ['keep', false, 9], 'Main Market only: no Nomu buy suggestions; a held Nomu stock is still judged by the same keep rule');
+  eq([E4.byId.get('n').status, E4.buys.some(r => /^9\d{3}\.SR$/.test(r.tk)), E4.buys.length], ['outside', false, 10], 'Main Market only: no Nomu buy suggestions; a held Nomu stock is outside the strategy (no slot, no sell signal)');
+  ok(/Main Market only/.test(lab(E4.byId.get('n'), null)), 'held Nomu stock label says why it is outside');
+  // Main Market only = ranks WITHIN the Main Market (the backtest's Main variants): random portfolios equal the
+  // backtest rule run on the Main-only rows
+  {
+    let s2 = 11; const r2 = () => (s2 = (s2 * 16807) % 2147483647) / 2147483647;
+    let agreeM = 0;
+    for (let t = 0; t < 30; t++) {
+      const u = tks.map(tk => ({ ticker: tk, combined: 40 + Math.floor(r2() * 45) }));
+      const R = G('_liveRankList')(u);
+      const held = tks.filter(tk => !/^9\d{3}\.SR$/.test(tk) && r2() < 0.25).map((tk, i) => H('m' + i, tk));
+      const E = ev(R, held, { mainOnly: true, trend: 'off' }, () => null);
+      const RM = R.filter(r => !/^9\d{3}\.SR$/.test(r.tk));
+      const tgt = holdPick(RM.map(r => ({ k: r.tk, c: r.c })), new Map(held.map(h => [h.ticker, 1 / Math.max(1, held.length)])), 10, 25, 65);
+      if (JSON.stringify([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort()) === JSON.stringify([...tgt.keys()].sort())) agreeM++;
+    }
+    eq(agreeM, 30, 'Main Market only: 30 random portfolios equal the backtest rule on Main-Market ranks');
+    const RR = G('_liveRankList')(tks.map(tk => ({ ticker: tk, combined: 60 })));
+    const EM = ev(RR, [], { mainOnly: true, trend: 'off' }, () => null);
+    ok(EM.buys.every((r, i) => r.rank === i + 1 && !/^9\d{3}\.SR$/.test(r.tk)), 'Main Market only: suggested buys carry Main-Market ranks 1, 2, 3, …');
+  }
   eq(ev(ranked, [], { mainOnly: false, trend: 'off' }, () => null).buys.slice(0, 2).map(r => r.tk), [at(1), at(2)], 'without the toggle the Nomu #2 is suggested');
   ok(at(2) === '9501.SR' && !ev(ranked, [], { mainOnly: true, trend: 'off' }, () => null).buys.some(r => r.tk === '9501.SR'), '… and with it, it is not');
   // duplicates and a delisted stock
