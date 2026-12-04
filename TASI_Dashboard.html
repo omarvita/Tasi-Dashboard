@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261203j'; // bump this string on every deploy that matters
+  var V='20261204a'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -509,7 +509,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261203j · ⚠ Profit-spike note: stocks whose last-12-month profit is 3× or more their own 3–5-year average (a boom or one-off gain that may not last — e.g. Bahri 7.4×) now show a ⚠ badge in the screener and stock page, with an explanation on the stock page, Strategy card and radar. Information only — scores, ranks and signals are unchanged (the backtest did not support changing them) · v20261203i · 📲 Phone alerts follow the uptrend rule: new alert when a top-25 stock moves back above its 200-day average (a buy candidate on the 📋 Strategy card); BUY / STRONG BUY / fair-value alerts for stocks still below their average now say “⏳ wait for the uptrend”. Optional alert when one of your stocks falls below its average (⚙ Settings → 📲 App & alerts) · v20261203h · 📈 Buy only in an uptrend: the backtest showed that good-value stocks bought while still falling kept falling, while the same stocks bought once their price was back above the 200-day average did much better (Strategy lab: hold-while-viable ≥65 with this rule 15.2%/yr vs 11.0%, worst fall 13% vs 17%). 📋 Strategy card now suggests new buys only above the 200-day average (keep rule unchanged; choose buy-only / buy-and-keep / off), lists top stocks that are waiting, and keeps unused slots in cash. Radar shows “⏳ Wait” for those, stock pages show a trend badge, and the screener has a sortable Trend column</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261204a · Main Market focus: with “Main Market only” ticked in the 📋 Strategy card's ⚙ Rule settings, the card now ranks Main-Market stocks among themselves (top 25 of the Main Market — exactly the backtested Main-Market rule), a Nomu stock you hold is shown as outside the strategy, and phone alerts skip Nomu stocks that are not on your list · v20261203j · ⚠ Profit-spike note: stocks whose last-12-month profit is 3× or more their own 3–5-year average (a boom or one-off gain that may not last — e.g. Bahri 7.4×) now show a ⚠ badge in the screener and stock page, with an explanation on the stock page, Strategy card and radar. Information only — scores, ranks and signals are unchanged (the backtest did not support changing them) · v20261203i · 📲 Phone alerts follow the uptrend rule: new alert when a top-25 stock moves back above its 200-day average (a buy candidate on the 📋 Strategy card); BUY / STRONG BUY / fair-value alerts for stocks still below their average now say “⏳ wait for the uptrend”. Optional alert when one of your stocks falls below its average (⚙ Settings → 📲 App & alerts)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4409,12 +4409,26 @@ function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf) {
     t = t || null; tmemo.set(r.tk, t); return t;
   };
   const gate = cfg.trend !== 'off';
+  // Main Market only: rank the Main-Market stocks among themselves (rank 1..N without Nomu) — exactly the
+  // backtest's Main variants (rows filtered to Main, then the keep / buy ranks counted). A held Nomu stock is
+  // outside the strategy (it neither takes a slot nor gets a sell signal).
+  const isNomuRow = r => !!(r && ((r.d && r.d.isNomu) || /^9\d{3}\.SR$/i.test(String(r.tk || ''))));
+  const nomuRows = new Map();
+  if (cfg.mainOnly) {
+    for (const r of ranked) if (isNomuRow(r) && r.tk && !nomuRows.has(r.tk)) nomuRows.set(r.tk, r);
+    ranked = ranked.filter(r => r && !isNomuRow(r)).map((r, i) => Object.assign({}, r, { rank: i + 1, rankAll: r.rank }));
+  }
   const pos = new Map(); for (const r of ranked) if (r && r.tk && !pos.has(r.tk)) pos.set(r.tk, r);
   const stocks = [], noScore = [], outside = [], byId = new Map();
   for (const h of holdings || []) {
     if (!h) continue;
     if (h.kind !== 'stock') { const e = Object.assign({}, h, { status: 'outside' }); outside.push(e); byId.set(h.id, e); continue; }
     const r = h.ticker ? pos.get(h.ticker) : null;
+    if (!r && cfg.mainOnly && h.ticker && nomuRows.has(h.ticker)) {
+      const n = nomuRows.get(h.ticker);
+      const e = Object.assign({}, h, { status: 'outside', why: 'Nomu stock — your rule is Main Market only', c: n.c, rankAll: n.rank });
+      outside.push(e); byId.set(h.id, e); continue;
+    }
     if (!r) {
       const d = lookup && h.ticker ? lookup(h.ticker) : null;
       const e = Object.assign({}, h, { status: 'noscore', why: !d ? 'not in the screener' : d._delisted ? 'suspended / no recent quote' : 'no Combined score yet' });
@@ -4479,7 +4493,7 @@ function _stratLabel(s, cfg) {
   }
   if (s.status === 'noscore') return `No score — ${s.why || 'not ranked'}`;
   if (s.status === 'dup') return `Same stock as another holding — counted once`;
-  return 'Outside the stock strategy';
+  return s.why ? `Outside the stock strategy — ${s.why}` : 'Outside the stock strategy';
 }
 // Open holdings for the strategy (closed positions excluded), classified like the radar.
 function _pv3StratHoldings() {
@@ -4611,9 +4625,9 @@ function _pv3StrategyHTML() {
     buysHtml += `<div style="${TS};color:var(--tx3);padding:5px 2px;overflow-wrap:anywhere">Skipped — better-ranked but not in an uptrend yet: ${S.waiting.map(r => `<span ${open(r.tk)}>#${r.rank} ${escapeHTML(String(r.tk).replace('.SR', ''))} ${r.trend && r.trend.pct != null ? _stratPct(r.trend.pct) : 'n/a'}</span>`).join(' · ')}.</div>`;
   }
   if (S.free === 0 && nCash === 0) buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold${trendOn ? ' (top ' + cfg.keepRank + ', in an uptrend)' : ''}:</div>` + (S.next.length ? S.next.map(r => buyRow(r, 'next in line')).join('') : `<div style="${TS};color:var(--tx3);padding:2px">none right now.</div>`);
-  const toggle = `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);cursor:pointer;white-space:nowrap"><input type="checkbox" ${cfg.mainOnly ? 'checked' : ''} onchange="_pv3StratSet('mainOnly', this.checked)" style="accent-color:var(--acc)"> Main Market only</label>`;
+  const toggle = `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);cursor:pointer;white-space:nowrap"><input type="checkbox" ${cfg.mainOnly ? 'checked' : ''} onchange="_pv3StratSet('mainOnly', this.checked)" style="accent-color:var(--acc)"> Main Market only <span style="color:var(--tx3)">(ranks within the Main Market)</span></label>`;
   // ── outside the strategy ──
-  const outsideTxt = S.outside.length ? `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">Outside the stock strategy (kept on their own merits — see the radar): ${S.outside.map(o => escapeHTML(o.name) + (o.status === 'dup' ? ' (duplicate of another holding)' : '')).join(', ')}.</div>` : '';
+  const outsideTxt = S.outside.length ? `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">Outside the stock strategy (kept on their own merits — see the radar): ${S.outside.map(o => escapeHTML(o.name) + (o.status === 'dup' ? ' (duplicate of another holding)' : o.why ? ' (' + escapeHTML(o.why) + ')' : '')).join(', ')}.</div>` : '';
   // ── backtest evidence ──
   let evHtml = '';
   const E = _pv3StratEvidence(cfg);
@@ -22855,10 +22869,11 @@ function _appMyList() {
   });
   return { myTickers: Array.from(tks).filter(function (t) { return /\.SR$/.test(t); }), myAssets: { gold: gold, btc: btc } };
 }
-// What the alert checker needs from this page: my list, my score weights, the Strategy card's trend setting.
+// What the alert checker needs from this page: my list, my score weights, the Strategy card's trend and
+// Main-Market-only settings.
 function _appPrefsPatch() {
-  let trendMode = 'entry'; try { trendMode = _stratCfg().trend || 'entry'; } catch (e) {}
-  return Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null, trendMode: trendMode });
+  let trendMode = 'entry', mainOnly = false; try { const c = _stratCfg(); trendMode = c.trend || 'entry'; mainOnly = !!c.mainOnly; } catch (e) {}
+  return Object.assign(_appMyList(), { weights: (typeof SCORE_WEIGHTS !== 'undefined' && SCORE_WEIGHTS) ? Object.assign({}, SCORE_WEIGHTS) : null, trendMode: trendMode, mainOnly: mainOnly });
 }
 var _appSyncT = null;
 function _appSyncPrefs() {   // debounced; called after portfolio / watchlist / weights changes
