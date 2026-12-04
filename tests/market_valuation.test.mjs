@@ -31,11 +31,12 @@ const ctx = vm.createContext({ console, Math, Date, JSON, Map, Set, WeakMap, Num
 for (const re of [/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm]) for (const m of html.matchAll(re)) vm.runInContext(m[0], ctx);
 for (const re of [/^const _MKT_MIN_COV = [^;\n]+;/m, /^const _MKT_CPI = [^;\n]+;/m, /^const _MKT_FILL_DAYS = [^;\n]+;/m, /^const SAUDI_RF = [^;\n]+;/m,
                   /^const SAUDI_GDP_BY_YEAR = \{[\s\S]*?\};/m, /^const _clamp01 = [^;\n]+;/m, /^const _MKT_MON = [^;\n]+;/m,
-                  /^const _MPE_RANGES = [^;\n]+;/m, /^let _mktValHistCache = [^;\n]+;/m, /^let _mpeRange = [^;\n]+;/m, /^let _mpeCurve = [^;\n]+;/m]) {
+                  /^const _MPE_RANGES = [^;\n]+;/m, /^let _mktValHistCache = [^;\n]+;/m, /^let _mpeRange = [^;\n]+;/m, /^let _mpeCurve = [^;\n]+;/m,
+                  /^const _GDP = \{[\s\S]*?\};/m, /^const _GDPQ_LAG_MS = [^\n]+$/m, /^const _GDPQ_STALE_MS = [^\n]+$/m, /^const _GDPQ_SRC_TXT = [^\n]+$/m]) {
   const m = html.match(re); if (!m) throw new Error(`${re} not found`); vm.runInContext(m[0], ctx);
 }
 vm.runInContext("let allData = []; let _stmtCache = {}; let _corpEv = {}; let _mktValIndicator = 'pe';", ctx);
-for (const fn of ['_mktRiskFree', 'gdpAt', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
+for (const fn of ['_mktRiskFree', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpHistTxt', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
   '_computeOverallScore', '_computeTrendScore', '_buildMktValHistory', '_mktValHist', '_mktHistStats', '_mktMonTxt', '_mktHistKey', '_mktSinceTxt',
   '_mktHistNote', '_mpeRangeDays', '_mpeStyleRanges', '_mpeSyncRanges', '_axDateAfterBuild']) vm.runInContext(extractFunction(fn), ctx);
 vm.runInContext(`globalThis.__set = (data) => { allData = data; _stmtCache = {}; _corpEv = {}; _mktValHistCache = null; };
