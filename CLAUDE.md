@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -927,3 +927,33 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
 - 2026-12-04 (v20261204e, DEPLOYED): beta from repaired prices merged (agent entry above). data/backtest.json regenerated with the
   merge (all 6 self-checks pass incl. new `beta`; top10 8.4 / hold65t200 14.6 / hold65t200Main 15.9 = production). Owner also asked:
   gold RSI Full Forecast strategy (issue #2) + market valuation review — agents running.
+- 2026-12-04 RSI FULL FORECAST (owner's GitHub issue #2; agent branch, NOT deployed — no V bump/changelog; coordinator merges, regenerates
+  data/backtest.json and closes #2). The owner's Pine script (branch claude/test-rsi-gold-strategy-ELwt4, strategies/gold_rsi_strategy.pine)
+  ported 1:1 next to `_amVerdict`: `_rsiFKijun` (Kijun = (highest + lowest CLOSE of 26 days)/2 — the data has daily closes only, no
+  highs/lows anywhere), `_rsiFRsi` (RSI of the BASE LINE, Pine ta.rma: SMA seed of the first R changes, then α = 1/R; avgLoss 0 → 100),
+  `_rsiFWma` (Pine ta.wma), `_rsiFCross` (ta.crossover now > lvl & prev ≤ lvl → 1; ta.crossunder now < lvl & prev ≥ lvl → 0; flat until
+  the first cross), `_rsiForecastSignal`; `_rsiFSim` (signal at day t's close → trade at t+1's CLOSE — TradingView fills at the next OPEN,
+  not in the data; cost per side 0.05% = Pine commission and 0.25% = asset-backtest cost; cash 0% / 3%), `_rsiFStats` (CAGR, daily max DD,
+  daily vol, Sharpe = (CAGR − SAUDI_RF)/vol, MAR, share of days in market), `_rsiFTradeStats`, `_rsiFMix` (same exposure, monthly rebalanced),
+  `_rsiFRolling` (5-yr windows from every month-end), `_rsiFYears`, `_rsiFGrid` (81 sets base 20/26/34 × RSI 10/14/21 × WMA 5/9/14 × level
+  45/50/55; rows as arrays `_RSIF_GRID_COLS`), `_rsiFNow`, `_rsiForecastBacktest(series, 'gold'|'btc')` (despiked like the asset backtest;
+  test period starts when EVERY grid set has a signal (index 67 + 1) so all 81 + buy-and-hold share the days; halves by trading days),
+  `_rsiForecastVerdict` (good = return in both halves & ≥ 2/3 sets; risk = Sharpe better in both halves & ≥ 2/3 sets & ≥ same exposure;
+  mixed; none), `_rsiForecastModels` (→ `assets.rsiForecast` {version, generated, source, runtimeMs, gold, btc}, ADDITIVE, ~43 KB, computed
+  in `_btAssetModels` → server job), `_rsiFEnsure` (in-browser fallback for results without it, `browser: true`), `_rsiForecastLive` (today's
+  signal from the live snapshot). Panel: `_rsiFSectionHTML` appended to B.assets (Gold & BTC tab; panel_tabs test pins it), `_rsiFGridHTML`,
+  `_rsiFYearsHTML`, chart `_btCharts.rsif_gold|btc` (`_rsiFDrawCharts`, from `_btDrawCharts`), CSV `_rsiFCSV`, TIPS bt_rsif*. run_backtest.mjs:
+  warnings-only check (drops a broken asset, never blocks) + log line. Tests: tests/rsi_forecast.test.mjs (83; parity with an independent
+  bar-by-bar Pine port on 5 parameter sets, hand-computed Kijun/RSI/WMA, crosses, next-close execution, costs, halves, grid, verdict).
+  RESULTS (data to 2026-12-04, local run_backtest, self-checks 0 diff): GOLD 2000-12-11 → 2026-12-04: 0.05% +7.0%/yr (0.25%: +6.1%, cash 3%:
+  +8.3%) vs hold +10.6%; DD −34% vs −44%; Sharpe 0.11 vs 0.28; in market 60%; 58 trades, win 55%, avg +9.3% / −3.3%; halves +6.2/+7.9 vs
+  +12.5/+8.8; same exposure (60%) +6.7%; rolling 5y ahead 55/252; years 6/25; grid 0/81 beat hold on CAGR or Sharpe, 26/14/9/50 #22 of 81 →
+  verdict NONE. BTC 2014-11-24 → 2026-12-04: +56.8% (0.25%: +54.7%) vs +50.6%; DD −68% vs −83%; Sharpe 1.07 vs 0.69; in 56%; 40 trades, win
+  53%, avg +59% / −11%; halves +88.5/+30.4 vs +89.7/+19.5; same exposure +32.9%; rolling 5y 55/85; grid 51/81 CAGR, 81/81 Sharpe, 8/81 CAGR
+  in both halves → verdict RISK (better return per unit of risk; return edge only in the 2nd half). Today: gold WMA-RSI 1.7 → cash since
+  2026-10-06; BTC 1.9 → cash since 2026-11-02. NO radar line added (gold evidence negative in both halves; item 3 was conditional).
+  Guide §19 `#rsi-full-forecast` (guide version line NOT bumped — coordinator). Smoke 390 px (scratchpad rsif/smoke.cjs): 0 page errors, no
+  horizontal overflow (details open too), charts 0 px while hidden → sized on tab activation, fallback + CSV OK.
+- 2026-12-04 (v20261204f, DEPLOYED): RSI Full Forecast (issue #2) merged (agent entry above); data/backtest.json regenerated with the
+  merge (all self-checks 0 diff; rsiForecast gold 7.0% vs hold 10.6%, grid 0/81; BTC 56.8% vs 50.6%, Sharpe 81/81, CAGR both halves 8/81).
+  Issue #2 closed with a short comment. Market valuation review agent still running.
