@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 84; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1046,3 +1046,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   VERIFIED (market-data run after v20261204h): gdpQ 65 quarters 2010-Q1 → 2026-Q1, last 4 = 4.851 tn SAR ("2025 four quarters = 99.7%
   of the World Bank year"). gdpF FAILED ("IMF WEO reply had no usable NGDP/SAU series" — the DataMapper has no NGDP for SAU) → fixed:
   fallback to NGDPD (US$ bn) × 3.75 peg (`GDPF_URL_USD`, `parseWeoNgdp(j, key, toSar)`; gdp tests 85). Server-only change (no V bump).
+  VERIFIED (market-data run 2026-12-04 16:06 UTC): gdpF IMF WEO via NGDPD × 3.75 — 2024 4.70 / 2025 4.78 / 2026 5.04 / 2027 5.35 tn SAR …
+  2031; gdpQ unchanged (last 2026-Q1). All workflows green, no failure issues, no open issues (end of 2026-12-04 session).
+  OPEN owner decisions: 6050.SR one-day spike (cleaner tolerance); data encryption activation; native Android app; monthly
+  check-up / 6–12-month re-test reminder (offered, not chosen).
