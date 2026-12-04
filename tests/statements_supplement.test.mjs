@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { parseJsLiteral, extractFinancialData } from '../scripts/lib/sa_parse.mjs';
-import { chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap } from '../scripts/lib/sa_supplement.mjs';
+import { chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, saPageUrl, fetchSaPage, fetchSaPages } from '../scripts/lib/sa_supplement.mjs';
 
 let passed = 0, failed = 0;
 const eq = (got, want, msg) => {
@@ -135,6 +135,18 @@ const Y = (rows) => rows.map(([d, f]) => ({ fiscal_date: d, ...f }));
   eq(hasRecentGap({ is: ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-09-30'].map(q) }, now), false, 'gap: consecutive quarters → none');
   eq(hasRecentGap({ is: ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-06-30', '2025-03-31'].map(q) }, now), true, 'gap: missing Q3-2025 detected');
   eq(hasRecentGap({ is: ['2026-06-30', '2025-12-31', '2025-06-30', '2024-12-31'].map(q) }, now), false, 'gap: half-year filer is not a gap');
+}
+
+// ── page URLs / fetch helpers (shared with the data checks) ──
+{
+  eq([saPageUrl('4030', 'quarterly', 'is'), saPageUrl('4030', 'annual', 'bs'), saPageUrl('1010', 'quarterly', 'cf')],
+    ['https://stockanalysis.com/quote/tadawul/4030/financials/income-statement/?p=quarterly', 'https://stockanalysis.com/quote/tadawul/4030/financials/balance-sheet/',
+     'https://stockanalysis.com/quote/tadawul/1010/financials/cash-flow-statement/?p=quarterly'], 'saPageUrl: same URLs the supplement always used');
+  const asked = [];
+  const getText = async url => { asked.push(url); return url.includes('balance-sheet') ? null : 'x financialData:{datekey:["2026-09-30"],revenue:[1]}'; };
+  const pages = await fetchSaPages('4030', 'quarterly', getText);
+  eq([asked.length, pages.is.revenue, pages.bs, !!pages.cf], [3, [1], null, true], 'fetchSaPages: is / bs / cf in order, missing page → null');
+  eq((await fetchSaPage('4030', 'annual', 'is', getText)).datekey, ['2026-09-30'], 'fetchSaPage: one page');
 }
 
 console.log(`statements supplement tests: ${passed} passed, ${failed} failed`);

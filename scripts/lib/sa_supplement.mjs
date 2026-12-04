@@ -189,12 +189,17 @@ export function hasRecentGap(entry, now = Date.now()) {
   return med < 120 && gaps.some(g => g > 100);   // quarterly filer with a hole
 }
 
+// StockAnalysis statement page URL for a Tadawul code ('4030'), period ('quarterly' | 'annual') and statement kind.
+export function saPageUrl(code, period, kind) {
+  return `https://stockanalysis.com/quote/tadawul/${code}/financials/${PAGES[kind]}${period === 'quarterly' ? '?p=quarterly' : ''}`;
+}
+// One statement page → parsed financialData (null when the page is missing / unparseable).
+export async function fetchSaPage(code, period, kind, getText) {
+  const html = await getText(saPageUrl(code, period, kind));
+  return html ? extractFinancialData(html) : null;
+}
 export async function fetchSaPages(code, period, getText) {
   const out = {};
-  for (const [kind, path] of Object.entries(PAGES)) {
-    const url = `https://stockanalysis.com/quote/tadawul/${code}/financials/${path}${period === 'quarterly' ? '?p=quarterly' : ''}`;
-    const html = await getText(url);
-    out[kind] = html ? extractFinancialData(html) : null;
-  }
+  for (const kind of Object.keys(PAGES)) out[kind] = await fetchSaPage(code, period, kind, getText);
   return out;
 }

@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261204c'; // bump this string on every deploy that matters
+  var V='20261204d'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -509,7 +509,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261204c · 📈 Live record: from today the server runs the 📋 Strategy rule (Main Market, top 25, score ≥ 65, buy only in an uptrend, 10 slots) as a pretend 100,000 SAR portfolio with real prices, and compares it with TASI and with what the backtest promised — 🧪 Backtest → 📈 Live record tab, and one line on the Strategy card. Judge it after 6–12 months · v20261204b · Stock pages now show repaired price history: charts, 52-week high/low, returns (1M–5Y), volatility and indicator tiles are corrected for share splits/consolidations Yahoo did not apply and for bad price ticks (e.g. Chemanol 2001: 1-for-4.5 consolidation), with a 🔧 note saying what was adjusted. Scores, ranks and signals are unchanged. Also fixed: the volatility profile always said “High” · v20261204a · Main Market focus: with “Main Market only” ticked in the 📋 Strategy card's ⚙ Rule settings, the card now ranks Main-Market stocks among themselves (top 25 of the Main Market — exactly the backtested Main-Market rule), a Nomu stock you hold is shown as outside the strategy, and phone alerts skip Nomu stocks that are not on your list</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261204d · Automatic data checks: every day the server checks each stock's newest statements for surprising figures (3× jumps, negative revenue, ~1,000× unit slips, profit above revenue) and compares them with a second source (StockAnalysis). Stock pages show ⚠ check data with the details (red = sources disagree), flagged cells are highlighted, and ⚙ Settings → Data lists them; the screener shows the badge only for likely data errors. Information only — scores are unchanged · v20261204c · 📈 Live record: from today the server runs the 📋 Strategy rule (Main Market, top 25, score ≥ 65, buy only in an uptrend, 10 slots) as a pretend 100,000 SAR portfolio with real prices, and compares it with TASI and with what the backtest promised — 🧪 Backtest → 📈 Live record tab, and one line on the Strategy card. Judge it after 6–12 months · v20261204b · Stock pages now show repaired price history: charts, 52-week high/low, returns (1M–5Y), volatility and indicator tiles are corrected for share splits/consolidations Yahoo did not apply and for bad price ticks (e.g. Chemanol 2001: 1-for-4.5 consolidation), with a 🔧 note saying what was adjusted. Scores, ranks and signals are unchanged. Also fixed: the volatility profile always said “High”</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -6606,6 +6606,9 @@ function _mergeStmtByAge(a, aTs, b, bTs, cap) {
 // Statements snapshot (data/statements_snapshot.json) kept for the session so every later
 // statement load can be filled from it.
 let _stmtSnapData = null, _stmtSnapGenerated = 0;
+// Automatic data checks from the same snapshot (`dataChecks.flags`, written by the statements job —
+// scripts/lib/stmt_checks.mjs): tk → [flag + StockAnalysis verdict]. INFORMATION ONLY (see _dcFlagsFor).
+let _dataChecks = null, _dataChecksTs = 0;
 
 // ── GOOGLE DRIVE STORAGE ──
 let GD_TOKEN = null;
@@ -11221,6 +11224,128 @@ function _spikeChip(d, sz){
   const css = big ? 'font-size:8px;padding:1px 6px;margin-left:6px' : 'font-size:8px;padding:0 3px;margin-left:3px';
   return `<span class="spike-chip" title="${escapeHTML(_spikeTip(s))}" style="display:inline-block;font-family:var(--mono);${css};background:#3a2a00;color:#f5a623;border:1px solid #7a5a10;border-radius:3px;vertical-align:middle;cursor:help;white-space:nowrap">⚠ ${big ? 'profit spike ' + s.ratio.toFixed(1) + '×' : 'spike'}</span>`;
 }
+// ── AUTOMATIC DATA CHECKS on new statements — INFORMATION ONLY ──
+// The daily statements job flags surprising NEW figures (newest quarter / year: revenue, net income, total assets,
+// total equity ≥ 3× or ≤ ⅓ of a year earlier or of the recent median, ≈ 1000× units slips, net income > revenue
+// outside banks/insurers, negative revenue, equity > assets) and compares each with StockAnalysis's figure for the
+// same period (verdict confirmed ≤ 5% / unclear 5–15% / disagree > 15% / unverified). Nothing here is read by any
+// score, rank, signal, fair value or the backtest — it only adds badges, notes and highlighted cells.
+// A flag is shown only while the stock's CURRENT figure for that period is the one that was checked (±0.5%): a
+// newer download of the same period from another source makes the server's check out of date, so it is hidden.
+const _DC_LABEL = { revenue: 'revenue', net_income: 'net income', total_assets: 'total assets', total_equity: 'total equity' };
+const _DC_STMT = { revenue: 'is', net_income: 'is', total_assets: 'bs', total_equity: 'bs' };
+function _dcFlagsFor(d){
+  const arr = _dataChecks && d && _dataChecks[d.ticker];
+  if (!Array.isArray(arr) || !arr.length) return [];
+  const raw = d.rawTwelveData || {};
+  return arr.filter(f => {
+    if (!f || !_DC_STMT[f.field] || typeof f.value !== 'number') return false;
+    const rows = raw[f.kind === 'a' ? 'annual' : 'quarterly']?.[_DC_STMT[f.field]];
+    const ym = String(f.period || '').slice(0, 7);
+    const r = Array.isArray(rows) ? rows.find(x => String(x?.fiscal_date || '').slice(0, 7) === ym) : null;
+    const v = r ? _num(r[f.field]) : null;
+    if (v == null) return false;
+    return f.value === 0 ? v === 0 : Math.abs(v - f.value) <= 0.005 * Math.abs(f.value);
+  });
+}
+// 'red' = the second source disagrees with a figure; 'amber' = a figure could not be confirmed (or is 5–15% off);
+// 'ok' = every flagged figure confirmed by the second source; '' = nothing for the screener (mirrors badgeLevel()).
+function _dcLevel(flags){
+  if (!flags || !flags.length) return '';
+  if (flags.some(f => f.verdict === 'disagree')) return 'red';
+  if (flags.some(f => f.verdict === 'unclear' || (f.verdict === 'unverified' && !f.soft))) return 'amber';
+  return flags.every(f => f.verdict === 'confirmed') ? 'ok' : '';
+}
+function _dcAmt(v){
+  if (v == null || !isFinite(v)) return '—';
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  return s + (a >= 1e9 ? (a / 1e9).toFixed(1) + ' bn' : a >= 1e7 ? (a / 1e6).toFixed(0) + ' m' : a >= 1e6 ? (a / 1e6).toFixed(1) + ' m' : a >= 1e3 ? (a / 1e3).toFixed(0) + ' k' : a.toFixed(0));
+}
+// What the second source said, in plain words.
+function _dcVerdictText(f){
+  const sa = f.sa != null ? `StockAnalysis reports ${_dcAmt(f.sa)}` : '';
+  const pct = f.diff != null ? `${(f.diff * 100).toFixed(f.diff < 0.1 ? 1 : 0)}% apart` : '';
+  switch (f.verdict) {
+    case 'confirmed': return `${sa} (agrees)`;
+    case 'unclear': return `${sa} (${pct} — unclear)`;
+    case 'disagree': return `${sa} — the sources DISAGREE (${pct}); scores use the figure shown here, so check the company's own report`;
+    default: return ({
+      'sa-only': 'only StockAnalysis has published this period so far (Yahoo has not yet), so there is no independent second source — checked again automatically when Yahoo has it',
+      'no-period': 'StockAnalysis does not have this period yet — checked again in a few days',
+      'no-page': 'StockAnalysis has no statement page for this stock',
+      'no-mapping': "StockAnalysis's line could not be matched to this figure",
+      'no-value': 'StockAnalysis leaves this figure blank',
+    })[f.why] || 'not checked against a second source yet — the next daily run will';
+  }
+}
+function _dcLine(f){ return `${f.msg} — ${_dcVerdictText(f)}.`; }
+// Compact form for the Settings list: the figure + a few words on the second source.
+function _dcShort(f){
+  const sa = f.sa != null ? `StockAnalysis ${_dcAmt(f.sa)}` : '';
+  const v = f.verdict === 'confirmed' ? `${sa} ✓ agrees` : f.verdict === 'unclear' ? `${sa} (${Math.round((f.diff || 0) * 100)}% apart)` : f.verdict === 'disagree' ? `${sa} — DISAGREE` :
+    ({ 'sa-only': 'only StockAnalysis has it so far', 'no-period': 'not at StockAnalysis yet', 'no-page': 'no 2nd source for this stock', 'no-mapping': 'no matching 2nd-source line', 'no-value': '2nd source blank' })[f.why] || 'not checked yet';
+  return `${f.msg} — ${v}`;
+}
+function _dcTip(flags){
+  return `Automatic data check: ${flags.map(_dcLine).join(' · ')} This is information only — it never changes a score, rank or signal.`;
+}
+// "⚠ check data" chip: red / amber only. STOCK HEADER ('lg'): every red / amber flag. SCREENER + phone card: only
+// what is likely a data ERROR — a second source that disagrees (red), or an impossible figure (negative revenue,
+// equity above total assets, a ~1,000× units slip) that is not confirmed. Unconfirmed big jumps (often real:
+// booms, one-off gains, losses) stay as a note on the stock page, so the screener does not fill with amber chips.
+function _dataCheckChip(d, sz){
+  let fl = []; try { fl = _dcFlagsFor(d); } catch (e) { fl = []; }
+  const big = sz === 'lg', HARD = ['neg_rev', 'eq_gt_assets', 'unit'];
+  let lv = _dcLevel(fl);
+  if (!big && lv === 'amber' && !fl.some(f => HARD.includes(f.check) && f.verdict !== 'confirmed')) lv = '';
+  if (lv !== 'red' && lv !== 'amber') return '';
+  const css = big ? 'font-size:8px;padding:1px 6px;margin-left:6px' : 'font-size:8px;padding:0 3px;margin-left:3px';
+  const col = lv === 'red' ? 'background:var(--rdim);color:#fca5a5;border:1px solid var(--red)' : 'background:#3a2a00;color:#f5a623;border:1px solid #7a5a10';
+  return `<span class="dc-chip dc-${lv}" title="${escapeHTML(_dcTip(fl))}" style="display:inline-block;font-family:var(--mono);${css};${col};border-radius:3px;vertical-align:middle;cursor:help;white-space:nowrap">⚠ check data</span>`;
+}
+// Stock-page note: each flag in plain words (neutral "✓ 2nd source agrees" when every flagged figure was confirmed).
+function _dataCheckNote(d){
+  let fl = []; try { fl = _dcFlagsFor(d); } catch (e) { fl = []; }
+  if (!fl.length) return '';
+  const lv = _dcLevel(fl);
+  const col = lv === 'red' ? '#fca5a5' : lv === 'amber' ? '#f5a623' : 'var(--tx2)';
+  const head = lv === 'ok' ? '✓ 2nd source agrees' : lv === 'red' ? '⚠ Check data — the second source disagrees' : lv === 'amber' ? '⚠ Check data — not confirmed by a second source' : '🔎 Data check';
+  const li = fl.map(f => `<li style="margin:2px 0">${escapeHTML(_dcLine(f))}</li>`).join('');
+  return `<div class="dc-note dc-note-${lv || 'info'}" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--b1);color:${col};line-height:1.5"><b>${head}</b> — surprising new figure${fl.length > 1 ? 's' : ''}, checked automatically against StockAnalysis:<ul style="margin:3px 0 2px 14px;padding:0;color:var(--tx2)">${li}</ul><span style="color:var(--tx3)">Information only: scores, rank and signal use the reported figures unchanged. Flagged cells are highlighted in the Quarterly / Annual statement tables.</span></div>`;
+}
+// Statement-table cells: "YYYY-MM|field" → { lv, tip } for the flags of this table (kind 'q' or 'a').
+function _dcCellMap(d, isQ){
+  const m = new Map();
+  let fl = []; try { fl = _dcFlagsFor(d); } catch (e) { fl = []; }
+  for (const f of fl) {
+    if ((f.kind === 'a') === !!isQ) continue;
+    const k = String(f.period).slice(0, 7) + '|' + f.field, one = _dcLevel([f]) || 'info';
+    const prev = m.get(k);
+    const rank = { red: 3, amber: 2, info: 1, ok: 0 };
+    m.set(k, { lv: prev && rank[prev.lv] > rank[one] ? prev.lv : one, tip: (prev ? prev.tip + ' · ' : 'Data check: ') + _dcLine(f) });
+  }
+  return m;
+}
+// Settings → Data status: how many stocks are flagged, with a list (tap → stock page).
+function _dcStatusHTML(){
+  if (!_dataChecks) return '';
+  const rows = [];
+  for (const d of (allData || [])) {
+    let fl = []; try { fl = _dcFlagsFor(d); } catch (e) { fl = []; }
+    if (!fl.length) continue;
+    rows.push({ d, fl, lv: _dcLevel(fl) });
+  }
+  const order = { red: 0, amber: 1, '': 2, ok: 3 };
+  rows.sort((a, b) => order[a.lv] - order[b.lv] || a.d.ticker.localeCompare(b.d.ticker));
+  const nDis = rows.filter(r => r.lv === 'red').length, nAmb = rows.filter(r => r.lv === 'amber').length, nOk = rows.filter(r => r.lv === 'ok').length;
+  const when = _dataChecksTs ? new Date(_dataChecksTs).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+  if (!rows.length) return `<div id="dc-status" style="margin-top:4px">🔎 <b>Data checks:</b> no surprising new figures${when ? ` (${escapeHTML(when)})` : ''}.</div>`;
+  const icon = lv => lv === 'red' ? '<span style="color:#fca5a5">⚠</span>' : lv === 'amber' ? '<span style="color:#f5a623">⚠</span>' : lv === 'ok' ? '<span style="color:var(--green)">✓</span>' : '<span style="color:var(--tx3)">·</span>';
+  const li = rows.map(r => `<li style="margin:3px 0;cursor:pointer" onclick="openModalByTicker(${_jsArg(r.d.ticker)})">${icon(r.lv)} <b>${escapeHTML(r.d.ticker.replace('.SR', ''))}</b> ${escapeHTML(getStockName(r.d))}: <span style="color:var(--tx3)">${escapeHTML(r.fl.map(_dcShort).join(' · '))}</span></li>`).join('');
+  return `<details id="dc-status" style="margin-top:4px"><summary style="cursor:pointer">🔎 <b>Data checks:</b> ${rows.length} stock${rows.length === 1 ? '' : 's'} flagged (${nDis} where the sources disagree${nAmb ? `, ${nAmb} not confirmed` : ''}${nOk ? `, ${nOk} confirmed by StockAnalysis` : ''})${when ? ` · ${escapeHTML(when)}` : ''}</summary>` +
+    `<div style="color:var(--tx3);margin:3px 0">Surprising new figures in the latest statements, checked against StockAnalysis. Information only — never used in scores. Tap a stock to open it.</div><ul style="margin:2px 0 0 14px;padding:0">${li}</ul></details>`;
+}
+
 // Short words for the Strategy card / radar rows ('' when no spike).
 function _spikeShort(d){
   let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
@@ -12302,8 +12427,8 @@ function renderTable(){
       : '';
     return`<tr class="data-row" onclick="openModal(${start+i})" onmouseenter="gdPrefetch(${start+i})"${d._delisted?` style="opacity:.45" title="Possibly delisted/suspended — no quote from Yahoo Finance for 35+ days"`:''}>
       <td class="rk col-rk" title="${rkTip}">${rk!=null?rk:'<span class="nav">—</span>'}</td>
-      <td class="tk col-tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}${rk!=null?`<span class="mob-rk" style="display:none" title="${rkTip}">#${rk}</span>`:''}<span class="mob-sig mob-sig-b badge ${sig.cls}" style="display:none">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?`<span class="mob-sig mob-sig-b" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}${(!unscored&&_spikeChip(d))?`<span class="mob-sig" style="display:none">${_spikeChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
-      <td class="col-co" title="${escapeHTML(d.name)}" style="color:var(--tx)">${escapeHTML(getStockName(d))}${earningsBadge}${unscored?'':_valueTrapChip(d)+_spikeChip(d)}</td>
+      <td class="tk col-tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}${rk!=null?`<span class="mob-rk" style="display:none" title="${rkTip}">#${rk}</span>`:''}<span class="mob-sig mob-sig-b badge ${sig.cls}" style="display:none">${unscored?'—':sig.label}</span>${(!unscored&&sig.label==='Buy')?`<span class="mob-sig mob-sig-b" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}${(!unscored&&_spikeChip(d))?`<span class="mob-sig" style="display:none">${_spikeChip(d)}</span>`:''}${_dataCheckChip(d)?`<span class="mob-sig" style="display:none">${_dataCheckChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
+      <td class="col-co" title="${escapeHTML(d.name)}" style="color:var(--tx)">${escapeHTML(getStockName(d))}${earningsBadge}${unscored?'':_valueTrapChip(d)+_spikeChip(d)}${_dataCheckChip(d)}</td>
       <td class="col-px" style="min-width:52px"><span class="pv">${hasPx?d.price.toFixed(2):'—'}</span>${lv}</td>
       <td class="${cc} col-chg" style="min-width:44px">${cs}</td>
       <td class="col-pe"><span style="font-family:var(--mono);font-size:10px;color:var(--tx)">${d.pe!=null?d.pe.toFixed(1):'<span class="nav">—</span>'}</span></td>
@@ -12585,7 +12710,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${sig.label==='Buy'?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -13085,6 +13210,7 @@ function buildOverview(d){
     <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)"> / 100 &nbsp;·&nbsp; <span style="color:var(--green)">70+ Strong</span> &nbsp;<span style="color:var(--amb)">50–70 Average</span> &nbsp;<span style="color:var(--red)">&lt;50 Weak</span></span>
     ${(()=>{ try { return `<div class="trend-rule" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--b1);color:var(--tx2);line-height:1.5" ${T('trend200')}>${_trendRuleLine(d)}</div>`; } catch(e){ return ''; } })()}
     ${(()=>{ try { const s=_profitSpike(d); return s&&s.flag?`<div class="spike-note" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--b1);color:#f5a623;line-height:1.5">⚠ ${escapeHTML(_spikeTip(s))}</div>`:''; } catch(e){ return ''; } })()}
+    ${(()=>{ try { return _dataCheckNote(d); } catch(e){ return ''; } })()}
   </div>
   <div class="secl">Market & Valuation</div>
   <div class="mgrid4">
@@ -13895,6 +14021,9 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
   // in italics; the stored statements are never modified.
   const { is, bs, cf } = _stmtFillGaps(data || {}, isQ ? stockObj?.rawTwelveData?.annual : null, isQ);
   const _anyCalc = [is, bs, cf].some(rows => (rows || []).some(r => r._calc && Object.keys(r._calc).length));
+  // Cells flagged by the automatic data check (display only — the figures are shown exactly as stored)
+  let _dcMap = new Map(); try { _dcMap = _dcCellMap(stockObj, isQ); } catch (e) {}
+  const DC = (rows, f) => (rows || []).map(r => _dcMap.get(String(r?.fiscal_date || '').slice(0, 7) + '|' + f) || null);
   const noData = (arr) => !arr || !arr.length;
   // Refetch bar — lets the user pull the very latest filed statement, bypassing all caches.
   const _gdSt = (typeof gdGetStatement === 'function') ? gdGetStatement(ticker) : null;
@@ -13941,6 +14070,12 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
           const trStyle = isDim ? 'opacity:.7' : '';
           const cells = row.vals.map((v, ci) => {
             if (!v || v === '—') return `<td style="color:var(--tx3)">—</td>`;
+            const dc = row.dc?.[ci];
+            if (dc) {
+              const bg = dc.lv === 'red' ? 'rgba(239,68,68,.22)' : dc.lv === 'amber' ? 'rgba(245,166,35,.22)' : 'rgba(148,163,184,.14)';
+              const ol = dc.lv === 'red' ? 'var(--red)' : dc.lv === 'amber' ? '#f5a623' : 'var(--b2)';
+              return `<td class="${String(v).startsWith('-')?'ft-neg':'ft-pos'} dc-cell dc-cell-${dc.lv}" style="background:${bg};box-shadow:inset 0 0 0 1px ${ol};cursor:help" data-tip="${escapeHTML(dc.tip)}">${v}</td>`;
+            }
             const why = row.calc?.[ci];
             if (why) {
               const neg = String(v).startsWith('-');
@@ -14024,7 +14159,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
       return (v - prv) / Math.abs(prv);
     });
     const rows = [
-      {label:'Revenue',          tip:TIPS.revenue,        vals: is.map(r => fmtSAR(r.revenue)), calc: CALC(is, 'revenue')},
+      {label:'Revenue',          tip:TIPS.revenue,        vals: is.map(r => fmtSAR(r.revenue)), calc: CALC(is, 'revenue'), dc: DC(is, 'revenue')},
       {label:'Rev Growth YoY',   tip:TIPS.rev_growth,     vals: revGrowth.map(fmtPct), type:'pct'},
     ];
     if (isQ) rows.push({label:`Rev Growth ${PP}`, tip:TIPS_PP('revenue'), vals: ppGrowth(is, 'revenue').map(fmtPct), type:'pct'});
@@ -14043,7 +14178,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
         return (!isNaN(oi) && !isNaN(rv) && rv !== 0) ? fmtPct(oi/rv) : '—';
       }), type:'pct'});
     }
-    rows.push({label:'Net Income',     tip:TIPS.net_income,     vals: is.map(r => fmtSAR(r.net_income)), calc: CALC(is, 'net_income')});
+    rows.push({label:'Net Income',     tip:TIPS.net_income,     vals: is.map(r => fmtSAR(r.net_income)), calc: CALC(is, 'net_income'), dc: DC(is, 'net_income')});
     rows.push({label:'Net Inc Growth YoY', tip:TIPS.net_inc_growth, vals: niGrowth.map(fmtPct), type:'pct'});
     if (isQ) rows.push({label:`Net Inc Growth ${PP}`, tip:TIPS_PP('net income'), vals: ppGrowth(is, 'net_income').map(fmtPct), type:'pct'});
     if (!isFinancial) {
@@ -14073,9 +14208,9 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     const niByYear = {};
     if (is) is.forEach(r => { if (r.fiscal_date) niByYear[_pk(r.fiscal_date)] = parseFloat(r.net_income); });
     const rows = [
-      {label:'Total Assets',   tip:TIPS.total_assets, vals: bs.map(r => fmtSAR(r.total_assets)), calc: CALC(bs, 'total_assets')},
+      {label:'Total Assets',   tip:TIPS.total_assets, vals: bs.map(r => fmtSAR(r.total_assets)), calc: CALC(bs, 'total_assets'), dc: DC(bs, 'total_assets')},
       {label:'Total Liab.',    tip:TIPS.total_liab,   vals: bs.map(r => fmtSAR(r.total_liabilities)), calc: CALC(bs, 'total_liabilities')},
-      {label:'Total Equity',   tip:TIPS.total_equity, vals: bs.map(r => fmtSAR(r.total_equity)), calc: CALC(bs, 'total_equity')},
+      {label:'Total Equity',   tip:TIPS.total_equity, vals: bs.map(r => fmtSAR(r.total_equity)), calc: CALC(bs, 'total_equity'), dc: DC(bs, 'total_equity')},
     ];
     if (isFinancial) {
       rows.push({label:'Equity/Assets', tip:TIPS.equity_assets, vals: bs.map(r => {
@@ -14240,7 +14375,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     <b>Income Statement</b> = what the company earned (Revenue → Net Income). &nbsp;
     <b>Balance Sheet</b> = what it owns and owes (Assets, Debt, Equity). &nbsp;
     <b>Cash Flow</b> = actual cash generated (Operating CF) vs spent (CapEx). &nbsp;
-    Green numbers = positive/growing · Red = negative/declining · YoY rows compare with the same period a year earlier${isQ ? `, ${PP} rows with the previous ${_semi ? 'half-year' : 'quarter'}` : ''}.${_anyCalc ? ' <i>Italic</i> figures are calculated from other reported numbers (tap one to see how).' : ''}
+    Green numbers = positive/growing · Red = negative/declining · YoY rows compare with the same period a year earlier${isQ ? `, ${PP} rows with the previous ${_semi ? 'half-year' : 'quarter'}` : ''}.${_anyCalc ? ' <i>Italic</i> figures are calculated from other reported numbers (tap one to see how).' : ''}${_dcMap.size ? ' <span class="dc-legend" style="color:#f5a623">Highlighted</span> figures were flagged by the automatic data check and compared with StockAnalysis (tap one; information only — not used to change any score).' : ''}
   </div>`;
   const _annYrs = (is?.length || bs?.length || cf?.length) || 0;
   const _annLbl = period === 'quarterly' ? '' : (_annYrs > 1 ? `${_annYrs}-Year ` : '');
@@ -16325,6 +16460,10 @@ async function loadRepoStatements() {
     if (!snap?.statements || !snap.generated) return 0;
     if (Date.now() - snap.generated > 45*24*36e5) return 0; // ignore >45-day-old statements
     _stmtSnapData = snap.statements; _stmtSnapGenerated = snap.generated;
+    // Automatic data checks (additive field; older snapshots have none) — display only, never scored.
+    const _dc = snap.dataChecks;
+    _dataChecks = (_dc && _dc.v === 1 && _dc.flags && typeof _dc.flags === 'object') ? _dc.flags : null;
+    _dataChecksTs = _dataChecks ? (+_dc.ts || 0) : 0;
     _updateFinLastFetched(Math.max(snap.generated, +localStorage.getItem('tasi_fin_last_fetched') || 0));
     const idxMap = new Map(allData.map((d, i) => [d.ticker, i]));
     const nn = s => { let k = 0; for (const key of ['is','bs','cf']) for (const r of (s?.[key] || [])) for (const v of Object.values(r)) if (v != null) k++; return k; };
@@ -16351,7 +16490,7 @@ async function loadRepoStatements() {
       computeSectorMedianPE();
       doFilter(); updateMetrics(); updateMarketPEStats();
       console.log(`[Statements] Seeded ${applied} stocks from statements snapshot (${new Date(snap.generated).toISOString().slice(0,10)})`);
-    }
+    } else if (_dataChecks && Object.keys(_dataChecks).length) { try { doFilter(); } catch(e){} }   // show the data-check badges
     _stmtAutoStatusRender();
     _scheduleFairValues();
     return applied;
@@ -16369,7 +16508,7 @@ function _stmtAutoStatusRender() {
   const when = _stmtSnapGenerated ? new Date(_stmtSnapGenerated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : null;
   el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements every day (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
     (lq ? ` <b>${have}</b> of ${st.length} stocks have the latest due quarter (${qLbl}); the rest have not published it yet or no source has it.` : '') +
-    ` Press 📊 only if you need a stock sooner.`;
+    ` Press 📊 only if you need a stock sooner.` + _dcStatusHTML();
 }
 
 // Proxied quotes travel through third-party CORS proxies that could rewrite bodies.
