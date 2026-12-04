@@ -1077,7 +1077,70 @@ const DAY = 864e5;
   const bJ = B({ ticker: 'SPLIT', closes: scJ, timestamps: ts });
   ok(Math.abs(bJ - b1) < 0.15, `a split-like jump in raw closes is ignored (${bJ && bJ.toFixed(2)} vs ${b1.toFixed(2)})`);
   eq(B({ ticker: 'SHORT', closes: sc.slice(0, 100), timestamps: ts.slice(0, 100) }), null, 'under ~6 months of history → no beta (sector default used)');
-  eq(G('DCF_VER') >= 2, true, 'cached fair values carry a method version (v2 = own beta vs TASI)');
+  eq(G('DCF_VER') >= 3, true, 'cached fair values carry a method version (v3 = own beta vs TASI on the repaired prices)');
+
+  // ── beta reads the REPAIRED price series (2026-12-04): Yahoo bad ticks / splits it listed but did not apply ──
+  const evSet = (tk, v) => vm.runInContext(`_corpEv[${JSON.stringify(tk)}] = ${JSON.stringify(v)}; _corpEvVer++;`, ctx);
+  const evDel = tk => vm.runInContext(`delete _corpEv[${JSON.stringify(tk)}]; _corpEvVer++;`, ctx);
+  const rawBeta = (tk, c) => B({ ticker: tk, closes: c, timestamps: ts.slice(0, c.length), _bt: { tMs: 0 } });   // a clone without betaCloses reads its closes as given
+  const S0 = 450;
+  // (a) 6-for-5 bonus issue listed by Yahoo but NOT applied: closes before it are the old, 1.2× higher prices → a −16.7% step
+  //     (inside the ±35% weekly filter, so the raw beta swallows a fake crash week)
+  const bonusRaw = sc.map((v, i) => i < S0 ? v * 1.2 : v), bonusCopy = bonusRaw.slice();
+  evSet('BONUS.SR', { d: [], s: [[ts[S0], 6, 5]] });
+  const dB = { ticker: 'BONUS.SR', isNomu: false, closes: bonusRaw, timestamps: ts };
+  const bRep = B(dB), bRaw = rawBeta('BONUS.SR-raw', bonusRaw);
+  ok(Math.abs(bRep - b1) < 1e-6, `unapplied 6-for-5 bonus issue: beta on the repaired closes = beta on the clean series (${bRep && bRep.toFixed(4)} vs ${b1.toFixed(4)})`);
+  ok(bRaw != null && Math.abs(bRaw - b1) > 1e-4, `… while the raw closes give another beta (${bRaw && bRaw.toFixed(4)}: one fake −16.7% week)`);
+  eq([dB.closes === bonusRaw, JSON.stringify(bonusRaw) === JSON.stringify(bonusCopy)], [true, true], 'raw closes untouched (same array, same values) — the repair is a separate series');
+  eq(G('_betaCloses')(dB) === G('_btCleanFor')(dB).c, true, 'live beta reads the SAME repaired array as momentum / the 200-day trend / the backtest (_btCleanFor)');
+  // (b) 1-for-4.5 consolidation not applied (2001.SR, July 2026): a +350% step — the ±35% filter dropped that week, the repair keeps it
+  const consRaw = sc.map((v, i) => i < S0 ? v / 4.5 : v);
+  evSet('CONS.SR', { d: [], s: [[ts[S0], 1, 4.5]] });
+  ok(Math.abs(B({ ticker: 'CONS.SR', isNomu: false, closes: consRaw, timestamps: ts }) - b1) < 1e-6, 'unapplied 1-for-4.5 consolidation: repaired beta = clean-series beta');
+  // (c) one-day bad tick (+30%, straight back) on a weekly sampling day — repaired = replaced by the previous close
+  const tickRaw = sc.slice(); tickRaw[519] = +(sc[518] * 1.3).toFixed(6);
+  const bTickRep = B({ ticker: 'TICK1.SR', isNomu: false, closes: tickRaw, timestamps: ts }), bTickRaw = rawBeta('TICK1.SR-raw', tickRaw);
+  ok(Math.abs(bTickRep - b1) < 0.02 && Math.abs(bTickRaw - b1) > 2 * Math.abs(bTickRep - b1), `bad tick: repaired beta ${bTickRep && bTickRep.toFixed(3)} ≈ clean ${b1.toFixed(3)} (raw ${bTickRaw && bTickRaw.toFixed(3)})`);
+  // (d) a split that arrives LATER (dividend/split events loaded after the closes) gives a fresh beta, not the cached raw one
+  const lateRaw = sc.map((v, i) => i < S0 ? v * 1.2 : v), dL = { ticker: 'LATE.SR', isNomu: false, closes: lateRaw, timestamps: ts };
+  evDel('LATE.SR');
+  const bLate0 = B(dL);
+  evSet('LATE.SR', { d: [], s: [[ts[S0], 6, 5]] });
+  const bLate1 = B(dL);
+  ok(Math.abs(bLate0 - bRaw) < 1e-9 && Math.abs(bLate1 - b1) < 1e-6, `split events arriving later → beta recomputed on the repaired closes (${bLate0 && bLate0.toFixed(4)} → ${bLate1 && bLate1.toFixed(4)})`);
+  // (e) closes extended IN PLACE (same arrays): the cleaner's memo is stale → repaired afresh, never the raw closes
+  const ipRaw = bonusRaw.slice(0, N - 1), ipTs = ts.slice(0, N - 1);
+  evSet('INPL.SR', { d: [], s: [[ts[S0], 6, 5]] });
+  const dI = { ticker: 'INPL.SR', isNomu: false, closes: ipRaw, timestamps: ipTs };
+  G('_btCleanFor')(dI); B(dI);
+  ipRaw.push(bonusRaw[N - 1]); ipTs.push(ts[N - 1]);
+  ok(Math.abs(B(dI) - b1) < 1e-6, 'closes extended in place: beta still read on freshly repaired closes (not the stale memo, not the raw closes)');
+  evDel('INPL.SR');
+
+  // ── POINT-IN-TIME in backtest clones: beta repairs the RAW closes ≤ t, never the fully repaired series cut at t ──
+  // Bad tick at 500..502 that reverses on 503: the full repair (which sees the reversal) flattens it; at t = day 501 nobody
+  // could know yet that it was a glitch.
+  const ptRaw = sc.slice(); for (const k of [500, 501, 502]) ptRaw[k] = +(sc[499] * 1.3).toFixed(6);
+  const ptFull = G('_btCleanCloses')(ptRaw, ts, null, false).c;
+  eq([ptFull[501], ptFull[499]], [ptFull[499], ptFull[499]], 'full repair flattened the bad tick (uses the reversal on day 503)');
+  const base = { ticker: 'PIT.SR', name: 'PIT', sector: 'Industrial', isNomu: false, closes: ptFull, rawCloses: ptRaw, timestamps: ts, price: ptRaw[N - 1], mktCap: null, rawTwelveData: {} };
+  const tMs501 = ts[501] * 1000 + 3600e3, cAt = { divs: [], splits: null, sfTl: null, steps: [], noScore: true };
+  const h501 = G('_btStockAt')(base, tMs501, cAt);
+  eq([h501.closes.length, JSON.stringify(h501.betaCloses) === JSON.stringify(ptRaw.slice(0, 502))], [502, true], 'clone at day 501: beta closes = the raw closes ≤ t (the tick is not recognised yet — no reversal seen)');
+  const bPit = B(h501), bCutFull = rawBeta('PIT-cutfull', ptFull.slice(0, 502)), bCutRaw = B({ ticker: 'PIT-cutraw', closes: ptRaw.slice(0, 502), timestamps: ts.slice(0, 502), _bt: { tMs: tMs501 } });
+  ok(bPit != null && bCutFull != null && bPit === bCutRaw && Math.abs(bPit - bCutFull) > 1e-4, `NO LOOK-AHEAD: clone beta ${bPit && bPit.toFixed(4)} from data ≤ t, not ${bCutFull && bCutFull.toFixed(4)} (full repair cut at t)`);
+  const h510 = G('_btStockAt')(base, ts[510] * 1000 + 3600e3, cAt);
+  eq(JSON.stringify(h510.betaCloses) === JSON.stringify(ptFull.slice(0, 511)), true, 'clone at day 510 (reversal seen): the point-in-time repair = the full repair');
+  const hSame = G('_btStockAt')(Object.assign({}, base, { closes: sc, rawCloses: sc }), tMs501, cAt);
+  eq([hSame.betaCloses, B(hSame) === rawBeta('PIT-same', sc.slice(0, 502))], [null, true], 'no repair (rawCloses === closes): nothing recomputed, beta reads the clone\'s closes');
+  // a split listed AFTER t is not used at t
+  const spBase = { ticker: 'SPL.SR', name: 'SPL', sector: 'Industrial', isNomu: false, closes: sc, rawCloses: bonusRaw, timestamps: ts, price: sc[N - 1], mktCap: null, rawTwelveData: {} };
+  const hBefore = G('_btStockAt')(spBase, ts[S0 - 1] * 1000 + 3600e3, Object.assign({}, cAt, { splits: [[ts[S0], 6, 5]] }));
+  eq(JSON.stringify(hBefore.betaCloses) === JSON.stringify(bonusRaw.slice(0, S0)), true, 'split listed after t: not applied at t (raw closes ≤ t; same returns anyway — a uniform rescale)');
+  const hAfter = G('_btStockAt')(spBase, ts[S0 + 5] * 1000 + 3600e3, Object.assign({}, cAt, { splits: [[ts[S0], 6, 5]] }));
+  ok(Math.abs(B(hAfter) - rawBeta('SPL-clean', sc.slice(0, S0 + 6))) < 1e-9, 'split listed by t: applied — clone beta = beta on the clean series ≤ t');
+  for (const tk of ['BONUS.SR', 'CONS.SR', 'LATE.SR']) evDel(tk);
   vm.runInContext('tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null };', ctx);
 }
 

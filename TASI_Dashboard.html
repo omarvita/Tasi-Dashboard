@@ -13851,9 +13851,13 @@ function _betaCloses(d) {
   const t = d && d.timestamps, n = Array.isArray(t) ? t.length : -1;
   if (!d || !Array.isArray(d.closes) || d.closes.length !== n) return null;
   if (d._bt) return Array.isArray(d.betaCloses) && d.betaCloses.length === n ? d.betaCloses : d.closes;
-  let cl = null;
-  try { cl = _btCleanFor(d); } catch (e) { cl = null; }
-  return cl && Array.isArray(cl.c) && cl.c.length === n ? cl.c : d.closes;
+  const ok = c => Array.isArray(c) && c.length === n && c[n - 1] === d.closes[n - 1];
+  let c = null;
+  try { const cl = _btCleanFor(d); c = cl && cl.c; } catch (e) { c = null; }
+  if (!ok(c)) {   // _btCleanFor's memo is keyed by the array — closes edited in place → repair afresh (as _displaySeries)
+    try { c = _btCleanCloses(d.closes, t, (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null, d.isNomu).c; } catch (e) { c = null; }
+  }
+  return ok(c) ? c : d.closes;
 }
 function _betaVsTasi(d) {
   const c = _betaCloses(d), t = d && d.timestamps, T = typeof tasiIndex !== 'undefined' ? tasiIndex : null;
