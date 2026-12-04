@@ -130,7 +130,7 @@ function paneKeys(fnName, varName) {
   eq(used.every(k => ids('bt').includes(k)) && ids('bt').every(k => used.includes(k)), true, `_btPanelHTML: fills exactly the backtest tabs (${used.join(', ')})`);
   eq(/return above \+ _ptabPanesHTML\('bt', B\);/.test(src), true, '_btPanelHTML returns the results line + panes');
   eq(/const above = [^\n]*Results from[^\n]*\+ _btStatusHTML\(\);/.test(src), true, 'results line and run-status line sit above the panes (every tab)');
-  eq(/B\.lab = _btLabHTML\(res\) \+ _btMarketHTML\(res\);/.test(src) && /B\.assets = _btAssetSectionHTML\(res\);/.test(src), true, 'lab + market filters → Strategy lab; gold & bitcoin → Gold & Bitcoin');
+  eq(/B\.lab = _btLabHTML\(res\) \+ _btMarketHTML\(res\);/.test(src) && /B\.assets = _btAssetSectionHTML\(res\) \+ _rsiFSectionHTML\(res\);/.test(src), true, 'lab + market filters → Strategy lab; gold & bitcoin models + 📉 RSI Full Forecast → Gold & Bitcoin');
   eq(/B\.live = _paperLiveHTML\(\);/.test(src), true, 'live track record (data/paper.json) → 📈 Live record tab');
   eq(/\$\{_paperLiveHTML\(\)\}`;/.test(src), true, 'live record also shown when there are no backtest results yet (no tabs then)');
 }
