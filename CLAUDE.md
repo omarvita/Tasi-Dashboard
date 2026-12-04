@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 36; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 84; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -35,7 +35,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   DCF/fair value `computeValuation`/`compositeFV` (~9900–10700); market valuation
   `_mpeCalc`, `_marketConditions`, `_buildMktValHistory`, `_capeSeriesFromRecon`,
   `_computeOverallScore` (~12950–14300).
-- `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day).
+- `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day; also GDP: `gdp` World Bank annual,
+  `gdpQ` IMF QNEA quarterly, `gdpF` IMF WEO annual forecasts — see the 2026-12-04 QUARTERLY GDP entry).
 - `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY 03:00 UTC; backtest.yml re-runs after it via workflow_run) — Yahoo,
   then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
 - `scripts/build_signals.mjs` → `data/signals.json` (Action `signals.yml` after every successful market-data / statements run;
@@ -993,3 +994,48 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   same deadline day (45/90-day lag, no real filing dates) → step days such as 2022-11-14; DY sum steps with quarterly cash-flow timing.
 - 2026-12-04 (v20261204g, DEPLOYED): market valuation review merged (agent entry above). Guide v3.2. Backtest market-overlay rows will
   shift slightly on the next server run (they read `_buildMktValHistory`).
+- 2026-12-04 QUARTERLY GDP FOR THE BUFFETT INDICATOR (agent branch, NOT deployed — no V bump/changelog; guide version line not
+  bumped — coordinator). Owner: switch the Buffett denominator to quarterly Saudi GDP (trailing 4 quarters), automatically.
+  DATA JOB (`scripts/fetch_market_data.mjs`, after `fetchGDP`): `fetchGDPQuarterly(get, wbAnnual)` — IMF SDMX 2.1
+  `https://api.imf.org/external/sdmx/2.1/data/QNEA/SAU..?startPeriod=2010` (Accept: application/json; verified from a GitHub runner
+  2026-12-04; GASTAT / Saudi open data NOT reachable; WB GEM is annual only), `parseImfQnea` decodes SDMX-JSON 1.0 or 2.0 BY DIMENSION
+  IDS (series SAU.B1GQ.V.NSA.XDC.Q = nominal, current prices, NOT seasonally adjusted, SAR; observation strings → numbers; UNIT_MULT
+  applied only if raw is implausible and scaled fits), `validateGdpQ` (≥ 8 quarters, each SAR 0.1–10 tn, gaps reported/kept, every
+  complete calendar year vs World Bank within −20 %/+25 % — catches SAAR/USD), `mergeGdpQ(prev, fresh)` (union, same quarter → fresh =
+  revision, fresh null → previous block unchanged). `fetchGDPForecast` — IMF DataMapper `…/datamapper/api/v1/NGDP/SAU` (billions →
+  SAR, years ≥ 2000, units check), `parseWeoNgdp`, `mergeGdpF`. ADDITIVE snapshot fields `gdpQ:{src:'IMF QNEA (GASTAT)', series,
+  fetched, q:{'YYYY-Qn':SAR}}`, `gdpF:{src:'IMF WEO', fetched, y:{year:SAR}}`; `gdp` (World Bank) unchanged. Never fatal; written via
+  `writeDataJSON` (encryption path unchanged). Log: "GDP quarterly: 65 quarters 2010-Q1 → 2026-Q1 (latest 1.274 tn SAR; last 4 quarters
+  2025-Q2…2026-Q1 = 4.851 tn) · N new, M revised" (+ "YYYY four quarters = 99.7% of the World Bank year"), "GDP forecast (IMF WEO): 32
+  years 2000–2031, 2026 = … tn SAR"; on failure "… — fetch failed, previous quarters carried forward".
+  PAGE: state `_GDP` {seed (frozen copy of SAUDI_GDP_BY_YEAR), seedFcstFrom 2026, wb, weo, qMap, q[{key,i,endMs,availMs,v}], meta[year]
+  {kind,src}}; `_GDPQ_LAG_MS` 100 d (a quarter counts from quarter end + 100 d: GASTAT flash ~40 d, full accounts ~90 d, IMF copy later),
+  `_GDPQ_STALE_MS` 400 d (latest known quarter older → feed stopped → annual). `gdpForBuffett(tMs, opts)` → {value, basis 'ttm4q'|
+  'annual'|'forecast', label "4 quarters to Q1 2026", src, q0, q1 | why}: `_gdpQAt` (latest 4 CONSECUTIVE quarters with availMs ≤ t)
+  else `_gdpAnnualAt` (mid-year interpolation as before on the effective table, rebuilt by `_gdpRebuildAnnual`: World Bank > IMF WEO >
+  seed; 'forecast' when a forecast year carries weight); opts.quarterly === false forces annual. `gdpAt` = annual path (kept).
+  `applyGdpFromSnapshot(gdp, gdpQ, gdpF)` merges all three, returns #changed years+quarters (old 1-arg calls unchanged); loadRepoSnapshot
+  then resets `_mktValHistCache` and re-renders an open market panel. `SAUDI_GDP_INFO`/`SAUDI_GDP_SAR` = gdpForBuffett(now), refreshed in
+  `_marketConditions`. `_buildMktValHistory`: buffett = capExA ÷ gdpForBuffett(A.t).value, rows gain `gdp`, `gdpBasis` (point-in-time;
+  revised figures). UI: tile tooltip `_gdpInfoTxt` ("GDP: last 4 quarters to Q1 2026, SAR 4.85 tn — IMF Quarterly National Accounts
+  (source: GASTAT); a quarter counts from 100 days after it ends"), tile sub-label "⚠ annual GDP" / "⚠ GDP forecast" only on fallback,
+  `_MKT_IND_DESC.buffett` getter, `_gdpHistTxt` in `_mktHistNote('buffett')` (basis, lag, last point's quarters, # fallback days),
+  breakdown: GDP line = row.gdp (steps per quarter), title/legend with the quarters + source + "Data: IMF, World Bank (CC BY 4.0)".
+  BEFORE/AFTER (cap ex-Aramco 2.840 tn, snapshot 2026-12-04): GDP 5.208 tn (typed-in 2026 IMF forecast, clamped) → 4.851 tn (2025-Q2…
+  2026-Q1, all four = real probe values); Buffett ex-Aramco 54.5 % → 58.6 % (tile 55 → 59 %), incl. Aramco 180 → 193 %, percentile
+  2nd → 3rd. History: early 2022 reads higher than before (e.g. 2022-01-04 67 % → ~85 % with the fixture) because the 2021–22 GDP boom
+  was not yet published (the old interpolation used future annual GDP = look-ahead). Until the first market-data run writes gdpQ the
+  page shows exactly the old values (verified 0.5453737… identical) with "⚠ GDP forecast" on the tile.
+  Tests: tests/gdp.test.mjs 84 (fixtures tests/fixtures/imf_qnea_sau.json — SDMX-JSON shape, 2025-Q1…2026-Q1 real probe values, older
+  quarters a SYNTHETIC split of the World Bank years, decoy USD/SA/constant/consumption series; imf_weo_ngdp_sau.json illustrative):
+  id-based decoding (reordered values/series/periods, "2025Q1" period ids, 2.0 wrapper, missing series → null, UNIT_MULT), validation, merge/carry, WEO,
+  fetchers with injected getter, TTM, 100-day lag for every quarter, fallback order, gap/stale, revisions; mutation-checked (8/8 killed).
+  market_valuation +6 (history: each day's GDP ≡ brute-force last-4-public-quarters, steps only on 100-day marks, note text). run_tests
+  GDP extraction updated (398 unchanged). Signals builder (new code + snapshot with fixture gdpQ/gdpF vs baseline): 247/247 stocks,
+  weights, counts, market dial, assets, paper record identical. Smoke 390 px (scratchpad gdpq/smoke.mjs): full / gap / no-gdpQ
+  snapshots — 0 page errors, no horizontal overflow, tile + history + breakdown OK. Offline data-job run with mocked fetch (scratchpad
+  gdpq/e2e.sh): first run 65 new; revision run "1 new, 1 revised" written; encrypted write + carry-forward from an encrypted previous
+  snapshot OK. DEPLOY: the push of scripts/fetch_market_data.mjs triggers a market-data run — check its log for the two "GDP quarterly"
+  lines (≥ 8 quarters, "four quarters = ~100% of the World Bank year") and "GDP forecast (IMF WEO)"; a rejection/failure only logs a
+  warning (tile keeps "⚠ GDP forecast" until it works). OPEN: real IMF reply shape only probed, not fixture-identical (decoder is
+  id-based + tolerant); revisions vintage not tracked (latest figures for past quarters).
