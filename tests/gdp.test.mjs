@@ -141,6 +141,8 @@ const Q = S.parseImfQnea(clone(FIX_Q));
   eq([F[2026], F[2031], F[2000], F[1999]], [5040648000000, 6301877000000, Math.round(FIX_F.values.NGDP.SAU[2000] * 1e9), undefined], 'WEO: billions → SAR, years from 2000');
   eq(S.parseWeoNgdp({ values: { NGDP: { SAU: { 2024: 4.7, 2025: 4.8, 2026: 5.0, 2027: 5.2, 2028: 5.4 } } } }), null, 'WEO: trillions instead of billions (units) → null');
   eq([S.parseWeoNgdp(null), S.parseWeoNgdp({ values: {} }), S.parseWeoNgdp({ values: { NGDP: { SAU: { 2026: 5000 } } } })], [null, null, null], 'WEO: junk / too few years → null');
+  const usd = S.parseWeoNgdp({ values: { NGDPD: { SAU: { 2022: 1239, 2023: 1219, 2024: 1254, 2025: 1277, 2026: 1389 } } } }, 'NGDPD', 3.75);
+  eq([usd && usd[2025], usd && usd[2026]], [Math.round(1277 * 3.75 * 1e9), Math.round(1389 * 3.75 * 1e9)], 'WEO NGDPD (US$ bn) × 3.75 peg → SAR');
   const b1 = S.mergeGdpF(null, F, 1);
   eq([b1.block.src, Object.keys(b1.block.y).length, b1.changed], ['IMF WEO', Object.keys(F).length, Object.keys(F).length], 'WEO merge: first block');
   eq(S.mergeGdpF(b1.block, null, 2).block === b1.block, true, 'WEO merge: fetch failed → previous block carried forward');
