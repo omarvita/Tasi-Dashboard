@@ -477,14 +477,18 @@ async function fetchGDPQuarterly(get = fetchJSON, wbAnnual = null) {
 // Stored ADDITIVELY: gdpF: { src: 'IMF WEO', fetched, y: { '2026': SAR, … } } — merged like gdpQ.
 const GDPF_SRC = 'IMF WEO';
 const GDPF_URL = 'https://www.imf.org/external/datamapper/api/v1/NGDP/SAU';
+// The DataMapper does not carry NGDP (national currency) for Saudi Arabia (2026-12-04 run: "no usable NGDP/SAU
+// series"); NGDPD = GDP in billions of US dollars — × 3.75 (the riyal's fixed peg since 1986) gives SAR exactly.
+const GDPF_URL_USD = 'https://www.imf.org/external/datamapper/api/v1/NGDPD/SAU';
+const USD_SAR_PEG = 3.75;
 const GDPF_FIRST_YEAR = 2000;
-function parseWeoNgdp(j) {
-  const s = j?.values?.NGDP?.SAU;
+function parseWeoNgdp(j, key = 'NGDP', toSar = 1) {
+  const s = j?.values?.[key]?.SAU;
   if (!s || typeof s !== 'object') return null;
   const out = {};
   for (const [y, v] of Object.entries(s)) {
     const yr = Number(y), x = Number(v);
-    if (Number.isInteger(yr) && yr >= GDPF_FIRST_YEAR && yr <= 2100 && Number.isFinite(x) && x > 0) out[yr] = Math.round(x * 1e9);
+    if (Number.isInteger(yr) && yr >= GDPF_FIRST_YEAR && yr <= 2100 && Number.isFinite(x) && x > 0) out[yr] = Math.round(x * toSar * 1e9);
   }
   const ys = Object.keys(out).map(Number).sort((a, b) => a - b);
   if (ys.length < 5) return null;
@@ -506,8 +510,14 @@ function mergeGdpF(prev, fresh, nowMs = Date.now()) {
 }
 async function fetchGDPForecast(get = fetchJSON) {
   try {
-    const y = parseWeoNgdp(await get(GDPF_URL, { 'User-Agent': UA['User-Agent'], Accept: 'application/json' }, 2, 30000));
-    if (!y) { console.warn('GDP forecast: IMF WEO reply had no usable NGDP/SAU series'); return null; }
+    const H = { 'User-Agent': UA['User-Agent'], Accept: 'application/json' };
+    let y = null;
+    try { y = parseWeoNgdp(await get(GDPF_URL, H, 2, 30000)); } catch (e) { console.warn(`GDP forecast (NGDP): ${e.message}`); }
+    if (!y) {
+      try { y = parseWeoNgdp(await get(GDPF_URL_USD, H, 2, 30000), 'NGDPD', USD_SAR_PEG); } catch (e) { console.warn(`GDP forecast (NGDPD): ${e.message}`); }
+      if (y) console.log('GDP forecast: IMF WEO NGDPD (US$ bn × 3.75 peg) used — NGDP/SAU not published by the DataMapper');
+    }
+    if (!y) { console.warn('GDP forecast: IMF WEO reply had no usable NGDP or NGDPD series for SAU'); return null; }
     return y;
   } catch (e) { console.warn(`GDP forecast: ${e.message}`); return null; }
 }
