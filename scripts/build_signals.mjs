@@ -81,7 +81,7 @@ function readExpect() {
     const one = id => {
       const v = V.find(x => x && x.id === id);
       return v && typeof v.cagr === 'number' ? { id, cagr: r4(v.cagr), h1: r4(v.h1 && v.h1.cagr), h2: r4(v.h2 && v.h2.cagr), maxDD: r4(v.maxDD),
-        from: (b.period && b.period.start) || null, to: (b.period && b.period.end) || null, split: b.lab.splitISO || null, asOf: b.generatedISO || null, weights: w } : null;
+        from: (b.period && b.period.start) || null, to: (b.period && b.period.end) || null, split: b.lab.split || null, asOf: b.generatedISO || null, weights: w } : null;
     };
     return { main: one(PAPER_TRACKS.main.expectId), all: one(PAPER_TRACKS.all.expectId) };
   } catch (e) { log(`⚠ backtest expectation unavailable (${e.message})`); return null; }
