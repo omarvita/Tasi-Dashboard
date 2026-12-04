@@ -1232,6 +1232,8 @@ await import('./signals.test.mjs');
 await import('./app_alerts.test.mjs');
 // stock page display series: repaired closes for the chart / returns / 52W / volatility, cache, change log
 await import('./display_series.test.mjs');
+// live track record (data/paper.json): the forward paper portfolio's rule ≡ the lab's _btHoldPickGate, reruns, dividends, splits
+await import('./paper.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
