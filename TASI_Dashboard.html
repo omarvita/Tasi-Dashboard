@@ -19771,6 +19771,150 @@ function _btCleanFor(d) {
   return res;
 }
 
+// ── DISPLAY PRICE SERIES — what the STOCK PAGE shows (display only, never a score input) ─────────
+// The stored d.closes stay RAW Yahoo closes on purpose: the by-date merges, market caps
+// (_buildMktValHistory), breadth, the portfolio's month-end prices (_pv3MonthEndCloses + its 8 % check)
+// and every SCORE input keep reading them exactly as before (the Technical score via _techFor,
+// _betaVsTasi …). The stock page's price chart (+ its total-return toggle, SMA/Bollinger/RSI/MACD), the
+// 1M–5Y return strip, the 52-week range, volatility, the MACD/Bollinger/RSI/SMA read-outs and the
+// compare panel show the REPAIRED series that 12-1 momentum, the 200-day trend, the radar and the
+// backtest already use (_btCleanFor → _btCleanCloses / _btFixSplitDivs / _btTRSeries):
+//   c  = traded prices with Yahoo bad ticks replaced and listed splits/consolidations Yahoo did not
+//        apply divided out (jumps beyond the daily limit from rights issues / capital changes are
+//        real traded prices and stay in c);
+//   tr = total return — dividends reinvested (split-day dividend glitch repaired) and each of those
+//        corporate-action jumps counted as a zero return.
+// The cleaner never changes the LAST close, so both series end at the stored last close. Memoized on
+// the closes array + its length, first/last day, last close and the dividend-events version: a
+// by-date merge, a chart download or new dividend events give a fresh series, and closes edited in
+// place are caught by the length / last-close check (then recomputed here — the cleaner's own memo
+// is never touched). Never mutates d.closes.
+// → { raw, ts, c, tr, n, fixes, steps, repaired (c differs from raw), lastDiff (last index where
+//     c ≠ raw, −1), lastFixMs (newest repair or jump, 0 = none) } or null (no usable history).
+const _dispMemo = new WeakMap();
+function _displaySeries(d) {
+  const raw = d && d.closes, ts = d && d.timestamps;
+  const n = Array.isArray(raw) ? raw.length : 0;
+  if (n < 2 || !Array.isArray(ts) || ts.length !== n) return null;
+  const ver = typeof _corpEvVer !== 'undefined' ? _corpEvVer : 0;
+  const key = `${ver}|${n}|${ts[0]}|${ts[n - 1]}|${raw[0]}|${raw[n - 1]}`;
+  const hit = _dispMemo.get(raw);
+  if (hit && hit.key === key && hit.ts === ts) return hit;
+  const ok = s => !!s && Array.isArray(s.c) && s.c.length === n && Array.isArray(s.tr) && s.tr.length === n && s.c[n - 1] === raw[n - 1];
+  let S = null;
+  try { S = _btCleanFor(d); } catch (e) { S = null; }
+  if (!ok(S)) {   // the cleaner's memo is keyed by the array only — closes edited in place → compute afresh
+    try {
+      const sp = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
+      const cl = _btCleanCloses(raw, ts, sp, d.isNomu);
+      const dv = _btFixSplitDivs(typeof _divsFor === 'function' ? _divsFor(d.ticker) : [], sp, cl.c, ts);
+      S = { c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), tr: _btTRSeries(cl.c, ts, dv.divs, cl.steps) };
+    } catch (e) { S = null; }
+  }
+  if (!ok(S)) S = { c: raw, steps: [], fixes: [], tr: _totalReturnCloses(raw, ts, typeof _divsFor === 'function' ? _divsFor(d.ticker) : []).c };
+  let lastDiff = -1;
+  if (S.c !== raw) for (let i = n - 1; i >= 0; i--) if (S.c[i] !== raw[i]) { lastDiff = i; break; }
+  let lastFixMs = 0;
+  for (const f of S.fixes || []) { const t = Date.parse(String(f.to || f.d || '') + 'T00:00:00Z'); if (t > lastFixMs) lastFixMs = t; }
+  const res = { key, raw, ts, n, c: S.c, tr: S.tr, fixes: (S.fixes || []).slice(), steps: S.steps || [], repaired: lastDiff >= 0, lastDiff, lastFixMs };
+  _dispMemo.set(raw, res);
+  return res;
+}
+// Does a repair or corporate-action jump fall inside the display window that starts at index i0?
+function _dispTouches(S, i0) {
+  if (!S || !(S.lastFixMs > 0)) return false;
+  const k = Math.max(0, Math.min(S.n - 1, i0));
+  return S.lastFixMs >= _btMs(S.ts[k]) - _BT_DAY;
+}
+// Volatility (annualised %, computeVolatility = last ~6 months) for DISPLAY: Yahoo-based d.volatility,
+// unless a repair or a corporate-action jump lies inside its window — then measured on the repaired
+// total-return series (a fake crash or a rights-issue step is not market risk).
+function _displayVol(d) {
+  const S = _displaySeries(d);
+  if (S && S.n >= 20 && _dispTouches(S, S.n - 127)) { const v = computeVolatility(S.tr); if (v != null) return v; }
+  return d && d.volatility != null && Number.isFinite(+d.volatility) ? +d.volatility : null;
+}
+// 52-week high / low for DISPLAY: Yahoo's quote figures (intraday) unless the repaired price series
+// differs from the raw one inside the last 365 days (Yahoo computes them from the same broken data —
+// e.g. 2001.SR's unapplied 1-for-4.5 consolidation gave "high 39.88 / low 5.88" around a 20 SAR price);
+// then the highest / lowest repaired CLOSE of the last 365 days, today's price included.
+// → { hi, lo, src: 'quote' | 'repaired', yHi, yLo }
+function _display52w(d) {
+  const yHi = d && d.w52high > 0 ? +d.w52high : null, yLo = d && d.w52low > 0 ? +d.w52low : null;
+  const out = { hi: yHi, lo: yLo, src: 'quote', yHi, yLo };
+  const S = _displaySeries(d);
+  if (!S || S.lastDiff < 0) return out;
+  const endMs = _btMs(S.ts[S.n - 1]), fromMs = endMs - 365 * _BT_DAY;
+  if (_btMs(S.ts[S.lastDiff]) < fromMs) return out;
+  let hi = -Infinity, lo = Infinity;
+  for (let i = S.n - 1; i >= 0 && _btMs(S.ts[i]) >= fromMs; i--) { const v = S.c[i]; if (v > 0) { if (v > hi) hi = v; if (v < lo) lo = v; } }
+  const p = d.price > 0 ? +d.price : null;
+  if (p != null) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
+  if (!Number.isFinite(hi) || !Number.isFinite(lo)) return out;
+  return { hi, lo, src: 'repaired', yHi, yLo };
+}
+// RSI / SMA-20 / SMA-50 / 1-month momentum for the chart tab's read-outs: the Technical score's own
+// inputs (d.rsi …, from the raw total-return series via _techFor — scores unchanged) unless a repair or
+// jump lies inside the last ~50 closes those read; then the same calculation on the repaired series.
+// → { rsi, sma20, sma50, momentum, repaired }
+function _displayTech(d) {
+  const own = { rsi: d.rsi ?? null, sma20: d.sma20 ?? null, sma50: d.sma50 ?? null, momentum: d.momentum ?? null, repaired: false };
+  const S = _displaySeries(d);
+  if (!S || S.n < 20 || !_dispTouches(S, S.n - 51)) return own;
+  const t = scoreTechnicalWithSteps(S.tr);
+  return { rsi: t.rsi ?? own.rsi, sma20: t.sma20 ?? own.sma20, sma50: t.sma50 ?? own.sma50, momentum: t.momentum ?? own.momentum, repaired: true };
+}
+// Plain-language list of what the repair changed (from the cleaner's own log: S.fixes).
+// → { short: one line, items: [tooltip lines], price (traded prices changed), jumps, recentMs } or null.
+function _priceRepairSummary(d) {
+  const S = _displaySeries(d);
+  if (!S || !S.fixes.length) return null;
+  const f2 = v => { const x = Math.round(v * 100) / 100; return String(x); };
+  const px = v => v > 0 ? (+v).toFixed(2) : '—';
+  const dayIdx = iso => { const t = Date.parse(iso + 'T00:00:00Z'); for (let i = 0; i < S.n; i++) if (_btMs(S.ts[i]) >= t) return i; return -1; };
+  const splits = S.fixes.filter(f => f.type === 'split'), ticks = S.fixes.filter(f => f.type === 'bad-tick');
+  const jumps = S.fixes.filter(f => f.type === 'action'), dsp = S.fixes.filter(f => f.type === 'div-split');
+  const splitTxt = f => {
+    const r = +f.r;
+    if (r < 1) return `1-for-${f2(1 / r)} share consolidation`;
+    const k = 1 / (r - 1);
+    return Math.abs(k - Math.round(k)) < 0.05 && Math.round(k) >= 1 ? `bonus issue (1 new share for every ${Math.round(k)})` : `${f2(r)}-for-1 split`;
+  };
+  const parts = [], items = [];
+  for (const f of splits) {
+    parts.push(`${splitTxt(f)} on ${f.d} applied to earlier prices`);
+    items.push(`${f.d}: ${splitTxt(f)} that Yahoo lists but had not applied — every close before it divided by ${(+f.r).toFixed(4)} so the chart, returns and 52-week range are on today's share basis.`);
+  }
+  if (ticks.length) {
+    parts.push(`${ticks.length} bad price tick${ticks.length > 1 ? 's' : ''} removed`);
+    for (const f of ticks) {
+      const i = dayIdx(f.from), j = dayIdx(f.to);
+      const bad = i >= 0 && j >= i ? S.raw.slice(i, j + 1).filter(v => v > 0) : [];
+      const was = bad.length ? (bad.length === 1 ? px(bad[0]) : `${px(Math.min(...bad))}–${px(Math.max(...bad))}`) : '?';
+      items.push(`${f.from}${f.to !== f.from ? ' → ' + f.to : ''}: Yahoo close${bad.length > 1 ? 's' : ''} ${was} SAR jumped away and straight back — replaced by the previous close ${i > 0 ? px(S.raw[i - 1]) : '?'} SAR.`);
+    }
+  }
+  if (jumps.length) {
+    parts.push(`${jumps.length} corporate-action jump${jumps.length > 1 ? 's' : ''} counted as 0% in total return`);
+    for (const f of jumps) items.push(`${f.d}: price ${f.f >= 1 ? '+' : '−'}${Math.abs((f.f - 1) * 100).toFixed(0)}% in one session — beyond the daily price limit, so a rights issue / capital change, not a market move. Kept in the price line; counted as a 0% return in total-return figures.`);
+  }
+  if (dsp.length) {
+    parts.push(`${dsp.length} split-day dividend${dsp.length > 1 ? 's' : ''} corrected`);
+    for (const f of dsp) items.push(`${f.d}: dividend ${f.from} SAR listed next to a split without the split adjustment — counted as ${f.to} SAR in total return.`);
+  }
+  return { short: parts.join(' · '), items, price: S.repaired, jumps: jumps.length, recentMs: S.lastFixMs };
+}
+// Small note on the stock page when the shown prices differ from Yahoo's raw data. withinDays: only
+// when a repair/jump is that recent (the overview's 1-year figures); omitted = any (the chart tab).
+function _priceRepairNoteHTML(d, withinDays) {
+  let s = null;
+  try { s = _priceRepairSummary(d); } catch (e) { s = null; }
+  if (!s) return '';
+  if (withinDays != null && !(s.recentMs >= Date.now() - withinDays * _BT_DAY)) return '';
+  const tip = `Prices shown on this page are repaired from Yahoo's raw daily closes (the same repair the momentum score, the 200-day trend, the radar and the backtest use): ${s.items.join(' ')} Display only — stored prices, market caps, the portfolio and the scores are not changed by this note.`;
+  return `<div class="px-fix-note" data-tip="${escapeHTML(tip)}" style="font-family:var(--mono);font-size:9px;color:var(--amb);background:var(--bg3);border:1px solid var(--b1);border-radius:5px;padding:4px 8px;margin:0 0 6px;line-height:1.45;cursor:help">🔧 ${s.price ? 'Prices adjusted' : 'Total return adjusted'}: ${escapeHTML(s.short)} ⓘ</div>`;
+}
+
 // Financial statements AS PUBLISHED by tMs. A row counts from its period end + filing lag:
 // quarterly rows _MKT_Q_LAG_MS (45 d), annual rows _MKT_A_LAG_MS (90 d) — the CMA-deadline lags the
 // market history uses (_stmtTimeline). A "quarterly" row ending in a fiscal-YEAR-END month (the
