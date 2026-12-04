@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/paper.test.mjs 100; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -302,6 +302,53 @@ Owner chose: INSTALLABLE WEB APP first (PWA: periodic background check + notific
   Main 227 / Nomu 19, 234 fair values, all 246 Combined reproduced; STRONG BUY 11 / BUY 36 / HOLD 128 / SELL 71; dial weak (17% above
   200-day, TASI −3%/12m); due Q3-2026, 203/247 have it; gold 21 avoid, BTC 76 strong; top 3 4030 84, 2286 83, 4012 80. A doctored
   previous file produced every event type.
+
+## LIVE TRACK RECORD `data/paper.json` (owner request 2026-12-04, "do 1") — built 2026-12-04 (agent branch; deploy = coordinator)
+Forward PAPER portfolio: the 📋 Strategy card's default rule followed from its start date with each day's scores and prices —
+real out-of-sample evidence for rules chosen on ~5 years of past data. Owner's focus = MAIN MARKET.
+- Pure lib `scripts/lib/paper.mjs` (no I/O, no clock; FULL schema v1 in its header): `step(prev, today)` / `stepWithLog` (→ {state,
+  log, changed}), `pickTargets` (line-for-line mirror of the page's `_btHoldPickGate`), `rankedFor(rows, track)`, `checkState`,
+  `sharesBefore` (trade log + splits replayed), `summary`, `formatPaper` (one line per nav/trade/div/position/TASI point), `riyadhDate`.
+  `PAPER_RULE` {slots 10, keepRank 25, keepScore 65, buyRank 25, trend 'entry', costPerSide 0.00155, startValue 100000}.
+  Tracks: `main` (PRIMARY) = Main Market only, rows filtered to !nomu and ranked by `rm` (= lab `hold65t200Main` = card with Main
+  Market only); `all` = every stock by `r` (= lab `hold65t200` = card default). Rule = `_btHoldPickGate(ranked, w, 10, 25, 65,
+  ab === true, null, 25)`: SLOT weights (every position 1/10, kept ones reset to 1/10), unfilled slots = cash at 0%. Gate ALWAYS on
+  (live: ~98% of stocks have a 200-day reading; the lab's ≥ 50%-coverage `gateAt` only matters for its first months).
+- Rebalance = first build whose `date` (trading day of the prices) is in a later calendar month than `lastRebal`; first build EVER
+  initialises (100,000 SAR per track) and buys at once. Same-day rerun replaces that day's nav/tasi point, never trades (byte-identical
+  file with the same input). Input date older than `updated` → unchanged. Slot size solved by fixed point so cash after fees covers the
+  buys; fees = 0.155% × each trade's value (cost basis = buys incl. fees, sells reduce it pro rata). Fractional shares (r6).
+- Dividends: per (tk, ex-date) once, cash = `sharesBefore(T, tk, exDate)` × amount (bought ON the ex-date → no; sold on it → yes; late
+  events credited with the old holdings, dated `creditedOn`). Splits (raw prices): per (tk, date) once, + sharesBefore × (num/den − 1)
+  (late detection adds the missing shares; a stale last price is divided). Events = snapshot `events.data` with split-day dividends
+  repaired by the page's `_btFixSplitDivs` (in the builder). Held stock without a price (vanished or `dl`) → `pos.stale` = first date,
+  valued at the last price, NOT traded at a rebalance (keeps its slot; other slots = (cash + tradeable − fees) / (10 − frozen)).
+- Expectation `expect.{main,all}` = backtest.json lab variant (cagr/h1/h2/maxDD/from/to/split/asOf/weights) recorded ONCE (frozen;
+  filled later only if missing). `rule.weights` = default weights key; a change → `notes` entry, record continues.
+- Builder `scripts/build_signals.mjs`: AFTER the signals pass validation + are written: `buildPaper(x, out)` — rows from the verified
+  `out.stocks` (c, r, rm, nomu, ab, dl) + page `d.price`; date = max(snapshot tasi.asOf, latest close date in Riyadh time), ≤ the
+  snapshot's generated day; TASI close = snapshot tasi.price. Previous `PAPER_OUT` (default data/paper.json): absent → init; exists but
+  not JSON or `checkState` fails → THROWS → exit 1, file untouched (never restart silently). `PAPER_DUMP=path` saves the step input.
+  Writes `signals=ok` to $GITHUB_OUTPUT once signals.json is written.
+- Workflow signals.yml: build step `id: build` + `continue-on-error`; commit step `if: steps.build.outputs.signals == 'ok'` adds
+  data/signals.json + data/paper.json (if present); then "Fail if the build failed" → job fails → deduped issue (body mentions both).
+  Push trigger also on scripts/lib/paper.mjs. data/paper.json is NOT committed on the branch — the first run after deploy creates it.
+- Page: `_paperLoad` (no-store, ≤1×/10 min, started by `_btLoad`; 404 = not started; other errors keep the old copy), `_paperValid`,
+  `_paperStats` (ret, ann only ≥ 91 days, maxDD, tasiRet, expRet), `_paperNextRebal`, `_paperLiveHTML` (wrapper `#bt-live`, re-rendered
+  in place by `_paperRefreshViews`) / `_paperLiveInner`, `_paperDrawChart` (`_btCharts.paper`, % since start, drawn after
+  `_btDrawCharts` AND from `_btRefreshPanel`), `_paperCardLine(TS)` on the Strategy card (deep link `showBacktestPanel('live')`).
+  Backtest tab `live` ("📈 Live record" / phone "📈 Live", 2nd tab; `B.live`); also shown without backtest results (no tabs then).
+  TIPS paper_live/paper_tasi/paper_exp/paper_ann. Guide §19 `#live-record` + Strategy-card bullet.
+- Tests: tests/paper.test.mjs (100, imported by run_tests): page `_btHoldPickGate` parity on 800 random cases + over a 170-day
+  simulated record (both tracks), slot weights, Nomu never in main, one rebalance/month, idempotent reruns, dividends (late, ex-date =
+  rebalance day), splits (value kept, late split), vanished/suspended, cash slots, costs, broken records refused, frozen expectation,
+  weights note, layout. panel_tabs 103 (7 backtest tabs).
+- Verified 2026-12-04 (snapshot 2026-12-03 22:13 UTC): record starts 2026-12-03; main 10 positions (4030 2283 1030 1050 8280 1010 2370
+  4250 2110 2190), all 10 (incl. 9634, 9626), NAV 99,845 after fees; both ≡ the page's own `_stratEvaluate(_liveRankRefresh(), [],
+  {mainOnly})` buys; second run same day byte-identical; corrupt / wrong-schema previous file → exit 1, untouched. Doctored 110-day
+  run from the real input (scratchpad paper/simulate.mjs: monthly score drift, a late dividend, a 5:4 bonus, cash slots, a vanished
+  stock) → 6 rebalances, each rerun identical. Smoke 390px (paper/live_smoke.cjs): missing file / one point / multi-month — 0 page
+  errors, no horizontal overflow, chart resized on tab switch, card line + deep link.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
@@ -749,3 +796,9 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   ranks Main only (Nomu r = null → no rank/trend events); `computeAlerts` drops Nomu events unless the ticker is on my list (app_alerts 31);
   sw.js CACHE tasi-app-v3. Smoke: 1150 (overall #29 → Main #25) kept, Adeer outside, buys Main-ranked, prefs.mainOnly true, 0 errors.
   Owner must tick "Main Market only" once on each device (localStorage `tasi_strategy_cfg`, not synced).
+- 2026-12-04 LIVE TRACK RECORD (agent branch, NOT deployed — no V bump/changelog; coordinator merges): see the LIVE TRACK RECORD
+  section. New: scripts/lib/paper.mjs, tests/paper.test.mjs (100); build_signals.mjs writes data/paper.json after the signals; signals.yml
+  commits it (signals still committed if only the record fails, job then fails → issue); 🧪 Backtest tab "📈 Live record" + Strategy
+  card line; guide §19 `#live-record` (guide version line NOT bumped — coordinator). Deploy notes: the push of scripts/lib/paper.mjs /
+  build_signals.mjs / signals.yml triggers "Signals feed" → creates data/paper.json (start = trading day of the current snapshot);
+  check that run's log ("paper: new record …", both tracks 10 positions or cash slots) and that the Live tab shows one point.
