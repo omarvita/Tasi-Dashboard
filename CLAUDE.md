@@ -893,3 +893,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   eq_gt_assets, unit) — unconfirmed yoy/jump stay on the stock header/note (dry run today: 54 flags on 39 stocks, mostly real events:
   Savola, Jabal Omar, booms) (stmt_checks tests 120). Signals parity re-checked. Guide v3.1. VERIFY: the statements run triggered by this
   push → log "data checks: N flags on M stocks — x confirmed / y disagree / z unverified"; Bahri (4030) verdict.
+  VERIFIED 2026-12-04 02:08 UTC (first statements run with checks): data checks 53 flags / 38 stocks — 22 confirmed, 0 disagree, 31
+  unverified (14 sa-only, 17 pending → next daily runs, 30-page cap). 4030 Bahri Q3-2026 revenue 14,826,781,000 and NI 5,085,631,000
+  CONFIRMED by StockAnalysis (diff 0) → the Bahri figures are real (closes the 2026-12-03 DATA FLAG). Live record: data/paper.json
+  created by the Signals-feed push run (start 2026-12-03, main track 10 positions incl. 4030/2283/1030/1050/8280…, 100,000 SAR).
