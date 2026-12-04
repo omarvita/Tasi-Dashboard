@@ -1,0 +1,409 @@
+// Pure engine of the LIVE TRACK RECORD (forward paper portfolio) → data/paper.json. Written by
+// scripts/build_signals.mjs after every signals build (same headless page, same default-weight scores and
+// live ranks the feed publishes). No I/O, no clock reads: step(prevState, today) → newState, everything
+// unit-tested in tests/paper.test.mjs.
+//
+// WHY: every rule the owner adopted (weights, hold-while-viable ≥ 65 within the top 25, buy only above the
+// 200-day average) was chosen on ~5 years of PAST data. This record follows the same rule FORWARD from its
+// start date with the prices of the day, so its result is genuine out-of-sample evidence.
+//
+// ── The rule (per track) ─────────────────────────────────────────────────────────────────────────────
+// = the strategy lab's _btHoldPickGate(ranked, w, 10, 25, 65, entryOk = above 200-day average, exitOk = null,
+// buyRank = 25) = the 📋 Strategy card's default (trend 'entry'):
+//   • keep a holding while rank ≤ 25 AND Combined ≥ 65 (at most 10, best-ranked first);
+//   • fill free slots with the best-ranked stocks not kept, among the top 25, that are ABOVE their 200-day
+//     average (ab === true; no reading never qualifies); a slot with no such stock stays in CASH (earns 0);
+//   • SLOT weights: every position is 1/10 of the portfolio — kept positions are reset to 1/10 at every
+//     rebalance (trimmed / topped up), exactly like the lab.
+// Tracks: `main` (PRIMARY — the owner's focus) = Main Market only: Nomu rows dropped, ranks WITHIN the Main
+// Market (row.rm) — the lab's `hold65t200Main` and the card with "Main Market only"; `all` = every stock,
+// overall rank (row.r) — the lab's `hold65t200` and the card's default (comparison).
+// Rebalance once per calendar month: on the first build whose `date` is in a later month than the last
+// rebalance (that build's scores and prices). The very first build initialises both tracks with
+// PAPER_RULE.startValue SAR and buys at once. Every build marks to market and writes one NAV point per
+// trading day (a rerun on the same date REPLACES that day's point and never trades again).
+// Costs: costPerSide × traded value on every buy and sell (the lab's 0.155 %); slot size is solved so that
+// cash after the fees is exactly enough (fixed point). Fractional shares (like the backtest's weights).
+// Dividends: cash = shares held at the close BEFORE the ex-date × amount, credited once per (ticker,
+// ex-date) — also late, when the event shows up after the ex-date (holdings are replayed from the trade
+// log). Splits (prices are raw): shares × num/den on the split date, once per (ticker, date) — shares held
+// before the split date only (late detection adds the missing shares). A held stock without a price today
+// (vanished, or suspended `dl`) keeps its last price, is flagged `stale` and is NOT traded at a rebalance
+// (it keeps its slot at its last value; the other slots share the rest).
+// Benchmark: the TASI index level of every build (price index — no dividends, ~3–4 %/yr).
+// Expectation: the backtest's CAGR of the matching lab variant, recorded ONCE when first available
+// (pre-registered — later backtests do not move the goalposts).
+//
+// ── data/paper.json, schema v1 ───────────────────────────────────────────────────────────────────────
+// PUBLIC file: a paper portfolio of listed stocks run by fixed rules — no owner portfolio data.
+// {
+//   v: 1,
+//   start: 'YYYY-MM-DD',          trading day of the first build (day 0 of the record)
+//   updated: 'YYYY-MM-DD',        trading day of the latest build
+//   rule: { slots: 10, keepRank: 25, keepScore: 65, buyRank: 25, trend: 'entry', costPerSide: 0.00155,
+//           startValue: 100000, weights: 'f/t/b/p/fv/m' (the dashboard DEFAULT weights in use, % — '25/0/10/25/15/25') },
+//   tracks: {
+//     main: {                     Main Market only (PRIMARY)
+//       cash: SAR,
+//       pos: { "1120.SR": { sh: shares, cost: SAR cost basis of the shares held (buys incl. fees; sells reduce it
+//                           pro rata), px: last price used, pd: its date, d0: date first bought (this holding),
+//                           stale?: 'YYYY-MM-DD' first build without a price (vanished / suspended) } },
+//       nav: [[date, value SAR], …]                        one point per trading day (after that day's trades)
+//       trades: [[date, tk, 'B'|'S', shares, price, value SAR, reason], …]   oldest first
+//               reason: 'buy' (new position) · 'reset' (kept, resized to 1/10) · 'rank' (rank > 25) · 'score'
+//               (Combined < 65) · 'rank+score' · 'gone' (no Combined / rank today) · 'over' (more than 10 viable)
+//       divs: [[exDate, tk, shares, amount per share, cash SAR, creditedOn], …]
+//       splits: [[date, tk, num, den, sharesBefore, sharesAfter], …]
+//       fees: SAR paid in total, lastRebal: 'YYYY-MM-DD', rebals: number of rebalances (incl. the first buy)
+//     },
+//     all: { … }                  every stock (comparison)
+//   },
+//   tasi: [[date, TASI close], …]                          same dates as nav
+//   expect: { main: { id: 'hold65t200Main', cagr, h1, h2, maxDD, from, to, asOf } | null, all: { id: 'hold65t200', … } | null },
+//   notes: [[date, text], …]      changes during the record (default weights changed, rule changed)
+// }
+//
+// ── step() input `today` ──────────────────────────────────────────────────────────────────────────────
+// { date: 'YYYY-MM-DD' trading day of the latest prices,
+//   rows: [{ tk, c (Combined, default weights | null), r (overall live rank | null), rm (rank within its own
+//            market | null), nomu (bool), ab (above 200-day: true | false | null), px (latest price | null),
+//            dl? (suspended / no recent quote) }],
+//   events: { tk: { d: [[exSec, amount]], s: [[sec, num, den]] } }   (snapshot dividends / splits),
+//   tasi: latest TASI close | null,
+//   weights?: { fundamental, technical, buffett, peg, dcf, momentum } (default weights in use),
+//   expect?: { main: {...}, all: {...} } (backtest lab variants, see above) }
+
+export const PAPER_SCHEMA = 1;
+export const PAPER_RULE = Object.freeze({ slots: 10, keepRank: 25, keepScore: 65, buyRank: 25, trend: 'entry', costPerSide: 0.00155, startValue: 100000 });
+export const TRACKS = Object.freeze({
+  main: Object.freeze({ id: 'main', mainOnly: true, expectId: 'hold65t200Main', label: 'Main Market only' }),
+  all: Object.freeze({ id: 'all', mainOnly: false, expectId: 'hold65t200', label: 'All stocks (incl. Nomu)' }),
+});
+export const TRACK_IDS = ['main', 'all'];
+
+const r2 = x => Math.round(x * 100) / 100;
+const r4 = x => Math.round(x * 1e4) / 1e4;
+const r6 = x => Math.round(x * 1e6) / 1e6;
+const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const fin = v => typeof v === 'number' && Number.isFinite(v);
+// Seconds (or ms) since 1970 → the Riyadh (UTC+3) calendar date — Yahoo stamps Tadawul days at 07:00 UTC.
+export function riyadhDate(t) {
+  const ms = Number(t) < 1e12 ? Number(t) * 1000 : Number(t);
+  return new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+}
+export function weightsKey(w) {
+  if (!w || typeof w !== 'object') return null;
+  return ['fundamental', 'technical', 'buffett', 'peg', 'dcf', 'momentum'].map(k => Math.round(Number(w[k]) || 0)).join('/');
+}
+
+// The rule — a line-for-line mirror of the page's _btHoldPickGate (parity-tested in tests/paper.test.mjs).
+// ranked: rows best first ({ k, c, … }); held: iterable of keys currently held; entryOk / exitOk: gates
+// (null = none); buyRank: new buys only among the first buyRank rows (≤ 0 → anywhere). → Map k → 1/n.
+export function pickTargets(ranked, held, n, keepRank, keepScore, entryOk, exitOk, buyRank) {
+  const pos = new Map(); (ranked || []).forEach((r, i) => { if (!pos.has(r.k)) pos.set(r.k, i); });
+  let keep = [];
+  for (const k of held || []) {
+    const i = pos.get(k);
+    if (i != null && i < keepRank && ranked[i].c >= keepScore && (!exitOk || exitOk(ranked[i]))) keep.push([k, i]);
+  }
+  if (keep.length > n) keep = keep.sort((a, b) => a[1] - b[1]).slice(0, n);
+  const tgt = new Map();
+  for (const [k] of keep) tgt.set(k, 1 / n);
+  const lim = buyRank > 0 ? Math.min(buyRank, (ranked || []).length) : (ranked || []).length;
+  for (let i = 0; i < lim && tgt.size < n; i++) {
+    const r = ranked[i];
+    if (!tgt.has(r.k) && (!entryOk || entryOk(r))) tgt.set(r.k, 1 / n);
+  }
+  return tgt;
+}
+
+// This date's ranking for a track: rows with a Combined score and a rank (not suspended), best first.
+// main: Main-Market rows by their Main rank (rm); all: every row by its overall rank (r).
+export function rankedFor(rows, trackId) {
+  const main = TRACKS[trackId] && TRACKS[trackId].mainOnly;
+  const key = main ? 'rm' : 'r';
+  return (rows || []).filter(x => x && typeof x.tk === 'string' && !x.dl && fin(x.c) && fin(x[key]) && x[key] >= 1 && (!main || !x.nomu))
+    .sort((a, b) => (a[key] - b[key]) || (a.tk < b.tk ? -1 : a.tk > b.tk ? 1 : 0))
+    .map(x => ({ k: x.tk, c: x.c, ab: x.ab === true ? true : x.ab === false ? false : null, rank: x[key] }));
+}
+
+function emptyTrack() { return { cash: 0, pos: {}, nav: [], trades: [], divs: [], splits: [], fees: 0, lastRebal: null, rebals: 0 }; }
+
+// Structural check of a stored record (a broken file must FAIL the build, never restart the record).
+// → list of problems ([] = fine).
+export function checkState(s) {
+  const errs = [];
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return ['not an object'];
+  if (s.v !== PAPER_SCHEMA) errs.push(`schema v ${JSON.stringify(s.v)} ≠ ${PAPER_SCHEMA}`);
+  if (!isDate(s.start)) errs.push('bad start');
+  if (!isDate(s.updated)) errs.push('bad updated');
+  if (!s.tracks || typeof s.tracks !== 'object') errs.push('no tracks');
+  else for (const id of TRACK_IDS) {
+    const T = s.tracks[id];
+    if (!T || typeof T !== 'object') { errs.push(`track ${id} missing`); continue; }
+    if (!fin(T.cash)) errs.push(`${id}.cash`);
+    if (!T.pos || typeof T.pos !== 'object' || Array.isArray(T.pos)) errs.push(`${id}.pos`);
+    else for (const [tk, p] of Object.entries(T.pos)) if (!p || !fin(p.sh) || !(p.sh > 0) || !fin(p.px) || !fin(p.cost)) errs.push(`${id}.pos.${tk}`);
+    for (const k of ['nav', 'trades', 'divs', 'splits']) if (!Array.isArray(T[k])) errs.push(`${id}.${k}`);
+    if (Array.isArray(T.nav) && T.nav.some(p => !Array.isArray(p) || !isDate(p[0]) || !fin(p[1]))) errs.push(`${id}.nav entries`);
+    if (T.lastRebal != null && !isDate(T.lastRebal)) errs.push(`${id}.lastRebal`);
+  }
+  if (!Array.isArray(s.tasi)) errs.push('tasi');
+  return errs;
+}
+
+// Shares of tk held at the close BEFORE `date` (trades and splits dated earlier, replayed in order; on one
+// day the split comes first — trades that day are at post-split prices).
+export function sharesBefore(T, tk, date) {
+  const ev = [];
+  for (const t of T.trades) if (t[1] === tk && t[0] < date) ev.push([t[0], 1, t[2] === 'B' ? t[3] : -t[3]]);
+  for (const s of T.splits) if (s[1] === tk && s[0] < date) ev.push([s[0], 0, s[2] / s[3]]);
+  ev.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+  let sh = 0;
+  for (const e of ev) sh = e[1] === 0 ? sh * e[2] : sh + e[2];
+  return sh > 1e-6 ? r6(sh) : 0;
+}
+
+function navValue(T) {
+  let v = T.cash;
+  for (const p of Object.values(T.pos)) v += p.sh * p.px;
+  return v;
+}
+function putPoint(arr, date, val) {
+  const last = arr[arr.length - 1];
+  if (last && last[0] === date) last[1] = val; else arr.push([date, val]);
+}
+
+// Splits + dividends for one track (before marking / trading). log: string[]
+function corporateActions(T, today, log, id) {
+  const ev = today.events || {};
+  const seen = new Set(T.trades.map(t => t[1]));
+  for (const tk of seen) {
+    const e = ev[tk]; if (!e) continue;
+    const first = T.trades.find(t => t[1] === tk)[0];
+    // splits (oldest first, so a later split sees the shares of an earlier one)
+    const sp = (Array.isArray(e.s) ? e.s : []).map(s => [riyadhDate(s[0]), Number(s[1]), Number(s[2])])
+      .filter(s => s[0] > first && s[0] <= today.date && s[1] > 0 && s[2] > 0 && Number.isFinite(s[1] / s[2])).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    for (const [d, num, den] of sp) {
+      if (T.splits.some(x => x[1] === tk && x[0] === d)) continue;
+      const before = sharesBefore(T, tk, d);
+      if (!(before > 0)) continue;
+      const after = r6(before * num / den);
+      T.splits.push([d, tk, num, den, before, after]);
+      const p = T.pos[tk];
+      if (p) {
+        p.sh = r6(p.sh + after - before);
+        if (!(p.sh > 1e-6)) delete T.pos[tk];
+        else if (p.pd && p.pd < d) p.px = p.px * den / num;   // last price was pre-split: keep the value
+      }
+      log.push(`${id}: split ${tk} ${num}:${den} on ${d} — ${before} → ${after} shares`);
+    }
+    // dividends
+    for (const x of Array.isArray(e.d) ? e.d : []) {
+      const d = riyadhDate(x[0]), amt = Number(x[1]);
+      if (!(amt > 0) || !Number.isFinite(amt) || d <= first || d > today.date) continue;
+      if (T.divs.some(v => v[1] === tk && v[0] === d)) continue;
+      const sh = sharesBefore(T, tk, d);
+      if (!(sh > 0)) continue;
+      const cash = r4(sh * amt);
+      T.divs.push([d, tk, sh, amt, cash, today.date]);
+      T.cash = r4(T.cash + cash);
+      log.push(`${id}: dividend ${tk} ex ${d} ${amt} × ${sh} = ${cash} SAR`);
+    }
+  }
+  T.divs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
+  T.splits.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
+}
+
+// Price of the day per ticker (null when missing / suspended).
+function priceMap(rows) {
+  const m = new Map();
+  for (const x of rows || []) if (x && typeof x.tk === 'string') m.set(x.tk, !x.dl && fin(x.px) && x.px > 0 ? x.px : null);
+  return m;
+}
+
+function markToMarket(T, px, date) {
+  for (const [tk, p] of Object.entries(T.pos)) {
+    const v = px.get(tk);
+    if (v != null) { p.px = v; p.pd = date; delete p.stale; }
+    else if (!p.stale) p.stale = date;
+  }
+}
+
+// One rebalance of a track at `date` (positions already marked). Returns the trades made.
+function rebalance(T, ranked, px, date, rule, log, id) {
+  const held = Object.keys(T.pos);
+  const frozen = held.filter(tk => px.get(tk) == null);
+  const tradeable = held.filter(tk => px.get(tk) != null);
+  const n = Math.max(0, rule.slots - frozen.length);
+  const gate = r => r.ab === true;
+  const tgt = n > 0 ? pickTargets(ranked, tradeable, n, rule.keepRank, rule.keepScore, gate, null, rule.buyRank) : new Map();
+  // a target must have a price (ranked rows come from priced, listed stocks — belt and braces)
+  for (const k of [...tgt.keys()]) if (px.get(k) == null) tgt.delete(k);
+  // money for the tradeable slots = cash + tradeable positions; slot = (that − fees) / n, fees on the trades
+  let Vtr = T.cash; for (const tk of tradeable) Vtr += T.pos[tk].sh * T.pos[tk].px;
+  const cur = k => (T.pos[k] ? T.pos[k].sh * T.pos[k].px : 0);
+  const keys = [...new Set([...tradeable, ...tgt.keys()])];
+  let S = n > 0 ? Vtr / n : 0;
+  for (let it = 0; it < 60 && n > 0; it++) {
+    let fees = 0; for (const k of keys) fees += rule.costPerSide * Math.abs((tgt.has(k) ? S : 0) - cur(k));
+    const S2 = (Vtr - fees) / n;
+    if (Math.abs(S2 - S) < 1e-9) { S = S2; break; }
+    S = S2;
+  }
+  // classify sells (why) — positions of this ranking
+  const pos = new Map(ranked.map((r, i) => [r.k, i]));
+  const why = k => {
+    const i = pos.get(k);
+    if (i == null) return 'gone';
+    const r = ranked[i], badR = i >= rule.keepRank, badS = !(r.c >= rule.keepScore);
+    return badR && badS ? 'rank+score' : badR ? 'rank' : badS ? 'score' : 'over';
+  };
+  const made = [];
+  // sells first, then buys (cash is never needed in advance on paper, but the log reads naturally)
+  const order = keys.slice().sort((a, b) => ((tgt.has(a) ? 1 : 0) - (tgt.has(b) ? 1 : 0)) || (pos.get(a) ?? 1e9) - (pos.get(b) ?? 1e9) || (a < b ? -1 : 1));
+  for (const k of order) {
+    const p = px.get(k), old = T.pos[k] ? T.pos[k].sh : 0;
+    const newSh = tgt.has(k) ? r6(S / p) : 0;
+    const dsh = newSh - old;
+    const value = Math.abs(dsh) * p;
+    if (value < 0.01 && newSh > 0) continue;   // nothing to trade
+    const fee = rule.costPerSide * value;
+    T.fees += fee;
+    if (dsh > 0) {
+      T.cash -= value + fee;
+      if (!T.pos[k]) T.pos[k] = { sh: 0, cost: 0, px: p, pd: date, d0: date };
+      const P = T.pos[k];
+      P.sh = newSh; P.cost = r4(P.cost + value + fee); P.px = p; P.pd = date;
+      const t = [date, k, 'B', r6(dsh), p, r2(value), old > 0 ? 'reset' : 'buy'];
+      T.trades.push(t); made.push(t);
+    } else if (dsh < 0) {
+      T.cash += value - fee;
+      const P = T.pos[k];
+      const t = [date, k, 'S', newSh > 0 ? r6(-dsh) : old, p, r2(value), newSh > 0 ? 'reset' : why(k)];
+      if (newSh > 0) { P.cost = r4(P.cost * newSh / old); P.sh = newSh; P.px = p; P.pd = date; }
+      else delete T.pos[k];
+      T.trades.push(t); made.push(t);
+    }
+  }
+  T.cash = r4(T.cash);
+  T.fees = r4(T.fees);
+  T.lastRebal = date;
+  T.rebals = (T.rebals || 0) + 1;
+  const nb = made.filter(t => t[6] === 'buy').length, ns = made.filter(t => t[2] === 'S' && t[6] !== 'reset').length;
+  log.push(`${id}: rebalance ${date} — ${Object.keys(T.pos).length} positions (${nb} bought, ${ns} sold${frozen.length ? `, ${frozen.length} frozen without a price` : ''}), ${Math.max(0, rule.slots - Object.keys(T.pos).length)} slot(s) in cash`);
+  return made;
+}
+
+function validateToday(today) {
+  if (!today || typeof today !== 'object') throw new Error('paper: no input');
+  if (!isDate(today.date)) throw new Error(`paper: bad date ${JSON.stringify(today.date)}`);
+  if (!Array.isArray(today.rows) || !today.rows.length) throw new Error('paper: no rows');
+}
+
+const clone = o => JSON.parse(JSON.stringify(o));
+
+// One build. prev: the stored record (null → initialise). → { state, log: string[], changed: bool }.
+// Inputs older than the record's last update leave it unchanged (changed false).
+export function stepWithLog(prev, today, opts) {
+  validateToday(today);
+  const rule = Object.assign({}, PAPER_RULE, (opts && opts.rule) || {});
+  const log = [];
+  if (prev) {
+    const errs = checkState(prev);
+    if (errs.length) throw new Error(`paper: stored record is broken (${errs.slice(0, 5).join('; ')})`);
+    if (today.date < prev.updated) { log.push(`input date ${today.date} is older than the record (${prev.updated}) — unchanged`); return { state: prev, log, changed: false }; }
+  }
+  const wk = weightsKey(today.weights);
+  const S = prev ? clone(prev) : {
+    v: PAPER_SCHEMA, start: today.date, updated: today.date,
+    rule: { slots: rule.slots, keepRank: rule.keepRank, keepScore: rule.keepScore, buyRank: rule.buyRank, trend: rule.trend, costPerSide: rule.costPerSide, startValue: rule.startValue, weights: wk },
+    tracks: Object.fromEntries(TRACK_IDS.map(id => [id, Object.assign(emptyTrack(), { cash: rule.startValue })])),
+    tasi: [], expect: { main: null, all: null }, notes: [],
+  };
+  if (!prev) log.push(`new record from ${today.date} (${rule.startValue} SAR per track)`);
+  S.notes = Array.isArray(S.notes) ? S.notes : [];
+  S.expect = S.expect && typeof S.expect === 'object' ? S.expect : { main: null, all: null };
+  // the rule / weights in use — a change is noted (the record continues with the new ones)
+  for (const k of ['slots', 'keepRank', 'keepScore', 'buyRank', 'trend', 'costPerSide']) {
+    if (S.rule[k] !== rule[k]) { S.notes.push([today.date, `rule ${k} ${S.rule[k]} → ${rule[k]}`]); S.rule[k] = rule[k]; }
+  }
+  if (wk && S.rule.weights !== wk) {
+    if (S.rule.weights) S.notes.push([today.date, `default weights ${S.rule.weights} → ${wk}`]);
+    S.rule.weights = wk;
+  }
+  const px = priceMap(today.rows);
+  for (const id of TRACK_IDS) {
+    const T = S.tracks[id];
+    if (today.expect && today.expect[id] && !S.expect[id]) S.expect[id] = today.expect[id];
+    corporateActions(T, today, log, id);
+    markToMarket(T, px, today.date);
+    const due = !T.lastRebal || today.date.slice(0, 7) > T.lastRebal.slice(0, 7);
+    if (due) {
+      const ranked = rankedFor(today.rows, id);
+      if (ranked.length < rule.keepRank) throw new Error(`paper: only ${ranked.length} ranked stocks for track ${id}`);
+      rebalance(T, ranked, px, today.date, rule, log, id);
+    }
+    for (const [tk, p] of Object.entries(T.pos)) if (p.stale) log.push(`${id}: ⚠ ${tk} has no price since ${p.stale} — kept at ${p.px}`);
+    putPoint(T.nav, today.date, r2(navValue(T)));
+  }
+  if (fin(today.tasi) && today.tasi > 0) putPoint(S.tasi, today.date, r2(today.tasi));
+  S.updated = today.date;
+  return { state: S, log, changed: true };
+}
+export function step(prev, today, opts) { return stepWithLog(prev, today, opts).state; }
+
+// Headline numbers per track (builder log; the page computes the same in its Live tab).
+export function summary(S) {
+  const out = {};
+  const t0 = S.tasi.find(p => p[0] >= S.start), t1 = S.tasi[S.tasi.length - 1];
+  const tasiRet = t0 && t1 ? t1[1] / t0[1] - 1 : null;
+  for (const id of TRACK_IDS) {
+    const T = S.tracks[id], last = T.nav[T.nav.length - 1];
+    const v = last ? last[1] : null, start = S.rule.startValue;
+    const days = last ? (Date.parse(last[0]) - Date.parse(S.start)) / 864e5 : 0;
+    out[id] = { value: v, ret: v != null ? v / start - 1 : null, days, positions: Object.keys(T.pos).length,
+                cashSlots: Math.max(0, S.rule.slots - Object.keys(T.pos).length), divs: r2(T.divs.reduce((s, d) => s + d[4], 0)), fees: T.fees,
+                cagr: v != null && days >= 91 ? Math.pow(v / start, 365.25 / days) - 1 : null, tasiRet };
+  }
+  return out;
+}
+
+// File layout: one entry per line (nav points, trades, dividends, positions, TASI points) → small git diffs.
+export function formatPaper(S) {
+  const J = JSON.stringify;
+  const lines = ['{'];
+  const top = Object.keys(S);
+  top.forEach((k, i) => {
+    const comma = i < top.length - 1 ? ',' : '';
+    const v = S[k];
+    if (k === 'tracks' && v && typeof v === 'object') {
+      lines.push('  "tracks": {');
+      const ids = Object.keys(v);
+      ids.forEach((id, j) => {
+        const T = v[id], tk = Object.keys(T);
+        lines.push(`    ${J(id)}: {`);
+        tk.forEach((f, m) => {
+          const c2 = m < tk.length - 1 ? ',' : '';
+          const x = T[f];
+          if (f === 'pos' && x && typeof x === 'object') {
+            const ps = Object.keys(x);
+            if (!ps.length) lines.push(`      "pos": {}${c2}`);
+            else { lines.push('      "pos": {'); ps.forEach((p, q) => lines.push(`        ${J(p)}: ${J(x[p])}${q < ps.length - 1 ? ',' : ''}`)); lines.push(`      }${c2}`); }
+          } else if (Array.isArray(x) && x.length && x.every(e => Array.isArray(e))) {
+            lines.push(`      ${J(f)}: [`); x.forEach((e, q) => lines.push(`        ${J(e)}${q < x.length - 1 ? ',' : ''}`)); lines.push(`      ]${c2}`);
+          } else lines.push(`      ${J(f)}: ${J(x)}${c2}`);
+        });
+        lines.push(`    }${j < ids.length - 1 ? ',' : ''}`);
+      });
+      lines.push(`  }${comma}`);
+    } else if ((k === 'tasi' || k === 'notes') && Array.isArray(v) && v.length) {
+      lines.push(`  ${J(k)}: [`); v.forEach((e, q) => lines.push(`    ${J(e)}${q < v.length - 1 ? ',' : ''}`)); lines.push(`  ]${comma}`);
+    } else if (k === 'expect' && v && typeof v === 'object') {
+      const ids = Object.keys(v);
+      lines.push('  "expect": {'); ids.forEach((id, q) => lines.push(`    ${J(id)}: ${J(v[id])}${q < ids.length - 1 ? ',' : ''}`)); lines.push(`  }${comma}`);
+    } else lines.push(`  ${J(k)}: ${J(v)}${comma}`);
+  });
+  lines.push('}');
+  return lines.join('\n') + '\n';
+}
