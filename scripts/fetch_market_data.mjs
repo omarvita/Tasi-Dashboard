@@ -392,8 +392,10 @@ function parseImfQnea(j, want = GDPQ_WANT) {
     if (idx.length !== sd.length || idx.some((k, n) => keyIdx[n] != null && k !== keyIdx[n])) continue;
     const raw = {};
     for (const [ok, v] of Object.entries(s?.observations || {})) {
-      const t = times[Number(ok.split(':')[tPos] ?? ok)], x = Number(Array.isArray(v) ? v[0] : v);
-      if (typeof t === 'string' && GDP_KEY_RE.test(t) && Number.isFinite(x) && x > 0) raw[t] = x;
+      // period ids '2025-Q1' (seen) or '2025Q1' (other SDMX services) → stored as 'YYYY-Qn'
+      const t0 = times[Number(ok.split(':')[tPos] ?? ok)], x = Number(Array.isArray(v) ? v[0] : v);
+      const t = typeof t0 === 'string' ? t0.replace(/^(\d{4})-?Q([1-4])$/, '$1-Q$2') : null;
+      if (t && GDP_KEY_RE.test(t) && Number.isFinite(x) && x > 0) raw[t] = x;
     }
     // UNIT_MULT (if the reply carries it) — series-level attribute index into its values list.
     let mult = 1;
