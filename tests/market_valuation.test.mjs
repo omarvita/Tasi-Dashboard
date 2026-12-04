@@ -36,9 +36,10 @@ for (const re of [/^const _MKT_MIN_COV = [^;\n]+;/m, /^const _MKT_CPI = [^;\n]+;
   const m = html.match(re); if (!m) throw new Error(`${re} not found`); vm.runInContext(m[0], ctx);
 }
 vm.runInContext("let allData = []; let _stmtCache = {}; let _corpEv = {}; let _mktValIndicator = 'pe';", ctx);
-for (const fn of ['_mktRiskFree', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpHistTxt', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
+for (const fn of ['_mktRiskFree', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpHistTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
   '_computeOverallScore', '_computeTrendScore', '_buildMktValHistory', '_mktValHist', '_mktHistStats', '_mktMonTxt', '_mktHistKey', '_mktSinceTxt',
   '_mktHistNote', '_mpeRangeDays', '_mpeStyleRanges', '_mpeSyncRanges', '_axDateAfterBuild']) vm.runInContext(extractFunction(fn), ctx);
+vm.runInContext('let SAUDI_GDP_INFO = gdpForBuffett(Date.now()); let SAUDI_GDP_SAR = SAUDI_GDP_INFO.value;', ctx);
 vm.runInContext(`globalThis.__set = (data) => { allData = data; _stmtCache = {}; _corpEv = {}; _mktValHistCache = null; };
   globalThis.__ind = (k) => { _mktValIndicator = k; }; globalThis.__range = (r) => { if (r) _mpeRange = r; return _mpeRange; };`, ctx);
 const G = n => vm.runInContext(n, ctx);
@@ -276,6 +277,37 @@ const drop = (s, ks) => { const keep = s.closes.map((_, k) => !ks.includes(k)); 
   const sq = { ticks: q.map((_, i) => ({ value: i })) }; G('_axDateAfterBuild')(q)(sq);
   eq(sq.ticks.map(t => q[t.value].slice(0, 7)), ['2025-04', '2025-07', '2025-10', '2026-01', '2026-04', '2026-07', '2026-10'], '~2-yr span → quarter starts');
   eq(G('_axDateAfterBuild')(lab.slice(-60)), undefined, 'short span → unchanged (day labels)');
+}
+
+// ════════ 9. Buffett history: each day divides by the GDP KNOWN that day (last 4 quarters, 100-day lag) ════════
+{
+  // quarters 2023-Q3 … 2026-Q1 (synthetic, distinct values) → the first 4 consecutive quarters (2023-Q3…2024-Q2)
+  // are known from 30 Jun 2024 + 100 d = 8 Oct 2024; earlier days fall back to annual GDP
+  const q = {}; let k = 0;
+  for (let y = 2023; y <= 2026; y++) for (let n = 1; n <= 4; n++) { if ((y === 2023 && n < 3) || (y === 2026 && n > 1)) continue; q[`${y}-Q${n}`] = 1.1e12 + (k++) * 1.7e10 + (n === 4 ? 3e10 : 0); }
+  G('applyGdpFromSnapshot')(null, { src: 'test', q }, null);
+  const ts = tradingDays(560, Date.UTC(2024, 5, 2));             // Jun 2024 → mid 2026
+  const H = build(Array.from({ length: 25 }, (_, i) => mkStock(i, ts, kk => 10 + i * 0.3 + Math.sin(kk / 11 + i))));
+  const LAG = 100 * DAY, qEnd = key => Date.UTC(+key.slice(0, 4), +key.slice(6) * 3, 0);
+  const keys = Object.keys(q);
+  // reference from the documented rule (no page code): latest 4 consecutive quarters with end + 100 d ≤ t
+  const refAt = t => { const known = keys.filter(key => qEnd(key) + LAG <= t); if (known.length < 4) return null; const l4 = known.slice(-4); return l4.reduce((s2, key) => s2 + q[key], 0); };
+  let mism = 0, nQ = 0, nA = 0, firstQ = null, switchOK = 0, switches = 0, prevG = null, prevD = null;
+  for (const [d, v] of [...H.entries()].sort((a, b) => a[1].t - b[1].t)) {
+    const want = refAt(v.t);
+    if (want == null) { nA++; if (v.gdpBasis === 'ttm4q') mism++; continue; }
+    nQ++; if (!firstQ) firstQ = d;
+    if (v.gdpBasis !== 'ttm4q' || Math.abs(v.gdp - want) > 1e-3 || Math.abs(v.buffett - v.mcap / want) > 1e-12) mism++;
+    if (prevG != null && v.gdp !== prevG) { switches++; if (keys.some(key => new Date(qEnd(key) + LAG).toISOString().slice(0, 10) <= d && new Date(qEnd(key) + LAG).toISOString().slice(0, 10) > prevD)) switchOK++; }
+    prevG = v.gdp; prevD = d;
+  }
+  eq(mism, 0, `history: every day's GDP = the last 4 quarters public that day (brute-force reference, ${nQ} days) and buffett = mcap ÷ it`);
+  eq(firstQ, '2024-10-08', 'history: quarterly GDP starts on 8 Oct 2024 (2024-Q2 end + 100 d), not before');
+  eq([switches > 5, switchOK === switches], [true, true], `history: the GDP figure only steps on a quarter's 100-day mark (${switches} steps)`);
+  eq(nA > 50, true, 'history: earlier days use the annual fallback');
+  const note = G('_mktHistNote')('buffett');
+  eq(/last 4 quarters public on that day/.test(note) && /100 days/.test(note) && /4 quarters to Q1 2026/.test(note) && /GASTAT/.test(note), true, 'Buffett note: basis, 100-day lag, last point\'s quarters, source');
+  eq(new RegExp(`${nA} of ${nA + nQ} days use annual GDP`).test(note), true, 'Buffett note: says how many days fell back to annual GDP');
 }
 
 console.log(`market_valuation.test: ${passed} passed, ${failed} failed`);

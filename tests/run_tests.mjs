@@ -1244,6 +1244,8 @@ await import('./display_series.test.mjs');
 await import('./paper.test.mjs');
 // Market Valuation history (market days, last-close fill, 52-week rule, parity with a brute-force reference) + captions/ranges/axis
 await import('./market_valuation.test.mjs');
+// quarterly GDP for the Buffett indicator: IMF SDMX decoding, validation, merge/carry, 100-day lag, fallback order
+await import('./gdp.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
