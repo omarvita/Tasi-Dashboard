@@ -924,3 +924,6 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   §7 beta bullet, §10 Beta row + repaired-prices paragraph + 🔧 note row ("the note itself changes nothing"), §17 🔧 bullet, §19 caveat,
   glossary (guide version line NOT bumped — coordinator). data/backtest.json NOT regenerated on the branch (identical numbers; the next run adds
   `lab.checks.beta`, which run_backtest.mjs now REQUIRES).
+- 2026-12-04 (v20261204e, DEPLOYED): beta from repaired prices merged (agent entry above). data/backtest.json regenerated with the
+  merge (all 6 self-checks pass incl. new `beta`; top10 8.4 / hold65t200 14.6 / hold65t200Main 15.9 = production). Owner also asked:
+  gold RSI Full Forecast strategy (issue #2) + market valuation review — agents running.
