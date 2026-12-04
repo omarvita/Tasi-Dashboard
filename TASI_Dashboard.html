@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261204f'; // bump this string on every deploy that matters
+  var V='20261204g'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -509,7 +509,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261204f · 📉 Your “RSI Full Forecast” strategy (GitHub issue #2) is now backtested on gold since 2000 and on Bitcoin since 2014 — 🧪 Backtest → Gold & BTC tab: results vs buy-and-hold, both halves, 81 parameter sets and today's signal. Gold: it did not beat holding gold (7.0% vs 10.6%/yr, 0 of 81 settings); Bitcoin: better return for the risk (smaller falls) but the extra return came only since 2020 · v20261204e · Fair value now measures each stock's volatility against TASI (beta) on the repaired price history too, so a split Yahoo never applied or a bad price tick no longer distorts it (today: small changes for Chemanol, Al Sorayai and Saudi Fisheries; no score or rank moved). The backtest also checks this point-in-time and closes a tiny look-ahead in its price repair · v20261204d · Automatic data checks: every day the server checks each stock's newest statements for surprising figures (3× jumps, negative revenue, ~1,000× unit slips, profit above revenue) and compares them with a second source (StockAnalysis). Stock pages show ⚠ check data with the details (red = sources disagree), flagged cells are highlighted, and ⚙ Settings → Data lists them; the screener shows the badge only for likely data errors. Information only — scores are unchanged</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261204g · Market valuation checked end to end (every number recomputed independently — all match). Fixed: one-day missing prices no longer make the P/E history jump (a stock keeps its last price up to 7 days), 52-week and breadth history use full windows, the breakdown legend shows the real latest values, x-axis dates corrected. Now stated everywhere: the history starts 31 Mar 2022 (first date with published full-year results in our data), so averages and Cheap/Rich compare with only 4.7 years · v20261204f · 📉 Your “RSI Full Forecast” strategy (GitHub issue #2) is now backtested on gold since 2000 and on Bitcoin since 2014 — 🧪 Backtest → Gold & BTC tab: results vs buy-and-hold, both halves, 81 parameter sets and today's signal. Gold: it did not beat holding gold (7.0% vs 10.6%/yr, 0 of 81 settings); Bitcoin: better return for the risk (smaller falls) but the extra return came only since 2020 · v20261204e · Fair value now measures each stock's volatility against TASI (beta) on the repaired price history too, so a split Yahoo never applied or a bad price tick no longer distorts it (today: small changes for Chemanol, Al Sorayai and Saudi Fisheries; no score or rank moved). The backtest also checks this point-in-time and closes a tiny look-ahead in its price repair</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -615,6 +615,8 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
       <div id="mpe-ind-desc" style="font-size:9px;color:var(--tx3);line-height:1.45;margin-bottom:10px;padding:6px 9px;background:var(--bg3);border:1px solid var(--b1);border-radius:5px"></div>
       <!-- Market valuation thermometer + indicator tiles -->
       <div id="mkt-cond-banner" style="display:none;margin-bottom:10px"></div>
+      <!-- How long the history behind every percentile / Cheap–Rich verdict is (filled by _renderMarketConditions) -->
+      <div id="mkt-hist-caveat" style="font-size:8px;color:var(--tx3);line-height:1.45;margin-bottom:6px"></div>
       <div style="font-size:8px;color:var(--tx3);margin-bottom:6px">👆 Click any tile below to see its history over time. Hover for a definition.</div>
       <div id="mkt-cond-tiles" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div>
       <!-- Curve + range selectors — placed directly above the chart they control -->
@@ -633,8 +635,11 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
         <button class="tasi-rng-btn" id="mpe-r-5y"  onclick="setMPERange('5Y')" style="background:var(--acc);color:#000;border-color:var(--acc)">5Y</button>
         <button class="tasi-rng-btn" id="mpe-r-10y" onclick="setMPERange('10Y')">10Y</button>
         <button class="tasi-rng-btn" id="mpe-r-all" onclick="setMPERange('All')">All</button>
+        <span id="mpe-span-note" style="color:var(--tx3);font-size:8px;margin-left:2px"></span>
       </div>
       <div style="height:180px"><canvas id="market-pe-chart"></canvas></div>
+      <!-- Where this indicator's history starts and why (point-in-time rules) — _mktHistNote -->
+      <div id="mpe-hist-note" style="font-size:8px;color:var(--tx3);line-height:1.45;margin-top:5px"></div>
       <!-- Component breakdown — shown only for P/E (Market Cap vs Earnings vs Revenue)
            and Buffett (Market Cap vs GDP). Hidden for all other indicators. -->
       <div id="mpe-breakdown-wrap" style="display:none;margin-top:12px;padding-top:10px;border-top:1px solid var(--b1)">
@@ -18893,7 +18898,8 @@ function _marketConditions() {
   // Breadth — % of stocks trading above their 50-day SMA (trend participation). Measured on RAW
   // traded closes (market-breadth convention, and what the reconstructed history uses) — d.sma50
   // is the Technical Score's dividend-adjusted SMA and would not match the history.
-  const _rawSma50 = d => { const c = d.closes || []; if (c.length < 20) return null; const w = c.slice(-Math.min(50, c.length)); return w.reduce((a,b)=>a+b,0) / w.length; };
+  // 50 closes required, exactly as in the history (it needed only 20 here and averaged whatever there was).
+  const _rawSma50 = d => { const c = d.closes || []; if (c.length < 50) return null; const w = c.slice(-50); return w.reduce((a,b)=>a+b,0) / 50; };
   const brStocks = allData.filter(d=>d.priceLoaded && d.price>0 && _rawSma50(d)>0);
   const aboveSMA50 = brStocks.filter(d=>d.price>_rawSma50(d)).length;
   const breadth = brStocks.length>0 ? aboveSMA50/brStocks.length : null;
@@ -19018,20 +19024,26 @@ function _trendScoreLabel(v) {
        :          { label:'Strong / Uptrend', short:'Strong', col:'#2ed573' };
 }
 
+// First day of the market P/E history ('31 Mar 2022'), or a neutral phrase before it is built.
+function _mktPEStartTxt() { try { const s = _mktHistStats('pe'); return s ? _mktMonTxt(s.first, 'day') : 'the first day with enough published results'; } catch (e) { return 'the first day with enough published results'; } }
+// ' (since Mar 2022, 4.7 yrs: 2.41x–3.83x)' — the observed range of one history, for descriptions.
+function _mktRangeTxt(key, fmt) {
+  try { const s = _mktHistStats(key); return s ? ` (${_mktSinceTxt(key, 'long')}: ${fmt(s.min)}–${fmt(s.max)})` : ''; } catch (e) { return ''; }
+}
 // Plain-language definitions shown in the description caption when a tile is selected.
 const _MKT_IND_DESC = {
-  pe:      'Market P/E — total market cap ÷ total trailing-12-month net income of all listed companies except Aramco and REITs, loss-makers INCLUDED (their losses reduce total earnings, as in an index P/E). How many riyals investors pay per riyal of annual earnings. The tile also shows the median company P/E (profitable companies only). The history, percentile and chart use exactly the same definition, with each quarter\'s results counted only from ~45 days after quarter end (90 for annual reports) — when they were actually published.',
-  overall: 'Valuation Score — a 0–100 gauge of how expensive the market is, from four valuation ratios only: P/E, dividend yield, P/B and P/S (equal weight). Each ratio is scored by where it sits within its OWN reconstructed history (0 = cheapest reading seen, 100 = richest) once ≥60 history points exist, otherwise by fixed TASI anchors. Market trend (breadth, 52-week highs/lows) is NOT part of it — see the separate Trend Gauge. CAPE and ERP are excluded because both are transforms of the same earnings signal as P/E.',
-  trend:   'Trend Gauge — a 0–100 reading of market momentum, separate from valuation: breadth >SMA-50, breadth >SMA-200 and the 52-week high/low ratio (equal weight), each scored by its percentile within its own history once ≥60 points exist (else fixed anchors). 0 = weak, narrow, falling market; 100 = strong, broad uptrend. A cheap market in a weak trend can stay cheap; use it for timing, not for value.',
+  get pe() { return 'Market P/E — total market cap ÷ total trailing-12-month net income of all listed companies except Aramco and REITs, loss-makers INCLUDED (their losses reduce total earnings, as in an index P/E). How many riyals investors pay per riyal of annual earnings. The tile also shows the median company P/E (profitable companies only). The history, percentile and chart use exactly the same definition, with each quarter\'s results counted only from 45 days after quarter end (90 for annual reports) — the filing deadlines, i.e. when the market could know them at the latest. The history therefore starts on ' + _mktPEStartTxt() + ' (the first full year of results in the free statement sources counts from then) — see the note under the chart.'; },
+  overall: 'Valuation Score — a 0–100 gauge of how expensive the market is, from four valuation ratios only: P/E, dividend yield, P/B and P/S (equal weight). Each ratio is scored by where it sits within its OWN reconstructed history (0 = cheapest reading seen, 100 = richest) once ≥60 history points exist, otherwise by fixed TASI anchors. Market trend (breadth, 52-week highs/lows) is NOT part of it — see the separate Trend Gauge. CAPE and ERP are excluded because both are transforms of the same earnings signal as P/E. The history is only ~4–5 years (from 2022), so "cheap" means cheap versus that window; the history LINE ranks each past day against the whole window (hindsight).',
+  trend:   'Trend Gauge — a 0–100 reading of market momentum, separate from valuation: breadth >SMA-50, breadth >SMA-200 and the 52-week high/low ratio (equal weight), each scored by its percentile within its own history once ≥60 points exist (else fixed anchors). 0 = weak, narrow, falling market; 100 = strong, broad uptrend. A cheap market in a weak trend can stay cheap; use it for timing, not for value. Its history LINE ranks each past day against the whole window (hindsight) — it is not what the gauge said on that day.',
   buffett: `Buffett Indicator — total stock-market value ÷ GDP (ex-Aramco). Warren Buffett's favourite gauge of whether a whole market is cheap or rich. <80% undervalued, 80–110% fair, 110–150% modestly rich, >150% overvalued (Saudi-calibrated). Uses contemporaneous nominal GDP each year (≈ SAR ${(SAUDI_GDP_SAR/1e12).toFixed(2)}T now); the history divides by the GDP of that date, not a flat figure.`,
   ey:      'Earnings Yield — the inverse of the market P/E (1 ÷ P/E). The percentage of earnings the market produces per riyal invested. Directly comparable to bond yields: higher than the risk-free rate means equities are attractive.',
   get erp() { const rf = _mktRiskFree(); return `Equity Risk Premium — earnings yield minus the risk-free rate (${(rf*100).toFixed(1)}%: ${rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting'} — change it in Settings → WACC assumptions; the history uses the same rate). The extra reward you get for holding stocks instead of government bonds. Above +2% = equities attractive vs bonds; negative = equities expensive vs bonds.`; },
-  dy:      'Dividend Yield — cap-weighted dividend yield across all dividend-paying stocks (annual dividend ÷ price). Higher yields usually accompany cheaper markets. The TASI long-run average is roughly 3.5%; below 2% is expensive, above 4% is cheap.',
-  pb:      'Price-to-Book — aggregate market value ÷ aggregate book (net-asset) value of the market (ex-Aramco). This index-level ratio of totals is less distorted by earnings cycles than P/E and less skewed than averaging individual P/Bs. Below 1.8x is historically cheap for TASI, above 2.5x rich.',
+  get dy() { return 'Dividend Yield — total trailing-12-month dividends paid (cash-flow statements) ÷ total market cap of the dividend-paying companies, ex-Aramco (REITs included). Higher yields usually accompany cheaper markets. The verdict is the percentile within its own history' + _mktRangeTxt('dy', v => (v*100).toFixed(1)+'%') + '.'; },
+  get pb() { return 'Price-to-Book — aggregate market value ÷ aggregate latest reported book (net-asset) value, ex-Aramco (REITs included; companies with negative equity left out). This index-level ratio of totals is less distorted by earnings cycles than P/E and less skewed than averaging individual P/Bs. The verdict is the percentile within its own history' + _mktRangeTxt('pb', v => v.toFixed(2)+'x') + '.'; },
   br50:    'Breadth >SMA-50 — the share of stocks trading above their own 50-day moving average. Measures how broadly the market is participating in the trend. >60% is a healthy broad uptrend, <40% is weak.',
   br200:   'Breadth >SMA-200 — the share of stocks above their 200-day moving average. The structural bull/bear regime filter. >60% signals a healthy bull market, <40% a bear regime. Slower and more reliable than SMA-50 breadth.',
   cape:    'Shiller CAPE — cyclically-adjusted P/E: today\'s market cap ÷ the AVERAGE of inflation-adjusted (1.8%/yr) earnings over up to 10 years, for the same companies as the P/E (ex-Aramco, ex-REITs, loss-makers included). Averaging earnings strips out boom/bust years, while the price side moves with the market every day. Each company\'s earnings are averaged over its own reported history (≥1 year required), so the chart starts ~1yr after the P/E chart. A classic Shiller CAPE uses a full 10 years; with ~4–5yr of statement history this is a partial CAPE — the tile shows the actual averaging span. Verdict = percentile within its own history (absolute TASI anchors <16 cheap, >27 expensive until enough history exists).',
-  ps:      'Price-to-Sales — aggregate market value ÷ aggregate annual revenue. Revenue is far steadier than earnings, so P/S stays meaningful even when many companies are loss-making. TASI <1x is historically cheap, >2.5x expensive.',
+  get ps() { return 'Price-to-Sales — aggregate market value ÷ aggregate trailing-12-month revenue of the revenue reporters, ex-Aramco (REITs included). Revenue is far steadier than earnings, so P/S stays meaningful even when many companies are loss-making. The verdict is the percentile within its own history' + _mktRangeTxt('ps', v => v.toFixed(2)+'x') + '.'; },
   hl52:    '52-Week High/Low — of the stocks near a 52-week extreme, the percentage near their HIGH (vs near their low). A momentum/sentiment gauge: a high reading means broad strength and a rising market; a low reading signals distribution and selling pressure.',
 };
 
@@ -19060,9 +19072,44 @@ function _mktValHist() {
   if (!_mktValHistCache) _mktValHistCache = { data: _buildMktValHistory(), rf };
   else if (_mktValHistCache.rf !== rf) {
     for (const v of _mktValHistCache.data.values()) v.erp = v.ey != null ? v.ey - rf : null;
-    _mktValHistCache.rf = rf;
+    _mktValHistCache.rf = rf; _mktValHistCache.stats = null;
   }
   return _mktValHistCache.data;
+}
+// Span and range of one indicator's reconstructed history (cached with it): { first, last (ms), n,
+// years, min, max, minT, maxT } or null. Every "vs average / percentile / cheap–rich" judgement in the
+// section compares with THIS window only — the history starts 31 Mar 2022 for earnings-based ratios
+// (see _mktHistNote), so labels must say so instead of implying a long-run norm.
+function _mktHistStats(key) {
+  const data = _mktValHist(), c = _mktValHistCache;
+  if (!c.stats) c.stats = {};
+  if (key in c.stats) return c.stats[key];
+  let first = Infinity, last = -Infinity, n = 0, min = Infinity, max = -Infinity, minT = null, maxT = null;
+  for (const v of data.values()) {
+    const x = v[key];
+    if (x == null || !isFinite(x)) continue;
+    n++;
+    if (v.t < first) first = v.t;
+    if (v.t > last) last = v.t;
+    if (x > max) { max = x; maxT = v.t; }
+    if (x < min) { min = x; minT = v.t; }
+  }
+  return (c.stats[key] = n ? { first, last, n, min, max, minT, maxT, years: (last - first) / (365.25 * 864e5) } : null);
+}
+const _MKT_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+// 'Mar 2022' (long) / "Mar '22" (short) / '31 Mar 2022' (day) — UTC, like the reconstruction's date keys.
+function _mktMonTxt(t, fmt) {
+  const d = new Date(t);
+  if (isNaN(d)) return '';
+  const m = _MKT_MON[d.getUTCMonth()], y = d.getUTCFullYear();
+  return fmt === 'short' ? `${m} '${String(y).slice(-2)}` : fmt === 'day' ? `${d.getUTCDate()} ${m} ${y}` : `${m} ${y}`;
+}
+// History key behind a tile / chart (P/E curves share the P/E span; the gauges keep their own).
+function _mktHistKey(ind) { return ind === 'pe' ? (_mpeCurve === 'med' ? 'peMed' : _mpeCurve === 'mean' ? 'peMean' : 'pe') : ind; }
+// "since Mar '22 · 4.7 yrs" for captions; '' without history.
+function _mktSinceTxt(key, fmt) {
+  const s = _mktHistStats(key);
+  return s ? `since ${_mktMonTxt(s.first, fmt || 'short')} · ${s.years.toFixed(1)} yrs` : '';
 }
 
 // As-of lookup over an ascending [{tMs,v,pMs}] timeline (tMs = date the figure became PUBLIC,
@@ -19135,12 +19182,23 @@ function _stmtTimeline(qRows, aRows, field, isFlow) {
 //   P/S, P/B, DY — each gated by ITS OWN field coverage (≥ _MKT_MIN_COV of listed non-Aramco cap).
 // Coverage is measured in today's-cap units (time-invariant weights).
 //   overall (Valuation Score) / trend (Trend Gauge) — second pass, percentile-scored within
-//           the full reconstructed series (same rule as the live tile).
+//           the full reconstructed series (same rule as the live tile). NOTE: for PAST days this ranks
+//           each day against the whole series (later days included) — a descriptive "where did this day
+//           sit within the window" line, NOT what the gauge said on that day (no timing use).
+// MARKET DAYS (2026-12-04): a day enters the history only when at least half of the listed stocks
+// have a close that day (Yahoo leaves holes: e.g. 2023-03-26 has 1 of 203 stocks — the Buffett line
+// had no coverage gate and dropped to ~0 there). On a market day a stock WITHOUT a close (no trade /
+// missing bar) keeps its last close if it is ≤ _MKT_FILL_DAYS old (the backtest's tradability rule; a
+// PAST price, so no look-ahead) — before, it simply dropped out of the day's basket, so cap, earnings
+// and revenue sums dipped for a day (Al Rajhi missing on 2026-06-30 = −25.6 bn earnings) and the
+// P/E moved > 3 % on 180 of 1,152 days. Breadth / 52-week high-low stay on real closes only.
+const _MKT_FILL_DAYS = 7;
 function _buildMktValHistory() {
   const RF = _mktRiskFree();
-  const YR = 365.25 * 864e5, T0 = Date.UTC(2020, 0, 1);
+  const YR = 365.25 * 864e5, T0 = Date.UTC(2020, 0, 1), DAYMS = 864e5;
   const infl = t => Math.pow(1 + _MKT_CPI, (t - T0) / YR); // CPI index (separable deflator)
   const CAPE_MIN_OBS = 250, CAPE_WIN = 10 * YR, MIN_N = 20;
+  const toMs = x => x < 1e12 ? x * 1000 : x;
   const agg = new Map();
   const getA = (d, t) => {
     let a = agg.get(d);
@@ -19151,16 +19209,43 @@ function _buildMktValHistory() {
                     a50:0, v50:0, a200:0, v200:0, nh:0, nl:0 }; agg.set(d, a); }
     return a;
   };
-  const listed = []; // per stock {f,l,mc,pe}: price-history span → coverage reference per date
+  // Pass 1 — which days are market days (≥ half of the stocks listed then have a real close)?
+  const usable = [], dayInfo = new Map();   // dateStr → { t (earliest close stamp), n (stocks with a close) }
   for (const s of allData) {
     const closes = s.closes || [], stamps = s.timestamps || [];
     const n = closes.length;
     if (n < 5 || stamps.length !== n || !(s.price > 0)) continue;
+    const ds = new Array(n);
+    let fD = null, lD = null;
+    for (let i = 0; i < n; i++) {
+      if (!(closes[i] > 0) || !stamps[i]) continue;
+      const tMs = toMs(stamps[i]), d = new Date(tMs).toISOString().slice(0, 10);
+      ds[i] = d; if (fD === null) fD = d; lD = d;
+      const o = dayInfo.get(d);
+      if (!o) dayInfo.set(d, { t: tMs, n: 1 }); else { o.n++; if (tMs < o.t) o.t = tMs; }
+    }
+    if (fD !== null) usable.push({ s, ds, fD, lD });
+  }
+  const days = [...dayInfo.keys()].sort();
+  const dayIx = new Map(days.map((d, i) => [d, i]));
+  const live = new Int32Array(days.length + 1);       // stocks listed (first..last close) per day
+  for (const u of usable) { live[dayIx.get(u.fD)]++; live[dayIx.get(u.lD) + 1]--; }
+  const mDays = [];                                   // ascending market days [{d, t, k}]
+  for (let k = 0, run = 0; k < days.length; k++) {
+    run += live[k];
+    const o = dayInfo.get(days[k]);
+    if (run > 0 && o.n >= 0.5 * run) mDays.push({ d: days[k], t: o.t, k: Math.round(Date.parse(days[k]) / DAYMS) });
+  }
+  const isMDay = new Set(mDays.map(m => m.d));
+  const listed = []; // per stock {f,l,mc,pe}: price-history span → coverage reference per date
+  for (const { s, ds } of usable) {
+    const closes = s.closes, stamps = s.timestamps;
+    const n = closes.length;
     const shares = s.sharesOutstanding || (s.mktCap > 0 ? s.mktCap / s.price : 0);
     const curMC  = s.mktCap > 0 ? s.mktCap : (shares > 0 ? s.price * shares : 0);
     const isAramco = s.ticker === '2222.SR';
     const peElig   = _mktPEEligible(s);
-    if (!isAramco && curMC > 0) listed.push({ f: stamps[0] * 1000, l: stamps[n - 1] * 1000, mc: curMC, pe: peElig });
+    if (!isAramco && curMC > 0) listed.push({ f: toMs(stamps[0]), l: toMs(stamps[n - 1]), mc: curMC, pe: peElig });
     // Real fundamental timelines from accumulated statements (raw SAR, same units as mktCap)
     const _st  = _stmtCache[s.ticker] || s.rawTwelveData || {};
     const niTL  = _stmtTimeline(_st.quarterly?.is, _st.annual?.is, 'net_income',     true);
@@ -19187,17 +19272,25 @@ function _buildMktValHistory() {
       if (v > blkMax[b]) blkMax[b] = v;
       if (v < blkMin[b]) blkMin[b] = v;
     }
-    for (let i = 0; i < n; i++) {
-      const c = closes[i], ts = stamps[i];
-      if (!(c > 0) || !ts) continue;
-      const tMs = ts * 1000;
-      const ratio  = c / s.price;
-      const dateStr = new Date(tMs).toISOString().slice(0, 10);
-      const A = getA(dateStr, tMs);
-      // Share factor in force at t (same step rule as _shareFactorAt; closes ascend → pointer walk)
-      if (shTL) while (shK + 1 < shTL.length && shTL[shK + 1].pMs <= tMs) shF = shTL[++shK].f;
-      const histMC = curMC > 0 ? curMC * ratio * shF : 0;
-      if (histMC > 0 && !isAramco) {
+    // Valuation aggregates (cap, earnings, revenue, equity, dividends, Buffett) on every MARKET day of
+    // this stock's price history: its close that day, else its last close if ≤ _MKT_FILL_DAYS old.
+    if (curMC > 0 && !isAramco) {
+      const vi = [];                                   // indices of the positive closes, ascending
+      for (let i = 0; i < n; i++) if (ds[i] !== undefined) vi.push(i);
+      const fD = ds[vi[0]], lD = ds[vi[vi.length - 1]];
+      let p = 0;
+      for (const md of mDays) {
+        if (md.d < fD) continue;
+        if (md.d > lD) break;                          // never past the stock's own last close
+        while (p + 1 < vi.length && ds[vi[p + 1]] <= md.d) p++;
+        const j = vi[p], own = ds[j] === md.d;
+        if (!own && md.k - Math.round(Date.parse(ds[j]) / DAYMS) > _MKT_FILL_DAYS) continue;
+        const tMs = own ? toMs(stamps[j]) : md.t;
+        const A = getA(md.d, md.t);
+        // Share factor in force at t (same step rule as _shareFactorAt; market days ascend → pointer walk)
+        if (shTL) while (shK + 1 < shTL.length && shTL[shK + 1].pMs <= tMs) shF = shTL[++shK].f;
+        const histMC = curMC * (closes[j] / s.price) * shF;
+        if (!(histMC > 0)) continue;
         // Buffett (total market cap / GDP) is price-measured — applies to every stock.
         A.capExA += histMC;
         // Valuation ratios use REAL reported fundamentals available at t — no estimates: a
@@ -19217,8 +19310,16 @@ function _buildMktValHistory() {
         const divV = _asof(divTL, tMs);
         if (divV != null) { A.dyCov += curMC; if (Math.abs(divV) > 0) { A.dyMC += histMC; A.divSum += Math.abs(divV); } }
       }
-      if (i >= 49)  { const sma = (pref[i + 1] - pref[i - 49])  / 50;  A.v50++;  if (c > sma) A.a50++; }
-      if (i >= 199) { const sma = (pref[i + 1] - pref[i - 199]) / 200; A.v200++; if (c > sma) A.a200++; }
+    }
+    // Breadth and 52-week highs/lows — on the stock's REAL closes, market days only.
+    for (let i = 0; i < n; i++) {
+      const c = closes[i];
+      if (!(c > 0) || ds[i] === undefined || !isMDay.has(ds[i])) continue;
+      const A = getA(ds[i], toMs(stamps[i]));
+      // Strictly above, like the live tile; the 1e-9 margin absorbs prefix-sum rounding (a close that
+      // EQUALS its average read 17.419999999999963 < 17.42 and counted as "above").
+      if (i >= 49)  { const sma = (pref[i + 1] - pref[i - 49])  / 50;  A.v50++;  if (c > sma * (1 + 1e-9)) A.a50++; }
+      if (i >= 199) { const sma = (pref[i + 1] - pref[i - 199]) / 200; A.v200++; if (c > sma * (1 + 1e-9)) A.a200++; }
       const lo = Math.max(0, i - W + 1);
       const bLo = (lo / BLK) | 0, bHi = (i / BLK) | 0;
       let hi = -Infinity, low = Infinity;
@@ -19229,7 +19330,10 @@ function _buildMktValHistory() {
         for (let b = bLo + 1; b < bHi; b++) { if (blkMax[b] > hi) hi = blkMax[b]; if (blkMin[b] < low) low = blkMin[b]; }
         for (let j = bHi * BLK; j <= i; j++) { const v = closes[j]; if (v > 0) { if (v > hi) hi = v; if (v < low) low = v; } }
       }
-      if (hi > 0 && low > 0) { if (c >= hi * 0.95) A.nh++; else if (c <= low * 1.05) A.nl++; }
+      // ≥200 sessions, like the live tile: with a shorter history the "52-week" range is the stock's
+      // whole short life (every stock in the first year of our price data, which starts Dec 2021) and
+      // it sits near both extremes by construction.
+      if (i >= 199 && hi > 0 && low > 0) { if (c >= hi * 0.95) A.nh++; else if (c <= low * 1.05) A.nl++; }
     }
     // CAPE: this stock's cap at t over ITS average inflation-adjusted earnings in the ≤10y
     // window ending at t. The deflator is separable — E(u)·CPI(t)/CPI(u) — so one prefix sum
@@ -19337,6 +19441,40 @@ function _capeSeriesFromRecon() {
   return out.sort((a, b) => a.t - b.t);
 }
 
+// Plain-language note under the history chart: where this indicator's history starts, WHY, and what
+// that means for its average / percentile / Cheap–Rich verdict. Data-driven dates (first point, first
+// price day, peak). Owner question 2026-12-04 ("why does P/E not start in Jan 2022 when we have 2021
+// statements?"): the start is the point-in-time rule, not a bug — a result counts only from its filing
+// deadline (_MKT_Q_LAG_MS 45 d / _MKT_A_LAG_MS 90 d); FY2020 and the early-2021 quarters are missing
+// from the free sources for almost every company, and FY2021 (period end 31 Dec 2021) counts from
+// 31 Mar 2022. Using FY2021 earlier would be look-ahead.
+function _mktHistNote(ind) {
+  const key = _mktHistKey(ind), s = _mktHistStats(key);
+  if (!s) return '';
+  const yrs = s.years.toFixed(1), day = _mktMonTxt(s.first, 'day');
+  const px = _mktHistStats('mcap'), pxStart = px ? _mktMonTxt(px.first) : '';
+  const pe = _mktHistStats('pe');
+  const window = `The average, percentile and Cheap / Rich verdict therefore compare with these ${yrs} years only, not with a long-run norm`;
+  if (ind === 'pe' || ind === 'ey' || ind === 'erp' || ind === 'ps' || ind === 'dy') {
+    const fy = new Date(s.first - _MKT_A_LAG_MS).getUTCFullYear();
+    const peak = pe && (ind === 'pe' || ind === 'ey' || ind === 'erp') ? ` — a window that includes the P/E peak of ${pe.max.toFixed(1)}x (${_mktMonTxt(pe.maxT)})` : '';
+    return `📅 Why it starts on ${day}: a result counts only from its filing deadline — 45 days after a quarter, 90 days after the year end — so nothing is used before the market could know it. ` +
+      `For most companies our free statement sources begin with the ${fy} annual report (earlier years and quarters are missing), and FY${fy} counts from ${day}. ` +
+      `An earlier line would need earnings that were not public yet (look-ahead)${pxStart ? `; stock prices in our data start in ${pxStart} anyway` : ''}. ${window}${peak}.`;
+  }
+  if (ind === 'pb') return `📅 Starts on ${day}: book equity is a balance-sheet figure, counted from 45 days after the quarter end (90 after the year end); the first balance sheets in our data count from then. ${window}.`;
+  if (ind === 'cape') {
+    const cy = _mktHistStats('capeMaxYrs');
+    return `📅 Starts on ${day}: each company needs a year (250 trading days) of earnings history, and earnings start on ${pe ? _mktMonTxt(pe.first, 'day') : 'the first P/E date'}. ` +
+      `Each company's earnings are averaged over its own history${cy ? ` — at most ${cy.max.toFixed(1)} years here` : ''}, far short of Shiller's 10. ${window}.`;
+  }
+  if (ind === 'buffett') return `📅 Price-based: daily stock prices in our data start in ${pxStart}; GDP is the World Bank / IMF figure for each year. ${window}.`;
+  if (ind === 'br50') return `📅 Each stock needs 50 trading days of prices (ours start in ${pxStart}), so the line starts on ${day}. Percentiles compare with these ${yrs} years only.`;
+  if (ind === 'br200' || ind === 'hl52') return `📅 Each stock needs 200 trading days of prices (ours start in ${pxStart}), so the line starts on ${day}. Percentiles compare with these ${yrs} years only.`;
+  if (ind === 'overall' || ind === 'trend') return `📅 Hindsight line: each past day is ranked against the WHOLE history (${_mktMonTxt(s.first)} → today), so early points already "know" later readings — it shows where each day sits within this ${yrs}-year window, not what the gauge said on that day. Today's value is ranked the same way, against these ${yrs} years only.`;
+  return '';
+}
+
 // Historical percentile of `cur` within the reconstructed series for `histKey` (a field of
 // _buildMktValHistory's output: 'pe','peMed','peMean','pb','ps','dy','ey','erp','buffett','cape',
 // 'br50','br200','hl52'). Returns the fraction of history at or below the current value
@@ -19397,7 +19535,11 @@ function _updateValGauge(key, val) {
     else if (key === 'cape' && val != null && isFinite(val)) { exp = _clamp01((val - 12) / 18); absScale = true; }
   }
   if (exp == null) { ptr.style.left = '50%'; ptr.style.opacity = '0.35'; if (mid) mid.textContent = 'no history yet'; }
-  else { ptr.style.left = (exp*100).toFixed(1) + '%'; ptr.style.opacity = '1'; if (mid) mid.textContent = absScale ? 'vs fair value' : (key === 'overall' || key === 'trend') ? 'score' : 'vs history'; }
+  else {
+    ptr.style.left = (exp*100).toFixed(1) + '%'; ptr.style.opacity = '1';
+    let yrs = null; try { const s = _mktHistStats(key); yrs = s ? s.years.toFixed(1) : null; } catch(e) {}
+    if (mid) mid.textContent = absScale ? 'vs fair value' : (key === 'overall' || key === 'trend') ? 'score' : (yrs ? `vs ${yrs}-yr history` : 'vs history');
+  }
 }
 
 function _renderMarketConditions() {
@@ -19436,9 +19578,21 @@ function _renderMarketConditions() {
       </div>`;
   }
 
+  // ── How long is the history behind every percentile / Cheap–Rich / gauge reading? Say it once,
+  // right under the gauges (the P/E history starts 31 Mar 2022 — 4.7 yrs incl. the 2023–24 peak).
+  const cavEl = document.getElementById('mkt-hist-caveat');
+  if (cavEl) {
+    let s = null; try { s = _mktHistStats('pe'); } catch(e) {}
+    cavEl.textContent = s
+      ? `ⓘ %ile, Cheap / Rich and both gauges rank today against this dashboard's own history only — P/E ${_mktSinceTxt('pe')}, range ${s.min.toFixed(1)}–${s.max.toFixed(1)}x incl. the ${_mktMonTxt(s.maxT, 'short')} peak — not a long-run average. Why it starts there: see the note under the chart.`
+      : '';
+  }
+
   // ── Indicator tiles ──
   const tile = (key, label, val, sub, color, tip) => {
     const active = key === _mktValIndicator;
+    let since = ''; try { since = _mktSinceTxt(key, 'long'); } catch(e) {}
+    if (since) tip = `${tip} — History: ${since}.`;
     return `<div title="${escapeHTML(tip)}" onclick="selectMktValIndicator('${key}')"
       style="flex:1;min-width:110px;background:var(--bg3);border:1px solid ${active?'var(--acc)':'var(--b1)'};border-radius:6px;padding:8px 10px;cursor:pointer;transition:border-color .15s,box-shadow .15s${active?';box-shadow:0 0 0 1px var(--acc)':''}">
       <div style="font-size:8px;color:var(--tx3);text-transform:uppercase;letter-spacing:.04em">${label}</div>
@@ -19561,8 +19715,10 @@ function _renderMarketConditions() {
   // 9. Market P/S — price-to-sales (less earnings-cycle distortion)
   if (m.mktPS != null) {
     const ps = m.mktPS;
-    const { col, verdict } = relVerdict('ps', ps, 'richHigh', () => ps < 1.0
-      ? { col:'#2ed573', verdict:'Cheap' } : ps < 2.5 ? { col:'#f5a623', verdict:'Fair' } : { col:'#e74c3c', verdict:'Rich' });
+    // No-history fallback = the Valuation Score's P/S anchors (cheap 2.3, rich 3.5) — the old <1x / 2.5x
+    // cut-offs never occur in this ex-Aramco history (2.1–3.8x since 2022) and contradicted the score.
+    const { col, verdict } = relVerdict('ps', ps, 'richHigh', () => ps < 2.3
+      ? { col:'#2ed573', verdict:'Cheap' } : ps < 3.5 ? { col:'#f5a623', verdict:'Fair' } : { col:'#e74c3c', verdict:'Rich' });
     tiles.push(tile('ps', 'Market P/S', ps.toFixed(2)+'x',
       `${verdict} · ${m.psN} stk`, col,
       `Aggregate market cap ÷ aggregate TTM revenue (ex-Aramco, ${m.psN} stocks). Verdict is the current reading's percentile within the dashboard's reconstructed history — so a P/S near its multi-year low reads "Cheap" even if it is above a generic absolute cutoff. Revenue is steadier than earnings, so P/S stays meaningful when many companies are loss-making.`));
@@ -19653,20 +19809,50 @@ function toggleMarketPEChart() {
   }
 }
 
+// Range buttons. The valuation history is built from stock prices + statements only (no TASI-index
+// back-projection), so it is as long as THOSE data: ~4.7 years for P/E (from 31 Mar 2022). A button
+// whose window adds nothing beyond a shorter one (10Y when 5Y already shows everything) is disabled
+// with a tooltip, and the span is written next to the buttons — '10Y' must not suggest 10 years of data.
+const _MPE_RANGES = [['3M', 90], ['6M', 180], ['1Y', 365], ['2Y', 730], ['5Y', 1825], ['10Y', 3650], ['All', 30 * 365]];
+function _mpeRangeDays(r) { const x = _MPE_RANGES.find(e => e[0] === r); return x ? x[1] : 365; }
+function _mpeStyleRanges() {
+  for (const [x] of _MPE_RANGES) {
+    const btn = document.getElementById('mpe-r-' + x.toLowerCase());
+    if (!btn) continue;
+    if (x === _mpeRange) { btn.style.background = 'var(--acc)'; btn.style.color = '#000'; btn.style.borderColor = 'var(--acc)'; }
+    else { btn.style.background = ''; btn.style.color = ''; btn.style.borderColor = ''; }
+  }
+}
+// Enable/disable the range buttons for the selected indicator's history; falls back to 'All' when the
+// chosen range is one of the redundant ones. Returns the stats used (or null).
+function _mpeSyncRanges() {
+  let s = null;
+  try { s = _mktHistStats(_mktHistKey(_mktValIndicator)); } catch (e) { s = null; }
+  const spanDays = s ? (Date.now() - s.first) / 864e5 : Infinity;
+  const since = s ? _mktMonTxt(s.first) : '';
+  let covered = false, fallback = false;
+  for (const [r, days] of _MPE_RANGES) {
+    const btn = document.getElementById('mpe-r-' + r.toLowerCase());
+    const redundant = r !== 'All' && covered;      // a shorter range already shows the whole history
+    if (btn) {
+      btn.disabled = redundant;
+      btn.style.opacity = redundant ? '0.35' : '';
+      btn.style.cursor = redundant ? 'not-allowed' : '';
+      btn.title = !s ? '' : redundant ? `The history starts in ${since} (${s.years.toFixed(1)} yrs) — a shorter range already shows all of it`
+                : (r === 'All' || days >= spanDays) ? `Shows the whole history: since ${since} (${s.years.toFixed(1)} yrs)` : '';
+    }
+    if (redundant && r === _mpeRange) fallback = true;
+    if (days >= spanDays) covered = true;
+  }
+  if (fallback) _mpeRange = 'All';
+  _mpeStyleRanges();
+  const note = document.getElementById('mpe-span-note');
+  if (note) note.textContent = s ? `data from ${_mktMonTxt(s.first, 'short')}` : '';
+  return s;
+}
 function setMPERange(r) {
   _mpeRange = r;
-  ['3M','6M','1Y','2Y','5Y','10Y','All'].forEach(x => {
-    const btn = document.getElementById('mpe-r-'+x.toLowerCase());
-    if (!btn) return;
-    if (x === r) { btn.style.background='var(--acc)'; btn.style.color='#000'; btn.style.borderColor='var(--acc)'; }
-    else { btn.style.background=''; btn.style.color=''; btn.style.borderColor=''; }
-  });
-  // 2Y+ ranges need deeper index history. Fetch it when we don't have enough yet.
-  const needLong = (r === '2Y' || r === '5Y' || r === '10Y' || r === 'All');
-  if (needLong && (tasiIndex.closes || []).length < 2000 && typeof fetchTASIIndexLong === 'function') {
-    // async: the panel may have been closed by the time the long history arrives
-    fetchTASIIndexLong().then(() => { _mktValHistCache = null; if (marketPEChartVisible) _renderMPEChart(); }).catch(()=>{});
-  }
+  _mpeStyleRanges();
   _renderMPEChart();
 }
 
@@ -19713,6 +19899,9 @@ function _renderMPEChart() {
   if (marketPEChartInst) { try { marketPEChartInst.destroy(); } catch(e){} marketPEChartInst = null; }
   const ctx = document.getElementById('market-pe-chart');
   if (!ctx) return;
+  try { _mpeSyncRanges(); } catch(e) {}
+  const noteEl = document.getElementById('mpe-hist-note');
+  if (noteEl) { try { noteEl.textContent = _mktHistNote(_mktValIndicator); } catch(e) { noteEl.textContent = ''; } }
   if (_mktValIndicator !== 'pe') { _renderIndicatorHistChart(ctx); try { _renderBreakdownChart(); } catch(e) {} return; }
   const r = _mpeCalc();
   if (!r) return;
@@ -19736,7 +19925,7 @@ function _renderMPEChart() {
     const pct = r.src === 'stmt' ? _indHistPctile(curveKey, curveVal) : null;
     let label, col;
     if (r.src !== 'stmt') { label = `(${curveLabel} — provisional, statements loading)`; col = '#f5a623'; }
-    else if (pct != null) { const v = _pctileVerdict(pct, 'richHigh'); label = `(${curveLabel} — ${v.label}, ${_ordinal(Math.round(pct*100))} %ile)`; col = v.col; }
+    else if (pct != null) { const v = _pctileVerdict(pct, 'richHigh'); label = `(${curveLabel} — ${v.label}, ${_ordinal(Math.round(pct*100))} %ile ${_mktSinceTxt(curveKey)})`; col = v.col; }
     else if (curveVal != null) {
       label = curveVal < 15 ? `(${curveLabel} — Undervalued)` : curveVal < 25 ? `(${curveLabel} — Fair Value)` : curveVal < 32 ? `(${curveLabel} — Overvalued)` : `(${curveLabel} — Expensive)`;
       col   = curveVal < 15 ? 'var(--green)' : curveVal < 25 ? '#f5a623' : 'var(--red)';
@@ -19745,7 +19934,7 @@ function _renderMPEChart() {
   }
   _updateValGauge(curveKey, curveVal);
 
-  const rangeDays = { '3M':90, '6M':180, '1Y':365, '2Y':730, '5Y':1825, '10Y':3650, 'All':30*365 }[_mpeRange] || 365;
+  const rangeDays = _mpeRangeDays(_mpeRange);
   const cutoffMs  = Date.now() - rangeDays * 864e5;
 
   // The line IS the reconstruction (_buildMktValHistory) — the same shared P/E definition as the
@@ -19808,19 +19997,23 @@ function _renderMPEChart() {
   const fontOpts = { size:8, family:"'IBM Plex Mono'" };
 
   const dynamicNote = lastPt
-    ? `Σcap ÷ Σearnings of ${lastPt.peN} companies (ex-Aramco/REITs, loss-makers incl.) — results counted from filing date; only dates with ≥50% earnings coverage`
+    ? `Σcap ÷ Σearnings of ${lastPt.peN} companies (ex-Aramco/REITs, loss-makers incl.) — results counted from their filing deadline (45 days after a quarter, 90 after the year); only dates with ≥50% earnings coverage`
     : 'No statement history yet — retrieve financial statements to build the chart';
 
   // Show only the curve selected by the Aggregate / Median / Mean toggle, plus the average of
   // THAT curve over the visible period.
   const CURVES = {
-    wtd:  { vals:wtdVals,  cur:wtdAvg, label:'Aggregate', color:'#4f9cf9', fill:'rgba(79,156,249,0.07)' },
-    med:  { vals:medVals,  cur:median, label:'Median',    color:'#22c55e', fill:'rgba(34,197,94,0.07)'  },
-    mean: { vals:meanVals, cur:mean,   label:'Mean',      color:'#f59e0b', fill:'rgba(245,158,11,0.07)' },
+    wtd:  { vals:wtdVals,  map:wtdMap,  cur:wtdAvg, label:'Aggregate', color:'#4f9cf9', fill:'rgba(79,156,249,0.07)' },
+    med:  { vals:medVals,  map:medMap,  cur:median, label:'Median',    color:'#22c55e', fill:'rgba(34,197,94,0.07)'  },
+    mean: { vals:meanVals, map:meanMap, cur:mean,   label:'Mean',      color:'#f59e0b', fill:'rgba(245,158,11,0.07)' },
   };
   const sel = CURVES[_mpeCurve] || CURVES.wtd;
-  const validSel = sel.vals.filter(v => v != null);
-  const avgPE = validSel.length ? validSel.reduce((s,v)=>s+v,0)/validSel.length : (sel.cur ?? 0);
+  // Average of the curve's REAL daily values in view (not the spike-filtered line), labelled with the
+  // window it covers — with ≥ the whole history in view it is "since Mar '22", not a long-run average.
+  const rawSel = [...sel.map.values()].map(e => e.pe).filter(v => v != null && isFinite(v));
+  const avgPE = rawSel.length ? rawSel.reduce((s,v)=>s+v,0)/rawSel.length : (sel.cur ?? 0);
+  const hs = _mktHistStats(curveKey);
+  const avgWin = hs && cutoffMs <= hs.first ? `since ${_mktMonTxt(hs.first, 'short')}` : _mpeRange;
   const curTxt = sel.cur != null ? sel.cur.toFixed(1)+'x' : '—';
 
   marketPEChartInst = new Chart(ctx, {
@@ -19829,7 +20022,7 @@ function _renderMPEChart() {
       labels: allDates,
       datasets: [
         { label:`${sel.label} ${curTxt}`, data:sel.vals, borderColor:sel.color, backgroundColor:sel.fill, fill:true, pointRadius:0, borderWidth:2, tension:0.2, spanGaps:true },
-        { label:`${sel.label} Avg ${avgPE.toFixed(1)}x`, data:new Array(allDates.length).fill(+avgPE.toFixed(2)), borderColor:'#7a8aa5', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:1.2, borderDash:[5,4], spanGaps:true }
+        { label:`Avg ${avgWin} ${avgPE.toFixed(1)}x`, data:new Array(allDates.length).fill(+avgPE.toFixed(2)), borderColor:'#7a8aa5', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:1.2, borderDash:[5,4], spanGaps:true }
       ]
     },
     options: {
@@ -19845,7 +20038,7 @@ function _renderMPEChart() {
         }
       },
       scales: {
-        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(allDates)},
+        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(allDates)}, afterBuildTicks:_axDateAfterBuild(allDates),
             grid:{display:false}, border:{color:'#232830'} },
         y:{ title:{display:true, text:'P/E Ratio', color:'#4a5568', font:fontOpts},
             ticks:{font:fontOpts, color:'#4a5568', callback:v=>v+'x'},
@@ -19878,7 +20071,7 @@ function _renderBreakdownChart() {
   if (!canvas) return;
   if (_mpeBreakdownInst) { try { _mpeBreakdownInst.destroy(); } catch(e){} _mpeBreakdownInst = null; }
 
-  const rangeDays = { '3M':90, '6M':180, '1Y':365, '2Y':730, '5Y':1825, '10Y':3650, 'All':30*365 }[_mpeRange] || 365;
+  const rangeDays = _mpeRangeDays(_mpeRange);
   const cutoffMs  = Date.now() - rangeDays * 864e5;
   const win = rangeDays <= 200 ? 3 : rangeDays <= 800 ? 7 : 15;
 
@@ -19924,6 +20117,10 @@ function _renderBreakdownChart() {
   }
   const labels = rows.map(r => r[0]);
   const last = arr => { for (let i=arr.length-1;i>=0;i--) if (arr[i]!=null) return arr[i]; return null; };
+  // Legend figures = the LATEST real values (the lines are spike-filtered; the filter's last point is a
+  // one-sided median of the previous days — it showed cap 2.76T next to a 16.7x P/E made of 2.83T).
+  const lastRaw = f => { for (let i = rows.length - 1; i >= 0; i--) { const v = rows[i][1][f]; if (v != null && isFinite(v)) return v; } return null; };
+  const sumNote = '<span style="flex-basis:100%;color:var(--tx3);font-size:8px;line-height:1.45">Sums over the companies whose figures are public on each date — they step when companies enter (new listings, a first reported revenue) or a new quarter starts to count (45 days after the quarter, 90 after the year). The ratio lines use the cap of the same companies, so an entry does not distort them.</span>';
 
   // Each magnitude gets its own axis: Market Cap (SAR trillions) on the left, the
   // billions-scale aggregates (Revenue / Earnings) on the right — so a 2.5T cap and a
@@ -19943,7 +20140,7 @@ function _renderBreakdownChart() {
     yScales = { y:{ title:axTitle('SAR (trillions)'), ticks:{font:fontOpts, color:'#4a5568', callback:v=>(+(+v).toFixed(2))+'T'},
                     grid:{color:'rgba(255,255,255,0.03)'}, border:{color:'#232830'} } };
     if (titleEl) titleEl.textContent = 'Market Cap vs GDP (nominal, by year) — the Buffett Indicator is their ratio';
-    const lMC = last(mcT), lGDP = gdpT.length ? gdpT[gdpT.length-1] : (SAUDI_GDP_SAR/1e12);
+    const lMCraw = lastRaw('mcap'), lMC = lMCraw != null ? lMCraw / 1e12 : last(mcT), lGDP = gdpT.length ? gdpT[gdpT.length-1] : (SAUDI_GDP_SAR/1e12);
     if (legendEl) legendEl.innerHTML =
         `<span style="color:#4f9cf9">■ Market Cap: ${lMC!=null?lMC.toFixed(2)+'T':'—'} SAR</span>`
       + `<span style="color:#f59e0b">■ Saudi GDP: ${lGDP.toFixed(2)}T SAR</span>`
@@ -19966,19 +20163,21 @@ function _renderBreakdownChart() {
         { label:'Revenue',  data:rvB, yAxisID:'y1', borderColor:'#f59e0b', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:2, tension:0.2, spanGaps:true },
         { label:'Earnings', data:eaB, yAxisID:'y1', borderColor:'#22c55e', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:2, tension:0.2, spanGaps:true },
       );
-      if (titleEl) titleEl.textContent = 'Total Market Cap vs Earnings vs Revenue (actual SAR — cap on left axis, rev/earn on right)';
+      if (titleEl) titleEl.textContent = 'Market Cap & Earnings of the P/E companies (ex-Aramco, ex-REITs) vs Revenue (all ex-Aramco reporters) — actual SAR, cap on left axis, rev/earn on right';
+      const lMC = lastRaw('peCap'), lEa = lastRaw('earn');
       if (legendEl) legendEl.innerHTML =
-          `<span style="color:#4f9cf9">■ Market Cap: ${_fmtSAR(last(rawMc))} SAR</span>`
-        + `<span style="color:#22c55e">■ Earnings: ${_fmtSAR(last(rawEa))} SAR</span>`
-        + `<span style="color:#f59e0b">■ Revenue: ${_fmtSAR(last(rawRv))} SAR</span>`;
+          `<span style="color:#4f9cf9">■ Market Cap: ${_fmtSAR(lMC)} SAR</span>`
+        + `<span style="color:#22c55e">■ Earnings: ${_fmtSAR(lEa)} SAR</span>`
+        + `<span style="color:#f59e0b">■ Revenue: ${_fmtSAR(lastRaw('rev'))} SAR</span>`
+        + `<span style="color:var(--tx3)">▸ P/E: ${(lMC>0&&lEa>0)?(lMC/lEa).toFixed(1)+'x':'—'} (latest day)</span>` + sumNote;
     } else { // P/S
       datasets.push({ label:'Revenue', data:rvB, yAxisID:'y1', borderColor:'#f59e0b', backgroundColor:'transparent', fill:false, pointRadius:0, borderWidth:2, tension:0.2, spanGaps:true });
-      if (titleEl) titleEl.textContent = 'Total Market Cap vs Revenue — P/S is their ratio (actual SAR — cap on left axis, rev on right)';
-      const lMC = last(rawMc), lRv = last(rawRv);
+      if (titleEl) titleEl.textContent = 'Market Cap vs Revenue of the revenue reporters (ex-Aramco, REITs included) — P/S is their ratio (actual SAR — cap on left axis, rev on right)';
+      const lMC = lastRaw('mcapPS'), lRv = lastRaw('rev');
       if (legendEl) legendEl.innerHTML =
           `<span style="color:#4f9cf9">■ Market Cap: ${_fmtSAR(lMC)} SAR</span>`
         + `<span style="color:#f59e0b">■ Revenue: ${_fmtSAR(lRv)} SAR</span>`
-        + `<span style="color:var(--tx3)">▸ P/S: ${(lMC>0&&lRv>0)?(lMC/lRv).toFixed(2)+'x':'—'}</span>`;
+        + `<span style="color:var(--tx3)">▸ P/S: ${(lMC>0&&lRv>0)?(lMC/lRv).toFixed(2)+'x':'—'} (latest day)</span>` + sumNote;
     }
     tooltipLabel = c => c.raw==null ? null : `${c.dataset.label}: ${c.raw}${c.dataset.yAxisID==='y1'?'B':'T'} SAR`;
     yScales = {
@@ -20003,7 +20202,7 @@ function _renderBreakdownChart() {
           callbacks:{ label: tooltipLabel } }
       },
       scales: Object.assign({
-        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(labels)}, grid:{display:false}, border:{color:'#232830'} }
+        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(labels)}, afterBuildTicks:_axDateAfterBuild(labels), grid:{display:false}, border:{color:'#232830'} }
       }, yScales)
     }
   });
@@ -20017,15 +20216,37 @@ function _axDateTicks(labels) {
   const MO = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const span = labels.length > 1
     ? (new Date(labels[labels.length-1]) - new Date(labels[0])) / 864e5 : 0;
+  // UTC getters: the labels are UTC dates ('YYYY-MM-DD' parses as UTC midnight).
   const fmt = s => {
     const d = new Date(s);
     if (isNaN(d)) return s;
-    return span > 200 ? `${MO[d.getMonth()]} '${String(d.getFullYear()).slice(-2)}`
-                      : `${d.getDate()} ${MO[d.getMonth()]}`;
+    return span > 200 ? `${MO[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(-2)}`
+                      : `${d.getUTCDate()} ${MO[d.getUTCMonth()]}`;
   };
   return {
     maxTicksLimit: (window.innerWidth < 640 ? 5 : 8), maxRotation: 0, autoSkip: true,
     callback(v) { return fmt(this.getLabelForValue(v)); }
+  };
+}
+// x-scale afterBuildTicks for spans > 200 days: keep only the first trading day of each YEAR (span
+// > ~2.5 yrs) or QUARTER, so labels read Jan '23, Jan '24… Evenly auto-skipped labels landed on
+// arbitrary days (Mar '22, Mar '23, Feb '24, Jan '25, Dec '25) and the last label sat a year before
+// the data ended. autoSkip still thins them on a phone. undefined (no change) for short spans.
+function _axDateAfterBuild(labels) {
+  const span = labels.length > 1 ? (new Date(labels[labels.length-1]) - new Date(labels[0])) / 864e5 : 0;
+  if (!(span > 200)) return undefined;
+  const step = span > 900 ? 12 : 3;
+  return scale => {
+    const keep = [];
+    let prev = null;
+    for (const t of scale.ticks || []) {
+      const d = new Date(labels[t.value]);
+      if (isNaN(d)) continue;
+      const b = Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / step);
+      if (prev !== null && b !== prev) keep.push(t);
+      prev = b;
+    }
+    if (keep.length >= 2) scale.ticks = keep;
   };
 }
 
@@ -20055,8 +20276,23 @@ function _renderIndicatorHistChart(ctx) {
   if (bigEl) bigEl.textContent = curVal != null ? meta.fmt(curVal) : '—';
   // Gauge reflects this indicator's standing within its own reconstructed history.
   _updateValGauge(_mktValIndicator, curVal);
+  // Verdict next to the big number, with the window it is judged against (CAPE overrides below).
+  if (lblEl && curVal != null) {
+    const since = _mktSinceTxt(_mktValIndicator);
+    if (_mktValIndicator === 'overall' || _mktValIndicator === 'trend') {
+      const v = _mktValIndicator === 'overall' ? _valScoreLabel(curVal) : _trendScoreLabel(curVal);
+      lblEl.textContent = `(${v.label} — ranked vs history ${since})`; lblEl.style.color = v.col;
+    } else {
+      const pct = _indHistPctile(_mktValIndicator, curVal);
+      if (pct != null) {
+        const dir = _RICH_LOW_INDICATORS.has(_mktValIndicator) ? 'richLow' : 'richHigh';
+        const v = _TREND_INDICATORS.has(_mktValIndicator) ? null : _pctileVerdict(pct, dir);
+        lblEl.textContent = `(${v ? v.label + ', ' : ''}${_ordinal(Math.round(pct*100))} %ile ${since})`; lblEl.style.color = v ? v.col : '';
+      }
+    }
+  }
 
-  const rangeDays = { '3M':90, '6M':180, '1Y':365, '2Y':730, '5Y':1825, '10Y':3650, 'All':30*365 }[_mpeRange] || 365;
+  const rangeDays = _mpeRangeDays(_mpeRange);
   const cutoffMs  = Date.now() - rangeDays * 864e5;
 
   // The reconstruction covers ALL available dates (not range-limited) so changing the range
@@ -20147,7 +20383,7 @@ function _renderIndicatorHistChart(ctx) {
         }
       },
       scales: {
-        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(labels)},
+        x:{ ticks:{font:fontOpts, color:'#4a5568', ..._axDateTicks(labels)}, afterBuildTicks:_axDateAfterBuild(labels),
             grid:{display:false}, border:{color:'#232830'} },
         y:{ title:{display:true, text:meta.yLabel, color:'#4a5568', font:fontOpts},
             ticks:{font:fontOpts, color:'#4a5568', callback: v => meta.fmt(v)},

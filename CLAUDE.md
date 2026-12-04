@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 36; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -957,3 +957,39 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
 - 2026-12-04 (v20261204f, DEPLOYED): RSI Full Forecast (issue #2) merged (agent entry above); data/backtest.json regenerated with the
   merge (all self-checks 0 diff; rsiForecast gold 7.0% vs hold 10.6%, grid 0/81; BTC 56.8% vs 50.6%, Sharpe 81/81, CAGR both halves 8/81).
   Issue #2 closed with a short comment. Market valuation review agent still running.
+- 2026-12-04 MARKET VALUATION REVIEW (agent branch, NOT deployed — no V bump/changelog; guide version line not bumped — coordinator).
+  Owner Q (phone screenshot, P/E curve from 2022-04-13 with "10Y"): "why does P/E not start Jan 2022 when we have 2021 statements?"
+  ANSWER: correct point-in-time behaviour, not a bug. First P/E day = 2022-03-31 = FY2021 year end + `_MKT_A_LAG_MS` 90 d (data:
+  FY2021 annual NI for 210 stocks, FY2020 for 3, a TTM to Sep-2021 possible for 1; median first quarter 2021-12-31; all stock prices
+  start 2021-12-05). Before that the market knew FY2020 + 9M-2021, which we lack; FY2021 earlier = look-ahead. No safe extension
+  without older data (statements AND prices) — the history only grows forward. Owner's 04-13 = his device/tap point; here the curve
+  starts 03-31 (P/B 2022-02-14, CAPE 2023-04-09, br200/hl52/Trend 2022-09-26, Buffett/br50 Dec 2021/Feb 2022).
+  INDEPENDENT CHECK (scratchpad mktval/indep.mjs, written from the documented rules; page dump via mktval/page.mjs port 8915): every
+  day identical to machine precision — P/E aggregate/median/mean, P/S, P/B, DY, Σearnings, Σrevenue, Σcap (1,152–1,245 days); live
+  tiles: P/E 16.72 (224 cos, 57 loss-makers), median 15.28, mean 17.23, P/S 2.43, P/B 1.47, DY 3.95%, EY 5.98%, ERP +0.48%, br50 34%,
+  br200 19%, 52w 16% highs (10H/53L), Buffett 55% (incl. Aramco 180%), CAPE 17.6 (4.6-yr), Valuation 9, Trend 33 → 35 after fixes.
+  FIXED in `_buildMktValHistory` (also feeds the backtest's market-overlay rows via `_mktValHist` — its numbers shift slightly on the
+  next weekly run; no backtest code touched): (1) MARKET DAYS — a day enters only when ≥ 50 % of listed stocks have a close (Yahoo
+  holes: 9 days < 50 %, e.g. 2023-03-26 1/203; Buffett had NO coverage gate → ~0 points); (2) a stock without a close on a market day
+  keeps its last close ≤ `_MKT_FILL_DAYS` 7 calendar days (never past its own last close; past price → no look-ahead) — before it
+  dropped out, so sums dipped (Al Rajhi missing 2026-06-30 = −25.6 bn earnings, SEC 2024-06-30 = −75 bn revenue) and P/E moved > 3 %
+  on 180 of 1,152 days → 23; P/E max 31.1x (one-day spike) → 27.5x (2024-04-15), avg 20.6x unchanged; (3) 52w high/low needs i ≥ 199
+  like the live tile (first year used the stock's whole short history); (4) breadth `c > sma*(1+1e-9)` (prefix-sum ties). Live
+  `_rawSma50` needs 50 closes (was 20, window min(50,n)) like the history (0 stocks affected today).
+  HONESTY/UI: `_mktHistStats(key)` (span/min/max cached on `_mktValHistCache.stats`, reset on rf change), `_mktMonTxt`, `_mktHistKey`,
+  `_mktSinceTxt` ("since Mar '22 · 4.7 yrs"), `_mktHistNote(ind)` → `#mpe-hist-note` under the chart (why/where each line starts;
+  Valuation/Trend lines = hindsight full-series ranking), `#mkt-hist-caveat` under the gauges, big label "%ile since …", gauge "vs
+  N-yr history", tile tooltips "History: since …", avg line "Avg since Mar '22" from RAW values. Range buttons `_MPE_RANGES`,
+  `_mpeRangeDays`, `_mpeStyleRanges`, `_mpeSyncRanges` (redundant ranges disabled — 10Y when 5Y covers; falls back to All;
+  `#mpe-span-note` "data from Mar '22"); stale `fetchTASIIndexLong` + cache reset removed from `setMPERange` (charts never use the
+  index; `tasi.reconDays` irrelevant here). Breakdown: legend = latest RAW values (was smoothed 2.76T vs P/E made of 2.83T) + "P/E (latest
+  day)", precise baskets, step note. X-axis `_axDateAfterBuild` (year / quarter starts; last label sat at Dec '25). Descriptions: filing
+  DEADLINE (not "actually published"), DY method, REITs included in P/B/P/S/DY, getters with observed ranges (`_mktRangeTxt`,
+  `_mktPEStartTxt`); P/S tile fallback 2.3/3.5 (= score anchors; old <1x never occurs, history 2.1–3.8x).
+  Tests: tests/market_valuation.test.mjs 36 (real functions in vm; brute-force reference parity on a random market with holes, 2,502
+  values; mutation-checked). Signals builder old vs new page: 247/247 stocks identical, all 246 Combined reproduced, market dial +
+  paper record identical. Smoke 390 px + 1280 px: 0 page errors, no horizontal overflow (shots: scratchpad mktval/shots before_*/after_*).
+  Guide §16 rewritten (#market-history-window, #market-history-start). OPEN (not done): earnings/revenue of all companies switch on the
+  same deadline day (45/90-day lag, no real filing dates) → step days such as 2022-11-14; DY sum steps with quarterly cash-flow timing.
+- 2026-12-04 (v20261204g, DEPLOYED): market valuation review merged (agent entry above). Guide v3.2. Backtest market-overlay rows will
+  shift slightly on the next server run (they read `_buildMktValHistory`).
