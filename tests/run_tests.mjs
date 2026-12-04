@@ -1236,6 +1236,8 @@ await import('./app_alerts.test.mjs');
 await import('./display_series.test.mjs');
 // live track record (data/paper.json): the forward paper portfolio's rule ≡ the lab's _btHoldPickGate, reruns, dividends, splits
 await import('./paper.test.mjs');
+// Market Valuation history (market days, last-close fill, 52-week rule, parity with a brute-force reference) + captions/ranges/axis
+await import('./market_valuation.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
