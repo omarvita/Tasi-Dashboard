@@ -86,7 +86,23 @@ function checkAssets(r) {
     if ((a.curve?.timing?.length || 0) !== (a.curve?.dates?.length || -1)) bad.push('curve length mismatch');
     if (bad.length) { warn.push(`assets.${k} dropped: ${bad.join(', ')}`); delete r.assets[k]; }
   }
-  if (!r.assets.gold && !r.assets.btc) delete r.assets;
+  // RSI Full Forecast (the owner's TradingView strategy, issue #2) — assets.rsiForecast.{gold,btc}
+  const RF = r.assets.rsiForecast;
+  if (!RF) warn.push('assets.rsiForecast missing');
+  else {
+    for (const k of ['gold', 'btc']) {
+      const a = RF[k];
+      if (!a) { warn.push(`assets.rsiForecast.${k} missing`); continue; }
+      const bad = [];
+      if (!(a.days >= 250)) bad.push(`only ${a.days} days`);
+      for (const s of ['pine', 'cost2', 'mix', 'hold']) if (!fin(a.rows?.[s]?.cagr) || !fin(a.rows?.[s]?.maxDD)) bad.push(`${s} non-finite`);
+      if (a.grid && a.grid.rows?.length !== 81) bad.push(`grid has ${a.grid.rows?.length} sets`);
+      if ((a.curve?.s?.length || 0) !== (a.curve?.dates?.length || -1)) bad.push('curve length mismatch');
+      if (bad.length) { warn.push(`assets.rsiForecast.${k} dropped: ${bad.join(', ')}`); delete RF[k]; }
+    }
+    if (!RF.gold && !RF.btc) delete r.assets.rsiForecast;
+  }
+  if (!r.assets.gold && !r.assets.btc && !r.assets.rsiForecast) delete r.assets;
   return warn;
 }
 
@@ -158,6 +174,11 @@ try {
       const a = res.assets?.[k]; if (!a) continue;
       const A = a.strategies;
       log(`  ${a.label} model ${a.from} → ${a.to} (${a.months} months): timing ${pc(A.timing.cagr)}/yr DD ${pc(A.timing.maxDD)} in ${pc(A.timing.invested)} · graded ${pc(A.graded.cagr)} · hold ${pc(A.hold.cagr)} DD ${pc(A.hold.maxDD)} · IC12 ${a.ic?.h12?.rho} · ${a.verdict?.tone}`);
+    }
+    for (const k of ['gold', 'btc']) {
+      const a = res.assets?.rsiForecast?.[k]; if (!a) continue;
+      const R = a.rows, G = a.grid;
+      log(`  RSI Full Forecast ${a.label} ${a.from} → ${a.to}: 0.05% ${pc(R.pine.cagr)}/yr DD ${pc(R.pine.maxDD)} Sharpe ${R.pine.sharpe} in ${pc(R.pine.inMkt)} · ${R.pine.trades} trades win ${pc(R.pine.winRate)} · 0.25% ${pc(R.cost2.cagr)} · hold ${pc(R.hold.cagr)} DD ${pc(R.hold.maxDD)} Sharpe ${R.hold.sharpe} · halves ${pc(R.pine.halves[0].cagr)}/${pc(R.pine.halves[1].cagr)} vs ${pc(R.hold.halves[0].cagr)}/${pc(R.hold.halves[1].cagr)}${G ? ` · grid ${G.count.cagr}/${G.n} beat on CAGR, ${G.count.sharpe}/${G.n} on Sharpe` : ''} · ${a.verdict?.tone}`);
     }
     if (json.length > 1.5 * 1024 * 1024) log('⚠ result larger than 1.5 MB');
   }
