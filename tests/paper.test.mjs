@@ -1,0 +1,369 @@
+#!/usr/bin/env node
+// Unit tests for the live track record (scripts/lib/paper.mjs → data/paper.json): the rule equals the
+// page's _btHoldPickGate (strategy lab hold65t200 / hold65t200Main and the 📋 Strategy card) on random
+// cases and over a simulated multi-month record; same-day reruns are idempotent; one rebalance per
+// calendar month; dividends credited once (shares held the day before the ex-date, also when the event
+// arrives late); splits keep the value; cash slots; costs; the Main-Market track never holds Nomu; a
+// vanished stock keeps its last price and is not traded; broken records are refused; file layout.
+// Run: node tests/paper.test.mjs — also imported by tests/run_tests.mjs (same CI step).
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { PAPER_SCHEMA, PAPER_RULE, TRACK_IDS, pickTargets, rankedFor, step, stepWithLog, checkState, sharesBefore, summary, formatPaper, riyadhDate, weightsKey } from '../scripts/lib/paper.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
+let passed = 0, failed = 0;
+const eq = (got, want, msg) => {
+  const g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g === w) passed++; else { failed++; console.log(`✗ ${msg}\n   got  ${g}\n   want ${w}`); }
+};
+const ok = (cond, msg) => eq(!!cond, true, msg);
+const near = (a, b, tol, msg) => ok(Math.abs(a - b) <= tol, `${msg} (${a} vs ${b})`);
+function extractFunction(name) {
+  const start = html.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`function ${name} not found in TASI_Dashboard.html`);
+  let depth = 0;
+  for (let i = html.indexOf('{', start); i < html.length; i++) {
+    if (html[i] === '{') depth++;
+    else if (html[i] === '}' && --depth === 0) return html.slice(start, i + 1);
+  }
+  throw new Error(`unbalanced braces extracting ${name}`);
+}
+const ctx = vm.createContext({});
+for (const fn of ['_btHoldPickGate', '_btAbove200']) vm.runInContext(extractFunction(fn), ctx);
+const { _btHoldPickGate, _btAbove200 } = ctx;
+
+// deterministic PRNG
+let seed = 20261204;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const pick = a => a[Math.floor(rnd() * a.length)];
+const keysSorted = m => [...m.keys()].sort();
+
+// rows of one day: n stocks, Combined scores, ranks overall + within market (Combined desc, ticker asc)
+function makeRows(n, opts = {}) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const tk = (opts.prefix || '') + String(1000 + i * 7).padStart(4, '0') + '.SR';
+    const nomu = opts.nomuShare ? rnd() < opts.nomuShare : false;
+    const c = rnd() < 0.03 ? null : Math.round(30 + rnd() * 60);
+    const ab = opts.abShare != null ? (rnd() < opts.abShare ? true : pick([false, null])) : pick([true, true, false, null]);
+    rows.push({ tk: nomu ? '9' + tk.slice(1) : tk, c, nomu, ab, px: Math.round((5 + rnd() * 120) * 100) / 100 });
+  }
+  return rankRows(rows);
+}
+function rankRows(rows) {
+  const ord = (a, b) => (b.c - a.c) || (a.tk < b.tk ? -1 : a.tk > b.tk ? 1 : 0);
+  const R = rows.filter(r => r.c != null && !r.dl).sort(ord);
+  for (const r of rows) { r.r = null; r.rm = null; }
+  R.forEach((r, i) => { r.r = i + 1; });
+  for (const nomu of [false, true]) R.filter(r => !!r.nomu === nomu).forEach((r, i) => { r.rm = i + 1; });
+  return rows;
+}
+// the page's form of a ranking (backtest rec.ranked rows: { k, c, f: { above200 } })
+const pageRows = ranked => ranked.map(r => ({ k: r.k, c: r.c, f: { above200: r.ab === true ? 1 : r.ab === false ? 0 : null } }));
+const R = PAPER_RULE;
+
+// ════════ helpers ════════
+eq(riyadhDate(1796194800), '2026-12-02', 'riyadhDate: Yahoo 07:00 UTC stamp → that Riyadh day');
+eq(riyadhDate(Date.UTC(2026, 11, 2, 22, 0) / 1000), '2026-12-03', 'riyadhDate: 22:00 UTC is already the next day in Riyadh');
+eq(riyadhDate(Date.UTC(2026, 11, 2, 7, 0)), '2026-12-02', 'riyadhDate: milliseconds accepted');
+eq(weightsKey({ fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 }), '25/0/10/25/15/25', 'weightsKey');
+eq([R.slots, R.keepRank, R.keepScore, R.buyRank, R.costPerSide, R.startValue, R.trend], [10, 25, 65, 25, 0.00155, 100000, 'entry'], 'rule = the card default / lab hold65t200 (10 slots, keep rank ≤ 25 & score ≥ 65, buys in the top 25, 0.155 %/side, trend entry)');
+
+// ════════ rule parity with the page's _btHoldPickGate (random cases) ════════
+{
+  let same = 0, cases = 0, withCash = 0, withKeepOver = 0;
+  for (let t = 0; t < 400; t++) {
+    const rows = makeRows(40 + Math.floor(rnd() * 80), { nomuShare: 0.1, abShare: rnd() < 0.3 ? 0.15 : null });
+    for (const id of TRACK_IDS) {
+      const ranked = rankedFor(rows, id);
+      const dense = rnd() < 0.25;   // some cases hold most of the top 25 (more viable holdings than slots)
+      const heldAll = ranked.filter((r, i) => rnd() < (dense && i < 25 ? 0.8 : 0.12)).map(r => r.k).concat(rnd() < 0.3 ? ['9999.SR', '0001.SR'] : []);
+      const held = dense ? heldAll : heldAll.slice(0, 1 + Math.floor(rnd() * 14));
+      const w = new Map(held.map(k => [k, 0.05 + rnd() * 0.1]));
+      const n = rnd() < 0.85 ? 10 : 1 + Math.floor(rnd() * 12);
+      if (dense) for (const r of ranked.slice(0, 25)) r.c = Math.max(r.c, 60 + Math.floor(rnd() * 30));
+      const a = pickTargets(ranked, held, n, 25, 65, r => r.ab === true, null, 25);
+      const b = _btHoldPickGate(pageRows(ranked), w, n, 25, 65, _btAbove200, null, 25);
+      cases++;
+      if (JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())) same++;
+      if (a.size < n) withCash++;
+      if (held.filter(k => { const i = ranked.findIndex(r => r.k === k); return i >= 0 && i < 25 && ranked[i].c >= 65; }).length > n) withKeepOver++;
+    }
+  }
+  eq(same, cases, `pickTargets ≡ page _btHoldPickGate on ${cases} random cases (incl. ${withCash} with cash slots, ${withKeepOver} with more viable holdings than slots)`);
+  ok(withCash > 50 && withKeepOver > 3, 'random cases cover cash slots and over-full keeps');
+  // a few fixed shapes
+  const rk = [{ k: 'A', c: 80, ab: false }, { k: 'B', c: 78, ab: true }, { k: 'C', c: 70, ab: null }, { k: 'D', c: 60, ab: true }];
+  eq(keysSorted(pickTargets(rk, [], 10, 25, 65, r => r.ab === true, null, 25)), ['B', 'D'], 'buys only above the 200-day average (score not required for a buy — as the lab)');
+  eq(keysSorted(pickTargets(rk, ['A', 'C'], 10, 25, 65, r => r.ab === true, null, 25)), ['A', 'B', 'C', 'D'], 'held stocks are kept on rank/score alone (trend decides only new buys)');
+  eq(keysSorted(pickTargets(rk, ['D'], 2, 25, 65, r => r.ab === true, null, 25)), ['B', 'D'], 'a held stock below 65 re-qualifies when it is among the best buys');
+  eq(keysSorted(pickTargets(rk, ['A'], 10, 2, 65, r => r.ab === true, null, 2)), ['A', 'B'], 'buyRank limits buys to the top N');
+}
+
+// ════════ rankedFor ════════
+{
+  const rows = rankRows([{ tk: '1111.SR', c: 70, nomu: false, ab: true, px: 10 }, { tk: '9111.SR', c: 90, nomu: true, ab: true, px: 10 }, { tk: '2222.SR', c: 80, nomu: false, ab: false, px: 10 },
+    { tk: '3333.SR', c: 85, nomu: false, ab: true, px: 10, dl: true }, { tk: '4444.SR', c: null, nomu: false, ab: true, px: 10 }]);
+  eq(rankedFor(rows, 'main').map(r => [r.k, r.rank]), [['2222.SR', 1], ['1111.SR', 2]], 'main: Main-Market rows only, ranked within the Main Market (no Nomu, no suspended, no unscored)');
+  eq(rankedFor(rows, 'all').map(r => [r.k, r.rank]), [['9111.SR', 1], ['2222.SR', 2], ['1111.SR', 3]], 'all: every scored, listed stock by its overall rank');
+}
+
+// ════════ a simulated record (both tracks) ════════
+// trading days: Sun–Thu from 2027-01-03 for ~8 months; a slowly changing universe; prices random walk.
+function makeDays(from, n) {
+  const out = []; let t = Date.parse(from);
+  while (out.length < n) { const d = new Date(t); if (d.getUTCDay() !== 5 && d.getUTCDay() !== 6) out.push(d.toISOString().slice(0, 10)); t += 864e5; }
+  return out;
+}
+function universe(n) {
+  const U = [];
+  for (let i = 0; i < n; i++) { const nomu = i % 9 === 4; U.push({ tk: (nomu ? '9' : String(1 + (i % 8))) + String(100 + i).padStart(3, '0') + '.SR', nomu, c: 40 + rnd() * 50, ab: rnd() < 0.5, px: 10 + rnd() * 90 }); }
+  return U;
+}
+function evolve(U) {
+  for (const s of U) { s.c = Math.max(20, Math.min(95, s.c + (rnd() - 0.5) * 6)); s.px = Math.max(1, s.px * (1 + (rnd() - 0.5) * 0.04)); if (rnd() < 0.06) s.ab = !s.ab; }
+}
+const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s => ({ tk: s.tk, c: Math.round(s.c), nomu: s.nomu, ab: s.ab, px: Math.round(s.px * 100) / 100 }))), events: {}, tasi: 10000 + rnd() * 500,
+  weights: { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 } }, extra || {});
+{
+  seed = 77;
+  const U = universe(140), days = makeDays('2027-01-03', 170);
+  let S = null, parity = 0, parityN = 0, monthsRebal = new Set(), nomuHeld = 0, slotErr = 0, rebalN = 0;
+  let prevMonth = null;
+  for (const d of days) {
+    evolve(U);
+    const today = todayOf(d, U);
+    const before = S ? JSON.parse(JSON.stringify(S)) : null;
+    S = step(S, today);
+    const m = d.slice(0, 7);
+    if (m !== prevMonth) {
+      monthsRebal.add(m); rebalN++;
+      for (const id of TRACK_IDS) {
+        const ranked = rankedFor(today.rows, id);
+        const w = new Map(before ? Object.keys(before.tracks[id].pos).map(k => [k, 0.1]) : []);
+        const want = keysSorted(_btHoldPickGate(pageRows(ranked), w, 10, 25, 65, _btAbove200, null, 25));
+        parityN++; if (JSON.stringify(Object.keys(S.tracks[id].pos).sort()) === JSON.stringify(want)) parity++;
+        // slot weights: every position ≈ 1/10 of the NAV right after the rebalance
+        const nav = S.tracks[id].nav[S.tracks[id].nav.length - 1][1];
+        for (const p of Object.values(S.tracks[id].pos)) if (Math.abs(p.sh * p.px / nav - 0.1) > 0.0006) slotErr++;
+      }
+      prevMonth = m;
+    }
+    if (Object.keys(S.tracks.main.pos).some(k => U.find(s => s.tk === k).nomu)) nomuHeld++;
+  }
+  eq(parity, parityN, `holdings after every monthly rebalance ≡ page _btHoldPickGate on the previous holdings (${parityN} track-months)`);
+  eq(slotErr, 0, 'every position is reset to 1/10 of the portfolio at a rebalance (slot weights)');
+  eq(nomuHeld, 0, 'Main-Market track never holds a Nomu stock');
+  ok(Object.keys(S.tracks.all.pos).some(k => k.startsWith('9')) || S.tracks.all.trades.some(t => t[1].startsWith('9')), 'the all-stocks track does trade Nomu stocks (comparison)');
+  for (const id of TRACK_IDS) {
+    const T = S.tracks[id];
+    const rebalDates = [...new Set(T.trades.map(t => t[0]))];
+    eq(rebalDates.map(x => x.slice(0, 7)), [...new Set(rebalDates.map(x => x.slice(0, 7)))], `${id}: trades on at most one day per calendar month`);
+    eq(rebalDates.every(x => days.find(y => y.slice(0, 7) === x.slice(0, 7)) === x), true, `${id}: that day is the first build of the month`);
+    eq(T.rebals, monthsRebal.size, `${id}: one rebalance per month (${T.rebals})`);
+    eq(T.nav.length, days.length, `${id}: one NAV point per trading day`);
+    eq(T.nav.map(p => p[0]), days, `${id}: NAV dates = build dates`);
+    // cash = start − Σ buys − fees + Σ sells (+ dividends: none here)
+    let cash = R.startValue, fees = 0;
+    for (const t of T.trades) { const f = t[5] * R.costPerSide; fees += f; cash += t[2] === 'B' ? -(t[5] + f) : t[5] - f; }
+    near(T.cash, cash, 0.5, `${id}: cash reconciles with the trade log`);
+    near(T.fees, fees, 0.05, `${id}: fees = 0.155 % of every traded value`);
+    // holdings reconcile with the trade log
+    let bad = 0; for (const [tk, p] of Object.entries(T.pos)) if (Math.abs(sharesBefore(T, tk, '9999-12-31') - p.sh) > 1e-4) bad++;
+    eq(bad, 0, `${id}: positions = the trade log replayed`);
+  }
+  eq(S.tasi.length, days.length, 'one TASI point per build');
+  eq(S.start, days[0], 'start = first build');
+  const sm = summary(S);
+  ok(sm.main.cagr != null && sm.main.days > 200, 'summary: annualised after ≥ 3 months');
+  eq(checkState(S), [], 'checkState: a record built by step is valid');
+  // file layout
+  const txt = formatPaper(S);
+  eq(JSON.parse(txt), S, 'formatPaper: parses back to the same record');
+  const navLines = txt.split('\n').filter(l => /^\s+\["\d{4}-\d{2}-\d{2}",[\d.]+\],?$/.test(l)).length;
+  eq(navLines, days.length * 3, 'formatPaper: one line per NAV / TASI point');
+  eq(txt.split('\n').filter(l => /^\s+\["\d{4}-\d{2}-\d{2}","[\d.]+SR","[BS]"/.test(l)).length, S.tracks.main.trades.length + S.tracks.all.trades.length, 'formatPaper: one line per trade');
+}
+
+// ════════ first build: costs, slots, cash ════════
+{
+  seed = 5;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; });
+  const t0 = todayOf('2027-01-04', U, { tasi: 10000 });
+  const { state: S, log } = stepWithLog(null, t0);
+  const T = S.tracks.main;
+  eq(Object.keys(T.pos).length, 10, 'init: 10 positions when 10 top-25 stocks are in an uptrend');
+  const fees = T.trades.reduce((s, t) => s + t[5] * R.costPerSide, 0);
+  near(T.nav[0][1], R.startValue - fees, 0.02, 'init: NAV = 100,000 − fees');
+  near(fees, R.startValue * R.costPerSide / (1 + R.costPerSide), 0.05, 'init: fees = 0.155 % of the money invested');
+  near(T.cash, 0, 0.05, 'init: fully invested — no cash left after fees');
+  eq(T.trades.every(t => t[2] === 'B' && t[6] === 'buy'), true, 'init: every trade a buy');
+  eq(T.lastRebal, '2027-01-04', 'init: counts as the month\'s rebalance');
+  ok(log.some(l => /new record/.test(l)), 'log says a new record started');
+  // cash slots: only 3 of the top 25 above their 200-day average
+  const U2 = U.map(s => Object.assign({}, s)); U2.forEach((s, i) => { s.ab = i === 2 || i === 11 || i === 40 ? true : i % 2 ? false : null; });
+  const S2 = step(null, todayOf('2027-01-04', U2));
+  eq(Object.keys(S2.tracks.main.pos).sort(), [U2[2].tk, U2[11].tk].sort(), 'cash slots: only top-25 stocks in an uptrend are bought (rank 41 is not)');
+  near(S2.tracks.main.cash / S2.tracks.main.nav[0][1], 0.8, 0.001, 'cash slots: 8 empty slots stay in cash');
+  near(S2.tracks.main.pos[U2[2].tk].sh * S2.tracks.main.pos[U2[2].tk].px, S2.tracks.main.nav[0][1] / 10, 0.05, 'cash slots: a position is still 1/10 of the portfolio');
+  // no uptrend at all → all cash, no trades
+  const U3 = U.map(s => Object.assign({}, s, { ab: false }));
+  const S3 = step(null, todayOf('2027-01-04', U3));
+  eq([Object.keys(S3.tracks.main.pos).length, S3.tracks.main.cash, S3.tracks.main.trades.length], [0, 100000, 0], 'no stock in an uptrend → everything in cash, nothing traded');
+  eq(S3.tracks.main.lastRebal, '2027-01-04', '… and the month still counts as rebalanced');
+}
+
+// ════════ idempotent reruns, one rebalance per month, older input ════════
+{
+  seed = 11;
+  const U = universe(80);
+  let S = step(null, todayOf('2027-03-01', U, { tasi: 11000 }));
+  const t1 = todayOf('2027-03-02', U, { tasi: 11010 });
+  const A = step(S, t1), B = step(A, t1);
+  eq(formatPaper(B), formatPaper(A), 'same-day rerun with the same data → identical record (byte for byte)');
+  // same day, different prices/scores: replaces the day's point, never trades again
+  evolve(U); U.forEach(s => { s.c = 100 - s.c; });
+  const t1b = todayOf('2027-03-02', U, { tasi: 11050 });
+  const C = step(B, t1b);
+  eq(C.tracks.main.trades.length, B.tracks.main.trades.length, 'same-day rerun with new prices: no new trades');
+  eq([C.tracks.main.nav.length, C.tasi.length], [B.tracks.main.nav.length, B.tasi.length], 'same-day rerun: the day\'s NAV / TASI point is replaced, not added');
+  eq(C.tasi[C.tasi.length - 1], ['2027-03-02', 11050], 'same-day rerun: TASI point updated');
+  // later in the same month: no trades even with a completely different ranking
+  U.forEach(s => { s.c = rnd() * 100; s.ab = true; });
+  const D = step(C, todayOf('2027-03-31', U));
+  eq(D.tracks.main.trades.length, C.tracks.main.trades.length, 'later builds in the same month never rebalance');
+  const E = step(D, todayOf('2027-04-01', U));
+  ok(E.tracks.main.trades.length > D.tracks.main.trades.length && E.tracks.main.lastRebal === '2027-04-01', 'first build of the next month rebalances');
+  const E2 = step(E, todayOf('2027-04-01', U));
+  eq(E2.tracks.main.trades.length, E.tracks.main.trades.length, 'rerun on the rebalance day does not trade again');
+  // older input: unchanged
+  const { state: F, changed } = stepWithLog(E2, todayOf('2027-03-15', U));
+  eq([changed, F === E2], [false, true], 'input older than the record → record unchanged');
+  // a skipped month (no builds in May): June's first build rebalances once
+  const G = step(E2, todayOf('2027-06-06', U));
+  eq(G.tracks.main.lastRebal, '2027-06-06', 'after a gap the next build rebalances');
+  eq(G.tracks.main.rebals, E2.tracks.main.rebals + 1, '… once');
+}
+
+// ════════ dividends ════════
+{
+  seed = 21;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 50; });
+  const A0 = step(null, todayOf('2027-01-04', U));
+  const tkA = U[0].tk, shA = A0.tracks.main.pos[tkA].sh;
+  const sec = d => Date.parse(d + 'T07:00:00Z') / 1000;
+  const ev = { [tkA]: { d: [[sec('2026-06-01'), 3], [sec('2027-01-04'), 9], [sec('2027-01-20'), 1.5]], s: [] } };
+  const A1 = step(A0, todayOf('2027-01-12', U, { events: ev }));
+  eq(A1.tracks.main.divs.length, 0, 'dividends before the record and on the buy day (bought ON the ex-date) are not credited; future ex-dates wait');
+  const A2 = step(A1, todayOf('2027-01-20', U, { events: ev }));
+  eq(A2.tracks.main.divs.map(d => [d[0], d[1], d[2], d[3], d[4]]), [['2027-01-20', tkA, shA, 1.5, Math.round(shA * 1.5 * 1e4) / 1e4]], 'ex-date reached: cash = shares held the day before × amount');
+  near(A2.tracks.main.cash - A1.tracks.main.cash, shA * 1.5, 0.001, 'dividend lands in cash');
+  const A3 = step(A2, todayOf('2027-01-20', U, { events: ev }));
+  const A4 = step(A3, todayOf('2027-01-27', U, { events: ev }));
+  eq([A3.tracks.main.divs.length, A4.tracks.main.divs.length], [1, 1], 'credited once (rerun and later builds)');
+  eq(A4.tracks.main.cash, A2.tracks.main.cash, 'cash unchanged by the repeats');
+  eq(A4.tracks.all.divs.length, 1, 'the all-stocks track holding the same stock gets it too');
+  // late event: ex-date 2027-01-14 shows up only on 2027-01-28
+  const ev2 = { [tkA]: { d: ev[tkA].d.concat([[sec('2027-01-14'), 0.5]]), s: [] } };
+  const A5 = step(A4, todayOf('2027-01-28', U, { events: ev2 }));
+  eq(A5.tracks.main.divs.filter(d => d[0] === '2027-01-14').map(d => [d[2], d[5]]), [[shA, '2027-01-28']], 'late event: credited with the shares held before its ex-date, dated when credited');
+  // sold at the February rebalance on the ex-date → still entitled; bought on the ex-date → not
+  const U2 = U.map(s => Object.assign({}, s)); U2[0].c = 30; U2[59].c = 99;   // A drops out, the last one becomes #1
+  const tkZ = U2[59].tk;
+  const ev3 = Object.assign({}, ev2, { [tkZ]: { d: [[sec('2027-02-01'), 2]], s: [] } });
+  ev3[tkA] = { d: ev2[tkA].d.concat([[sec('2027-02-01'), 0.7]]), s: [] };
+  const B1 = step(A5, todayOf('2027-02-01', U2, { events: ev3 }));
+  ok(!B1.tracks.main.pos[tkA] && B1.tracks.main.trades.some(t => t[0] === '2027-02-01' && t[1] === tkA && t[2] === 'S'), 'A sold at the February rebalance');
+  ok(B1.tracks.main.pos[tkZ] && B1.tracks.main.trades.some(t => t[0] === '2027-02-01' && t[1] === tkZ && t[6] === 'buy'), 'Z bought at the February rebalance');
+  eq(B1.tracks.main.divs.filter(d => d[0] === '2027-02-01').map(d => d[1]), [tkA], 'ex-date = rebalance day: the seller gets the dividend, the buyer does not');
+  const B2 = step(B1, todayOf('2027-02-10', U2, { events: ev3 }));
+  eq(B2.tracks.main.divs.length, B1.tracks.main.divs.length, 'a sold stock\'s dividend is not credited twice later');
+}
+
+// ════════ splits ════════
+{
+  seed = 31;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 40; });
+  const A0 = step(null, todayOf('2027-01-04', U));
+  const tk = U[3].tk, sh = A0.tracks.main.pos[tk].sh, nav0 = A0.tracks.main.nav[0][1];
+  const sec = d => Date.parse(d + 'T07:00:00Z') / 1000;
+  // 4-for-3 bonus issue on 2027-01-12: price 40 → 30
+  U[3].px = 30;
+  const ev = { [tk]: { d: [], s: [[sec('2027-01-12'), 4, 3], [sec('2026-05-01'), 2, 1]] } };
+  const A1 = step(A0, todayOf('2027-01-12', U, { events: ev }));
+  near(A1.tracks.main.pos[tk].sh, sh * 4 / 3, 1e-5, 'split: shares × 4/3 on the split date (a split before the record is ignored)');
+  near(A1.tracks.main.nav[1][1], nav0, 0.01, 'split: portfolio value unchanged (price 40 → 30, shares × 4/3)');
+  eq(A1.tracks.main.splits.map(s => [s[0], s[1], s[2], s[3]]), [['2027-01-12', tk, 4, 3]], 'split recorded once');
+  const A2 = step(step(A1, todayOf('2027-01-12', U, { events: ev })), todayOf('2027-01-14', U, { events: ev }));
+  near(A2.tracks.main.pos[tk].sh, sh * 4 / 3, 1e-5, 'split applied once (rerun and later builds)');
+  eq(A2.tracks.main.splits.length, 1, '… one split entry');
+  // late split: event arrives two builds after the price already fell
+  const tk2 = U[5].tk, sh2 = A2.tracks.main.pos[tk2].sh;
+  U[5].px = 20;   // 2-for-1 on 2027-01-17
+  const A3 = step(A2, todayOf('2027-01-17', U, { events: ev }));
+  ok(A3.tracks.main.nav[A3.tracks.main.nav.length - 1][1] < nav0 - 300, 'before the split event arrives the position looks halved');
+  const ev2 = Object.assign({}, ev, { [tk2]: { d: [[sec('2027-01-18'), 0.4]], s: [[sec('2027-01-17'), 2, 1]] } });
+  const A4 = step(A3, todayOf('2027-01-19', U, { events: ev2 }));
+  near(A4.tracks.main.pos[tk2].sh, sh2 * 2, 1e-5, 'late split: the missing shares are added');
+  near(A4.tracks.main.nav[A4.tracks.main.nav.length - 1][1] - A4.tracks.main.divs.reduce((s, d) => s + d[4], 0), nav0, 0.01, 'late split: value restored');
+  eq(A4.tracks.main.divs.filter(d => d[1] === tk2).map(d => d[2]), [Math.round(sh2 * 2 * 1e6) / 1e6], 'a dividend after the split counts the post-split shares');
+  // the next rebalance trades post-split shares at post-split prices (holdings ≡ log replay)
+  const A5 = step(A4, todayOf('2027-02-01', U, { events: ev2 }));
+  let bad = 0; for (const [k, p] of Object.entries(A5.tracks.main.pos)) if (Math.abs(sharesBefore(A5.tracks.main, k, '9999-12-31') - p.sh) > 1e-4) bad++;
+  eq(bad, 0, 'after splits: positions = trade log + splits replayed');
+}
+
+// ════════ vanished / suspended stocks ════════
+{
+  seed = 41;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 25; });
+  const A0 = step(null, todayOf('2027-01-04', U));
+  const gone = U[1].tk, sh = A0.tracks.main.pos[gone].sh;
+  const U2 = U.filter((s, i) => i !== 1);
+  const A1 = step(A0, todayOf('2027-01-05', U2));
+  eq([A1.tracks.main.pos[gone].sh, A1.tracks.main.pos[gone].px, A1.tracks.main.pos[gone].stale], [sh, 25, '2027-01-05'], 'vanished stock: kept with its last price, flagged stale');
+  near(A1.tracks.main.nav[1][1], A0.tracks.main.nav[0][1], 0.01, 'vanished stock: still counted at its last price');
+  const A2 = step(A1, todayOf('2027-02-01', U2));
+  eq([A2.tracks.main.pos[gone].sh, A2.tracks.main.trades.some(t => t[0] === '2027-02-01' && t[1] === gone)], [sh, false], 'vanished stock: not traded at the rebalance (no price to trade at)');
+  eq(Object.keys(A2.tracks.main.pos).length, 10, '… it keeps its slot; 9 other slots filled');
+  // suspended (dl): same treatment, price kept
+  const U3 = U.map(s => Object.assign({}, s)); U3[1].px = 25;
+  const rows = todayOf('2027-02-02', U3); rows.rows.find(r => r.tk === gone).dl = true; rankRows(rows.rows);
+  const A3 = step(A2, rows);
+  eq(!!A3.tracks.main.pos[gone].stale, true, 'suspended (dl) stock: still flagged stale');
+  const A4 = step(A3, todayOf('2027-02-03', U3));
+  eq(A4.tracks.main.pos[gone].stale, undefined, 'price back → flag cleared');
+}
+
+// ════════ broken records are refused; expectation / weights notes ════════
+{
+  seed = 51;
+  const U = universe(60);
+  const S = step(null, todayOf('2027-01-04', U, { expect: { main: { id: 'hold65t200Main', cagr: 0.152 }, all: { id: 'hold65t200', cagr: 0.152 } } }));
+  eq(S.expect.main, { id: 'hold65t200Main', cagr: 0.152 }, 'expectation recorded at the start');
+  const S2 = step(S, todayOf('2027-01-05', U, { expect: { main: { id: 'hold65t200Main', cagr: 0.30 }, all: null } }));
+  eq(S2.expect.main.cagr, 0.152, 'expectation is frozen (later backtests do not move it)');
+  const S3 = step(S2, todayOf('2027-01-06', U, { weights: { fundamental: 30, technical: 0, buffett: 10, peg: 20, dcf: 15, momentum: 25 } }));
+  eq(S3.notes, [['2027-01-06', 'default weights 25/0/10/25/15/25 → 30/0/10/20/15/25']], 'a change of the default weights is noted');
+  eq(S3.rule.weights, '30/0/10/20/15/25', '… and the record continues with them');
+  for (const [bad, why] of [[{ v: 2 }, 'other schema'], [Object.assign(JSON.parse(JSON.stringify(S)), { tracks: { main: S.tracks.main } }), 'track missing'],
+    [(() => { const x = JSON.parse(JSON.stringify(S)); x.tracks.main.nav = 'x'; return x; })(), 'nav not a list'], ['garbage', 'not an object']]) {
+    let threw = false; try { step(bad, todayOf('2027-01-07', U)); } catch (e) { threw = /broken/.test(e.message); }
+    eq(threw, true, `broken stored record (${why}) → step throws, never restarts`);
+  }
+  let threw = false; try { step(null, { date: '2027-1-7', rows: [] }); } catch (e) { threw = true; }
+  eq(threw, true, 'bad input date → throws');
+  threw = false; try { step(null, todayOf('2027-01-04', U.slice(0, 10))); } catch (e) { threw = /ranked/.test(e.message); }
+  eq(threw, true, 'too few ranked stocks → throws (nothing written)');
+  eq(PAPER_SCHEMA, 1, 'schema v1');
+}
+
+console.log(`paper (live track record) tests: ${passed} passed, ${failed} failed`);
+if (failed > 0) process.exitCode = 1;

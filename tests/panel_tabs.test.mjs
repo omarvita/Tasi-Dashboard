@@ -45,7 +45,7 @@ const ids = p => _PTABS[p].tabs.map(t => t.id);
 
 // ════════ tab lists ════════
 eq(ids('pv3'), ['overview', 'radar', 'holdings', 'perf', 'income', 'tools'], 'portfolio tabs (default Overview first)');
-eq(ids('bt'), ['summary', 'lab', 'signals', 'assets', 'tm', 'data'], 'backtest tabs (default Summary first)');
+eq(ids('bt'), ['summary', 'live', 'lab', 'signals', 'assets', 'tm', 'data'], 'backtest tabs (default Summary first, 📈 Live record second)');
 eq([_PTABS.pv3.def, _PTABS.bt.def], ['overview', 'summary'], 'default tabs');
 eq([_PTABS.pv3.key, _PTABS.bt.key], ['tasi_portfolio_tab', 'tasi_backtest_tab'], 'localStorage keys (per device, never synced)');
 for (const p of ['pv3', 'bt']) {
@@ -85,16 +85,17 @@ for (const p of ['pv3', 'bt']) {
   _PTABS[p].cur = cur;
   const bar = _ptabBarHTML(p), panes = _ptabPanesHTML(p, Object.fromEntries(ids(p).map(id => [id, `<i>${id}</i>`])));
   eq(new RegExp(`^<div class="ptabs" id="${p}-tabs" role="tablist" aria-label="[^"]+"`).test(bar), true, `${p}: bar is a labelled role=tablist`);
-  eq((bar.match(/<button type="button" class="ptab" role="tab"/g) || []).length, 6, `${p}: six <button role=tab>`);
+  const nT = ids(p).length;
+  eq((bar.match(/<button type="button" class="ptab" role="tab"/g) || []).length, nT, `${p}: ${nT} <button role=tab>`);
   eq((bar.match(/aria-selected="true"/g) || []).length, 1, `${p}: exactly one tab selected`);
   eq(new RegExp(`id="${p}-tab-${cur}"[^>]*aria-selected="true" tabindex="0"`).test(bar), true, `${p}: the current tab is selected and focusable (roving tabindex)`);
-  eq((bar.match(/tabindex="-1"/g) || []).length, 5, `${p}: other tabs tabindex -1`);
+  eq((bar.match(/tabindex="-1"/g) || []).length, nT - 1, `${p}: other tabs tabindex -1`);
   for (const id of ids(p)) {
     eq(bar.includes(`aria-controls="${p}-pane-${id}"`) && panes.includes(`id="${p}-pane-${id}" aria-labelledby="${p}-tab-${id}"`), true, `${p}: tab ${id} ↔ pane wired (aria-controls / aria-labelledby)`);
     eq(panes.includes(`<i>${id}</i>`), true, `${p}: pane ${id} holds its own content`);
   }
-  eq((panes.match(/role="tabpanel"/g) || []).length, 6, `${p}: six role=tabpanel panes`);
-  eq((panes.match(/ hidden>/g) || []).length, 5, `${p}: only the current pane visible`);
+  eq((panes.match(/role="tabpanel"/g) || []).length, nT, `${p}: ${nT} role=tabpanel panes`);
+  eq((panes.match(/ hidden>/g) || []).length, nT - 1, `${p}: only the current pane visible`);
   eq(new RegExp(`id="${p}-pane-${cur}" aria-labelledby="${p}-tab-${cur}">`).test(panes), true, `${p}: the visible pane is the current tab's`);
   eq(/<span class="pt-f">[^<]+<\/span><span class="pt-s">[^<]+<\/span>/.test(bar), true, `${p}: full + short label spans`);
   eq(bar.includes(`onclick="_ptabShow(&quot;${p}&quot;,&quot;${cur}&quot;)"`), true, `${p}: tab click handler args are _jsArg-quoted`);
@@ -130,12 +131,15 @@ function paneKeys(fnName, varName) {
   eq(/return above \+ _ptabPanesHTML\('bt', B\);/.test(src), true, '_btPanelHTML returns the results line + panes');
   eq(/const above = [^\n]*Results from[^\n]*\+ _btStatusHTML\(\);/.test(src), true, 'results line and run-status line sit above the panes (every tab)');
   eq(/B\.lab = _btLabHTML\(res\) \+ _btMarketHTML\(res\);/.test(src) && /B\.assets = _btAssetSectionHTML\(res\);/.test(src), true, 'lab + market filters → Strategy lab; gold & bitcoin → Gold & Bitcoin');
+  eq(/B\.live = _paperLiveHTML\(\);/.test(src), true, 'live track record (data/paper.json) → 📈 Live record tab');
+  eq(/\$\{_paperLiveHTML\(\)\}`;/.test(src), true, 'live record also shown when there are no backtest results yet (no tabs then)');
 }
 
 // ════════ deep links name real tabs ════════
 const btLinks = [...html.matchAll(/showBacktestPanel\('([a-z]+)'/g)].map(m => m[1]);
 eq(btLinks.length >= 4, true, `deep links into the backtest found (${btLinks.join(', ')})`);
 eq(btLinks.every(t => ids('bt').includes(t)), true, 'every showBacktestPanel(tab) link names a backtest tab');
+eq(btLinks.includes('live'), true, 'the Strategy card links to the 📈 Live record tab');
 const tabLinks = [...html.matchAll(/_btTabLink\('([a-z]+)'/g)].map(m => m[1]);
 eq(tabLinks.length >= 3 && tabLinks.every(t => ids('bt').includes(t)), true, `every in-panel _btTabLink names a backtest tab (${tabLinks.join(', ')})`);
 eq(/showBacktestPanel\('lab','bt-sec-mkt'\)/.test(html) && (html.match(/id="bt-sec-mkt"/g) || []).length === 2, true, 'market-dial Evidence → market filters anchor (both branches carry the id)');

@@ -10,19 +10,26 @@
 // no portfolio / watchlist can exist. Events = diff against the previous data/signals.json (read before it
 // is overwritten). Refuses to write (exit 1) when the result looks broken — e.g. a Combined score that the
 // published components + weights do not reproduce, or ranks that are not 1..N.
+// After the feed is written, the same values (+ the snapshot prices, dividend / split events and TASI close)
+// advance the LIVE TRACK RECORD data/paper.json (forward paper portfolio, scripts/lib/paper.mjs): read the
+// previous record (exists but unreadable → FAIL, never restart it silently), one step, write it back.
 //   node scripts/build_signals.mjs        (SIG_PORT=8793 by default; SIG_OUT=path to write/read elsewhere;
+//                                           PAPER_OUT=path for the track record (default data/paper.json);
+//                                           PAPER_DUMP=path also saves the record step's input, for local tests;
 //                                           BT_CHROMIUM=/path optional, as for the backtest)
 import http from 'node:http';
-import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, normalize, extname, sep, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { SIGNALS_SCHEMA, WEIGHT_KEYS, COMP_KEYS, TOP_N, signalOf, combinedFrom, buildEvents, formatSignals } from './lib/signals_diff.mjs';
+import { stepWithLog, formatPaper, summary as paperSummary, TRACKS as PAPER_TRACKS } from './lib/paper.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SIG_PORT || 8793);
 const OUT = process.env.SIG_OUT ? resolve(process.env.SIG_OUT) : join(ROOT, 'data', 'signals.json');
+const PAPER_OUT = process.env.PAPER_OUT ? resolve(process.env.PAPER_OUT) : join(ROOT, 'data', 'paper.json');
 const t0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
 
@@ -53,6 +60,31 @@ function readPrev() {
   if (!existsSync(OUT)) return null;
   try { return JSON.parse(readFileSync(OUT, 'utf8')); }
   catch (e) { log(`⚠ previous ${OUT} unreadable (${e.message}) — starting a new event list`); return null; }
+}
+
+// Previous live track record. Missing → null (the first build starts it). Present but unreadable / not
+// JSON → THROWS: the record must never restart silently (the job fails and files an issue instead).
+function readPaperPrev() {
+  if (!existsSync(PAPER_OUT)) return null;
+  const txt = readFileSync(PAPER_OUT, 'utf8');
+  try { return JSON.parse(txt); }
+  catch (e) { throw new Error(`previous ${PAPER_OUT} is not valid JSON (${e.message}) — refusing to restart the live record`); }
+}
+// The backtest's expectation for each track (lab variants hold65t200Main / hold65t200 of data/backtest.json,
+// plain JSON). Recorded by the lib only once, when the record starts (or when first available).
+function readExpect() {
+  try {
+    const b = JSON.parse(readFileSync(join(ROOT, 'data', 'backtest.json'), 'utf8'));
+    const V = b && b.lab && Array.isArray(b.lab.variants) ? b.lab.variants : [];
+    const r4 = x => (typeof x === 'number' && Number.isFinite(x)) ? Math.round(x * 1e4) / 1e4 : null;
+    const w = b.params && b.params.weights ? WEIGHT_KEYS.map(k => Math.round((b.params.weights[k] || 0) * 100)).join('/') : null;
+    const one = id => {
+      const v = V.find(x => x && x.id === id);
+      return v && typeof v.cagr === 'number' ? { id, cagr: r4(v.cagr), h1: r4(v.h1 && v.h1.cagr), h2: r4(v.h2 && v.h2.cagr), maxDD: r4(v.maxDD),
+        from: (b.period && b.period.start) || null, to: (b.period && b.period.end) || null, split: b.lab.split || null, asOf: b.generatedISO || null, weights: w } : null;
+    };
+    return { main: one(PAPER_TRACKS.main.expectId), all: one(PAPER_TRACKS.all.expectId) };
+  } catch (e) { log(`⚠ backtest expectation unavailable (${e.message})`); return null; }
 }
 
 // ── runs INSIDE the page (after it settled) ─────────────────────────────────────────────────────────────
@@ -124,8 +156,30 @@ function extractInPage() {
     let z = null; try { z = _stockOpportunity({ ticker: '__probe__', combined: c, closes: [], timestamps: [] }).zone; } catch (e) { z = 'ERR ' + e.message; }
     return { c, zone: z, sig: getSig(c, null).label };
   });
+  // Live track record inputs: snapshot price per stock, the trading day of those prices, the TASI close and the
+  // snapshot's dividend / split events (dividends on a split day repaired like the backtest: _btFixSplitDivs).
+  const riy = ms => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+  let pDate = snap && snap.tasi && /^\d{4}-\d{2}-\d{2}$/.test(snap.tasi.asOf || '') ? snap.tasi.asOf : null;
+  for (const v of Object.values((snap && snap.closes) || {})) {
+    const t = v && v.t; if (!Array.isArray(t) || !t.length) continue;
+    const L = Number(t[t.length - 1]), dd = riy(L < 1e12 ? L * 1000 : L);
+    if (!pDate || dd > pDate) pDate = dd;
+  }
+  const px = {};
+  for (const d of allData) if (d && d.ticker) px[d.ticker] = d.price > 0 && Number.isFinite(d.price) ? d.price : null;
+  const ev = {}, evData = (snap && snap.events && snap.events.data) || {};
+  for (const [tk, e] of Object.entries(evData)) {
+    if (!e) continue;
+    const d = allData.find(x => x && x.ticker === tk);
+    let dv = Array.isArray(e.d) ? e.d : [];
+    try { if (d && typeof _btFixSplitDivs === 'function') dv = _btFixSplitDivs(dv, e.s || [], d.closes || [], d.timestamps || []).divs; } catch (err) {}
+    ev[tk] = { d: dv, s: Array.isArray(e.s) ? e.s : [] };
+  }
+  const tc = snap && snap.tasi && snap.tasi.price > 0 ? snap.tasi.price
+    : (typeof tasiIndex !== 'undefined' && tasiIndex.closes && tasiIndex.closes.length ? tasiIndex.closes[tasiIndex.closes.length - 1] : null);
+  const paper = { date: pDate, px, events: ev, tasi: tc, maxDate: snap && snap.generated ? riy(snap.generated) : null };
   return {
-    pass1, pass2, stale, stocks, assets, dial, zoneProbe,
+    pass1, pass2, stale, stocks, assets, dial, zoneProbe, paper,
     // (WEIGHT_KEYS here is the PAGE's constant — this function is serialised and run in the page)
     weights: Object.fromEntries(WEIGHT_KEYS.map(k => [k, SCORE_WEIGHTS[k] || 0])),
     defaults: Object.assign({}, _DEFAULT_SCORE_WEIGHTS), weightKeys: WEIGHT_KEYS.slice(),
@@ -270,6 +324,11 @@ try {
     log(`  events: ${fresh.length} new this update (${prev ? 'diff vs previous file' : 'first run'}), ${out.events.length} kept (30 days)`);
     for (const e of fresh.slice(0, 25)) log(`    ${e.type.padEnd(9)} ${e.msg}`);
     if (fresh.length > 25) log(`    … ${fresh.length - 25} more`);
+    // the workflow commits signals.json even if the track record below fails (that failure still fails the job)
+    if (process.env.GITHUB_OUTPUT) { try { appendFileSync(process.env.GITHUB_OUTPUT, 'signals=ok\n'); } catch (e) {} }
+    // ── LIVE TRACK RECORD (data/paper.json) — only after the signals passed every check above ──
+    try { buildPaper(x, out); }
+    catch (e) { console.error('✗ Live track record NOT updated (data/paper.json unchanged):', e && e.message || e); code = 1; }
   }
 } catch (e) {
   console.error('✗ Signals build failed:', e && e.stack || e);
@@ -279,6 +338,34 @@ try {
   srv.close();
 }
 process.exit(code);
+
+// One step of the live track record from this build's verified values (default weights, live ranks overall +
+// within the market, 200-day trend) + the snapshot prices / events / TASI close. Throws on anything odd.
+function buildPaper(x, out) {
+  const P = x.paper || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(P.date || '')) throw new Error(`no trading day for the prices (${JSON.stringify(P.date)})`);
+  if (P.maxDate && P.date > P.maxDate) throw new Error(`price date ${P.date} is after the snapshot (${P.maxDate})`);
+  const rows = Object.entries(out.stocks).map(([tk, s]) => ({ tk, c: s.c, r: s.r, rm: s.rm, nomu: !!s.nomu, ab: typeof s.ab === 'boolean' ? s.ab : null,
+    px: P.px && typeof P.px[tk] === 'number' ? P.px[tk] : null, dl: !!s.dl }));
+  const nPx = rows.filter(r => r.px > 0).length;
+  if (nPx < 200) throw new Error(`only ${nPx} stocks with a price`);
+  const prev = readPaperPrev();
+  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, weights: out.weights, expect: prev && prev.expect && prev.expect.main && prev.expect.all ? null : readExpect() };
+  if (process.env.PAPER_DUMP) writeFileSync(resolve(process.env.PAPER_DUMP), JSON.stringify(today));   // local tests: the step's input
+  const { state, log: plog, changed } = stepWithLog(prev, today);
+  for (const l of plog) log('  paper: ' + l);
+  if (!changed) { log(`  live record unchanged (${PAPER_OUT})`); return; }
+  const txt = formatPaper(state);
+  JSON.parse(txt);   // layout sanity
+  writeFileSync(PAPER_OUT, txt);
+  const sm = paperSummary(state), pc = v => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%';
+  log(`✓ wrote ${PAPER_OUT} (${(txt.length / 1024).toFixed(1)} KB) · live record since ${state.start}, prices of ${state.updated}`);
+  for (const id of Object.keys(sm)) {
+    const m = sm[id], T = state.tracks[id];
+    log(`  ${id.padEnd(4)} ${m.value != null ? m.value.toFixed(0) : '—'} SAR (${pc(m.ret)}) vs TASI ${pc(m.tasiRet)} · ${m.positions} positions, ${m.cashSlots} cash slot(s) · last rebalance ${T.lastRebal} · dividends ${m.divs} · fees ${m.fees}`);
+    log(`       holds: ${Object.keys(T.pos).map(k => k.replace('.SR', '')).join(' ') || '—'}`);
+  }
+}
 
 // Stable key order per stock (the file reads the same way for every stock).
 function reorder(s) {
