@@ -1226,6 +1226,8 @@ await import('./panel_tabs.test.mjs');
 await import('./statements_supplement.test.mjs');
 // optional data-snapshot encryption (dormant): Node envelope ↔ the dashboard's WebCrypto decrypt, plain passthrough
 await import('./data_crypto.test.mjs');
+// automatic data checks on new statements (information only): checks, StockAnalysis verdicts, verdict cache, display
+await import('./stmt_checks.test.mjs');
 // signals feed (data/signals.json): Combined / fair-value / signal-zone parity with the dashboard, event diff, 30-day list
 await import('./signals.test.mjs');
 // installable app: alerts from the signals feed with the owner's own list / weights / rules

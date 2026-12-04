@@ -63,9 +63,10 @@ export const LIMITS = {
   unitLo: 300, unitHi: 3000,
   // Tiny-base guard: a figure smaller than this share of the company's size (median total assets of its latest
   // ≤ 5 balance sheets — robust to one bad balance sheet) is raised to it before ratios are taken, so 1 m → 20 m
-  // in a 5 bn company is not "20×". Per quarter / half-year ('q') and per year ('a').
-  floor: { q: { revenue: 0.005, net_income: 0.01, total_assets: 0, total_equity: 0.02 },
-           a: { revenue: 0.02, net_income: 0.04, total_assets: 0, total_equity: 0.02 } },
+  // in a 5 bn company is not "20×". Per quarter / half-year ('q') and per year ('a'); net income 0.5% of assets a
+  // quarter ≈ 2% a year (a thin but real profit).
+  floor: { q: { revenue: 0.005, net_income: 0.005, total_assets: 0, total_equity: 0.02 },
+           a: { revenue: 0.02, net_income: 0.02, total_assets: 0, total_equity: 0.02 } },
   absFloor: 1e6,       // SAR — also when the size is unknown
   minPrev: 3,          // values needed for the "previous periods" median (jump); unit check needs 2
   // Only NEW figures are checked: the newest period must end within this many days of `now` (when given) —
