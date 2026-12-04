@@ -20,13 +20,18 @@
 //   statements: { "1010.SR": { annual: {is,bs,cf}, quarterly: {is,bs,cf} } },
 //   carriedSince: { tk: ms },                                   (additive)
 //   supplemented: { tk: { quarterly:[dates], annual:[dates], ts } },   periods added from StockAnalysis (additive)
-//   saCheck: { tk: { ts, found } } }                            last StockAnalysis check per stock (additive)
+//   saCheck: { tk: { ts, found } },                             last StockAnalysis check per stock (additive)
+//   dataChecks: { v:1, ts, stats, flags: { tk: [ … ] } } }      automatic checks of each stock's NEWEST figures +
+//                                                               StockAnalysis cross-check (additive, INFORMATION ONLY —
+//                                                               schema in scripts/lib/stmt_checks.mjs)
 
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
-import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V } from './lib/sa_supplement.mjs';
+import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
+import { extractFinancialData } from './lib/sa_parse.mjs';
+import { checkAll, verifyFlags, figureSource, makePageGetter, DATA_CHECKS_V, fmtAmt } from './lib/stmt_checks.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -36,6 +41,14 @@ function extractTickers() {
   const set = new Set(html.match(/\b\d{4}\.SR\b/g) || []);
   if (set.size < 50) throw new Error(`Only ${set.size} tickers extracted — parse problem?`);
   return [...set].sort();
+}
+// Sector of each stock from the dashboard's own stock list ({t:"1010.SR",n:"…",s:"Banking",…}) — the data checks
+// skip "net income > revenue" for banks and insurers.
+function extractSectors() {
+  const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
+  const out = {}; const re = /\{t:"(\d{4}\.SR)",n:"[^"]*",s:"([^"]+)"/g; let m;
+  while ((m = re.exec(html))) out[m[1]] = m[2];
+  return out;
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -202,6 +215,7 @@ console.log(`Tickers: ${tickers.length}`);
 const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'statements_snapshot.json'));
 
 const statements = {};
+const yahooFresh = {};     // ticker → this run's Yahoo download (before merging) — tells the data checks where a figure came from
 const carriedSince = {};   // ticker → ms since its statements stopped refreshing (additive field)
 let ok = 0, carried = 0, failed = 0;
 const CONCURRENCY = 4;
@@ -216,6 +230,7 @@ for (let i = 0; i < tickers.length; i += CONCURRENCY) {
       const fresh = {};
       if (annual) fresh.annual = annual;
       if (quarterly) fresh.quarterly = quarterly;
+      yahooFresh[t] = fresh;
       // Accumulate against the previous snapshot so older periods aren't dropped.
       statements[t] = mergeStatementEntry(fresh, prevSnap?.statements?.[t]);
       ok++;
@@ -237,6 +252,30 @@ const longCarried = Object.entries(carriedSince).filter(([, ts]) => Date.now() -
 if (longCarried.length) console.warn(`Statements not refreshed for >60 days (${longCarried.length}): ${longCarried.join(', ')}`);
 const yahooBroken = ok < tickers.length * 0.3;
 if (yahooBroken) console.warn(`Only ${ok}/${tickers.length} fetched from Yahoo — keeping the previous snapshot's Yahoo data`);
+
+// ── StockAnalysis fetcher, shared by the supplement and the data checks: ≤ ~1 request/second, 6 failures in a row
+// stop all StockAnalysis requests for this run. Every URL's outcome is kept (ok / 404 / fail) and every parsed page
+// is cached (SA.pages, "code|period" → {is,bs,cf}) so the data checks reuse what the supplement already fetched.
+const SA = { aborted: false, consecFail: 0, lastReq: 0, status: new Map(), pages: new Map() };
+async function saGetText(url) {
+  if (SA.aborted) { SA.status.set(url, 'fail'); return null; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const wait = SA.lastReq + 1100 - Date.now(); if (wait > 0) await sleep(wait);   // ≤ ~1 request/second
+    SA.lastReq = Date.now();
+    try {
+      const r = await fetch(url, { headers: { ...UA, Accept: 'text/html' }, signal: AbortSignal.timeout(20000) });
+      if (r.status === 429) { await sleep(20000); continue; }
+      if (r.status === 404) { SA.consecFail = 0; SA.status.set(url, '404'); return null; }     // stock not covered — not a block
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      SA.consecFail = 0; SA.status.set(url, 'ok'); return await r.text();
+    } catch (e) {
+      const k = 'SA ' + String(e?.message || e).slice(0, 60); fetchErrors[k] = (fetchErrors[k] || 0) + 1;
+    }
+  }
+  SA.status.set(url, 'fail');
+  if (++SA.consecFail >= 6 && !SA.aborted) { SA.aborted = true; console.warn('StockAnalysis: 6 failures in a row — stopping StockAnalysis requests for this run'); }
+  return null;
+}
 
 // ── StockAnalysis supplement ──
 const supplemented = { ...(prevSnap?.supplemented || {}) };
@@ -272,26 +311,6 @@ async function supplementFromStockAnalysis() {
   console.log(`StockAnalysis supplement: latest due quarter ${expQ}, fiscal year ${expFY} · ${todo.length} stocks to check (${nHist} with the one-time history backfill; ${Math.max(0, histLeft)} left for later runs)`);
   if (!todo.length) return res;
 
-  let consecFail = 0, lastReq = 0;
-  async function getText(url) {
-    if (res.aborted) return null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const wait = lastReq + 1100 - Date.now(); if (wait > 0) await sleep(wait);   // ≤ ~1 request/second
-      lastReq = Date.now();
-      try {
-        const r = await fetch(url, { headers: { ...UA, Accept: 'text/html' }, signal: AbortSignal.timeout(20000) });
-        if (r.status === 429) { await sleep(20000); continue; }
-        if (r.status === 404) { consecFail = 0; return null; }     // stock not covered — not a block
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        consecFail = 0; return await r.text();
-      } catch (e) {
-        const k = 'SA ' + String(e?.message || e).slice(0, 60); fetchErrors[k] = (fetchErrors[k] || 0) + 1;
-      }
-    }
-    if (++consecFail >= 6) { res.aborted = true; console.warn('StockAnalysis: 6 failures in a row — stopping the supplement for this run'); }
-    return null;
-  }
-
   const ver = {};           // field → {ok, mismatch}
   const howN = {};          // how fields were accepted: strict / robust / no-overlap
   const reasons = {};       // mismatch reason (key-level) → count
@@ -303,10 +322,11 @@ async function supplementFromStockAnalysis() {
     s.ts = Date.now(); res.periodsAdded += dates.length; res.changed = true;
   };
   for (const { t, periods, hist } of todo) {
-    if (res.aborted) break;
+    if (SA.aborted) break;
     const code = t.replace(/\.SR$/, ''); let found = false; res.checked++;
     for (const period of periods) {
-      const pages = await fetchSaPages(code, period, getText);
+      const pages = await fetchSaPages(code, period, saGetText);
+      SA.pages.set(`${code}|${period}`, pages);
       const cap = period === 'quarterly' ? STMT_QTR_MAX : STMT_ANNUAL_MAX;
       const added = new Set();
       for (const kind of ['is', 'bs', 'cf']) {
@@ -329,8 +349,9 @@ async function supplementFromStockAnalysis() {
       note(t, period, [...added]);
     }
     saCheck[t] = { ts: Date.now(), found, ...(saCheck[t]?.hist ? { hist: saCheck[t].hist, v: saCheck[t].v } : {}) };
-    if (hist && !res.aborted) { saCheck[t].hist = Date.now(); saCheck[t].v = SA_RULES_V; }
+    if (hist && !SA.aborted) { saCheck[t].hist = Date.now(); saCheck[t].v = SA_RULES_V; }
   }
+  res.aborted = SA.aborted;
 
   // Statements with no Yahoo rows at all: nothing to verify against. Use StockAnalysis only when the
   // verified comparisons agreed broadly this run (same units/definitions), first candidate key per field.
@@ -369,7 +390,34 @@ async function supplementFromStockAnalysis() {
   return res;
 }
 
-const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements, carriedSince, supplemented, saCheck };
+// ── Automatic data checks on each stock's NEWEST figures — INFORMATION ONLY (scripts/lib/stmt_checks.mjs) ──
+// Surprising figures (≥ 3× / ≤ ⅓ of a year earlier or of the recent median, ≈ 1000× units slips, net income > revenue,
+// negative revenue, equity > assets) are cross-checked against StockAnalysis's figure for the same period (pages the
+// supplement fetched this run are reused; at most DATA_CHECKS_MAX_PAGES (30) more are fetched, at the same polite
+// pace) and the verdicts stored in `dataChecks`. Nothing here changes a statement value. A failure here never stops
+// the job: the previous results are kept.
+let dataChecks = prevSnap?.dataChecks || null;
+try { dataChecks = await runDataChecks(); }
+catch (e) { console.warn(`data checks failed (${String(e?.message || e).slice(0, 120)}) — keeping the previous results`); }
+
+async function runDataChecks() {
+  const now = Date.now();
+  const raw = checkAll(statements, extractSectors(), now);
+  for (const [t, arr] of Object.entries(raw)) for (const f of arr) f.src = figureSource(f, yahooFresh[t], supplemented[t]);
+  // StockAnalysis for the checks: DATA_CHECKS_SA=0/1 decides; unset → follows SA_SUPPLEMENT (on unless '0')
+  const saOn = process.env.DATA_CHECKS_SA ? process.env.DATA_CHECKS_SA !== '0' : process.env.SA_SUPPLEMENT !== '0';
+  const getFd = makePageGetter({ cache: SA.pages, status: SA.status, fetchText: saGetText, pageUrl: saPageUrl, parse: extractFinancialData,
+    rowsOf: (t, period, stmt) => statements[t]?.[period]?.[stmt] || [], enabled: saOn, blocked: () => SA.aborted });
+  const prevFlags = prevSnap?.dataChecks?.v === DATA_CHECKS_V ? prevSnap.dataChecks.flags : null;
+  const { flags, stats } = await verifyFlags(raw, { prevFlags, getFd, now, maxFetch: +(process.env.DATA_CHECKS_MAX_PAGES || 30) });
+  console.log(`data checks: ${stats.flags} flags on ${stats.stocks} stocks — ${stats.confirmed} confirmed / ${stats.unclear} unclear / ${stats.disagree} disagree / ${stats.unverified} unverified` +
+    ` (${stats.pages} extra StockAnalysis pages fetched, ${stats.reused} verdicts reused from earlier runs${saOn ? '' : '; StockAnalysis switched off'})`);
+  for (const [t, arr] of Object.entries(flags)) for (const f of arr)
+    console.log(`  ${t} ${f.verdict.padEnd(10)} ${f.msg}${f.sa != null ? ` — StockAnalysis ${fmtAmt(f.sa)}` : ''}${f.why ? ` (${f.why})` : ''}`);
+  return { v: DATA_CHECKS_V, ts: now, stats, flags };
+}
+
+const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements, carriedSince, supplemented, saCheck, ...(dataChecks ? { dataChecks } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'statements_snapshot.json'), snapshot);

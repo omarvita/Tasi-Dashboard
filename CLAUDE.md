@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -350,6 +350,48 @@ real out-of-sample evidence for rules chosen on ~5 years of past data. Owner's f
   run from the real input (scratchpad paper/simulate.mjs: monthly score drift, a late dividend, a 5:4 bonus, cash slots, a vanished
   stock) → 6 rebalances, each rerun identical. Smoke 390px (paper/live_smoke.cjs): missing file / one point / multi-month — 0 page
   errors, no horizontal overflow, chart resized on tab switch, card line + deep link.
+## DATA CHECKS ON NEW STATEMENTS (built 2026-12-04, agent branch; deploy = coordinator) — INFORMATION ONLY
+Why: one surprising figure can put a stock at #1 (Bahri 4030 Q3-2026 from Yahoo: revenue 14.8 bn / NI 5.1 bn vs 2.5 / 0.5 bn).
+NOTHING here changes a statement value, score, rank, signal, fair value or the backtest (verified: signals builder identical with /
+without `dataChecks` and vs the pre-change page — 247/247 stocks, every field; smoke: 247 scores identical).
+- Pure lib `scripts/lib/stmt_checks.mjs` (schema + rules in its header; no I/O, `now` passed in). `checkStatements(entry,{sector|financial,
+  now})` on each stock's NEWEST quarterly row and NEWEST annual row (is → revenue/net_income, bs → total_assets/total_equity; newest
+  period must be ≤ 400 d (q) / 550 d (a) old = a NEW figure): `yoy` ≥3×/≤⅓ vs 330–400 days back (positive figures only; losses not
+  compared), `jump` ≥3×/≤⅓ vs median of previous ≤4 periods (≥3 values; window 400 d q / 760 d half-year / 1520 d annual; suppressed
+  when the year-ago figure is within 2× = seasonal), `unit` 300–3000× (or inverse) vs previous median (2+ values; base must be ≥ floor),
+  `sign` loss→profit (SOFT), consistency `ni_gt_rev` (not Banking/Insurance — sector names from the page's stock list), `neg_rev`,
+  `eq_gt_assets`. One ratio flag per field (priority unit > yoy > jump > sign) + consistency flags. Tiny-base guard = floor raised on
+  both sides before ratios: max(1 m SAR, frac × company size), size = median total assets of the latest ≤5 balance sheets; frac q:
+  revenue 0.5%, NI 0.5%, equity 2%; a: revenue 2%, NI 2%, equity 2% (`LIMITS`). Semi-annual detection = dashboard's `_isSemiAnnualRows`,
+  year-ago = `_sameQtrLastYearIdx` (parity tested); labels "Q3 2026" / "H1 2026" / "FY 2025".
+- Second source in `scripts/fetch_statements.mjs` (after the supplement; failure → previous `dataChecks` kept, job never fails for it):
+  StockAnalysis fetcher moved to module level (`SA` state + `saGetText`: same ≤1 req/s, 6-failures stop, now shared; per-URL status
+  ok/404/fail; parsed pages cached `SA.pages` "code|period" → {is,bs,cf} by the supplement loop). `figureSource` = yahoo (this run's
+  Yahoo download `yahooFresh` has it) / sa (period in `supplemented` or Yahoo row lacks the field) / carried. `makePageGetter` (cached
+  page free; 404 → no-page; failed fetch → pending; `DATA_CHECKS_MAX_PAGES` 30 extra pages/run; `DATA_CHECKS_SA=0/1`, unset follows
+  SA_SUPPLEMENT). `saFigure` picks the StockAnalysis line with sa_supplement `chooseKeys` judged on the OTHER periods (the flagged
+  figure cannot veto its own check). Verdict (`verdictOf`): confirmed ≤5% / unclear 5–15% / disagree >15% (both values kept) /
+  unverified + why: no-page, no-period, no-mapping, no-value, sa-only (stored figure came from StockAnalysis itself = no independent
+  source until Yahoo publishes), pending (cap / fetch failure / SA off — retried next run). Cache: key tk|kind|period|field|value AND
+  same src; final verdicts reused while unchanged, unverified re-tried after 3 days (`RECHECK_MS`), pending next run. Verification
+  order: unit, consistency, yoy, jump, soft last. Log: "data checks: N flags on M stocks — x confirmed / u unclear / y disagree / z
+  unverified (p extra StockAnalysis pages fetched, r verdicts reused…)" + one line per flag. Written through `writeDataJSON` (encryption
+  path unchanged). Snapshot field (additive): `dataChecks:{v:1, ts, stats{flags,stocks,confirmed,unclear,disagree,unverified,pages,
+  reused}, flags:{tk:[{kind,period,field,check,value,ref,ratio,msg,soft?,src,verdict,why?,sa?,saKey?,diff?,checked}]}}`.
+- Dashboard (display only): `_dataChecks`/`_dataChecksTs` set in `loadRepoStatements` (re-renders the screener if nothing else did);
+  `_dcFlagsFor(d)` shows a flag only while d's CURRENT figure for that period equals the checked value ±0.5% (a newer download from another
+  source → hidden); `_dcLevel` ≡ lib `badgeLevel` (red any disagree; amber hard unverified/unclear or soft unclear; ok all confirmed; soft
+  unverified alone → no badge). `_dataCheckChip` "⚠ check data" (screener name cell + phone card `.mob-sig`, stock header 'lg'),
+  `_dataCheckNote` in the Combined box (neutral "✓ 2nd source agrees" when all confirmed), `_dcCellMap` → `dc:` arrays on Revenue / Net
+  Income / Total Assets / Total Equity rows of renderTwelveStatements (`.dc-cell-red|amber|ok|info`, data-tip) + legend; Settings →
+  Data status `_dcStatusHTML` (`#dc-status` details, `_dcShort` lines, tap → openModalByTicker via `_jsArg`).
+- Tests: tests/stmt_checks.test.mjs (118, imported by run_tests) incl. vm parity of `_dcLevel`/`_dcFlagsFor`/`_dcCellMap` with the lib;
+  statements_supplement +3 (`saPageUrl`/`fetchSaPage`). Offline e2e (scratchpad dc/mock_fetch.mjs preload: Yahoo from a snapshot minus
+  StockAnalysis-supplied periods, SA fixture pages, timers ÷50): run 1 30 pages, run 2 35 verdicts reused / 6 pages, SA blocked → stop
+  after 6 failures, pending kept. Today's committed snapshot (dry run, now 2026-12-04): 54 flags on 39 stocks (q yoy 20, a yoy 13, a jump 6,
+  q jump 2, ni_gt_rev 5, neg_rev 3, sign 5) — e.g. 4030 Q3 revenue 6.0× / NI 9.9× y/y, 7200 Q3 revenue 3.4×, 2380 Q3 NI 6.0× median,
+  2120/2140 negative revenue, 4250 / 2110 / 4061 / 4331 / 2140 NI > revenue, 4270 equity −96%, 2050 FY NI −91% (one-off 2024 gain).
+  Many newest quarters came from StockAnalysis (Yahoo late) → their flags read 'sa-only' (amber) until Yahoo publishes the period.
 
 ## Session log
 - 2026-11-30 (v20261130a): CLAUDE.md created; fixed dividend panel (fetch failure ≠ "no dividends";
@@ -838,3 +880,16 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
 - 2026-12-04 (v20261204c, DEPLOYED): live track record merged (agent entry above; conflicts only in run_tests imports + CLAUDE.md test
   line). Coordinator check: build_signals with PAPER_OUT → "new record from 2026-12-03 (100000 SAR per track)", main + all 10 positions,
   4.4 KB. data/paper.json is created by the first Signals-feed run after this push. Guide v3.0.
+- 2026-12-04 DATA CHECKS ON NEW STATEMENTS (agent branch, NOT deployed — no V bump/changelog): see the "DATA CHECKS ON NEW STATEMENTS"
+  section. Files: scripts/lib/stmt_checks.mjs (new), scripts/fetch_statements.mjs (module-level StockAnalysis fetcher + page cache +
+  `runDataChecks`), scripts/lib/sa_supplement.mjs (`saPageUrl`/`fetchSaPage`, same URLs/order), TASI_Dashboard.html (`_dc*` helpers,
+  badges, note, highlighted cells, Settings line), tests/stmt_checks.test.mjs, docs/guide.html v2.9 (§17 "Automatic data checks on new
+  statements" #data-checks, screener badges, stock-page table, statement tables). DEPLOY NOTE: the push touches scripts/lib/** and
+  scripts/fetch_statements.mjs → starts one statements run (then backtest + signals via workflow_run). Expect in its log after the
+  StockAnalysis lines: "data checks: ~50 flags on ~40 stocks — … (30 extra StockAnalysis pages fetched, 0 verdicts reused…)" + one line per
+  flag; some 'pending' on the first run (page cap) are verified on the next daily runs; later runs mostly "verdicts reused".
+- 2026-12-04 (v20261204d, DEPLOYED): statement DATA CHECKS merged (agent entry above). Coordinator changes: REITs added to
+  `FINANCIAL_SECTORS` (no ni_gt_rev — revaluation gains), screener/phone chip only for red or an unconfirmed HARD check (neg_rev,
+  eq_gt_assets, unit) — unconfirmed yoy/jump stay on the stock header/note (dry run today: 54 flags on 39 stocks, mostly real events:
+  Savola, Jabal Omar, booms) (stmt_checks tests 120). Signals parity re-checked. Guide v3.1. VERIFY: the statements run triggered by this
+  push → log "data checks: N flags on M stocks — x confirmed / y disagree / z unverified"; Bahri (4030) verdict.
