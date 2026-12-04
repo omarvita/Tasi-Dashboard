@@ -107,6 +107,20 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   eq(notificationPlan([sigA], 'https://x/T/')[0].title, '📊 Signal change · ⏳ wait', 'notification title says wait');
   eq(computeAlerts(prev2, feed2, { myTickers: ['A.SR'], trendMode: 'off' }).alerts.find(a => a.tk === 'A.SR' && a.type === 'signal').wait, undefined, 'trend rule off → no wait note');
 }
+// Main Market only (the Strategy card's toggle): Nomu stocks not on my list are not alerted; ranks within Main
+{
+  const t0 = JSON.parse(JSON.stringify(base));
+  t0['9601.SR'] = { comp: comp(40, 40, 40, 40, 40) };         // a Nomu stock, SELL
+  const mkN = (gen, st) => { const f = mk(gen, st); for (const tk of Object.keys(f.stocks)) f.stocks[tk].nomu = /^9\d{3}\.SR$/.test(tk); return f; };
+  const prev = compactSignals(mkN(1000, t0));
+  const t1 = JSON.parse(JSON.stringify(t0)); t1['9601.SR'].comp = comp(90, 90, 90, 90, 90);   // Nomu → STRONG BUY, rank 1
+  const feed = mkN(2000, t1);
+  eq(computeAlerts(prev, feed, { myTickers: [] }).alerts.some(a => a.tk === '9601.SR'), true, 'all markets: a Nomu stock turning STRONG BUY is alerted');
+  eq(computeAlerts(prev, feed, { myTickers: [], mainOnly: true }).alerts.some(a => a.tk === '9601.SR'), false, 'Main Market only: that Nomu stock is not alerted');
+  eq(computeAlerts(prev, feed, { myTickers: ['9601.SR'], mainOnly: true }).alerts.some(a => a.tk === '9601.SR'), true, 'Main Market only: a Nomu stock on my own list is still alerted');
+  const pm = personalise(compactSignals(feed), W0, { mainOnly: true });
+  eq([pm.stocks['9601.SR'].r, pm.stocks['B.SR'].r], [null, 1], 'Main Market only: Nomu unranked, Main stocks ranked among themselves');
+}
 // an older or identical feed never produces alerts (e.g. a cached copy)
 {
   const prev = compactSignals(mk(2000, base));

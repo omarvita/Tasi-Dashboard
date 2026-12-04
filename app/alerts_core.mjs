@@ -52,14 +52,17 @@ export function compactSignals(sig) {
 }
 
 // Re-score and re-rank a compact feed with the given weights (live-rank order: Combined desc, ties by ticker).
-export function personalise(snap, weights) {
+// opts.mainOnly (the Strategy card's "Main Market only"): rank the Main-Market stocks among themselves; Nomu
+// stocks keep their scores but get no rank (so no top-25 / trend events for them).
+export function personalise(snap, weights, opts) {
   const W = cleanWeights(weights) || cleanWeights(snap.weights);
   const stocks = {};
   for (const [tk, s] of Object.entries(snap.stocks || {})) {
     const c = (s.comp && !s.dl) ? combinedFrom(s.comp, W) : (fin(s.c) ? s.c : null);
     stocks[tk] = { ...s, c, sig: c != null && !s.dl ? signalOf(c) : s.sig, r: null };
   }
-  const ranked = Object.keys(stocks).filter(tk => !stocks[tk].dl && fin(stocks[tk].c))
+  const mainOnly = !!(opts && opts.mainOnly);
+  const ranked = Object.keys(stocks).filter(tk => !stocks[tk].dl && fin(stocks[tk].c) && !(mainOnly && stocks[tk].nomu))
     .sort((a, b) => (stocks[b].c - stocks[a].c) || (a < b ? -1 : a > b ? 1 : 0));
   ranked.forEach((tk, i) => { stocks[tk].r = i + 1; });
   return { v: SIGNALS_SCHEMA, weights: W, assets: snap.assets, stocks };
@@ -99,8 +102,9 @@ export function computeAlerts(prevSnap, sig, prefs, opts) {
   if (snap.generated && prevSnap.generated && snap.generated <= prevSnap.generated) return { alerts: [], snap: prevSnap, first: false };
   const P = prefs || {};
   const W = cleanWeights(P.weights) || cleanWeights(snap.weights);
-  const nextP = personalise(snap, W);
-  const evts = diffSignals(personalise(prevSnap, W), nextP);
+  const PO = { mainOnly: !!P.mainOnly };
+  const nextP = personalise(snap, W, PO);
+  const evts = diffSignals(personalise(prevSnap, W, PO), nextP);
   const mine = new Set((P.myTickers || []).map(normTk));
   const trendOff = P.trendMode === 'off';
   const nowMs = (opts && fin(opts.nowMs)) ? opts.nowMs : Date.now();
@@ -109,6 +113,8 @@ export function computeAlerts(prevSnap, sig, prefs, opts) {
   const seen = new Set(), alerts = [];
   for (let e of evts) {
     if (e.type === 'trend' && (trendOff || recent.has(`${normTk(e.tk)}|${e.dir}`))) continue;
+    // Main Market only: Nomu stocks are not alerted unless they are on my own list
+    if (PO.mainOnly && e.tk && nextP.stocks[e.tk] && nextP.stocks[e.tk].nomu && !mine.has(normTk(e.tk))) continue;
     if (!wanted(e, mine, P.rules)) continue;
     const k = `${e.tk}|${e.type}|${e.kind || ''}`;
     if (seen.has(k)) continue;

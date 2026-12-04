@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 27) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 98 + tests/statements_supplement.test.mjs 48 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31; backtest.test.mjs now 371) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -738,3 +738,14 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   `_stockOpportunity().spike` (score/zone/signal untouched). NOTHING in scoring reads it — verified: signals builder reproduces all 246
   Combined, top 10 unchanged. Today flags 9: 4030 7.4× (rev 3.5× → cyclical boom), 2070 35.7×, 1304 4.6×, 4020 4.3×, 2190 3.5×, 6001 3.2×,
   4325 3.1×, 8100 3.1×, 2320 3.0×. Tests +9 (run_tests 398). Guide v2.8 (screener badges, stock-page table row, glossary "Profit Spike").
+- 2026-12-04 (v20261204a, DEPLOYED): owner: "do 1 (live track record), 3 (statement data checks), 4 (cleaned price displays); my focus is
+  only TASI (Main Market), not Nomu". Three agents started 2026-12-03 hit the 5-hour limit at once (worktrees auto-removed, no work kept)
+  → restarted 2026-12-04. MAIN-MARKET-ONLY FIX (coordinator): `_stratEvaluate` with cfg.mainOnly now filters Nomu rows and RE-RANKS the
+  Main stocks 1..N (`rank` = Main rank, `rankAll` = overall) — before, it kept overall ranks ≤ 25 and only skipped Nomu buys, which did NOT
+  match the backtest's `hold65t200Main` (rows filtered, then ranked). A held Nomu stock → `outside` with why "Nomu stock — your rule is Main
+  Market only" (no slot, no sell signal; `_stratLabel` + card "Outside the stock strategy" line show why). Toggle label "(ranks within the
+  Main Market)". Tests: old "Nomu holding keeps" test changed to outside; 30 random portfolios card ≡ `_btHoldPick` on Main-only rows; buys
+  carry Main ranks 1,2,3… (backtest.test 371). ALERTS: `prefs.mainOnly` from the card (`_appPrefsPatch`); `personalise(snap, W, {mainOnly})`
+  ranks Main only (Nomu r = null → no rank/trend events); `computeAlerts` drops Nomu events unless the ticker is on my list (app_alerts 31);
+  sw.js CACHE tasi-app-v3. Smoke: 1150 (overall #29 → Main #25) kept, Adeer outside, buys Main-ranked, prefs.mainOnly true, 0 errors.
+  Owner must tick "Main Market only" once on each device (localStorage `tasi_strategy_cfg`, not synced).

@@ -26,7 +26,7 @@ export async function kvSet(key, val) {
 }
 
 // Stored rules are merged over the defaults, so a rule added in a later version starts at its default value.
-export async function getPrefs() { const s = (await kvGet('prefs')) || {}; return { enabled: false, myTickers: [], weights: null, trendMode: 'entry', ...s, rules: { ...DEFAULT_RULES, ...(s.rules || {}) } }; }
+export async function getPrefs() { const s = (await kvGet('prefs')) || {}; return { enabled: false, myTickers: [], weights: null, trendMode: 'entry', mainOnly: false, ...s, rules: { ...DEFAULT_RULES, ...(s.rules || {}) } }; }
 export async function setPrefs(patch) { const p = await getPrefs(); const n = { ...p, ...patch, rules: { ...p.rules, ...((patch && patch.rules) || {}) } }; await kvSet('prefs', n); return n; }
 
 // One check: fetch the feed, diff against what this device saw last time, store, optionally notify.

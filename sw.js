@@ -7,7 +7,7 @@
 //    the owner's own list / weights / rules from IndexedDB, and shows notifications. Nothing leaves the phone.
 import { runAlertCheck } from './app/alerts.mjs';
 
-const CACHE = 'tasi-app-v2';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
+const CACHE = 'tasi-app-v3';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
