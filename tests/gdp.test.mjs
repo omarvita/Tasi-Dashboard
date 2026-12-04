@@ -83,6 +83,8 @@ const Q = S.parseImfQnea(clone(FIX_Q));
     const only = clone(FIX_Q); only.dataSets[0].series = { [ents[k][0]]: ents[k][1] };
     eq(S.parseImfQnea(only), null, `decode: reply without the wanted series (only ${ents[k][0]}) → null, never a look-alike`);
   }
+  const pq = clone(FIX_Q); pq.structure.dimensions.observation[0].values.forEach(v => { v.id = v.id.replace('-', ''); });
+  eq(S.parseImfQnea(pq), Q, "decode: period ids written '2025Q1' → stored as '2025-Q1'");
   const w = { data: { dataSets: clone(FIX_Q.dataSets), structures: [clone(FIX_Q.structure)] }, meta: {} };
   eq(S.parseImfQnea(w), Q, 'decode: SDMX-JSON 2.0 wrapper {data:{dataSets, structures:[…]}} → identical');
   const x = clone(FIX_Q); x.structure.dimensions.series[3].values = x.structure.dimensions.series[3].values.filter(v => v.id !== 'NSA');
