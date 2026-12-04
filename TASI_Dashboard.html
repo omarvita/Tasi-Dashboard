@@ -13182,9 +13182,10 @@ function buildOverview(d){
     <div class="mi"><div class="mil" ${T('roe')}>ROE</div><div class="miv ${d.roe!=null?(d.roe>0.12?"pos":d.roe<0?"neg":""):''}">${d.roe!=null?(d.roe*100).toFixed(1)+"%":"—"}</div></div>
     ${d.dcfPS!=null&&d.price?`<div class="mi"><div class="mil" ${T('intrinsic')}>${d.dcfMethod||'DCF'} Fair Value</div><div class="miv" style="color:${d.dcfUpside>0.10?'var(--green)':d.dcfUpside>-0.10?'var(--amb)':'var(--red)'}"><span style="font-weight:600">${d.dcfPS.toFixed(2)} SAR</span> <span style="font-size:9px;font-family:var(--mono)">${d.dcfUpside>=0?'+':''}${(d.dcfUpside*100).toFixed(1)}%</span></div></div>`:`<div class="mi"><div class="mil" ${T('intrinsic')}>DCF Fair Value</div><div class="miv" style="font-size:9px;color:var(--tx3)">Open Fair Value tab ↗</div></div>`}
     ${(()=>{
-      if(d.volatility==null) return '';
-      const volColor = d.volatility<20?'var(--green)':d.volatility<35?'var(--amb)':'var(--red)';
-      return `<div class="mi"><div class="mil" ${T('volatility')}>Volatility (Ann.)</div><div class="miv" style="color:${volColor}">${d.volatility.toFixed(1)}%</div></div>`;
+      const vol=_displayVol(d); // % — repaired series when a Yahoo glitch / corporate-action jump is in its window
+      if(vol==null) return '';
+      const volColor = vol<20?'var(--green)':vol<35?'var(--amb)':'var(--red)';
+      return `<div class="mi"><div class="mil" ${T('volatility')}>Volatility (Ann.)</div><div class="miv" style="color:${volColor}">${vol.toFixed(1)}%</div></div>`;
     })()}
     ${(()=>{
       if(d.avgVolume3M==null && d.volume==null) return '';
@@ -13272,11 +13273,17 @@ function buildOverview(d){
     ${(()=>{const b=_betaVsTasi(d);return b!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('beta')}>Beta (vs TASI): ${b.toFixed(2)}</span>`:'';})()}
     ${d.mktCap!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('mktcap')}>Market cap: ${(d.mktCap/1e9).toFixed(1)}B SAR</span>`:''}
   </div>
-  ${d.w52high||d.w52low?`<div class="mgrid" style="margin-bottom:8px">
-    <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${d.w52high?.toFixed(2)||'—'} SAR</div></div>
-    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${d.w52low?.toFixed(2)||'—'} SAR</div></div>
-    <div class="mi"><div class="mil" ${T('w52range')}>52W Range</div><div class="miv" style="font-size:10px">${d.w52low?.toFixed(2)||'?'} – ${d.w52high?.toFixed(2)||'?'}</div></div>
-  </div>`:''}
+  ${(()=>{ // 52-week range: Yahoo's figures, or the repaired closes when Yahoo's rest on broken data (_display52w)
+    const w=_display52w(d);
+    if(!(w.hi||w.lo)) return '';
+    const adj=w.src==='repaired'?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w))}">adj.</span>`:'';
+    return `<div class="mgrid" style="margin-bottom:8px">
+    <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w.hi?.toFixed(2)||'—'} SAR${adj}</div></div>
+    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w.lo?.toFixed(2)||'—'} SAR${adj}</div></div>
+    <div class="mi"><div class="mil" ${T('w52range')}>52W Range</div><div class="miv" style="font-size:10px">${w.lo?.toFixed(2)||'?'} – ${w.hi?.toFixed(2)||'?'}</div></div>
+  </div>`;
+  })()}
+  ${_priceRepairNoteHTML(d, 365)}
   ${(()=>{
     // Change 8: Earnings Estimates from earningsTrend
     if(!d.earningsTrend||!d.earningsTrend.length) return '';
@@ -15259,10 +15266,15 @@ function buildChartPanel(d){
   const lows=d.lows||[];
   const volumes=d.volumes||[];
   const n=closes.length;
-  // Trend/momentum signal cards (MACD, Bollinger) use the dividend-adjusted series like the
-  // Technical Score (RSI/SMA cards read its values) — an ex-dividend drop is not a sell-off.
-  // Stochastic and volume stay on raw prices: they pair the close with raw highs/lows/up-days.
-  const trCl=_trSeriesFor(d.ticker,closes,d.timestamps).c;
+  // DISPLAY series (_displaySeries): Yahoo bad ticks / unapplied splits repaired. Trend/momentum signal
+  // cards (MACD, Bollinger) use its dividend-adjusted (total-return) line — an ex-dividend drop is not a
+  // sell-off; RSI/SMA read-outs come from _displayTech (= the Technical score's own values unless a
+  // repair lies in their window). Stochastic and ATR stay on Yahoo's raw closes: they pair the close
+  // with Yahoo's raw daily highs/lows.
+  const _ds=_displaySeries(d);
+  const dispC=_ds?_ds.c:closes;
+  const trCl=_ds?_ds.tr:_trSeriesFor(d.ticker,closes,d.timestamps).c;
+  const dt=_displayTech(d), w52=_display52w(d), volPct=_displayVol(d);
 
   // MACD signal
   let macdSignal='neutral',macdDesc='';
@@ -15279,7 +15291,7 @@ function buildChartPanel(d){
 
   // RSI signal
   let rsiSignal='neutral',rsiDesc='';
-  const rsiV=d.rsi;
+  const rsiV=dt.rsi;
   if(rsiV!=null){
     if(rsiV<30){rsiSignal='bullish';rsiDesc='RSI '+rsiV.toFixed(1)+' — oversold, potential reversal';}
     else if(rsiV<45){rsiSignal='bullish';rsiDesc='RSI '+rsiV.toFixed(1)+' — approaching oversold, watch for reversal';}
@@ -15309,7 +15321,7 @@ function buildChartPanel(d){
   const curVol=volumes.length>0?volumes[volumes.length-1]:null;
   const volRatio=curVol&&avgVol?curVol/avgVol:null;
   if(volumes.length>=5){
-    const priceUp=n>=2&&closes[n-1]>closes[n-2];
+    const priceUp=n>=2&&dispC[n-1]>dispC[n-2];
     if(volRatio!=null&&volRatio>1.5&&priceUp){volSignal='bullish';volDesc='Volume '+volRatio.toFixed(1)+'x above avg — strong buying';}
     else if(volRatio!=null&&volRatio>1.5&&!priceUp){volSignal='bearish';volDesc='High volume on down day — selling pressure';}
     else if(volRatio!=null&&volRatio<0.5){volDesc='Low volume ('+volRatio.toFixed(1)+'x avg) — weak conviction';}
@@ -15334,16 +15346,16 @@ function buildChartPanel(d){
 
   // SMA cross
   let smaSignal='neutral',smaDesc='';
-  if(d.sma20!=null&&d.sma50!=null){
-    const spread=((d.sma20-d.sma50)/d.sma50*100).toFixed(1);
-    if(d.sma20>d.sma50){smaSignal='bullish';smaDesc='Golden cross — SMA-20 '+spread+'% above SMA-50';}
+  if(dt.sma20!=null&&dt.sma50!=null){
+    const spread=((dt.sma20-dt.sma50)/dt.sma50*100).toFixed(1);
+    if(dt.sma20>dt.sma50){smaSignal='bullish';smaDesc='Golden cross — SMA-20 '+spread+'% above SMA-50';}
     else{smaSignal='bearish';smaDesc='Death cross — SMA-20 '+Math.abs(parseFloat(spread)).toFixed(1)+'% below SMA-50';}
   } else {smaDesc='SMA data pending';}
 
   // 52W position
   let w52Signal='neutral',w52Desc='';
-  if(d.w52high&&d.w52low&&d.price){
-    const pct=((d.price-d.w52low)/(d.w52high-d.w52low)*100).toFixed(0);
+  if(w52.hi&&w52.lo&&d.price&&w52.hi>w52.lo){
+    const pct=((d.price-w52.lo)/(w52.hi-w52.lo)*100).toFixed(0);
     if(pct>85){w52Signal='bearish';w52Desc='At '+pct+'% of 52W range — near year high';}
     else if(pct<15){w52Signal='bullish';w52Desc='At '+pct+'% of 52W range — near year low';}
     else{w52Desc='At '+pct+'% of 52W range — mid range';}
@@ -15411,6 +15423,7 @@ function buildChartPanel(d){
     ${!hasData?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load chart</button>':""}
     ${hasData&&!hasFull?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load OHLCV</button>':""}
   </div>
+  ${_priceRepairNoteHTML(d)}
   <div class="cbox" style="height:${chartH}px;margin-bottom:4px"><canvas id="price-chart"></canvas></div>
   <div id="vol-panel" style="display:none">
     <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding:2px 0">Volume &middot; <span style="color:rgba(34,197,94,0.8)">&#9646;</span> Up day &middot; <span style="color:rgba(239,68,68,0.8)">&#9646;</span> Down day &middot; Line = 20-day avg</div>
@@ -15431,16 +15444,17 @@ function buildChartPanel(d){
   ${_perfStripHTML(d)}
   <div class="mgrid" style="margin-top:6px">
     <div class="mi"><div class="mil" ${T('technical_score')}>Technical Score</div><div class="miv" style="color:${sc(d.technical)}">${d.technical}/100</div></div>
-    <div class="mi"><div class="mil" ${T('rsi')}>RSI (14-day)</div><div class="miv" style="color:${d.rsi!=null?(d.rsi<30?"var(--green)":d.rsi>70?"var(--red)":"var(--tx)"):"var(--tx3)"}">${d.rsi!=null?d.rsi.toFixed(1):"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('sma20')}>SMA-20</div><div class="miv">${d.sma20!=null?d.sma20.toFixed(2)+" SAR":"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('sma50')}>SMA-50</div><div class="miv">${d.sma50!=null?d.sma50.toFixed(2)+" SAR":"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('momentum')}>1M Momentum</div><div class="miv ${d.momentum!=null?(d.momentum>=0?'pos':'neg'):''}">${d.momentum!=null?(d.momentum>=0?"+":"")+(d.momentum*100).toFixed(1)+"%":"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('rsi')}>RSI (14-day)</div><div class="miv" style="color:${dt.rsi!=null?(dt.rsi<30?"var(--green)":dt.rsi>70?"var(--red)":"var(--tx)"):"var(--tx3)"}">${dt.rsi!=null?dt.rsi.toFixed(1):"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('sma20')}>SMA-20</div><div class="miv">${dt.sma20!=null?dt.sma20.toFixed(2)+" SAR":"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('sma50')}>SMA-50</div><div class="miv">${dt.sma50!=null?dt.sma50.toFixed(2)+" SAR":"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('momentum')}>1M Momentum</div><div class="miv ${dt.momentum!=null?(dt.momentum>=0?'pos':'neg'):''}">${dt.momentum!=null?(dt.momentum>=0?"+":"")+(dt.momentum*100).toFixed(1)+"%":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('atr')}>ATR (14-day)</div><div class="miv">${atrVal!=null?atrVal.toFixed(2)+" SAR":"—"}</div></div>
     <div class="mi"><div class="mil" ${T('vol_ratio')}>Vol / Avg</div><div class="miv" style="color:${volRatio!=null?(volRatio>1.5?"var(--green)":volRatio<0.5?"var(--red)":"var(--tx)"):"var(--tx3)"}">${volRatio!=null?volRatio.toFixed(2)+"x":"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${d.w52high!=null?d.w52high.toFixed(2)+" SAR":"—"}</div></div>
-    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${d.w52low!=null?d.w52low.toFixed(2)+" SAR":"—"}</div></div>
+    ${(()=>{const adj=w52.src==='repaired'?` <span style="font-size:8px;color:var(--amb)" data-tip="${escapeHTML(_w52RepairTip(w52))}">adj.</span>`:'';
+      return `<div class="mi"><div class="mil" ${T('w52h')}>52W High</div><div class="miv">${w52.hi!=null?w52.hi.toFixed(2)+" SAR"+adj:"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('w52l')}>52W Low</div><div class="miv">${w52.lo!=null?w52.lo.toFixed(2)+" SAR"+adj:"—"}</div></div>`;})()}
     <div class="mi"><div class="mil" ${T('beta')}>Beta (vs TASI)</div><div class="miv"${d.beta!=null?` title="Yahoo's beta (measured against the US S&amp;P 500): ${d.beta.toFixed(2)} — not used"`:''}>${(()=>{const b=_betaVsTasi(d);return b!=null?b.toFixed(2):"—";})()}</div></div>
-    <div class="mi"><div class="mil" ${T('vol_profile')}>Volatility (Ann.)</div><div class="miv">${d.volatility!=null?(d.volatility*100).toFixed(1)+"%":"—"}</div></div>
+    <div class="mi"><div class="mil" ${T('vol_profile')}>Volatility (Ann.)</div><div class="miv">${volPct!=null?volPct.toFixed(1)+"%":"—"}</div></div>
   </div>
 
   <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:var(--tx);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 8px">Multi-Indicator Technical Analysis</div>
@@ -15468,7 +15482,7 @@ function buildChartPanel(d){
       <div><div data-tip="${TIPS.oil_sens}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">OIL PRICE SENSITIVITY ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${mac.oil}</div></div>
       <div><div data-tip="${TIPS.rate_sens}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">INTEREST RATE SENSITIVITY ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${mac.rates}</div></div>
       <div><div data-tip="${TIPS.tasi_corr}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">TASI CORRELATION ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${mac.tasi}${d.beta!=null?' &middot; Beta: '+d.beta.toFixed(2):''}</div></div>
-      <div><div data-tip="${TIPS.vol_profile}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">VOLATILITY PROFILE ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${d.volatility!=null?((d.volatility*100).toFixed(1)+'% ann. — '+(d.volatility>0.4?'High':d.volatility>0.2?'Moderate':'Low')):'—'}</div></div>
+      <div><div data-tip="${TIPS.vol_profile}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">VOLATILITY PROFILE ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${volPct!=null?(volPct.toFixed(1)+'% ann. — '+(volPct>40?'High':volPct>20?'Moderate':'Low')):'—'}</div></div>
     </div>
     <div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px">VISION 2030 &amp; SAUDI MACRO THEMES</div><div style="font-size:10px;color:var(--tx2);line-height:1.55">${mac.theme}</div></div>
   </div>
@@ -15655,12 +15669,18 @@ function drawChart(d){
     if(ctx2){const c=ctx2.getContext("2d");if(c){c.fillStyle="#4a5568";c.font="11px IBM Plex Mono";c.fillText("No price data — click 'Load chart data'",20,80);}}
     return;
   }
-  // "Total return" toggle: the dividend-adjusted series (same dates; ends at today's real
-  // price) drives the line and the SMA/Bollinger/RSI/MACD overlays. Raw closes are kept for the
-  // stochastic (pairs the close with raw highs/lows) and the volume up/down colouring.
+  // DISPLAY series (_displaySeries): the price line is the REPAIRED close series (Yahoo bad ticks /
+  // splits Yahoo did not apply fixed — the same series momentum, the 200-day trend and the backtest
+  // use; the stored closes are untouched). "Total return" toggle: its dividend-adjusted line (same
+  // dates; ends at today's real price; corporate-action jumps 0%) drives the line and the
+  // SMA/Bollinger/RSI/MACD overlays. Yahoo's raw closes are kept only for the stochastic (pairs the
+  // close with Yahoo's raw highs/lows); volume up/down colouring follows the repaired price.
   const _trOn=chartShowTR&&timestamps.length===closes.length;
   let rawCloses=closes;
-  if(_trOn) closes=_trSeriesFor(d.ticker,closes,timestamps).c;
+  const _ds=_displaySeries(d);
+  let pxCloses=_ds?_ds.c:closes;
+  if(_ds) closes=_trOn?_ds.tr:_ds.c;
+  else if(_trOn) closes=_trSeriesFor(d.ticker,closes,timestamps).c;
   // Apply range filter — use calendar-time cutoff so the range is correct even when Yahoo
   // returns weekly/monthly bars for older history (count-based slice would undercount).
   // Volume/high/low arrays are sliced in lockstep so they stay aligned with the price labels.
@@ -15668,9 +15688,9 @@ function drawChart(d){
   if(_rng.calDays<99999 && timestamps.length>0){
     const cutoffSec=Math.floor(Date.now()/1000)-_rng.calDays*86400;
     const idx=timestamps.findIndex(t=>t>=cutoffSec);
-    if(idx>0){closes=closes.slice(idx);rawCloses=rawCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
+    if(idx>0){closes=closes.slice(idx);rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
   } else if(closes.length>_rng.days){
-    closes=closes.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
+    closes=closes.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
   }
   setTimeout(()=>{
     try{
@@ -15743,7 +15763,7 @@ function drawChart(d){
             return;
           }
           const volSMA20=vols.map((_,i)=>{if(i<19)return null;const sl=vols.slice(i-19,i+1).filter(v=>v!=null);return sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null;});
-          const slicedCloses=rawCloses; // already sliced by range above; up/down = traded price
+          const slicedCloses=pxCloses; // already sliced by range above; up/down = (repaired) traded price
           const upClr='rgba(34,197,94,0.75)',dnClr='rgba(239,68,68,0.70)',neutClr='rgba(99,102,241,0.65)';
           const volColors=slicedCloses.map((_,i)=>i===0?neutClr:slicedCloses[i]>=slicedCloses[i-1]?upClr:dnClr);
           const volBorderColors=slicedCloses.map((_,i)=>i===0?'rgba(99,102,241,0.4)':slicedCloses[i]>=slicedCloses[i-1]?'rgba(34,197,94,0.4)':'rgba(239,68,68,0.4)');
@@ -17691,13 +17711,14 @@ function _divScheduleFromEvents(tk, price) {
   }));
 }
 
-// Period returns for a stock (total return + price-only), or null without a usable series.
+// Period returns for a stock (total return + price-only), or null without a usable series. DISPLAY
+// only (stock page return strip, "vs TASI (1Y)", compare panel): measured on the REPAIRED series
+// (_displaySeries — Yahoo bad ticks / unapplied splits fixed, corporate-action jumps 0% in total return).
 function _stockReturns(d) {
-  const c = (d && d.closes) || [], t = (d && d.timestamps) || [];
-  if (c.length < 2 || t.length !== c.length) return null;
-  const tr = _trSeriesFor(d.ticker, c, t);
-  const r = _periodReturns(c, tr.c, t);
-  r.divN = tr.n; r.known = _divDataKnown(d.ticker);
+  const S = _displaySeries(d);
+  if (!S) return null;
+  const r = _periodReturns(S.c, S.tr, S.ts);
+  r.known = _divDataKnown(d.ticker); r.repaired = S.fixes.length > 0;
   return r;
 }
 
@@ -19852,6 +19873,10 @@ function _display52w(d) {
   if (p != null) { hi = Math.max(hi, p); lo = Math.min(lo, p); }
   if (!Number.isFinite(hi) || !Number.isFinite(lo)) return out;
   return { hi, lo, src: 'repaired', yHi, yLo };
+}
+function _w52RepairTip(w) {
+  const y = w && (w.yHi || w.yLo) ? ` Yahoo's own figures (high ${w.yHi ? w.yHi.toFixed(2) : '—'} / low ${w.yLo ? w.yLo.toFixed(2) : '—'} SAR) rest on the broken data.` : '';
+  return `Adjusted: highest / lowest daily CLOSE of the last 365 days (today's price included) on the repaired price series — Yahoo's raw closes in this window contain a bad tick or a split it had not applied.${y}`;
 }
 // RSI / SMA-20 / SMA-50 / 1-month momentum for the chart tab's read-outs: the Technical score's own
 // inputs (d.rsi …, from the raw total-return series via _techFor — scores unchanged) unless a repair or
