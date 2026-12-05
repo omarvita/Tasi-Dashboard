@@ -110,6 +110,8 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [ ] Unreadable plain previous market snapshot = "none" → index history would shrink to 1 point → throw like the encrypted case.
 - [ ] Paper rebalance can trade on an intraday snapshot → rebalance only on a post-close build.
 - [ ] (low) very old statements still scored without a flag; quote fundamentals carried silently when Yahoo cookie fails.
+- [ ] OWNER 2026-12-05: auto dividends dated on the PAYMENT day → market job stores pay dates (additive `divPay:{fetched,data:{tk:[[exSec,
+  paySec]]}}` from v7 `dividendDate` / quoteSummary calendarEvents, accumulated); log counts (unknown whether Yahoo has them for .SR).
 ### B3 Portfolio data safety (keep Drive schema; additive fields only)
 - [ ] Auto dividends run BEFORE the Drive merge (phone) → doubled with hand entries from another device (210 vs 109 SAR), pushed to
   Drive; stale share counts. Run only after this session's merge; apply the [−15,+50] d duplicate window inside the merge (manual wins,
@@ -122,6 +124,8 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [ ] JSON backup import undone by the other device → tombstone everything not in the file.
 - [ ] ★ watchlist / price-alert removals never stick across devices → removal tombstones (additive).
 - [ ] CSV same-day buy+sell in newest-first files → buys before sells within a date.
+- [ ] OWNER 2026-12-05: auto dividend entry created when its PAYMENT date ≤ today, dated on it (entitlement still day before ex-date);
+  unknown pay date → ex + own median lag else +21 d, `payEst:true` + note, moved when the real date arrives; existing ex-dated auto entries moved.
 - [ ] (low) alerts list `esc` inside onclick → `_jsArg`; `_appSyncPrefs` after Drive loads; `prefs.myAssets` unused (gold/BTC alerts
   fire when not held); `sig.v` not checked.
 ### B4 Score accuracy (changes scores → regenerate backtest + signals parity)
