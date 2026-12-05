@@ -55,7 +55,7 @@ vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', c
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
 { const m = html.match(/const _STMT_FLOW_FIELDS = \{[\s\S]*?\};/); if (m) vm.runInContext(m[0].replace('const ', 'globalThis.'), ctx); }
 { for (const m of html.matchAll(/^const STMT_(?:QTR|ANNUAL)_MAX\s*=\s*\d+;/gm)) vm.runInContext(m[0], ctx); }
-for (const fn of ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', 'scorePEG', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
+for (const fn of ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements', 'scorePEG', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
                   '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps',
                   // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
                   '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit',
