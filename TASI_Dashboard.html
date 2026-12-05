@@ -2059,10 +2059,34 @@ function _portV3ParseCSVImport() {
   document.getElementById('pv3-csv-preview').innerHTML=html;
 }
 
+// Replay order of the file's rows within a date (seq offsets): a newest-first broker export (dates mostly descending)
+// lists each day's trades newest-first too, so they are replayed in reverse file order; otherwise in file order.
+function _pv3CsvSeqs(rows) {
+  let up = 0, down = 0;
+  for (let k = 1; k < rows.length; k++) { if (rows[k].date > rows[k - 1].date) up++; else if (rows[k].date < rows[k - 1].date) down++; }
+  const rev = down > up;
+  return rows.map((r, k) => rev ? rows.length - 1 - k : k);
+}
+// After the replay: a sell that exceeds the units held on a date where the SAME import also bought → the file listed the
+// sell first (e.g. one date only, so the order could not be told) — replay that day's imported buys before its sells.
+function _pv3CsvFixSameDay(a, imported) {
+  if (!a || !Array.isArray(a.ledgerIssues) || !a.ledgerIssues.length) return false;
+  let fixed = false;
+  for (const d of a.ledgerIssues) {
+    const day = (a.history || []).filter(h => imported.has(h) && h.d === d);   // in replay order (history is rebuilt)
+    if (!day.some(h => h.t === 'sell') || !day.some(h => h.t === 'buy' || h.t === 'reinvest')) continue;
+    const seqs = day.map(h => h.seq).sort((x, y) => x - y);
+    [...day.filter(h => h.t !== 'sell'), ...day.filter(h => h.t === 'sell')].forEach((h, i) => { h.seq = seqs[i]; });
+    fixed = true;
+  }
+  if (fixed) _pv3Rebuild(a);
+  return fixed;
+}
+
 function _portV3CommitCSVImport(rows) {
   if (!Array.isArray(rows)) { rows = _pv3CsvPending || []; _pv3CsvPending = null; }
   const assets=portfolioV3?.assets; if(!assets) return;
-  let nTxn=0,nDiv=0; const touched=new Set(); const seq0=Date.now();
+  let nTxn=0,nDiv=0; const touched=new Set(); const seq0=Date.now(); const seqs=_pv3CsvSeqs(rows); const imported=new Set();
   // Rows are recorded as transactions and the ledger is REPLAYED in date order afterwards,
   // so a newest-first broker export no longer skips sells (they used to be checked against
   // the holding in FILE order) and backdated rows don't corrupt later ones.
@@ -2075,15 +2099,15 @@ function _portV3CommitCSVImport(rows) {
       (a._csvDivs=a._csvDivs||[]).push(_dent);
     } else {
       a.history=a.history||[];
-      const row={id:_pv3Rid(),ts:Date.now(),seq:seq0+k,d:r.date,t:r.type==='sell'?'sell':r.type==='reinvest'?'reinvest':'buy',u:+r.units.toFixed(6),price:+r.price.toFixed(4)};
+      const row={id:_pv3Rid(),ts:Date.now(),seq:seq0+seqs[k],d:r.date,t:r.type==='sell'?'sell':r.type==='reinvest'?'reinvest':'buy',u:+r.units.toFixed(6),price:+r.price.toFixed(4)};
       if(r.fee>0)row.fee=+r.fee.toFixed(2);
-      a.history.push(row); nTxn++;
+      a.history.push(row); imported.add(row); nTxn++;
     }
     touched.add(r.assetId);
   });
   const problems=[];
   for(const id of touched){
-    const a=assets[id]; _pv3Rebuild(a);
+    const a=assets[id]; _pv3Rebuild(a); _pv3CsvFixSameDay(a, imported);
     // perUnit for imported dividends from the units held on that date (after replay)
     for(const dv of (a._csvDivs||[])){ const sh=_portV3SharesAt(a,dv.d); if(sh>0) dv.perUnit=+(dv.amount/sh).toFixed(4); }
     delete a._csvDivs;
