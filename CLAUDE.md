@@ -148,7 +148,8 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   `_STOCK_ZONE_WORDS` (asset zones keep 75/60/40/25, 'accumulate' label → "Buy"); build_signals probe = getSig label upper-case.
 - [x] (v20261205d) radar: stocks (res.signal) need Combined ≥ 65 and no card "sell" to be best / next-SAR (`_pv3RadarRank` reads
   `_pv3StrategyState`); headline profit-spike warning. [ ] next-SAR still not slot-aware (new stock positions first).
-- [ ] Wrong ranks for the first seconds (fair values pending) with no hint. ([x] backtest auto re-run → ask first, v20261205c)
+- [x] (v20261205e) `#score-settling` amber line while `_scheduleFairValues` is pending/running (`_scoreSettling`); verified 0 → 234 FVs then
+  hidden. Changelog: end-of-body script splits `#ver-label` into `.ver-e` blocks (source format unchanged). ([x] backtest ask-first v20261205c)
 - [ ] "What to do today" line on Overview; Strategy card above the radar list; Main-Market-only in Rule settings (default on for new
   configs); headline backtest numbers follow the selected rule; stock page uses the card's rank/status when held.
 - [x] (v20261205c) market tiles: `relVerdict` → "<label> vs history · Nth %ile" + amber + "fixed scale: <abs>" when relative and
@@ -156,7 +157,7 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   confirm on resetScoreWeights / password removal / phone ⟳ Force Reload; Drive shows only Connect or Disconnect (`#gd-btn-connect/
   -disconnect`, `updateGDStatus`). Backtest with own weights only on request (`_btAuto.want`; no auto-run on open/weights change).
   Guide: tiles/gap, backtest run, Main-only paragraph (re-rank), "daily after statements", ~225 Main + ~20 Nomu.
-- [ ] small text on phones; changelog readability; formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
+- [ ] small text on phones; [x] changelog readability; formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
 - [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
   tie-break on the unrounded score.
