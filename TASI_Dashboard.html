@@ -11387,6 +11387,23 @@ function deriveMetricsFromStatements(annual, quarterly){
     for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income), c=_rowNIc(q); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} if(c!=null){nic+=c;nicN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
     if(niN===4) { ttmNI=ni; if (nicN===4) ttmNIc=nic; }
+    // Rows without Yahoo's common net income (snapshots before 2026-12-05, StockAnalysis periods): earnings to ordinary
+    // shareholders AS THE COMPANY REPORTS THEM = reported EPS × that quarter's period-end ordinary shares — used only when
+    // EVERY one of the 4 quarters shows net income above it by > 2 % (a steady deduction: bank Tier-1 sukuk profit, SEC's
+    // mudaraba). A bonus issue cannot fake it (EPS and the share count of the same quarter are both pre-bonus); a one-off
+    // EPS error (e.g. one quarter 1000× too small) is not four quarters. On 2026-12-05 data: 8 banks + SEC (SEC common
+    // 4.4 bn vs net income 13.5 bn).
+    if (niN===4 && !last4.some(q => _num(q?.net_income_common) != null)) {
+      const shBy = new Map((Array.isArray(quarterly?.bs) ? quarterly.bs : []).map(r => [String(r?.fiscal_date || '').slice(0, 7), _num(r?.ordinary_shares_number)]));
+      let sc = 0, all = true;
+      for (const q of last4) {
+        const e = _num(q.eps), n = _num(q.net_income), sh = shBy.get(String(q.fiscal_date || '').slice(0, 7));
+        if (e == null || n == null || !(sh > 0)) { all = false; break; }
+        const c = e * sh; if (!(n - c > 0.02 * Math.abs(n))) { all = false; break; }
+        sc += c;
+      }
+      if (all) { ttmNIc = sc; out.nicSrc = 'eps × shares'; }
+    }
   }
   if (ttmRev==null && semiAnnual) {
     const r = saVal(qIS,'revenue'), n = saVal(qIS,'net_income');
