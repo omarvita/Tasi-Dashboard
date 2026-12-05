@@ -11623,9 +11623,10 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     if (ttmRev > 0) { tgt.ttmRev = ttmRev; tgt.rev = ttmRev/1e9; }
     if (ttmNI != null) { tgt.ttmNI = ttmNI; tgt.ni = ttmNI/1e9; }
     if (ttmRev > 0 && ttmNI != null) tgt.npm = ttmNI / ttmRev; // consistent net margin
-    let shares = dk?.sharesOutstanding?.raw || tgt.sharesOutstanding;
-    if (shares > 0) tgt.sharesOutstanding = shares;
-    if (sd?.marketCap?.raw > 0) tgt.mktCap = sd.marketCap.raw;
+    // Share count / cap only when none is known yet — the server snapshot's count is the one every device uses.
+    let shares = tgt.sharesOutstanding || dk?.sharesOutstanding?.raw;
+    if (shares > 0 && !(tgt.sharesOutstanding > 0)) tgt.sharesOutstanding = shares;
+    if (sd?.marketCap?.raw > 0 && !(tgt.mktCap > 0)) tgt.mktCap = sd.marketCap.raw;
     // EPS → P/E from live price (matches Yahoo + modal)
     let eps = dk?.trailingEps?.raw;
     let qSum = null; // 4-quarter EPS sum (null unless 4 consecutive quarters are available)
@@ -12328,7 +12329,7 @@ async function autoDiscoverSaudiStocks() {
         // (screener works for ~30-40% of Saudi stocks where Yahoo has reliable data)
         if (!added && q.trailingPE > 0) {
           const existingIdx = allData.findIndex(d => d.ticker === q.symbol);
-          if (existingIdx >= 0 && !allData[existingIdx].livepeLoaded) {
+          if (existingIdx >= 0 && !allData[existingIdx].livepeLoaded && !_hasStmtData(allData[existingIdx])) {   // statements → _syncStmtMetrics
             const scPE = +q.trailingPE.toFixed(2);
             const scPB = q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : allData[existingIdx].pb;
             // Mutate in-place — replacing the object orphans references held across awaits
@@ -17057,15 +17058,20 @@ async function loadRepoSnapshot() {
         d._priceTs = snap.generated;
         d.dataSource = 'gh-snapshot';
         d.dataDate = snapDate;
-        if (q.pe > 0)  { d.pe = q.pe; d.livepeLoaded = true; }
-        if (q.eps > 0) d.eps = q.eps;
-        if (q.pb > 0)  d.pb = q.pb;
-        if (q.mc > 0)  d.mktCap = q.mc;
+        // Market cap → the share count (Yahoo's, follows bonus issues); the price moves the cap from here on.
+        _quoteCap(d, q.mc, true);
+        // The quote's P/E / EPS / P/B / yield only for a stock WITHOUT statements — with statements every score input
+        // comes from _syncStmtMetrics (one definition; the server builder and the phone read the same numbers).
+        if (!_hasStmtData(d)) {
+          if (q.pe > 0)  { d.pe = q.pe; d.livepeLoaded = true; }
+          if (q.eps > 0) d.eps = q.eps;
+          if (q.pb > 0)  d.pb = q.pb;
+          if (q.dy != null) d.dy = q.dy; // already a fraction — normalized in the Action script
+        }
         if (q.v  != null) d.volume = q.v;
         if (q.av != null) d.avgVolume3M = q.av;
         if (q.h52 > 0) d.w52high = q.h52;
         if (q.l52 > 0) d.w52low  = q.l52;
-        if (q.dy != null) d.dy = q.dy; // already a fraction — normalized in the Action script
         applied++;
       }
       // Closes: take the snapshot's history when it beats what we have
@@ -17120,6 +17126,7 @@ async function loadRepoSnapshot() {
       // factors of the market-cap history (splits) change, not just the stocks whose closes moved.
       const nT = _retechAll();
       _mktValHistCache = null;
+      try { _scheduleRescoreAll(); } catch(e) {}   // the dividend yield (a score input) reads these events
       console.log(`[Snapshot] Dividend/split events for ${Object.keys(_corpEv).length} stocks (fetched ${_corpEvAsOf ? new Date(_corpEvAsOf).toISOString().slice(0,10) : '?'}) — ${nT} technical scores on total return`);
       if (!applied) { doFilter(); updateMetrics(); }
     }
@@ -17260,18 +17267,23 @@ async function _fetchTVQuotes() {
     d._priceTs = Date.now();
     d.dataSource = 'tradingview';
     d.dataDate = new Date().toISOString().slice(0, 10);
-    if (pe > 0)  { d.pe = +pe.toFixed(2); d.livepeLoaded = true; }
-    if (eps > 0) d.eps = +eps.toFixed(4);
-    if (pb > 0)  d.pb = +pb.toFixed(2);
-    if (mktCap > 0) d.mktCap = mktCap;
+    // Price only (the share count stays the server snapshot's); TradingView's P/E / EPS / P/B / yield only for a stock
+    // without statements — with statements _syncStmtMetrics re-derives them for the new price (recomputeAllScores below).
+    _quoteCap(d, mktCap, false);
+    if (!_hasStmtData(d)) {
+      if (pe > 0)  { d.pe = +pe.toFixed(2); d.livepeLoaded = true; }
+      if (eps > 0) d.eps = +eps.toFixed(4);
+      if (pb > 0)  d.pb = +pb.toFixed(2);
+      if (dyPct != null && dyPct >= 0) d.dy = +(dyPct / 100).toFixed(4); // TV yield is percent
+    }
     if (volume != null) d.volume = volume;
-    if (dyPct != null && dyPct >= 0) d.dy = +(dyPct / 100).toFixed(4); // TV yield is percent
     if ((d.closes || []).length > 5) {
       const tRes = _techFor(d.ticker, d.closes, d.timestamps);
       d.technical = tRes.score; d.techSteps = tRes.steps;
       d.rsi = tRes.rsi; d.sma20 = tRes.sma20; d.sma50 = tRes.sma50; d.momentum = tRes.momentum;
     }
-    try { d.combined = calcCombined(d); } catch(e) {}
+    if (d.dcfPS > 0) d.dcfUpside = (d.dcfPS - d.price) / d.price;   // fair value per share is price-independent
+    try { recomputeAllScores(d); } catch(e) { try { d.combined = calcCombined(d); } catch(e2) {} }
     _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker] || {}, {
       priceData: Object.assign(_gdCache[d.ticker]?.priceData || {},
         { price: d.price, change: d.change,
@@ -17355,12 +17367,8 @@ async function refreshAll(forceRefresh=false){
       // Compute sector medians and fetch TASI index even from cache
       computeSectorMedianPE();
       allData.forEach(d => {
-        if(d.pe != null) {
-          const fRes = scoreFundamental(d);
-          d.fundamental = d.noHardcodedData && !d.priceLoaded ? null : fRes.score;
-          d.fundSteps = fRes.steps;
-          d.combined = (d.noHardcodedData && !d.priceLoaded) ? null : calcCombined(d);
-        }
+        // statement inputs re-derived first (cached objects may carry quote values), then every score
+        if(d.pe != null || _hasStmtData(d)) { try { recomputeAllScores(d); } catch(e) {} }
       });
       allData.forEach(_deriveSharesMktCap); // fill mktCap/shares from cached pe+ni+price
       if(window._fd){const _m=new Map(allData.map(d=>[d.ticker,d]));window._fd=window._fd.map(d=>_m.get(d.ticker)||d);}
@@ -17374,14 +17382,7 @@ async function refreshAll(forceRefresh=false){
           computeSectorMedianPE();
           updateMarketPEStats();
           allData.forEach(d => {
-            if (d.pe != null || d.priceLoaded) {
-              const noHard = d.noHardcodedData && !d.priceLoaded;
-              const fRes = scoreFundamental(d);
-              const bRes = scoreBuffett(d);
-              d.fundamental = noHard ? null : fRes.score; d.fundSteps = fRes.steps;
-              d.buffett = noHard ? null : bRes.buffett; d.criteria = bRes.criteria; d.buffSteps = bRes.steps;
-              d.combined = noHard ? null : calcCombined(d);
-            }
+            if (d.pe != null || d.priceLoaded) { try { recomputeAllScores(d); } catch(e) {} }
           });
           if(window._fd){const _m=new Map(allData.map(d=>[d.ticker,d]));window._fd=window._fd.map(d=>_m.get(d.ticker)||d);}
           doFilter(); updateMetrics();
@@ -17595,11 +17596,14 @@ async function refreshAll(forceRefresh=false){
           avgVolume3M: q.averageDailyVolume3Month  ?? _obj.avgVolume3M,
           w52high:     q.fiftyTwoWeekHigh          ?? _obj.w52high,
           w52low:      q.fiftyTwoWeekLow           ?? _obj.w52low,
-          mktCap:      q.marketCap                ?? _obj.mktCap,
           technical: tRes.score, techSteps: tRes.steps,
           rsi: tRes.rsi, sma20: tRes.sma20, sma50: tRes.sma50, momentum: tRes.momentum,
           combined,
         });
+        // Price only for a stock with statements: cap = snapshot share count × price, every score input re-derived
+        // from the statements (the quote's P/E / P/B / EPS written above are replaced — one definition).
+        _quoteCap(_obj, q.marketCap, false);
+        if (_hasStmtData(_obj)) { try { recomputeAllScores(_obj); } catch(e) {} }
         // Quick P/E-relative fair value — shows in main table without needing full DCF
         if (!allData[idx].dcfPS && livePE > 0 && price > 0) {
           const _SFVPE = {'Banking':11,'Insurance':13,'Energy':18,'Petrochemicals':14,'Chemicals':13,'Materials':13,'Building Materials':14,'Real Estate':17,'REITs':16,'Telecom':20,'Technology':22,'Healthcare':22,'Consumer':18,'Utilities':16,'Transportation':14,'Industrial':16};
@@ -17685,7 +17689,6 @@ async function refreshAll(forceRefresh=false){
           Object.assign(_obj2, { price, change, pe: livePE, pb: q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : _obj2.pb,
             eps: _qpe2.eps ?? _obj2.eps,
             livepeLoaded, priceLoaded: true, _livePrice: true, _priceTs: Date.now(), dataSource: 'yahoo-quote-retry',
-            mktCap: q.marketCap ?? _obj2.mktCap,
             volume: q.regularMarketVolume ?? _obj2.volume,
             avgVolume3M: q.averageDailyVolume3Month ?? _obj2.avgVolume3M,
             w52high: q.fiftyTwoWeekHigh ?? _obj2.w52high,
@@ -17694,6 +17697,8 @@ async function refreshAll(forceRefresh=false){
             rsi: tRes.rsi, sma20: tRes.sma20, sma50: tRes.sma50, momentum: tRes.momentum,
             combined: _combined2,
           });
+          _quoteCap(_obj2, q.marketCap, false);   // price only — see the first pass
+          if (_hasStmtData(_obj2)) { try { recomputeAllScores(_obj2); } catch(e) {} }
           _gdCache[q.symbol] = Object.assign(_gdCache[q.symbol] || {}, {
             priceData: Object.assign(_gdCache[q.symbol]?.priceData || {}, { price, change, closes: existingCloses.slice(-2520), timestamps: (allData[idx].timestamps||[]).slice(-2520) }),
             priceUpdated: Date.now(),
