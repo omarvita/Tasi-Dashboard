@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
@@ -418,6 +418,21 @@ delete global.allData; delete global.tasiIndex;
   const m4 = _portV3MergeData(pc4, (() => { const x = _pv3ImportReplace(clone(live), bk4, 2000); x.savedAt = 2000; return x; })()).assets.A;
   ok(m4.target === 15, 'import: restored field (target 15) beats an older edit on the other device (40 at an earlier time)');
   ok(_portV3MergeData(clone(phone), clone(phone)).assets.A.history.length === 1, 'import result merges with itself unchanged');
+}
+
+// ── B3 item 7: CSV import order within a date ──
+{ const imp = (rows, pre) => {   // the import's ledger steps (as _portV3CommitCSVImport): seq by file direction, replay, same-day fix
+    const a = { type: 'tasi', ccy: 'SAR', history: (pre || []).slice() }, seqs = _pv3CsvSeqs(rows), got = new Set();
+    rows.forEach((r, k) => { const h = { id: 'c' + k, ts: 1, seq: 1000 + seqs[k], d: r.date, t: r.type, u: r.units, price: r.price }; a.history.push(h); got.add(h); });
+    _pv3Rebuild(a); _pv3CsvFixSameDay(a, got); return a; };
+  const one = imp([{ date: '2025-04-10', type: 'sell', units: 100, price: 12 }, { date: '2025-04-10', type: 'buy', units: 100, price: 10 }]);
+  ok(one.holding.qty === 0 && _portV3CashflowsAndStats(one).realized === 200 && !one.ledgerIssues, 'CSV same-day round trip listed sell-first (one date): buy replayed first → holding 0, realized 200 (was 100 / 0)');
+  const nf = imp([{ date: '2025-05-01', type: 'sell', units: 50, price: 13 }, { date: '2025-04-10', type: 'sell', units: 100, price: 12 },
+                  { date: '2025-04-10', type: 'buy', units: 100, price: 10 }, { date: '2025-01-05', type: 'buy', units: 50, price: 9 }]);
+  ok(_pv3CsvSeqs([{ date: '2025-05-01' }, { date: '2025-04-10' }, { date: '2025-04-10' }, { date: '2025-01-05' }]).join() === '3,2,1,0' && nf.holding.qty === 0 && !nf.ledgerIssues,
+    'newest-first file: each day replayed in reverse file order (buy before the same-day sell) → holding 0, no oversell');
+  const asc = imp([{ date: '2025-04-10', type: 'sell', units: 100, price: 12 }, { date: '2025-04-10', type: 'buy', units: 100, price: 11 }], [{ id: 'old', ts: 1, seq: 1, d: '2025-01-05', t: 'buy', u: 100, price: 10 }]);
+  ok(asc.holding.qty === 100 && asc.holding.cost === 1100 && _portV3CashflowsAndStats(asc).realized === 200, 'same-day sell then buy that is possible (shares held before) keeps the file order (sold the old lot, re-bought at 11)');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
