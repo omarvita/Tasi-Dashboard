@@ -627,9 +627,10 @@ async function fetchEvents(tickers, prev) {
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
-// Previous snapshot — fundamentals fallback if this run's crumb flow breaks. Plain JSON or, once data
-// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
-// file that cannot be opened STOPS the run (it carries TASI/gold/BTC histories that must never be dropped).
+// Previous snapshot — fundamentals fallback if this run's crumb flow breaks, and the base every history is merged
+// into. Plain JSON or, once data encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first
+// run); a file that EXISTS but cannot be parsed, or an encrypted one that cannot be opened, STOPS the run (it carries
+// the TASI / gold / BTC / close histories that must never be dropped — the job fails and files an issue).
 const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'market_snapshot.json'));
 
 const auth = await getCrumb();
