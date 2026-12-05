@@ -891,10 +891,53 @@ _pwCheck();
 
 // ── WATCHLIST ──
 let watchlist = new Set();
+// When each ★ was added / removed (and each price alert removed) — ADDITIVE fields of the Drive prefs file (watchAdd,
+// watchDel, alertDel; alerts carry ts), kept on the device in localStorage 'TASI_prefs_meta'. The Drive merge
+// (_prefsMerge) keeps a star only when it was added after its last removal on any device: removals now stick.
+let _prefsMeta = { watchAdd: {}, watchDel: {}, alertDel: {} };
+function _prefsMetaLoad() {
+  try {
+    const m = JSON.parse(localStorage.getItem('TASI_prefs_meta') || 'null');
+    if (m && typeof m === 'object') for (const k of ['watchAdd', 'watchDel', 'alertDel'])
+      if (m[k] && typeof m[k] === 'object' && !Array.isArray(m[k])) _prefsMeta[k] = m[k];
+  } catch (e) {}
+}
+function _prefsMetaSave() { try { localStorage.setItem('TASI_prefs_meta', JSON.stringify(_prefsMeta)); } catch (e) {} }
+// Merge this device's watchlist / alerts with the Drive copy. loc / drv: { watchlist:[], alerts:{tk:{target,dir,ts?}},
+// watchAdd:{tk:ms}, watchDel:{tk:ms}, alertDel:{tk:ms} } (Drive copies from older versions have only watchlist/alerts).
+// A star stays unless a removal is at least as new as its newest addition (no time = before any removal); the newer
+// alert (ts) wins, equal → the Drive copy (old rule); an alert removed at/after its last setting stays removed.
+function _prefsMerge(loc, drv) {
+  const isO = o => o && typeof o === 'object' && !Array.isArray(o);
+  const mx = (a, b) => { const o = {}; for (const m of [a, b]) if (isO(m)) for (const [k, v] of Object.entries(m)) { const n = +v || 0; if (n > 0 && k !== '__proto__') o[k] = Math.max(o[k] || 0, n); } return o; };
+  const prune = (m, keep) => { const o = {}; Object.entries(m).filter(([k]) => keep(k)).sort((x, y) => y[1] - x[1]).slice(0, 300).forEach(([k, v]) => { o[k] = v; }); return o; };
+  const arr = x => Array.isArray(x) ? x.filter(t => typeof t === 'string' && t) : [];
+  const L = loc || {}, D = drv || {};
+  const wa = mx(L.watchAdd, D.watchAdd), wd = mx(L.watchDel, D.watchDel), ad = mx(L.alertDel, D.alertDel);
+  const watchlist = [...new Set([...arr(L.watchlist), ...arr(D.watchlist)])].filter(tk => !((wd[tk] || 0) > 0 && (wd[tk] || 0) >= (wa[tk] || 0)));
+  const listed = new Set(watchlist), watchAdd = {};
+  for (const tk of watchlist) if (wa[tk]) watchAdd[tk] = wa[tk];
+  const la = isO(L.alerts) ? L.alerts : {}, ra = isO(D.alerts) ? D.alerts : {}, alerts = {};
+  for (const tk of new Set([...Object.keys(la), ...Object.keys(ra)])) {
+    if (tk === '__proto__') continue;
+    const x = isO(la[tk]) ? la[tk] : null, y = isO(ra[tk]) ? ra[tk] : null;
+    const w = !x ? y : !y ? x : ((+x.ts || 0) > (+y.ts || 0) ? x : y);
+    if (!w || ((ad[tk] || 0) > 0 && (ad[tk] || 0) >= (+w.ts || 0))) continue;
+    alerts[tk] = w;
+  }
+  return { watchlist, alerts, watchAdd, watchDel: prune(wd, tk => !listed.has(tk)), alertDel: prune(ad, tk => !alerts[tk]) };
+}
+function _prefsSig(x) {   // order-free text of a prefs state (what a save would write)
+  const c = v => Array.isArray(v) ? '[' + v.map(c).join(',') + ']' : (v && typeof v === 'object') ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + c(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
+  const o = x || {};
+  return c({ w: (Array.isArray(o.watchlist) ? o.watchlist.slice() : []).sort(), a: o.alerts || {}, wa: o.watchAdd || {}, wd: o.watchDel || {}, ad: o.alertDel || {} });
+}
 function toggleWatch(ticker, e) {
   if(e) e.stopPropagation();
-  if(watchlist.has(ticker)) watchlist.delete(ticker);
-  else watchlist.add(ticker);
+  const nowMs = Date.now();
+  if(watchlist.has(ticker)) { watchlist.delete(ticker); _prefsMeta.watchDel[ticker] = nowMs; delete _prefsMeta.watchAdd[ticker]; }
+  else { watchlist.add(ticker); _prefsMeta.watchAdd[ticker] = nowMs; delete _prefsMeta.watchDel[ticker]; }
+  _prefsMetaSave();
   try { localStorage.setItem('TASI_watchlist', JSON.stringify([...watchlist])); } catch(e){ showToast('⚠ Could not save locally — browser storage may be full'); }
   gdScheduleWatchlistSave(); // sync to Drive so it follows you across devices
   try { _appSyncPrefs(); } catch (e) {}   // the app's alert list follows the ★ watchlist
@@ -905,6 +948,7 @@ function toggleWatch(ticker, e) {
 }
 function loadWatchlist() {
   try { const w = localStorage.getItem('TASI_watchlist'); if(w) watchlist = new Set(JSON.parse(w)); } catch(e){}
+  _prefsMetaLoad();
 }
 
 // ── PRICE ALERTS ──
@@ -915,13 +959,15 @@ function setAlert(ticker, target, dir='below') {
   const t = parseFloat(target);
   if (!isFinite(t) || t <= 0) { showToast('Enter a valid alert price'); return false; }
   if (dir !== 'below' && dir !== 'above') dir = 'below';
-  priceAlerts[ticker] = {target: t, dir};
+  priceAlerts[ticker] = {target: t, dir, ts: Date.now()};   // ts (additive): the newer alert wins in the Drive merge
+  delete _prefsMeta.alertDel[ticker]; _prefsMetaSave();
   try { localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch(e){}
   gdScheduleWatchlistSave();
   return true;
 }
 function removeAlert(ticker) {
   delete priceAlerts[ticker];
+  _prefsMeta.alertDel[ticker] = Date.now(); _prefsMetaSave();   // removal sticks on the other devices
   try { localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch(e){}
   gdScheduleWatchlistSave();
 }
@@ -939,8 +985,10 @@ async function gdSaveWatchlist() {
   if (!GD_TOKEN) return;
   clearTimeout(_prefsSaveTimer);
   _prefsSaveTimer = null;
+  if (!_prefsSynced) { gdLoadWatchlist(); return; }   // merge the Drive copy first; the load saves the merged lists itself
   try {
-    const body = JSON.stringify({ savedAt: Date.now(), watchlist: [...watchlist], alerts: priceAlerts });
+    const body = JSON.stringify({ savedAt: Date.now(), watchlist: [...watchlist], alerts: priceAlerts,
+      watchAdd: _prefsMeta.watchAdd, watchDel: _prefsMeta.watchDel, alertDel: _prefsMeta.alertDel });
     const form = new FormData();
     form.append('metadata', new Blob([JSON.stringify({ name: 'TASI_prefs.json' })], { type: 'application/json' }));
     form.append('file', new Blob([body], { type: 'application/json' }));
@@ -956,10 +1004,10 @@ async function gdSaveWatchlist() {
       }
       console.log('[GD] Watchlist + alerts saved to Drive');
     } else if (res.status === 401) {
-      GD_TOKEN = null; sessionStorage.removeItem('TASI_gd_token'); updateGDStatus();
+      _pv3GdTokenLost();
     } else if (res.status === 404 || res.status === 410) {
       _prefsFileId = null; localStorage.removeItem('TASI_prefs_gd_id');
-      gdScheduleWatchlistSave(); // retry as new file
+      _prefsSynced = false; gdScheduleWatchlistSave(); // look again, then save (as a new file if there is none)
     }
   } catch(e) { console.warn('gdSaveWatchlist:', e); }
 }
@@ -970,17 +1018,25 @@ function gdScheduleWatchlistSave() {
   _prefsSaveTimer = setTimeout(gdSaveWatchlist, 3000); // 3s debounce
 }
 
-async function gdLoadWatchlist() {
-  if (!GD_TOKEN) return false;
+let _prefsLoadP = null;
+function gdLoadWatchlist() {
+  if (!GD_TOKEN) return Promise.resolve(false);
+  if (!_prefsLoadP) _prefsLoadP = _gdLoadWatchlistRun().finally(() => { _prefsLoadP = null; });
+  return _prefsLoadP;
+}
+async function _gdLoadWatchlistRun() {
   try {
+    const H = { Authorization: `Bearer ${GD_TOKEN}` };
     let fileId = _prefsFileId;
     if (!fileId) {
       const sr = await fetch(
         `https://www.googleapis.com/drive/v3/files?q=name%3D'TASI_prefs.json'%20and%20trashed%3Dfalse&fields=files(id,modifiedTime)`,
-        { headers: { Authorization: `Bearer ${GD_TOKEN}` }, signal: AbortSignal.timeout(8000) }
+        { headers: H, signal: AbortSignal.timeout(8000) }
       );
-      const sj = await sr.json().catch(() => ({}));
-      if (sj.files?.length) {
+      if (!sr.ok) return false;
+      const sj = await sr.json().catch(() => null);
+      if (!sj || !Array.isArray(sj.files)) return false;
+      if (sj.files.length) {
         fileId = sj.files[0].id;
         _prefsFileId = fileId;
         localStorage.setItem('TASI_prefs_gd_id', fileId);
@@ -994,31 +1050,31 @@ async function gdLoadWatchlist() {
     }
     const fr = await fetch(
       `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-      { headers: { Authorization: `Bearer ${GD_TOKEN}` }, signal: AbortSignal.timeout(10000) }
+      { headers: H, signal: AbortSignal.timeout(10000) }
     );
     if (!fr.ok) {
       if (fr.status === 404 || fr.status === 410) { _prefsFileId = null; localStorage.removeItem('TASI_prefs_gd_id'); }
       return false;
     }
     const data = await fr.json().catch(() => null);
-    if (data) {
-      // First sync of the session unions any local-only stars (added before connecting)
-      // so nothing is lost; thereafter Drive is authoritative (removals propagate).
-      if (Array.isArray(data.watchlist)) {
-        watchlist = _prefsSynced ? new Set(data.watchlist)
-                                 : new Set([...watchlist, ...data.watchlist]);
-        localStorage.setItem('TASI_watchlist', JSON.stringify([...watchlist]));
-      }
-      if (data.alerts && typeof data.alerts === 'object') {
-        priceAlerts = _prefsSynced ? data.alerts : { ...priceAlerts, ...data.alerts };
-        localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts));
-      }
-      const wasFirstSync = !_prefsSynced;
+    if (data && typeof data === 'object') {
+      // Merged both ways on EVERY load: a star or alert removed on one device stays removed (tombstones), one added on
+      // either device is kept — the old "union on first load" brought removed stars back.
+      const loc = { watchlist: [...watchlist], alerts: priceAlerts, ..._prefsMeta };
+      const drv = { watchlist: data.watchlist, alerts: data.alerts, watchAdd: data.watchAdd, watchDel: data.watchDel, alertDel: data.alertDel };
+      const m = _prefsMerge(loc, drv);
+      const changedHere = _prefsSig(m) !== _prefsSig(loc), changedDrive = _prefsSig(m) !== _prefsSig(_prefsMerge(drv, {}));
+      watchlist = new Set(m.watchlist); priceAlerts = m.alerts;
+      _prefsMeta = { watchAdd: m.watchAdd, watchDel: m.watchDel, alertDel: m.alertDel };
+      try { localStorage.setItem('TASI_watchlist', JSON.stringify([...watchlist])); localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch (e) {}
+      _prefsMetaSave();
       _prefsSynced = true;
-      console.log(`[GD] Watchlist (${watchlist.size}) + alerts loaded from Drive`);
-      // If we unioned local extras on first connect, push the merged set back up
-      if (wasFirstSync && Array.isArray(data.watchlist) && watchlist.size > data.watchlist.length) gdScheduleWatchlistSave();
-      try { scheduleRender(); } catch(e){}
+      console.log(`[GD] Watchlist (${watchlist.size}) + alerts merged with Drive`);
+      if (changedDrive) gdScheduleWatchlistSave();
+      if (changedHere) {
+        try { scheduleRender(); } catch(e){}
+        try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // the app's alert list follows the ★ watchlist
+      }
       return true;
     }
   } catch(e) { console.warn('gdLoadWatchlist:', e); }
