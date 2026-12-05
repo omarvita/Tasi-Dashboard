@@ -673,7 +673,11 @@ try {
 // ── Non-Tadawul tickers (USD-quoted, e.g. US ETFs) priced from Yahoo so the dashboard's
 // portfolio view can value any asset whose ticker appears here. Kept separate from
 // `quotes` so they never enter the TASI universe / breadth / delisting logic.
-const EXTERNAL = ['IBIT'];
+// PRIVACY: this file and the snapshot are PUBLIC. The list is a broad set of widely held ETFs (one Yahoo
+// spark batch of ≤ 20) so it never singles out a position; the log prints counts only. Never shorten it to
+// the ETFs someone actually holds, and never add a ticker because one person owns it.
+const EXTERNAL = ['SPY', 'VOO', 'IVV', 'VTI', 'QQQ', 'VT', 'VXUS', 'VEA', 'VWO', 'SCHD',
+                  'VNQ', 'BND', 'TLT', 'GLD', 'IAU', 'SLV', 'IBIT', 'FBTC', 'ETHA', 'ARKK'];
 const [extQuotes, extCloses] = [await fetchQuotes(EXTERNAL, auth), await fetchCloses(EXTERNAL)];
 const external = {};
 for (const s of EXTERNAL) {
@@ -698,7 +702,7 @@ if (SAR_FUNDS.length) {
     else if (prevSnap?.external?.[s]) external[s] = prevSnap.external[s];
   }
 }
-console.log(`External: ${Object.keys(external).length}/${EXTERNAL.length + SAR_FUNDS.length} priced (${Object.keys(external).join(', ') || 'none'})`);
+console.log(`External: ${Object.keys(external).length}/${EXTERNAL.length + SAR_FUNDS.length} ETFs priced`);   // counts only (public log)
 
 // ── Gold spot → SAR/gram for manually-tracked gold holdings. ──────────────────
 // Yahoo quotes gold in USD per troy ounce (XAUUSD=X spot, GC=F COMEX front-month
@@ -826,7 +830,7 @@ async function fetchGoldHistory(get = fetchJSON) {
 }
 
 // ── Bitcoin price HISTORY — daily BTC-USD closes since Yahoo's start (Sep 2014), for the radar's
-// bitcoin model (spot-bitcoin ETFs such as IBIT hold bitcoin 1:1 minus a small fee, and IBIT's own
+// bitcoin model (spot-bitcoin ETFs hold bitcoin 1:1 minus a small fee, and an ETF's own
 // history only starts in Jan 2024 — far too short for cycle signals). Stored ADDITIVELY as
 //   crypto: { BTC: { closes: [usd], timestamps: [sec], sym: 'BTC-USD', fetched: <ms of last good fetch> } }
 // Same rules as gold: merged by UTC day with the previous snapshot (fresh wins), a failed fetch
@@ -857,7 +861,7 @@ if (gold) {
 }
 console.log(gold ? `Gold: ${gold.sarGram} SAR/gram (${gold.usdOz} USD/oz via ${gold.sym})` : 'Gold: unavailable this run');
 
-// Bitcoin history (radar's bitcoin model for IBIT & other spot-bitcoin ETFs). Never fatal.
+// Bitcoin history (radar's bitcoin model for spot-bitcoin ETFs). Never fatal.
 let crypto = prevSnap?.crypto || null;
 try {
   const btcHist = await fetchCryptoHistory();
