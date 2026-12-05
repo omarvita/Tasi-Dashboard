@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261205f'; // bump this string on every deploy that matters
+  var V='20261205g'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -534,7 +534,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205f · Portfolio: a "📋 Today" line at the top of Overview (keep / sell signals / suggested buys — tap to open the Strategy card), and the Strategy card now comes first on the Radar tab. "Main Market only" is now on by default (untick to include Nomu), and the card then leads with the Main-Market backtest · v20261205e · While fair values are still being calculated after opening (a few seconds on a phone) an amber line says scores and ranks may still change, instead of looking final. The changelog shows one entry per block · v20261205d · One set of signal words everywhere: Strong Buy (75+) · Buy (65–74) · Hold (45–64) · Sell (under 45) — screener (new Strong Buy filter), stock page, radar and phone alerts now agree ("Watch", "Accumulate" and "Avoid" are gone for stocks). The radar never picks a stock the Strategy card says to sell, needs a real Buy (65+) for stocks, and warns about a profit spike in its headline</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205g · Stock page: for a stock you hold, the rule line now shows what the Strategy card says (keep / sell signal and why) instead of the buy rule, and with "Main Market only" the rank reads "Main Rank #12 of 227" like the card · v20261205f · Portfolio: a "📋 Today" line at the top of Overview (keep / sell signals / suggested buys — tap to open the Strategy card), and the Strategy card now comes first on the Radar tab. "Main Market only" is now on by default (untick to include Nomu), and the card then leads with the Main-Market backtest · v20261205e · While fair values are still being calculated after opening (a few seconds on a phone) an amber line says scores and ranks may still change, instead of looking final. The changelog shows one entry per block</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -10018,13 +10018,18 @@ function _liveRankOf(d) {
   if (!d || !d.ticker) return null;
   const L = _liveRankRefresh();
   const x = L.find(r => r.tk === d.ticker);
-  return x ? { rank: x.rank, n: L.length } : null;
+  if (!x) return null;
+  // Review 2026-12-05: with the Strategy card's "Main Market only" (the default) a Main-Market stock shows its rank
+  // WITHIN the Main Market — the number the card and the phone alerts use — not the overall one.
+  let main = false; try { main = _stratCfg().mainOnly && !x.d.isNomu && !/^9\d{3}\.SR$/i.test(d.ticker); } catch (e) {}
+  if (main && x.d.liveRankMkt > 0) return { rank: x.d.liveRankMkt, n: x.d.liveRankMktN, all: x.rank, allN: L.length, main: true };
+  return { rank: x.rank, n: L.length };
 }
 // "Rank #8 of 241" chip (stock page header / overview); '' when the stock has no Combined score.
 function _liveRankChip(d, small) {
   const r = _liveRankOf(d); if (!r) return '';
   const col = r.rank <= 10 ? 'var(--green)' : r.rank <= 25 ? 'var(--acc)' : 'var(--tx2)';
-  return `<span style="font-family:var(--mono);font-size:${small ? 8 : 9}px;font-weight:600;padding:${small ? '0 4px' : '2px 7px'};border-radius:3px;border:1px solid ${col};color:${col};white-space:nowrap;cursor:help" ${T('live_rank')}>Rank #${r.rank} of ${r.n}</span>`;
+  return `<span style="font-family:var(--mono);font-size:${small ? 8 : 9}px;font-weight:600;padding:${small ? '0 4px' : '2px 7px'};border-radius:3px;border:1px solid ${col};color:${col};white-space:nowrap;cursor:help" ${T('live_rank')}>${r.main ? 'Main ' : ''}Rank #${r.rank} of ${r.n}</span>`;
 }
 // 200-day trend chip (stock page header) — the _trend200 reading the 📋 Strategy card, the radar and the
 // screener's Trend column use: "📈 Uptrend · +6% above 200-day avg" / "📉 Below 200-day avg (−12%) — wait
@@ -10038,6 +10043,15 @@ function _trendChip(d) {
 }
 // One plain line for the Combined card: what the trend entry rule says about buying this stock now.
 function _trendRuleLine(d) {
+  // You hold it → the Strategy card's own status for it (keep / sell signal / outside), not the buy rule
+  // (review 2026-12-05: the page said "the card may buy it" for a stock the card said to sell).
+  try {
+    const held = (typeof _pv3StratHoldings === 'function' ? _pv3StratHoldings() : []).find(h => h.kind === 'stock' && h.ticker === d.ticker);
+    if (held) {
+      const S = _pv3StrategyState(), s = S && S.byId && S.byId.get(held.id);
+      if (s) return `📋 You hold it — Strategy card: <b>${escapeHTML(_stratLabel(s, S.cfg))}</b>${s.rank ? ` <span style="color:var(--tx3)">· of ${S.n}${S.cfg.mainOnly ? ' Main Market stocks' : ''}</span>` : ''}`;
+    }
+  } catch (e) {}
   let t = null; try { t = _trend200(d); } catch (e) { t = null; }
   let mode = 'entry'; try { mode = _stratCfg().trend; } catch (e) {}
   const off = mode === 'off' ? ' <span style="color:var(--tx3)">(trend check is off in your 📋 Strategy settings)</span>' : '';
@@ -13790,7 +13804,7 @@ function buildOverview(d){
     <div class="scard"><div class="slbl">Buffett</div><div class="sval" style="color:${sc(d.buffett??50)}">${d.buffett!=null?d.buffett:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.buffett}%</div></div>
     <div class="scard"><div class="slbl">PEG Score</div><div class="sval" style="color:${sc(d.pegScore??50)}">${d.pegScore!=null?d.pegScore:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${SCORE_WEIGHTS.peg}%${d.peg!=null?' · PEG '+d.peg.toFixed(2):''}</div></div>
     <div class="scard"><div class="slbl">Fair Value</div><div class="sval" style="color:${d.dcfUpside!=null?sc(dcfUpsideToScore(d.dcfUpside)):'var(--tx3)'}">${d.dcfUpside!=null?dcfUpsideToScore(d.dcfUpside):'—'}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${d.dcfUpside!=null?(d.dcfUpside>=0?'+':'')+(d.dcfUpside*100).toFixed(1)+'% upside':'open tab ↗'}</div></div>
-    <div class="scard hl"><div class="slbl">Combined</div><div class="sval" style="color:${sc(d.combined??50)}">${d.combined!=null?d.combined:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${(()=>{ let r=null; try { r=_liveRankOf(d); } catch(e){} return r?`<span ${T('live_rank')} style="cursor:help">rank #${r.rank} of ${r.n}</span>`:'weighted total'; })()}</div></div>
+    <div class="scard hl"><div class="slbl">Combined</div><div class="sval" style="color:${sc(d.combined??50)}">${d.combined!=null?d.combined:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">${(()=>{ let r=null; try { r=_liveRankOf(d); } catch(e){} return r?`<span ${T('live_rank')} style="cursor:help">${r.main?'Main ':''}rank #${r.rank} of ${r.n}</span>`:'weighted total'; })()}</div></div>
   </div>
   <div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:9px;color:var(--tx3);margin-bottom:8px">
     ${(()=>{const W=SCORE_WEIGHTS;let mNull=false;try{mNull=(W.momentum||0)>0&&_momScoreOf(d)==null;}catch(e){}const parts=WEIGHT_KEYS.filter(k=>W[k]>0).map(k=>`${WEIGHT_LABELS[k]}×${W[k]}%${k==='momentum'&&mNull?' (n/a — left out)':''}`);return`Combined = ${parts.join(' + ')} = <span style="color:var(--acc);font-weight:600">${d.combined}</span>`;})()}

@@ -859,7 +859,7 @@ const DAY = 864e5;
   G('_liveRankRefresh')();
   eq([uni.find(d => d.ticker === ref[0]).liveRank, uni.find(d => d.ticker === ref[59]).liveRank, uni[0].liveRankN], [1, 60, 60], 'refresh sets d.liveRank (1 … N) and d.liveRankN on every ranked stock');
   eq([uni[60].liveRank, uni[61].liveRankN], [null, null], 'delisted / unscored stocks → liveRank null');
-  eq(G('_liveRankOf')(Object.assign({}, uni.find(d => d.ticker === ref[4]))), { rank: 5, n: 60 }, 'a {...copy} of a stock is looked up by ticker');
+  { const r = G('_liveRankOf')(Object.assign({}, uni.find(d => d.ticker === ref[4]))); eq([r.rank, r.n], [5, 60], 'a {...copy} of a stock is looked up by ticker'); }
   uni.find(d => d.ticker === ref[59]).combined = 100;   // a score change → re-rank on the next refresh
   G('_liveRankRefresh')();
   eq(uni.find(d => d.ticker === ref[59]).liveRank, 1, 'ranks follow Combined changes on the next refresh');
