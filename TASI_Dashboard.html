@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261205a'; // bump this string on every deploy that matters
+  var V='20261205b'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -531,7 +531,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205a · Portfolio charts easier to read on a phone: CAGR is now one bar per holding with its name and value printed (tap a bar to open it; faded bar + “held 6 mo” = owned under a year), the pie charts have a tappable list with each holding’s share, performance / return / drawdown charts have 1Y · 3Y · 5Y · All buttons, and ⛶ now opens a full-screen chart · v20261204h · Buffett indicator now uses QUARTERLY Saudi GDP: the sum of the last four published quarters (IMF Quarterly National Accounts, source GASTAT), fetched automatically every day — no more typed-in yearly estimate. In the history each quarter counts only ~100 days after it ends. Falls back to yearly World Bank GDP / IMF forecast if quarterly data is missing · v20261204g · Market valuation checked end to end (every number recomputed independently — all match). Fixed: one-day missing prices no longer make the P/E history jump (a stock keeps its last price up to 7 days), 52-week and breadth history use full windows, the breakdown legend shows the real latest values, x-axis dates corrected. Now stated everywhere: the history starts 31 Mar 2022 (first date with published full-year results in our data), so averages and Cheap/Rich compare with only 4.7 years</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205b · Privacy: the public market data now prices a broad list of 20 common US ETFs, so it no longer shows which one you hold, and linked fund codes are no longer looked up automatically through public proxy sites (⚙ Tools → ⟳ Linked fund prices when you want it) · v20261205a · Portfolio charts easier to read on a phone: CAGR is now one bar per holding with its name and value printed (tap a bar to open it; faded bar + “held 6 mo” = owned under a year), the pie charts have a tappable list with each holding’s share, performance / return / drawdown charts have 1Y · 3Y · 5Y · All buttons, and ⛶ now opens a full-screen chart · v20261204h · Buffett indicator now uses QUARTERLY Saudi GDP: the sum of the last four published quarters (IMF Quarterly National Accounts, source GASTAT), fetched automatically every day — no more typed-in yearly estimate. In the history each quarter counts only ~100 days after it ends. Falls back to yearly World Bank GDP / IMF forecast if quarterly data is missing</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -5596,6 +5596,7 @@ function _portV3ShowNavForm2(id) {
       <button onclick="_portV3ProbeFundCodes(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:5px 12px;background:var(--bg3);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer" title="Tests a range of 012XXX.SR codes on Yahoo and shows which ones return a valid NAV price — helps identify unknown fund codes">🔍 Find code</button>
       <span id="pv3-fund-sym-msg" style="font-family:var(--mono);font-size:9px;color:var(--tx3)"></span>
     </div>
+    <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px">Lookups go to Yahoo through a public proxy site, which sees the code. Nothing is looked up automatically.</div>
     <div id="pv3-probe-results" style="margin-top:6px;font-family:var(--mono);font-size:9px;color:var(--tx3)"></div>
   </div>`;
   c.innerHTML = symRow + `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:9px;background:var(--adm);border-radius:5px;border:1px solid var(--acc)">
@@ -5650,17 +5651,18 @@ async function _portV3LinkFundSym(id, sym) {
   setTimeout(() => { _portV3Render(); }, 1400);
 }
 
-// Auto-refresh every linked fund's NAV (called on portfolio load).
+// Refresh every linked fund's NAV — ON REQUEST only (⚙ Tools button); goes through public proxies.
 async function _portV3RefreshLinkedFunds() {
   const assets = Object.values(portfolioV3?.assets || {});
   const linked = assets.filter(a => a.type === 'manual' && a.unit !== 'gram' && a.ticker);
-  if (!linked.length) return;
+  if (!linked.length) return false;
   let any = false;
   for (const a of linked) {
     const r = await _portV3FetchFundNav(a.ticker);
     if (r?.p > 0) any = true;
   }
   if (any) { try { _portV3Render(); } catch(e){} }
+  return any;
 }
 
 // Probe a range of 012XXX.SR codes to discover which ones have a Yahoo quote.
@@ -8623,7 +8625,9 @@ function showPortfolioPanel(tab) {
   </div></div>`;
   document.body.insertAdjacentHTML('beforeend', html);
   _ptabSyncBar('pv3', !!useV3);
-  if (useV3) { _portV3DrawCharts(); _portV3RefreshLinkedFunds(); _pv3RadarWatch(); }
+  // Linked fund prices are NOT refreshed automatically: the lookup goes through public CORS proxy sites, which would
+  // see the fund codes (privacy review 2026-12-05). ⚙ Tools → "⟳ Linked fund prices" does it on request.
+  if (useV3) { _portV3DrawCharts(); _pv3RadarWatch(); }
 }
 
 function renderPortfolioV3HTML() {
@@ -8896,7 +8900,8 @@ function renderPortfolioV3HTML() {
       ? `<button onclick="_portV3GdSave().then(()=>showToast('✓ Saved to Google Drive'))" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
       : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`,
       gdConnected ? 'Save the portfolio to your Google Drive now.' : 'Connect Google Drive in ⚙ Settings to enable cloud save.')}
-    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding).'):''}
+    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding). The request goes through a public proxy site, which sees these tickers — the automatic dividends below use the dashboard\'s own data instead.'):''}
+    ${Object.values(assets).some(a=>a.type==='manual'&&a.unit!=='gram'&&a.ticker)?tool(`<button onclick="_portV3RefreshLinkedFunds().then(n=>showToast(n?'✓ Fund prices updated':'No fund price found'))" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⟳ Linked fund prices</button>`, 'Look up the funds you linked to a Yahoo code. Only on request: the lookup goes through a public proxy site, which sees the fund codes.'):''}
     ${tool(`<label style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${_pv3AutoDivOn() ? 'checked' : ''} onchange="_pv3SetAutoDiv(this.checked)"> 💰 Record dividends automatically</label>`, 'When a TASI stock you hold goes ex-dividend, the dividend is added from the server\'s daily dividend data (shares held the day before the ex-date × amount per share). Starts from the day it is switched on (dividends you recorded before, per payment or as lump sums, are left alone — use ⚡ Fill All Dividends for history). Never duplicates an entry you made from 15 days before to 50 days after the ex-date; a dividend you delete stays deleted. Turn off if you prefer to record them yourself.')}
     ${tool(`<button onclick="_portV3ExportCSV()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⬇ Export CSV</button>`, 'Download your holdings (units, cost, value, P&amp;L, CAGR) as a spreadsheet.')}
     ${tool(`<button onclick="_portV3ExportJSON()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Download full portfolio JSON for backup">⬇ Export JSON</button>`, 'Download the full portfolio JSON for backup.')}
