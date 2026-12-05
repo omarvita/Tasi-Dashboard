@@ -143,9 +143,11 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   ROE/P/B/D/E from the last ANNUAL balance sheet when a newer quarter exists.
 - [ ] (unverified) stale share count after a bonus issue for one bank.
 ### B5 Clarity
-- [ ] One signal vocabulary everywhere: STRONG BUY ≥75 / BUY 65–74 / HOLD 45–64 / SELL <45 (screener "Watch", radar Accumulate/Avoid,
-  Combined-box legend "70+/50–70" wrong).
-- [ ] Radar vs Strategy card contradict (Accumulate chip + Sell signal); "Next SAR" ignores slots; spike missing from the headline.
+- [x] (v20261205d) one vocabulary: `getSig` → {label Strong Buy/Buy/Hold/Sell/—, key strong/buy/hold/sell/none}; `_sigIsBuy`; screener
+  filter values strong/buy(65+)/hold/sell (saved views map old Buy/Hold/Watch); Combined legend 75/65/45; radar stock rows
+  `_STOCK_ZONE_WORDS` (asset zones keep 75/60/40/25, 'accumulate' label → "Buy"); build_signals probe = getSig label upper-case.
+- [x] (v20261205d) radar: stocks (res.signal) need Combined ≥ 65 and no card "sell" to be best / next-SAR (`_pv3RadarRank` reads
+  `_pv3StrategyState`); headline profit-spike warning. [ ] next-SAR still not slot-aware (new stock positions first).
 - [ ] Wrong ranks for the first seconds (fair values pending) with no hint. ([x] backtest auto re-run → ask first, v20261205c)
 - [ ] "What to do today" line on Overview; Strategy card above the radar list; Main-Market-only in Rule settings (default on for new
   configs); headline backtest numbers follow the selected rule; stock page uses the card's rank/status when held.
