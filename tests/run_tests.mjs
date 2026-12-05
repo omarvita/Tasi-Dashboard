@@ -760,11 +760,24 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   eq(b1.steps.find(s => s.label === 'P/E Ratio (Price Discipline)').delta, 0, 'Buffett: cyclical single-year P/E gets no price-discipline credit');
   eq(scorePEGFor({ ...one, sector:'Petrochemicals', eg:0.3 }).score, 50, 'PEG: cyclical single-year P/E → neutral');
   eq(scoreBuffett({ ...base, sector:'Petrochemicals' }).steps.find(s => s.label.startsWith('P/E')).delta, 5, 'Buffett price discipline on normalized P/E 20 (+5), not TTM 10 (+10… +14)');
-  // PEG: cyclical uses the normalized P/E. 2-yr EPS CAGR 1.44/1.00 → 20% → PEG 20/20 = 1.0 (vs 10/20 = 0.5 on TTM).
+  // PEG: cyclical uses the normalized P/E. 2-yr NET-INCOME CAGR 300/50 → 145% → capped 25% → PEG 20/25 = 0.8 (vs 10/25 = 0.4 on TTM).
+  // (Growth is measured on net income since 2026-12-05 — reported EPS is not restated for bonus issues.)
   const pegD = { ...base, sector:'Petrochemicals', eg:0.2, rawTwelveData:{ annual:{ is:[
     { fiscal_date:'2025-12-31', net_income:300, eps:1.44 }, { fiscal_date:'2024-12-31', net_income:100, eps:1.2 }, { fiscal_date:'2023-12-31', net_income:50, eps:1.0 } ] } } };
-  eq(scorePEGFor(pegD).peg, +(30 / (450/3/100) / 20).toFixed(2), 'PEG for cyclicals uses the normalized P/E');
-  eq(scorePEGFor({ ...pegD, sector:'Consumer' }).peg, 0.5, 'non-cyclical PEG unchanged (TTM P/E 10 / 20)');
+  eq(scorePEGFor(pegD).peg, +(30 / (450/3/100) / 25).toFixed(2), 'PEG for cyclicals uses the normalized P/E');
+  eq(scorePEGFor({ ...pegD, sector:'Consumer' }).peg, 0.4, 'non-cyclical PEG on the TTM P/E (10 / 25)');
+}
+// ════════ PEG growth is bonus-issue proof (net income, not reported EPS) ════════
+{
+  // 3:2 bonus issue in 2025: FY2025 EPS is on 1.5× the shares (0.80), FY2023 EPS was not restated (1.00) → EPS "fell" 20 %,
+  // although net income grew 100 → 121 (10 %/yr). PEG must use the 10 %/yr: P/E 15 / 10 = 1.5.
+  const annIS = [ { fiscal_date:'2025-12-31', net_income:121, eps:0.80 }, { fiscal_date:'2024-12-31', net_income:110, eps:1.10 }, { fiscal_date:'2023-12-31', net_income:100, eps:1.00 } ];
+  eq(scorePEG(15, 0.1, annIS, 'Consumer').peg, 1.5, 'PEG growth from net income (bonus issue does not read as an earnings fall)');
+  // common net income (bank Tier-1 / perpetual instruments deducted) is used when the rows carry it
+  const annC = annIS.map((r, i) => ({ ...r, net_income_common: [96.8, 88, 80][i] }));
+  eq(scorePEG(15, 0.1, annC, 'Consumer').peg, 1.5, 'PEG growth on common net income when present (same 10 %/yr here)');
+  // rows without net income fall back to EPS (old behaviour)
+  eq(scorePEG(20, 0.05, annIS.map(r => ({ fiscal_date: r.fiscal_date, eps: [1.21, 1.1, 1.0][annIS.indexOf(r)] })), 'Consumer').peg, 2.0, 'PEG falls back to EPS growth without net income');
 }
 
 // ════════ Piotroski F-score ════════
