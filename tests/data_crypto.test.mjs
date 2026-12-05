@@ -77,7 +77,13 @@ try {
   eq(readDataJSON(pEnc, PASS), sample, 'readDataJSON: envelope decrypted with the passphrase');
   eq(codeOf(() => readDataJSON(pEnc, '')), 'DATA_LOCKED', 'readDataJSON: envelope without passphrase → DATA_LOCKED');
   eq(readPrevSnapshot(join(dir, 'missing.json'), PASS), null, 'readPrevSnapshot: missing file → null (as before)');
-  eq(readPrevSnapshot(pBad, PASS), null, 'readPrevSnapshot: corrupt JSON → null (as before)');
+  eq(codeOf(() => readPrevSnapshot(pBad, PASS)), 'DATA_UNREADABLE', 'readPrevSnapshot: an EXISTING file that is not valid JSON STOPS the job (was "no previous snapshot" → the index history would shrink to one point)');
+  const pEmpty = join(dir, 'empty.json'), pNull = join(dir, 'null.json'), pArr = join(dir, 'arr.json');
+  writeFileSync(pEmpty, ''); writeFileSync(pNull, 'null'); writeFileSync(pArr, '[1,2]');
+  eq([codeOf(() => readPrevSnapshot(pEmpty, PASS)), codeOf(() => readPrevSnapshot(pNull, PASS)), codeOf(() => readPrevSnapshot(pArr, PASS))],
+     ['DATA_UNREADABLE', 'DATA_UNREADABLE', 'DATA_UNREADABLE'], 'readPrevSnapshot: empty file / null / array → DATA_UNREADABLE (not "none")');
+  let err = null; try { readPrevSnapshot(pBad, PASS); } catch (e) { err = e; }
+  eq([err instanceof DataCryptoError, /exists but is not readable JSON/.test(err && err.message)], [true, true], 'readPrevSnapshot: the error says why (job log → failure issue)');
   eq(readPrevSnapshot(pPlain, ''), sample, 'readPrevSnapshot: plain file read without any key (dormant mode)');
   eq(codeOf(() => readPrevSnapshot(pEnc, '')), 'DATA_LOCKED', 'readPrevSnapshot: encrypted file without the key STOPS the job (never treated as "no previous snapshot")');
   eq(codeOf(() => readPrevSnapshot(pEnc, 'nope')), 'DATA_BAD_KEY', 'readPrevSnapshot: encrypted file with a wrong key stops the job');

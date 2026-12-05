@@ -210,8 +210,9 @@ const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
 // Previous snapshot — keep a ticker's last good statements when this run fails for it. Plain JSON or, once data
-// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
-// file that cannot be opened STOPS the run (carried statements / StockAnalysis history must never be dropped).
+// encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first run); a file that EXISTS but
+// cannot be parsed, or an encrypted one that cannot be opened, STOPS the run (carried statements / StockAnalysis
+// history must never be dropped — the job fails and files an issue).
 const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'statements_snapshot.json'));
 
 const statements = {};
