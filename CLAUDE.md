@@ -146,18 +146,22 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [ ] One signal vocabulary everywhere: STRONG BUY ≥75 / BUY 65–74 / HOLD 45–64 / SELL <45 (screener "Watch", radar Accumulate/Avoid,
   Combined-box legend "70+/50–70" wrong).
 - [ ] Radar vs Strategy card contradict (Accumulate chip + Sell signal); "Next SAR" ignores slots; spike missing from the headline.
-- [ ] Wrong ranks for the first seconds (fair values pending) with no hint; Backtest panel auto re-run freezes the page (ask first).
+- [ ] Wrong ranks for the first seconds (fair values pending) with no hint. ([x] backtest auto re-run → ask first, v20261205c)
 - [ ] "What to do today" line on Overview; Strategy card above the radar list; Main-Market-only in Rule settings (default on for new
   configs); headline backtest numbers follow the selected rule; stock page uses the card's rank/status when held.
-- [ ] Market tiles "Cheap" vs absolute bands; small text on phones; Settings confirmations (reset weights, blank password, Force Reload);
-  guide stale texts (Main-only paragraph, "weekly" backtest, "240+ Main"); changelog readability; formatting nits.
+- [x] (v20261205c) market tiles: `relVerdict` → "<label> vs history · Nth %ile" + amber + "fixed scale: <abs>" when relative and
+  absolute differ by ≥ 2 colour steps (`_GOOD` map); ERP tile → "Earnings-yield gap" + implied premium (gap + 2% inflation). Settings:
+  confirm on resetScoreWeights / password removal / phone ⟳ Force Reload; Drive shows only Connect or Disconnect (`#gd-btn-connect/
+  -disconnect`, `updateGDStatus`). Backtest with own weights only on request (`_btAuto.want`; no auto-run on open/weights change).
+  Guide: tiles/gap, backtest run, Main-only paragraph (re-rank), "daily after statements", ~225 Main + ~20 Nomu.
+- [ ] small text on phones; changelog readability; formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
 - [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
   tie-break on the unrounded score.
 - [ ] Paper record: compare with TASI INCLUDING dividends, show a realistic expectation (+3…+8 %/yr over TASI) next to the in-sample
   figure, pre-registered stop rule (12-m excess < −12 % or 24-m < −10 %), new track when default weights change.
-- [ ] Sector cap (max 3 per sector) as a lab variant; gold shown as allocation ("no timing evidence"); ERP tile relabel (earnings-yield
-  gap) + implied ERP; liquidity soft flag (< SAR 2 m/day) if volume data allows.
+- [ ] Sector cap (max 3 per sector) as a lab variant; gold shown as allocation ("no timing evidence"); [x] ERP tile relabel (earnings-yield
+  gap) + implied ERP (v20261205c); liquidity soft flag (< SAR 2 m/day) if volume data allows.
 
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
