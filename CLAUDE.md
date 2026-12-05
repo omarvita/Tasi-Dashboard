@@ -169,7 +169,7 @@ Status: [x] fixed · [ ] open. Fix in this order (batches).
 - [x] Portfolio "🔍 Screener" button passed an allData index to openModal (opens wrong stock).
 - [x] Hidden market charts rebuilt ~7×/load (`_enrichPriceHistory` calls `_renderMPEChart` ungated).
 - [x] v1 portfolio still runs and can replace the v3 panel; v1 ✕ deletes without confirm.
-- [x] Public repo names holdings (IBIT/fund codes in fetch script comments/list).
+- [x] Public repo named holdings in fetch-script comments/lists (removed; never name the owner's positions here).
 - [x] Contrast `--tx3` 2.6:1, many 7px labels; undefined CSS vars `--grn --amber --tx1`.
 
 ### Better methods (after bugs)
@@ -499,7 +499,7 @@ without `dataChecks` and vs the pre-change page — 247/247 stocks, every field;
   reject non-daily bars (`isDailyHistory`), merge by day, carry forward. `_atNormSeries` ms/sec threshold fixed.
   Yahoo `range=max` returns MONTHLY bars → only 10y daily arrives; `backfillDaily`/`withBackfill` fetch older daily
   data ONCE via period1/period2 ≤5-year windows back to GOLD_HIST_START (2000-09) / BTC_HIST_START (2014-09-17).
-- 2026-12-02 (v20261202d): owner saw radar "Accumulate 70" vs dashboard HOLD 63 for 4340 → `_stockOpportunity` now = the
+- 2026-12-02 (v20261202d): owner saw radar "Accumulate 70" vs dashboard HOLD 63 for one stock → `_stockOpportunity` now = the
   dashboard Combined score + signal zones (≥75 strong, 65–74 accumulate=BUY, 45–64 hold, <45 avoid=SELL); factors only
   as reasons/warnings (momentum, Piotroski trap, FV ≤ −15%); evidence {kind:'stockBucket'} rendered as "📊 Backtest
   evidence" (old generic box printed "undefined"). Owner's Settings weights are 30/0/35/20/15 (Tech 0, PEG 20, DCF 15):
@@ -1050,3 +1050,14 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   2031; gdpQ unchanged (last 2026-Q1). All workflows green, no failure issues, no open issues (end of 2026-12-04 session).
   OPEN owner decisions: 6050.SR one-day spike (cleaner tolerance); data encryption activation; native Android app; monthly
   check-up / 6–12-month re-test reminder (offered, not chosen).
+- 2026-12-05 (v20261205a, DEPLOYED): owner screenshot (CAGR chart: rotated, overlapping labels; "make the figures more dynamic").
+  Portfolio charts only, DISPLAY ONLY (no number computed differently): `_pv3CagrChartConfig` horizontal bars (indexAxis 'y', one row
+  per holding, box height `_pv3BarsHeight(n)`, value printed by the inline plugin `_pv3BarLabels` — never drawn on the other side of 0,
+  inside the bar in a contrasting colour when the edge is too close; held < 1 yr = faded bar + 2nd label line "held N mo" via
+  `_pv3HeldYears`; tap → `_portV3AssetDetail`), donuts `_pv3DonutConfig` + HTML list `_pv3LegendHTML` (`#pv3-alloc-leg`/`#pv3-sector-leg`,
+  `data-leg`, tap `_pv3LegTap` highlights slice + tooltip, largest first), range chips `_pv3RangeChipsHTML`/`_pv3SetRange` (`#pv3-range`,
+  localStorage `tasi_pv3_range` 1y/3y/5y/all, per device; `_pv3SliceCfg` crops labels + every dataset incl. `_po` AFTER the config is
+  built on the full history → benchmark units / drawdown peak unchanged), dividend-year bar values. ⛶ view rewritten: the modal has a
+  definite height (88dvh) — its `.mbody{flex:1 1 0}` used to ignore the inline 68vh and collapse to ~220 px on phones; chart kept in
+  `_portV3Charts._exp`. CSS `.pv3-xbtn/.pv3-donut/.pv3-leg/.pv3-rng/.pv3-cnote`. Smoke (made-up portfolio, scratchpad charts/shots.cjs)
+  390 + 1280 px: 0 page errors, no horizontal overflow, 1Y → 13 points, legend tap, bar tap opens the holding. Guide v3.4 (Charts).
