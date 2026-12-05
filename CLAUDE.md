@@ -150,8 +150,10 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   `_pv3StrategyState`); headline profit-spike warning. [ ] next-SAR still not slot-aware (new stock positions first).
 - [x] (v20261205e) `#score-settling` amber line while `_scheduleFairValues` is pending/running (`_scoreSettling`); verified 0 → 234 FVs then
   hidden. Changelog: end-of-body script splits `#ver-label` into `.ver-e` blocks (source format unchanged). ([x] backtest ask-first v20261205c)
-- [ ] "What to do today" line on Overview; Strategy card above the radar list; Main-Market-only in Rule settings (default on for new
-  configs); headline backtest numbers follow the selected rule; stock page uses the card's rank/status when held.
+- [x] (v20261205f) `_pv3TodayHTML` (#pv3-today, top of Overview; `_pv3GoStrategy` → Radar tab + scroll) · Strategy card FIRST on the
+  Radar tab · Main Market only DEFAULT ON: `_stratCfg` treats nothing stored / settings without `mv` as mainOnly true, `_stratCfgSave`
+  writes `mv: 1` (a later OFF sticks); 'reset' → mainOnly true · card evidence leads with `vMain` when mainOnly (`mainLead`), all-market
+  version as comparison. [ ] stock page: card rank/status when held (+ Main rank chip).
 - [x] (v20261205c) market tiles: `relVerdict` → "<label> vs history · Nth %ile" + amber + "fixed scale: <abs>" when relative and
   absolute differ by ≥ 2 colour steps (`_GOOD` map); ERP tile → "Earnings-yield gap" + implied premium (gap + 2% inflation). Settings:
   confirm on resetScoreWeights / password removal / phone ⟳ Force Reload; Drive shows only Connect or Disconnect (`#gd-btn-connect/
