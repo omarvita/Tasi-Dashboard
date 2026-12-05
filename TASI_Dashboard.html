@@ -11199,7 +11199,7 @@ function deriveMetricsFromStatements(annual, quarterly){
   // sent them to the 4-quarter sums (TTM ×2 standalone / ×3 cumulative).
   const qIS4 = Array.isArray(qIS) && _isQuarterlySeq(qIS.map(r => r?.fiscal_date));
   const qCF4 = Array.isArray(qCF) && _isQuarterlySeq(qCF.map(r => r?.fiscal_date));
-  let semiAnnual = false, saSrcMonth = 0, isCumulStyle = false;
+  let semiAnnual = false, latestYE = false, isCumulStyle = false;
   if (Array.isArray(qIS) && qIS.length >= 2 && !qIS4) {
     const _mo = (a, b) => Math.abs(new Date(a) - new Date(b)) / (1000*60*60*24*30.44);
     const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date, d2 = qIS[2]?.fiscal_date;
@@ -11212,82 +11212,109 @@ function deriveMetricsFromStatements(annual, quarterly){
       if (semiAnnual && d2) { const g12 = _mo(d1, d2); if (!(g12 >= 4.5 && g12 <= 7.5)) semiAnnual = false; }
     }
     if (semiAnnual) {
-      saSrcMonth = parseInt((qIS[0]?.fiscal_date || '').slice(5, 7)); // month of most-recent period
-      // Detect cumulative vs period reporting style using revenue:
-      //   Cumulative (IFRS standard for Saudi interim reports):
-      //     Jun row = H1 (6 months), Dec row = FY (12 months) → Dec ≈ 2× Jun
-      //   Period / standalone:
-      //     Jun row = H1 (6 months), Dec row = H2 (6 months) → Dec ≈ Jun
-      // The test must run for BOTH orderings — a standalone reporter whose LATEST row is
-      // December would otherwise have its H2-only row treated as a full year (TTM halved).
-      if ((saSrcMonth === 6 || saSrcMonth === 12) && qIS.length >= 2) {
+      // Fiscal year-end month(s) from the annual rows (December when there are none). The newest row either
+      // ends a fiscal year (H2 / FY) or is the first half (H1); any other month = quarterly rows with gaps.
+      const yeM = new Set((Array.isArray(aIS) ? aIS : []).map(r => String(r?.fiscal_date || '').slice(5, 7)).filter(m => /^\d\d$/.test(m)));
+      if (!yeM.size) yeM.add('12');
+      const m0 = String(qIS[0]?.fiscal_date || '').slice(5, 7);
+      const midM = new Set([...yeM].map(m => String(((+m + 5) % 12) + 1).padStart(2, '0')));
+      latestYE = yeM.has(m0);
+      if (!latestYE && !midM.has(m0)) semiAnnual = false;
+    }
+    if (semiAnnual) {
+      // Reporting style of the year-end rows in this half-year cache: the full year (cumulative, FY) or the
+      // standalone second half (H2)? Decided against the ANNUAL report of the same date (_semiStyle: FY ≈ that
+      // row → cumulative; FY ≈ that row + the same year's first half → standalone). Only without a matching
+      // annual report the old size test runs (year-end row ≈ 2× the half-year row → cumulative, ≈ 1× →
+      // standalone). That test alone compared December with the FOLLOWING June and misread growing / seasonal
+      // standalone filers (9641: TTM net income 11.0 M instead of 20.1 M, 2026-12-05 review).
+      const style = _semiStyle(qIS, aIS);
+      if (style) isCumulStyle = style === 'cum';
+      else {
         const r0 = _num(qIS[0].revenue), r1 = _num(qIS[1].revenue);
         if (r0 > 0 && r1 > 0) {
-          const ratio = saSrcMonth === 6 ? r1 / r0 : r0 / r1;   // always Dec ÷ Jun
-          if (ratio > 1.65) isCumulStyle = true;       // Dec clearly covers 12 months (FY)
-          else if (ratio < 1.30) isCumulStyle = false;  // Dec is standalone H2 — sum H1+H2
+          const ratio = latestYE ? r0 / r1 : r1 / r0;   // always year-end row ÷ half-year row
+          if (ratio > 1.65) isCumulStyle = true;       // year-end row clearly covers 12 months (FY)
+          else if (ratio < 1.30) isCumulStyle = false;  // year-end row is a standalone H2 — sum H1+H2
           else semiAnnual = false;                       // ambiguous — fall back to annual FY
-        } else if (saSrcMonth === 12) {
-          isCumulStyle = true;   // no revenue to test — keep the IFRS-standard assumption (Dec = FY)
+        } else if (latestYE) {
+          isCumulStyle = true;   // no revenue to test — keep the IFRS-standard assumption (year-end row = FY)
         }
       }
     }
   }
 
-  // Helper: extract a TTM-equivalent value for `field` from semi-annual rows.
-  //   Dec row most recent → it already covers 12 months (use directly).
-  //   Jun row most recent + Dec prior row:
-  //     cumulative style → prior Dec row is the FY (12 months); use it as proxy.
-  //     period style     → Jun + Dec = H1 + H2 = 12 months; sum them.
-  //   Jun row only → annualize (×2); labelled so the UI shows the approximation.
+  // Helper: extract a TTM-equivalent value from semi-annual rows (get = row → number).
+  //   Year-end row most recent → cumulative: it covers 12 months; standalone: H2 + prior H1.
+  //   First-half row most recent + prior year-end row:
+  //     cumulative style → prior year-end row is the FY (12 months); use it as proxy.
+  //     period style     → H1 + H2 = 12 months; sum them.
+  //   H1 row only → annualize (×2); labelled so the UI shows the approximation.
   const _saP0 = (qIS?.[0]?.fiscal_date || '').slice(0, 7), _saP1 = (qIS?.[1]?.fiscal_date || '').slice(0, 7);
   function saVal(rows, field) {
     if (!semiAnnual || !Array.isArray(rows) || !rows.length) return null;
+    const get = typeof field === 'function' ? field : (r => _num(r?.[field]));
     // Rows must be the same periods the style test ran on (qIS); else fall back to annual.
     if ((rows[0]?.fiscal_date || '').slice(0, 7) !== _saP0) return null;
-    const v0 = _num(rows[0]?.[field]);
+    const v0 = get(rows[0]);
     if (v0 == null) return null;
-    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? _num(rows[1]?.[field]) : null;
-    if (saSrcMonth === 12) {
-      if (isCumulStyle) return v0;                           // Dec = FY (12 months)
+    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? get(rows[1]) : null;
+    if (latestYE) {
+      if (isCumulStyle) return v0;                           // year-end row = FY (12 months)
       return v1 != null ? v0 + v1 : v0 * 2;                  // standalone: H2 + prior H1 (or annualise)
     }
-    if (saSrcMonth === 6 && v1 != null) return isCumulStyle ? v1 : v0 + v1;
+    if (v1 != null) return isCumulStyle ? v1 : v0 + v1;
     return v0 * 2;                                           // H1 only → annualise
   }
 
   // ── TTM revenue & net income ──────────────────────────────────────────────
-  let ttmRev=null, ttmNI=null, ttmSource=null;
+  // ttmNIc = the same TTM for ORDINARY shareholders (_rowNIc: Yahoo's common net income when the row has it) —
+  // the earnings P/E, EPS and ROE are measured on.
+  let ttmRev=null, ttmNI=null, ttmNIc=null, ttmSource=null;
   if (qIS4){
-    const last4=qIS.slice(0,4); let rev=0,ni=0,revN=0,niN=0;
-    for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} }
+    const last4=qIS.slice(0,4); let rev=0,ni=0,nic=0,revN=0,niN=0,nicN=0;
+    for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income), c=_rowNIc(q); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} if(c!=null){nic+=c;nicN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
-    if(niN===4) ttmNI=ni;
+    if(niN===4) { ttmNI=ni; if (nicN===4) ttmNIc=nic; }
   }
   if (ttmRev==null && semiAnnual) {
     const r = saVal(qIS,'revenue'), n = saVal(qIS,'net_income');
     if (r != null && r > 0) {
       ttmRev=r;
-      ttmSource = saSrcMonth===12 ? (isCumulStyle ? '2H FY' : '2H Sum')
-                : isCumulStyle   ? '2H FY'
-                : qIS.length>=2  ? '2H Sum'
-                :                  'H1 ×2';
+      ttmSource = latestYE     ? (isCumulStyle ? '2H FY' : '2H Sum')
+                : isCumulStyle ? '2H FY'
+                : qIS.length>=2? '2H Sum'
+                :                'H1 ×2';
     }
-    if (n != null) ttmNI=n;
+    if (n != null) { ttmNI=n; ttmNIc=saVal(qIS,_rowNIc); }
   }
   if (ttmRev==null && Array.isArray(aIS) && _num(aIS[0]?.revenue)>0) { ttmRev=_num(aIS[0].revenue); ttmSource='FY Latest'; }
-  if (ttmNI==null && Array.isArray(aIS) && _num(aIS[0]?.net_income)!=null) ttmNI=_num(aIS[0].net_income);
+  if (ttmNI==null && Array.isArray(aIS) && _num(aIS[0]?.net_income)!=null) { ttmNI=_num(aIS[0].net_income); ttmNIc=_rowNIc(aIS[0]); }
+  if (ttmNIc==null) ttmNIc=ttmNI;
   out.ttmMethod = ttmSource ?? (ttmRev!=null ? 'FY Latest' : null);
   if (ttmRev>0 && ttmNI!=null) out.npm = ttmNI/ttmRev;
 
-  // ── Balance sheet (latest period) ─────────────────────────────────────────
-  const eq=_num(aBS?.[0]?.total_equity), ta=_num(aBS?.[0]?.total_assets), ltd=_num(aBS?.[0]?.long_term_debt), std=_num(aBS?.[0]?.short_term_debt);
-  if (ta>0) out.assets = ta/1e9;
-  if (ttmNI!=null && eq>0) out.roe = ttmNI/eq;
+  // ── Balance sheet: the NEWEST one, quarterly or annual (_newestBS) ────────
+  // A quarterly balance sheet published after the last annual report wins (2026-12-05: a capital raise or a
+  // year of losses showed only a year later — 1213's P/B read 18.8 on last year's equity vs 2.05 on Q3's).
+  // ROE and P/B use the equity of ORDINARY shareholders (_rowEqC: Yahoo's common equity when present — bank
+  // Tier-1 sukuk / SEC's government mudaraba are not common equity). Negative (or zero) common equity is a red
+  // flag (negEquity): no ROE, no P/B, no D/E — the scores read it as the worst leverage band, never as data
+  // missing (missing let older fallback figures through).
+  const bsE = _newestBS(annual, quarterly, r => _num(r?.total_equity) != null);
+  const eqC = bsE ? _rowEqC(bsE) : null;
+  if (bsE) { out.eqDate = bsE.fiscal_date ?? bsE.date ?? null; if (eqC > 0) out.eqC = eqC; else out.negEquity = true; }
+  const taRow = _newestBS(annual, quarterly, r => _num(r?.total_assets) > 0);
+  if (taRow) out.assets = _num(taRow.total_assets)/1e9;
+  if (ttmNIc!=null && out.eqC>0) out.roe = ttmNIc/out.eqC;
   // D/E (%) from FINANCIAL debt: LT + ST when the data carries it — matches the DCF's
   // netDebt definition so the screener and fair-value model agree on leverage.
-  // (Still avoids total-liabilities, which overstates for banks via deposits.)
-  if (eq>0 && (ltd!=null || std!=null)) out.de = (((ltd||0)+(std||0))/eq)*100;
+  // (Still avoids total-liabilities, which overstates for banks via deposits.) Same row for debt and equity.
+  const deRow = _newestBS(annual, quarterly, r => _num(r?.total_equity) != null && (_num(r?.long_term_debt) != null || _num(r?.short_term_debt) != null));
+  if (deRow && !out.negEquity) {
+    const eq = _num(deRow.total_equity), ltd = _num(deRow.long_term_debt), std = _num(deRow.short_term_debt);
+    if (eq > 0) out.de = (((ltd||0)+(std||0))/eq)*100;
+  }
   // Current ratio from the most recent balance sheet (quarterly or annual) that reports
   // current assets AND current liabilities (fields added Dec 2026 — older data lacks them).
   const _crRow = [quarterly?.bs?.[0], aBS?.[0]]
