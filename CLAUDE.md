@@ -93,10 +93,9 @@ AND repository variable `DATA_ENCRYPT` = `1`. Until then the jobs write plain JS
 Status: [x] done · [~] partly · [ ] open. Batches in this order; each batch deployed when done. Never name the owner's holdings here.
 Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review2/ (portfolio e2e), review3/ (pipeline), review5/ (UX).
 ### B1 Privacy
-- [ ] Market job fetches exactly ONE extra US ticker (`EXTERNAL` in fetch_market_data.mjs) → public snapshot `external.*` + Action log
-  identify a holding. Fix: fetch a broad list of common ETFs (holding not identifiable), log counts only.
-- [ ] Opening Portfolio auto-refreshes linked fund NAVs through public CORS proxies (fund codes leave the device). Make it manual with a
-  note; "Fill All Dividends" note that tickers go through a proxy.
+- [x] (v20261205b) `EXTERNAL` = 20 widely held ETFs in one spark batch (never shorten it to what someone owns); log prints counts only.
+- [x] (v20261205b) no automatic `_portV3RefreshLinkedFunds` on panel open; ⚙ Tools "⟳ Linked fund prices" on request (returns bool);
+  proxy notes on the fund-link form and "Fill All Dividends". Guide asset table + linking section.
 - [ ] Old fund codes in git history: rewrite NOT done (force-push of main; clones/caches keep copies) — owner informed.
 ### B2 Price-history pipeline (scripts/fetch_market_data.mjs, workflows, paper)
 - [ ] CRITICAL: stock closes REPLACED each run (range=5y), never merged → 15 Nov 2026 lost for all stocks; history start drifts forward
