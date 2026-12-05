@@ -2146,6 +2146,50 @@ function _portV3ValidateImport(data) {
   return { ok: true, counts: { assets: ids.length, txns, navRows, divs } };
 }
 
+// A JSON backup import REPLACES the portfolio — also on your other devices: everything the current copy has that the
+// file does not is tombstoned (assets → deletedAssets, rows → delRows, dividends → delDivs; additive fields), so their
+// next Drive merge removes it instead of adding it back. The file's assets get createdAt = now (an older deletion on
+// another device does not remove them), records this device had deleted get new ids (their old tombstones stay
+// valid), and every asset field is stamped with the import time (fts) so the restored values win; a field the file
+// does not have is cleared (null).
+function _pv3ImportReplace(cur, data, now) {
+  const pf = _pv3StripTags(data);
+  _pv3NormalizeAll(pf);   // ids for legacy records (deterministic) + derived numbers
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const C = (cur && cur.assets) || {};
+  const tomb = {};
+  for (const src of [cur && cur.deletedAssets, pf.deletedAssets])
+    for (const [k, v] of Object.entries(src || {})) tomb[k] = Math.max(tomb[k] || 0, +v || 0);
+  for (const id of Object.keys(C)) if (!own(pf.assets, id)) tomb[id] = Math.max(tomb[id] || 0, now);
+  const sfx = '_r' + now.toString(36);
+  for (const [id, a] of Object.entries(pf.assets)) {
+    delete tomb[id];
+    a.createdAt = Math.max(+a.createdAt || 0, now);
+    const c = (C[id] && typeof C[id] === 'object') ? C[id] : null;
+    const tombs = (key, list) => {
+      const cDead = new Set(((c && c[key]) || []).map(String));
+      for (const r of list || []) if (r && r.id != null && cDead.has(String(r.id))) { r.id = String(r.id) + sfx; r.ts = now; }   // restore a record deleted here
+      const inFile = new Set((list || []).filter(Boolean).map(r => String(r.id)));
+      const out = [...new Set([...(a[key] || []), ...((c && c[key]) || [])].map(String))].filter(x => !inFile.has(x));
+      for (const r of ((c && c[key === 'delRows' ? 'history' : 'dividends']) || []))
+        if (r && r.id != null && !inFile.has(String(r.id)) && !out.includes(String(r.id))) out.push(String(r.id));
+      if (out.length) a[key] = out.slice(-500); else delete a[key];
+    };
+    tombs('delRows', a.history); tombs('delDivs', a.dividends);
+    const fts = {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(c || {})])) {
+      if (_pv3IsRecordKey(k)) continue;
+      if (!own(a, k)) a[k] = null;
+      fts[k] = now;
+    }
+    a.fts = fts;
+  }
+  if (Object.keys(tomb).length) pf.deletedAssets = tomb; else delete pf.deletedAssets;
+  const isZ = z => z && typeof z === 'object' && !Array.isArray(z);
+  if (isZ(pf.zakat)) pf.zakat.ts = now; else if (cur && isZ(cur.zakat)) pf.zakat = cur.zakat;
+  return pf;
+}
+
 function _portV3ImportFile() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = '.json,application/json';
@@ -2167,18 +2211,21 @@ function _portV3ImportFile() {
         + 'Saved: ' + saTxt + '\n'
         + c.assets + ' assets · ' + c.txns + ' transactions' + (c.navRows ? ' (+' + c.navRows + ' NAV rows)' : '') + ' · ' + c.divs + ' dividends\n\n'
         + (curN ? 'Your current portfolio (' + curN + ' assets) will be REPLACED. A backup copy is kept on this device.' : 'No portfolio is loaded on this device yet.')
-        + (GD_TOKEN ? '\nThe Google Drive copy will also be overwritten.' : '');
+        + (GD_TOKEN || _pv3DriveInUse() ? '\nThe Google Drive copy is replaced too, and your other devices remove what this file does not contain when they next sync.' : '');
       if (!confirm(msg)) { showToast('Import cancelled'); return; }
-      if (portfolioV3?.assets && curN) {
+      // Merge the Drive copy first, so records added on another device are replaced as well (not brought back later).
+      if (GD_TOKEN && !_pv3GdMerged) { showToast('Reading the Google Drive copy first…'); await _portV3GdLoad(); }
+      if (portfolioV3?.assets && Object.keys(portfolioV3.assets).length) {
         try {
           localStorage.setItem('TASI_portfolio_v3_backup', JSON.stringify({ backedUpAt: Date.now(), reason: 'json-import', portfolio: portfolioV3 }));
         } catch(be) {
           if (!confirm('⚠ Could not save a backup of your current portfolio (browser storage full?).\n\nReplace it anyway? Consider exporting a JSON backup first.')) return;
         }
       }
-      portfolioV3 = _pv3StripTags(data);
+      portfolioV3 = _pv3ImportReplace(portfolioV3, data, Date.now());
       _portV3PersistLS();
       _portV3Render();
+      try { _pv3RedrawOpenAsset(); } catch (e) {}
       showToast('✓ Portfolio loaded — ' + c.assets + ' assets, ' + c.txns + ' transactions, ' + c.divs + ' dividends');
     } catch(ex) { showToast('⚠ Error reading file: ' + ex.message); }
   };

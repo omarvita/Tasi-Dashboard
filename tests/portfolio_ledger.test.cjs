@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
@@ -387,5 +387,37 @@ delete global.allData; delete global.tasiIndex;
   ok(_pv3RecIdx(L, 'b2') === 2 && _pv3RecIdx(L, 'gone') === -1 && _pv3RecIdx(L, '') === -1 && _pv3RecIdx(null, 'b2') === -1, 'record lookup by id (a removed record → −1, never another row)');
   ok(_pv3RowLabel({ t: 'buy', u: 50, price: 26, d: '2025-06-01' }, {}) === 'Buy 50 units @ 26.00 on 2025-06-01' && /^NAV \/ price update 11\.20 on 2026-01-01$/.test(_pv3RowLabel({ t: 'nav', price: 11.2, d: '2026-01-01' }, {})),
     'confirm text names the record actually deleted (kind, units, price, date)'); }
+
+// ── B3 item 5: a JSON backup import replaces the portfolio on the other devices too (tombstones) ──
+{ const live = { schema: 3, savedAt: 1000, assets: { A: { type: 'tasi', ccy: 'SAR', target: 30, history: [
+    { id: 'r1', d: '2025-01-05', t: 'buy', u: 100, price: 10 }, { id: 'oops', ts: 900, d: '2025-02-05', t: 'buy', u: 1000, price: 10 } ],
+    dividends: [{ id: 'dx', ts: 1, d: '2025-03-01', amount: 99 }] },
+    WRONG: { type: 'tasi', ccy: 'SAR', history: [{ id: 'w1', d: '2025-03-01', t: 'buy', u: 5, price: 5 }] } } };
+  const backup = { schema: 3, savedAt: 500, assets: { A: { type: 'tasi', ccy: 'SAR', history: [{ id: 'r1', d: '2025-01-05', t: 'buy', u: 100, price: 10 }] } } };
+  const phone = _pv3ImportReplace(clone(live), clone(backup), 2000); phone.savedAt = 2000;
+  ok(phone.deletedAssets.WRONG === 2000 && phone.assets.A.delRows.includes('oops') && phone.assets.A.delDivs.includes('dx'), 'import: everything not in the file is tombstoned (asset WRONG, row oops, dividend dx)');
+  const pcM = _portV3MergeData(clone(live), clone(phone));   // the PC still has the mistaken records
+  ok(Object.keys(pcM.assets).join() === 'A' && pcM.assets.A.history.map(h => h.id).join() === 'r1' && pcM.assets.A.holding.qty === 100 && !(pcM.assets.A.dividends || []).length,
+    'import: the other device merges the restored copy → only A with r1, qty 100 (was A,WRONG · r1,oops · qty 1100)');
+  ok(pcM.assets.A.target === null, 'import: a field the file does not have (target) is cleared on the other device too');
+  // a record deleted on this device that the backup still has → restored (new id; the old tombstone stays valid)
+  const cur2 = clone(live); cur2.assets.A.history = cur2.assets.A.history.filter(h => h.id !== 'oops'); cur2.assets.A.delRows = ['oops'];
+  const file2 = clone(live); delete file2.assets.WRONG;
+  const ph2 = _pv3ImportReplace(clone(cur2), file2, 3000); ph2.savedAt = 3000;
+  const back = ph2.assets.A.history.find(h => /^oops_r/.test(h.id));
+  ok(back && back.u === 1000 && ph2.assets.A.delRows.includes('oops'), 'import: a record deleted here but present in the backup comes back under a new id');
+  const pc2 = clone(cur2); pc2.savedAt = 2500;   // the other device also has 'oops' deleted
+  const m2 = _portV3MergeData(pc2, clone(ph2)).assets.A;
+  ok(m2.holding.qty === 1100 && m2.history.filter(h => h.u === 1000).length === 1, 'import: the restored record survives the merge with a device that deleted it (once, qty 1100)');
+  // asset deleted earlier (tombstone on the other device) but present in the file → stays
+  const pc3 = clone(live); delete pc3.assets.A; pc3.deletedAssets = { A: 1500 }; pc3.savedAt = 2600;
+  ok(!!_portV3MergeData(pc3, clone(phone)).assets.A, 'import: an asset the other device had deleted before the import is kept (createdAt = import time)');
+  // the file's field values win over an older edit elsewhere
+  const pc4 = clone(live); pc4.assets.A.target = 40; pc4.assets.A.fts = { target: 1500 }; pc4.savedAt = 2600;
+  const bk4 = clone(backup); bk4.assets.A.target = 15;
+  const m4 = _portV3MergeData(pc4, (() => { const x = _pv3ImportReplace(clone(live), bk4, 2000); x.savedAt = 2000; return x; })()).assets.A;
+  ok(m4.target === 15, 'import: restored field (target 15) beats an older edit on the other device (40 at an earlier time)');
+  ok(_portV3MergeData(clone(phone), clone(phone)).assets.A.history.length === 1, 'import result merges with itself unchanged');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
