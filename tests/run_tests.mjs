@@ -1075,6 +1075,9 @@ const pioStock = (over = {}) => ({
   eq([rkW.ordered.map(x => x.id).join(''), rkW.best.id, rkW.next.id, rkW.waiting.map(x => x.id)], ['WBH', 'B', 'B', ['W']], 'radar: a waiting stock keeps its place in the list but the best / next SAR is the Buy that is in an uptrend');
   const rkW2 = _pv3RadarRank([it('W', 80, { res: { wait: { pct: -0.08, sma: 10 } } }), it('H', 50, {})]);
   eq([rkW2.anyBuy, rkW2.next, rkW2.waiting.length], [false, null, 1], 'radar: only waiting Buys → no buy-now pick, listed as waiting');
+  // review 2026-12-05: a real stock result (res.signal) needs the dashboard Buy (≥ 65), not the asset zones' 60
+  const rkS = _pv3RadarRank([it('S', 62, { res: { signal: 'HOLD', zone: 'hold' } }), it('F', 61, {})]);
+  eq([rkS.best.id, rkS.next && rkS.next.id], ['F', 'F'], 'radar: a stock at Combined 62 (Hold) is not a buy pick; a fund at 61 is (asset zone ≥ 60)');
 }
 
 // ════════ Opportunity Radar: GOLD and BITCOIN models (synthetic series only) ════════

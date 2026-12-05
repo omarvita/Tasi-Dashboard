@@ -197,7 +197,7 @@ function validate(x, out) {
   if (x.stale.length) errs.push(`${x.stale.length} stale Combined scores (e.g. ${x.stale.slice(0, 5).join(', ')})`);
   for (const p of x.zoneProbe) {
     const want = signalOf(p.c), z = { strong: 'STRONG BUY', accumulate: 'BUY', hold: 'HOLD', avoid: 'SELL' }[p.zone];
-    const g = { Buy: ['BUY', 'STRONG BUY'], Hold: ['HOLD'], Watch: ['SELL'] }[p.sig] || [];
+    const g = [String(p.sig || '').toUpperCase()];   // getSig labels = the signalOf words (Strong Buy / Buy / Hold / Sell)
     if (z !== want || !g.includes(want)) errs.push(`signal zones drifted at Combined ${p.c}: dashboard zone ${p.zone} / ${p.sig}, signals.json ${want} (update signalOf)`);
   }
   const S = out.stocks, tks = Object.keys(S);
