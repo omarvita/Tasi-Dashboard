@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261205g'; // bump this string on every deploy that matters
+  var V='20261205h'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -534,7 +534,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205g · Stock page: for a stock you hold, the rule line now shows what the Strategy card says (keep / sell signal and why) instead of the buy rule, and with "Main Market only" the rank reads "Main Rank #12 of 227" like the card · v20261205f · Portfolio: a "📋 Today" line at the top of Overview (keep / sell signals / suggested buys — tap to open the Strategy card), and the Strategy card now comes first on the Radar tab. "Main Market only" is now on by default (untick to include Nomu), and the card then leads with the Main-Market backtest · v20261205e · While fair values are still being calculated after opening (a few seconds on a phone) an amber line says scores and ranks may still change, instead of looking final. The changelog shows one entry per block</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205h · Live record (🧪 Backtest → Live): now compared with TASI including dividends (the paper portfolio gets dividends, the index does not), shows a realistic expectation next to the backtest figure (about 3–8% a year more than TASI with dividends) and a stop rule set in advance — review the rule if it trails by more than 12 points over 12 months or 10 points over 24 months · v20261205g · Stock page: for a stock you hold, the rule line now shows what the Strategy card says (keep / sell signal and why) instead of the buy rule, and with "Main Market only" the rank reads "Main Rank #12 of 227" like the card · v20261205f · Portfolio: a "📋 Today" line at the top of Overview (keep / sell signals / suggested buys — tap to open the Strategy card), and the Strategy card now comes first on the Radar tab. "Main Market only" is now on by default (untick to include Nomu), and the card then leads with the Main-Market backtest</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -23579,7 +23579,7 @@ function _btDrawCharts(res) {
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 Object.assign(TIPS, {
   paper_live: 'Live track record: a paper portfolio of 100,000 SAR that follows the Strategy card\'s default rule (Main Market only) from its start date, with the scores and prices of each day — no hindsight. It is rebalanced on the first data update of each month; costs 0.155% per buy and sell; dividends are added as cash on their ex-dates. Nothing here is a real portfolio.',
-  paper_tasi: 'TASI index level since the record started. The index excludes dividends (≈ 3–4% a year), while the paper portfolio includes them.',
+  paper_tasi: 'TASI since the record started, plus its dividends: the index itself excludes dividends, the paper portfolio includes them, so the index level is grown by the market\'s current dividend yield (cap-weighted, the same figure the portfolio benchmark uses). "Ahead / behind" = the rule\'s return minus this.',
   paper_exp: 'Expected path: the backtest of exactly this rule (strategy lab line) compounded from the start date. Recorded once when the live record started — later backtests do not move it. The backtest picked its thresholds on past data, so expect less.',
   paper_ann: 'Annualised return (CAGR) since the start. Shown only after 3 months — before that, a yearly figure blows tiny moves up into huge numbers.',
 });
@@ -23626,7 +23626,35 @@ function _paperStats(P, id) {
     tasiRet: t0 && t1 && t0[1] > 0 ? t1[1] / t0[1] - 1 : null, exp: ex && typeof ex.cagr === 'number' ? ex : null,
     expRet: ex && typeof ex.cagr === 'number' ? Math.pow(1 + ex.cagr, days / 365.25) - 1 : null,
     divs: (T.divs || []).reduce((s, d) => s + (+d[4] || 0), 0), fees: +T.fees || 0, nPos: pos.length,
-    cashSlots: Math.max(0, ((P.rule && P.rule.slots) || 10) - pos.length), cash: +T.cash || 0, stale: pos.filter(([, p]) => p.stale).length };
+    cashSlots: Math.max(0, ((P.rule && P.rule.slots) || 10) - pos.length), cash: +T.cash || 0, stale: pos.filter(([, p]) => p.stale).length,
+    ..._paperVsTasiTR(P, T, start) };
+}
+// Review 2026-12-05 (economist): the paper record includes dividends, TASI does not → compare with TASI + its dividend
+// yield (the same cap-weighted yield the portfolio benchmark uses, _pv3TasiYieldNow; 3.5% fallback), and apply a stop
+// rule written down IN ADVANCE: review the rule if it trails TASI + dividends by more than 12 percentage points over the
+// last 12 months, or by more than 10 over the last 24 months. Checked only once that much history exists.
+const _PAPER_STOP = [{ months: 12, limit: -0.12 }, { months: 24, limit: -0.10 }];
+function _paperVsTasiTR(P, T, start) {
+  let y = 0.035; try { const r = _pv3TasiYieldNow(); if (r && Number.isFinite(r.y)) y = r.y; } catch (e) {}
+  const nav = T.nav || [], tasi = P.tasi || [];
+  const first = (arr, day) => arr.find(p => p[0] >= day) || null;
+  const win = (fromDay) => {   // rule return and TASI + dividends over [fromDay, last]
+    const n0 = first(nav, fromDay), n1 = nav[nav.length - 1], t0 = first(tasi, fromDay), t1 = tasi[tasi.length - 1];
+    if (!n0 || !n1 || !t0 || !t1 || !(n0[1] > 0) || !(t0[1] > 0)) return null;
+    const yrs = Math.max(0, (_paperDay(t1[0]) - _paperDay(t0[0])) / (365.25 * 864e5));
+    const tr = (t1[1] / t0[1]) * Math.pow(1 + y, yrs) - 1, rr = n1[1] / n0[1] - 1;
+    return { rule: rr, tasiTR: tr, excess: rr - tr };
+  };
+  const all = win(P.start);
+  const lastDay = nav.length ? nav[nav.length - 1][0] : P.start;
+  const startMs = _paperDay(P.start), lastMs = _paperDay(lastDay);
+  const stop = _PAPER_STOP.map(r => {
+    const fromMs = lastMs - r.months * 30.4375 * 864e5;
+    if (fromMs < startMs) return Object.assign({ ready: false, from: new Date(startMs + r.months * 30.4375 * 864e5).toISOString().slice(0, 10) }, r);
+    const w = win(new Date(fromMs).toISOString().slice(0, 10));
+    return Object.assign({ ready: !!w, excess: w ? w.excess : null, hit: !!(w && w.excess < r.limit) }, r);
+  });
+  return { tasiY: y, tasiTR: all ? all.tasiTR : null, excess: all ? all.excess : null, stop };
 }
 // First trading day of the next calendar month after the last rebalance (Fri/Sat skipped; holidays unknown).
 function _paperNextRebal(last) {
@@ -23673,12 +23701,13 @@ function _paperLiveInner() {
   const ex = s.exp, M1 = Tm.nav.length < 2;
   let h = head;
   h += `<div class="bt-note">A paper portfolio of <b>${sar(R.startValue || 100000)} SAR</b> that follows the 📋 Strategy card's default rule for the <b>Main Market</b> since <b>${escapeHTML(P.start)}</b>: keep a stock while it ranks in the top ${R.keepRank || 25} of the Main Market and scores ≥ ${R.keepScore || 65}; new buys only in the top ${R.buyRank || 25} <i>and</i> above their 200-day average; ${R.slots || 10} equal slots, reset on the first data update of each month; empty slots wait in cash. Default weights ${escapeHTML(R.weights || '—')}, ${((R.costPerSide || 0) * 100).toFixed(3)}% per buy/sell, dividends added as cash. Unlike the backtest, nothing here can be fitted after the fact.</div>`;
-  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0">⚠ <b>${months < 1 ? 'Day ' + Math.round(s.days) : Math.floor(months) + ' month' + (Math.floor(months) === 1 ? '' : 's')} of live results${months < 6 ? ' — mostly noise' : ''}.</b> A 10-stock portfolio easily drifts ±5–10% from the market in a quarter by chance alone, so judge the rule after <b>6–12 months</b> (better a full year or more)${ex && typeof ex.h2 === 'number' ? `, and against the backtest's <b>2nd half</b> (${pc(ex.h2)}/yr) — the closest thing it had to unseen data — rather than its full-period ${pc(ex.cagr)}/yr` : ''}.</div></div>`;
+  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0">⚠ <b>${months < 1 ? 'Day ' + Math.round(s.days) : Math.floor(months) + ' month' + (Math.floor(months) === 1 ? '' : 's')} of live results${months < 6 ? ' — mostly noise' : ''}.</b> A 10-stock portfolio easily drifts ±5–10% from the market in a quarter by chance alone, so judge the rule after <b>6–12 months</b> (better a full year or more)${ex && typeof ex.h2 === 'number' ? `, and against the backtest's <b>2nd half</b> (${pc(ex.h2)}/yr) — the closest thing it had to unseen data — rather than its full-period ${pc(ex.cagr)}/yr` : ''}. <b>Realistic expectation:</b> the backtest's figures were found on the same past years the rules were chosen on — a fair hope is roughly <b>3–8% a year more than TASI with dividends</b>, with falls of 25–45% possible in a bad market.</div>
+    <div class="bt-note" style="margin:6px 0 0">🛑 <b>Stop rule, set in advance:</b> review the rule (don't just keep going) if it trails TASI + dividends by more than <b>12 points over 12 months</b> or more than <b>10 points over 24 months</b>. ${s.stop.map(r => r.ready ? (r.hit ? `<span style="color:var(--red)">${r.months} months: ${_btP(r.excess, 1)} vs TASI + dividends — <b>stop rule reached, review the rule</b></span>` : `<span style="color:var(--green)">${r.months} months: ${_btP(r.excess, 1)} vs TASI + dividends — OK</span>`) : `<span style="color:var(--tx3)">${r.months}-month check from ${escapeHTML(r.from)}</span>`).join(' · ')}</div></div>`;
   const ann = s.ann != null ? `<div class="bt-cv" style="color:${_btCol(s.ann)}">${pc(s.ann)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">since ${escapeHTML(P.start)}</div>`
     : `<div class="bt-cv" style="font-size:13px;color:var(--tx3)">after 3 months</div><div class="bt-cs">from ${escapeHTML(new Date(_paperDay(P.start) + 91 * 864e5).toISOString().slice(0, 10))} — a yearly rate of a few weeks means nothing</div>`;
   h += `<div class="bt-cards">
     <div class="bt-card" ${T('paper_live')}><div class="bt-cl">Main Market rule</div><div class="bt-cv" style="color:${_btCol(s.ret)}">${pc(s.ret)}</div><div class="bt-cs">${sar(s.value)} SAR on ${escapeHTML(s.date)} · ${Math.round(s.days)} days</div></div>
-    <div class="bt-card" ${T('paper_tasi')}><div class="bt-cl">TASI (index)</div><div class="bt-cv" style="color:${_btCol(s.tasiRet)}">${pc(s.tasiRet)}</div><div class="bt-cs">same dates · excl. dividends</div></div>
+    <div class="bt-card" ${T('paper_tasi')}><div class="bt-cl">TASI + dividends</div><div class="bt-cv" style="color:${_btCol(s.tasiTR)}">${s.tasiTR != null ? pc(s.tasiTR) : '—'}</div><div class="bt-cs">index ${pc(s.tasiRet)} + ~${_btP(s.tasiY, 1, false)}/yr dividends · rule ${s.excess != null ? (s.excess >= 0 ? 'ahead by ' : 'behind by ') + _btP(Math.abs(s.excess), 1, false) : '—'}</div></div>
     <div class="bt-card" ${T('paper_ann')}><div class="bt-cl">Annualised</div>${ann}</div>
     <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)})` : 'no backtest line recorded'}</div></div>
     <div class="bt-card"><div class="bt-cl">Worst fall</div><div class="bt-cv">${s.maxDD > 0 ? '−' + _btP(s.maxDD, 1, false) : '0%'}</div><div class="bt-cs">from a peak, daily values${ex && ex.maxDD != null ? ` · backtest −${_btP(ex.maxDD, 0, false)}` : ''}</div></div>
