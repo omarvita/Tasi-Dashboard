@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261205e'; // bump this string on every deploy that matters
+  var V='20261205f'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -534,7 +534,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205e · While fair values are still being calculated after opening (a few seconds on a phone) an amber line says scores and ranks may still change, instead of looking final. The changelog shows one entry per block · v20261205d · One set of signal words everywhere: Strong Buy (75+) · Buy (65–74) · Hold (45–64) · Sell (under 45) — screener (new Strong Buy filter), stock page, radar and phone alerts now agree ("Watch", "Accumulate" and "Avoid" are gone for stocks). The radar never picks a stock the Strategy card says to sell, needs a real Buy (65+) for stocks, and warns about a profit spike in its headline · v20261205c · Market tiles: "Cheap vs history" now says it is relative to the short history since 2022, and when the fixed long-run scale disagrees the tile turns amber and shows both; the "Equity Risk Premium" tile is now the "Earnings-yield gap" with the implied premium. Settings ask before resetting weights, removing the password or a force reload; only the Drive button that applies is shown. The backtest with your weights now runs only when you tap it (it froze phones)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205f · Portfolio: a "📋 Today" line at the top of Overview (keep / sell signals / suggested buys — tap to open the Strategy card), and the Strategy card now comes first on the Radar tab. "Main Market only" is now on by default (untick to include Nomu), and the card then leads with the Main-Market backtest · v20261205e · While fair values are still being calculated after opening (a few seconds on a phone) an amber line says scores and ranks may still change, instead of looking final. The changelog shows one entry per block · v20261205d · One set of signal words everywhere: Strong Buy (75+) · Buy (65–74) · Hold (45–64) · Sell (under 45) — screener (new Strong Buy filter), stock page, radar and phone alerts now agree ("Watch", "Accumulate" and "Avoid" are gone for stocks). The radar never picks a stock the Strategy card says to sell, needs a real Buy (65+) for stocks, and warns about a profit spike in its headline</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4799,10 +4799,14 @@ function _stratCfgNorm(o) {
 }
 function _stratCfg() {
   let o = null; try { o = JSON.parse(localStorage.getItem(_STRAT_LS_KEY) || 'null'); } catch (e) { o = null; }
+  // "Main Market only" is the DEFAULT since 2026-12-05 (owner: "my focus is only TASI, not Nomu"; review: it was off by
+  // default and per device). Nothing stored, or settings saved before then (no `mv` marker) → on; a choice saved since
+  // (mv: 1) is kept — so switching it off still works.
+  if (!o || typeof o !== 'object' || Array.isArray(o) || o.mv !== 1) o = Object.assign({}, o && typeof o === 'object' && !Array.isArray(o) ? o : {}, { mainOnly: true });
   return _stratCfgNorm(o);
 }
 function _stratCfgSave(cfg) {
-  try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(_stratCfgNorm(cfg))); } catch (e) {}
+  try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(Object.assign(_stratCfgNorm(cfg), { mv: 1 }))); } catch (e) {}
   try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts follow the trend setting
 }
 // "−8%" / "+6%" (one decimal under 10 %) for a trend pct (fraction); '—' when missing.
@@ -4994,7 +4998,7 @@ function _pv3StratSet(k, v) {
   const c = _stratCfg();
   if (k === 'mainOnly') c.mainOnly = !!v;
   else if (k === 'trend') { if (_STRAT_TREND_MODES.includes(v)) c.trend = v; }
-  else if (k === 'reset') { _stratCfgSave({}); _pv3StrategyRefresh(); return; }
+  else if (k === 'reset') { _stratCfgSave({ mainOnly: true }); _pv3StrategyRefresh(); return; }
   else if (k in c) c[k] = Number(v);
   _stratCfgSave(c);
   _pv3StrategyRefresh();
@@ -5069,7 +5073,10 @@ function _pv3StrategyHTML() {
   let evHtml = '';
   const E = _pv3StratEvidence(cfg);
   if (E && E.v && E.v.h1 && E.v.h2) {
-    const v = E.v, b = E.base, R = E.res, wk = typeof _btResWKey === 'function' ? _btResWKey(R) : '', pl = E.plain;
+    // Review 2026-12-05: with "Main Market only" ticked the card leads with the Main-Market backtest of the rule (the rule
+    // actually used), and shows the all-market version as the comparison — not the other way round.
+    const mainLead = !!(cfg.mainOnly && E.vMain && E.vMain.h1 && E.vMain.h2);
+    const v = mainLead ? E.vMain : E.v, b = E.base, R = E.res, wk = typeof _btResWKey === 'function' ? _btResWKey(R) : '', pl = E.plain;
     const ew = E.refs.ew, ta = E.refs.tasi;
     const per = R.period || {};
     const dd = x => x == null ? '—' : '−' + (x * 100).toFixed(0) + '%';
@@ -5077,7 +5084,7 @@ function _pv3StrategyHTML() {
       <div style="${TS};color:var(--tx2);font-weight:600">📊 Backtest of this rule <span style="font-weight:400;color:var(--tx3)">(${escapeHTML(String(per.start || '').slice(0, 7))} → ${escapeHTML(String(per.end || '').slice(0, 7))}, ${per.rebalances || '?'} month-ends, point-in-time data, costs included)</span></div>
       <div style="${TS};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${E.tested ? '' : `<span style="color:var(--amb)">Your thresholds (${cfg.keepRank} / ${cfg.keepScore} / ${cfg.slots}) were not backtested${trendOn ? ' with the trend rule' : ''} — numbers below are for 25 / 65 / 10.</span> `}“${escapeHTML(v.label)}”: <b style="color:${v.cagr >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(v.cagr)}/yr</b> (1st half ${pct(v.h1.cagr)} · 2nd half ${pct(v.h2.cagr)}), worst fall ${dd(v.maxDD)}, ~${Math.round((v.turnover || 0) * 100)}% of the portfolio traded a month${typeof v.avgInvested === 'number' && v.avgInvested < 0.995 ? `, ~${Math.round((1 - v.avgInvested) * 100)}% in cash on average` : ''}.
         Compare: ${pl && pl.h1 && pl.h2 ? `the same rule without the trend check ${pct(pl.cagr)}/yr (${pct(pl.h1.cagr)} · ${pct(pl.h2.cagr)}), worst fall ${dd(pl.maxDD)} · ` : ''}Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
-        ${cfg.mainOnly ? (E.vMain && E.vMain.h1 && E.vMain.h2 ? `<br>Main Market only: ${pct(E.vMain.cagr)}/yr (${pct(E.vMain.h1.cagr)} · ${pct(E.vMain.h2.cagr)}), worst fall ${dd(E.vMain.maxDD)} — ${E.vMain.cagr < v.cagr - 0.01 ? 'the rule earned clearly less without Nomu stocks' : E.vMain.cagr > v.cagr + 0.01 ? 'the rule earned more without Nomu stocks' : 'about the same without Nomu stocks'}.` : '<br>The Main-Market-only version of this rule is not in these results.') : ''}
+        ${cfg.mainOnly ? (mainLead ? `<br>The same rule including Nomu stocks: ${pct(E.v.cagr)}/yr (${pct(E.v.h1.cagr)} · ${pct(E.v.h2.cagr)}), worst fall ${dd(E.v.maxDD)} — ${E.vMain.cagr < E.v.cagr - 0.01 ? 'the Main-Market-only rule earned clearly less' : E.vMain.cagr > E.v.cagr + 0.01 ? 'the Main-Market-only rule earned more' : 'about the same as Main Market only'}.` : '<br>The Main-Market-only version of this rule is not in these results — the numbers above include Nomu stocks.') : ''}
         ${E.mine ? `<br><span style="color:var(--tx3)">Results for your weights ${escapeHTML(wk || '')}.</span>` : `<br><span style="color:var(--amb)">These results use the weights ${escapeHTML(wk || '?')}, not yours (${escapeHTML((typeof _btMyWKey === 'function' && _btMyWKey()) || '?')}) — open the Backtest to run it with yours.</span>`}</div>
       <div style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts — the 📈 Live record below does exactly that for the default rule. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
     </div>`;
@@ -5124,6 +5131,26 @@ function _pv3StrategyHTML() {
     ${settings}
     <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Rank = Combined score with your ⚙ Settings weights (ties by ticker, as in the backtest). Equal amounts per position in the backtest. Rules-based, no AI; past results can fail — not investment advice. <a href="docs/guide.html#strategy-card" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
   </div>`;
+}
+// Overview "📋 Today" line (review 2026-12-05: no action summary near the top) — the Strategy card's own evaluation,
+// counts + tickers only; tap → Radar & Strategy tab, scrolled to the card.
+function _pv3TodayHTML() {
+  let S = null; try { S = _pv3StrategyState(); } catch (e) { return ''; }
+  if (!S || !S.n || !(S.stocks.length || S.buys.length)) return '';
+  const tk = x => escapeHTML(String(x || '').replace('.SR', ''));
+  const list = (a, f) => a.slice(0, 4).map(f).join(', ') + (a.length > 4 ? ' …' : '');
+  const parts = [];
+  if (S.keep.length) parts.push(`<span style="color:var(--green)">✅ ${S.keep.length} keep</span>`);
+  if (S.sell.length) parts.push(`<span style="color:var(--amb)">⚠ ${S.sell.length} sell signal${S.sell.length > 1 ? 's' : ''} (${list(S.sell, s => tk(s.ticker))})</span>`);
+  if (S.buys.length) parts.push(`🛒 ${S.buys.length} suggested buy${S.buys.length > 1 ? 's' : ''} (${list(S.buys, r => tk(r.tk))})`);
+  if (S.cashSlots) parts.push(`<span style="color:var(--amb)">⏳ ${S.cashSlots} slot${S.cashSlots > 1 ? 's' : ''} wait in cash for an uptrend</span>`);
+  if (!parts.length) return '';
+  return `<div id="pv3-today" class="mi" role="button" tabindex="0" style="padding:9px 12px;margin-bottom:12px;border-left:3px solid var(--blue);cursor:pointer" onclick="_pv3GoStrategy()" onkeydown="if(event.key==='Enter')_pv3GoStrategy()">
+    <div style="font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--tx);overflow-wrap:anywhere"><b style="color:var(--blue)">📋 Today</b> · ${parts.join(' · ')} <span style="color:var(--acc);white-space:nowrap">→ Strategy card</span></div></div>`;
+}
+function _pv3GoStrategy() {
+  try { if (document.getElementById('pv3-pane-radar')) _ptabShow('pv3', 'radar'); else showPortfolioPanel('radar'); } catch (e) {}
+  setTimeout(() => { const el = document.getElementById('pv3-strategy'); if (el) try { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { el.scrollIntoView(); } }, 150);
 }
 // Re-render only the Strategy card (keeps its open <details>).
 function _pv3StrategyRefresh() {
@@ -8704,7 +8731,8 @@ function renderPortfolioV3HTML() {
   const cardsGrid = inner => inner.trim() ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;margin-bottom:14px">${inner}</div>` : '';
   const paneLbl = t => `<div class="mil" style="margin:0 0 6px;letter-spacing:.06em">${t}</div>`;
 
-  // ── OVERVIEW: value & return summary cards ──
+  // ── OVERVIEW: one "what to do today" line from the 📋 Strategy card, then value & return summary cards ──
+  try { P.overview += _pv3TodayHTML(); } catch (e) {}
   P.overview += cardsGrid(`
     <div class="mi"><div class="mil">Total Value</div><div class="miv" style="font-size:13px;font-weight:700">${totalMV>=1e6?(totalMV/1e6).toFixed(2)+'M':totalMV.toFixed(0)} SAR</div></div>
     <div class="mi"><div class="mil">Total Cost</div><div class="miv">${totalCost>=1e6?(totalCost/1e6).toFixed(2)+'M':totalCost.toFixed(0)} SAR</div></div>
@@ -8734,10 +8762,11 @@ function renderPortfolioV3HTML() {
   P.perf += `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:${perfCards ? '-8px' : '0'} 0 10px;line-height:1.5">ⓘ Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
 
   // ── RADAR & STRATEGY ──
-  // 🎯 Opportunity Radar — buy-timing per holding (the owner's main question)
-  P.radar += _pv3RadarHTML();
-  // 📋 Strategy — Top-10, hold while viable (live rank; same status text as the radar's stock rows)
+  // 📋 Strategy — Top-10, hold while viable (live rank; same status text as the radar's stock rows). FIRST on the
+  // tab (review 2026-12-05: it started ~1,250 px down, below the whole radar) — it is the "what to do" card.
   try { P.radar += _pv3StrategyHTML(); } catch (e) { console.warn('[Strategy]', e); }
+  // 🎯 Opportunity Radar — buy-timing per holding (all asset types)
+  P.radar += _pv3RadarHTML();
   if (!P.radar) P.radar = `<div class="ppane-empty">🎯 The Opportunity Radar and 📋 Strategy card appear once your holdings have prices.</div>`;
 
   // ── OVERVIEW (cont.): concentration & risk panel ──
