@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261205b'; // bump this string on every deploy that matters
+  var V='20261205c'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -531,7 +531,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205b · Privacy: the public market data now prices a broad list of 20 common US ETFs, so it no longer shows which one you hold, and linked fund codes are no longer looked up automatically through public proxy sites (⚙ Tools → ⟳ Linked fund prices when you want it) · v20261205a · Portfolio charts easier to read on a phone: CAGR is now one bar per holding with its name and value printed (tap a bar to open it; faded bar + “held 6 mo” = owned under a year), the pie charts have a tappable list with each holding’s share, performance / return / drawdown charts have 1Y · 3Y · 5Y · All buttons, and ⛶ now opens a full-screen chart · v20261204h · Buffett indicator now uses QUARTERLY Saudi GDP: the sum of the last four published quarters (IMF Quarterly National Accounts, source GASTAT), fetched automatically every day — no more typed-in yearly estimate. In the history each quarter counts only ~100 days after it ends. Falls back to yearly World Bank GDP / IMF forecast if quarterly data is missing</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261205c · Market tiles: "Cheap vs history" now says it is relative to the short history since 2022, and when the fixed long-run scale disagrees the tile turns amber and shows both; the "Equity Risk Premium" tile is now the "Earnings-yield gap" with the implied premium. Settings ask before resetting weights, removing the password or a force reload; only the Drive button that applies is shown. The backtest with your weights now runs only when you tap it (it froze phones) · v20261205b · Privacy: the public market data now prices a broad list of 20 common US ETFs, so it no longer shows which one you hold, and linked fund codes are no longer looked up automatically through public proxy sites (⚙ Tools → ⟳ Linked fund prices when you want it) · v20261205a · Portfolio charts easier to read on a phone: CAGR is now one bar per holding with its name and value printed (tap a bar to open it; faded bar + “held 6 mo” = owned under a year), the pie charts have a tappable list with each holding’s share, performance / return / drawdown charts have 1Y · 3Y · 5Y · All buttons, and ⛶ now opens a full-screen chart</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -553,7 +553,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <div class="mob-more-wrap" id="mob-more-wrap">
       <button class="rbtn" style="background:#1a1a2e;border-color:var(--b2);color:var(--tx2);font-size:14px;padding:4px 9px;letter-spacing:1px" onclick="toggleMobMenu()" id="mob-more-btn">⋯</button>
       <div class="mob-more-menu" id="mob-more-menu">
-        <button class="mob-menu-item" onclick="refreshAll(true);closeMobMenu()">⟳ Force Reload</button>
+        <button class="mob-menu-item" onclick="closeMobMenu();if(confirm('Force re-fetch of all prices and data? Takes 2-3 min.'))refreshAll(true)">⟳ Force Reload</button>
         <button class="mob-menu-item" onclick="showExportMenu();closeMobMenu()">⤓ Export Data</button>
         <button class="mob-menu-item" onclick="document.getElementById('importFile').click();closeMobMenu()">⤒ Import Data</button>
         <button class="mob-menu-item" onclick="toggleTheme();closeMobMenu()" id="mob-theme-item">☀ Light Mode</button>
@@ -829,9 +829,12 @@ async function checkPassword() {
 
 async function setDashboardPassword() {
   const logEl = document.getElementById('td-log');
-  const pw = prompt('Enter new password (leave blank to remove password):');
+  const had = !!localStorage.getItem('TASI_pw_hash');
+  const pw = prompt(had ? 'Enter a new password (leave blank to REMOVE the password):' : 'Enter a new password:');
   if (pw === null) return; // cancelled
   if (!pw) {
+    if (!had) return;   // nothing to remove
+    if (!confirm('Remove the password? Anyone with this device can then open the dashboard.')) return;
     localStorage.removeItem('TASI_pw_hash');
     sessionStorage.removeItem('TASI_authed');
     if (logEl) logEl.innerHTML = '<span style="color:var(--green)">✓ Password removed — dashboard is now open access</span>';
@@ -6698,6 +6701,8 @@ function applyMomentumPreset() {
 // Reset to Default = forget the saved weights: this device follows the dashboard default (currently
 // Recommended 25/0/10/25/15/25) from now on.
 function resetScoreWeights() {
+  // Review 2026-12-05: this changes every score, rank, the Strategy card and alerts → ask first.
+  if (typeof confirm === 'function' && !confirm(`Reset your score weights ${_weightsPctKey(SCORE_WEIGHTS)} to the default ${_weightsPctKey(_DEFAULT_SCORE_WEIGHTS)}? Every score, rank, the Strategy card and your alerts will follow the default.`)) return;
   SCORE_WEIGHTS = Object.assign({}, _DEFAULT_SCORE_WEIGHTS);
   try { localStorage.removeItem('tasi_score_weights'); } catch (e) {}
   allData.forEach(d => { d.combined = calcCombined(d); });
@@ -7370,6 +7375,10 @@ function updateGDStatus() {
   if (el) el.innerHTML = GD_TOKEN
     ? '<span style="color:var(--green)">● Connected</span>'
     : '<span style="color:var(--tx3)">● Not connected</span>';
+  // only the button that applies (review 2026-12-05: both showed, Disconnect looked like the main one)
+  const c = document.getElementById('gd-btn-connect'), d = document.getElementById('gd-btn-disconnect');
+  if (c) c.hidden = !!GD_TOKEN;
+  if (d) d.hidden = !GD_TOKEN;
 }
 
 function saveGDClientId() {
@@ -19285,7 +19294,7 @@ const _MKT_IND_DESC = {
     return `Buffett Indicator — total stock-market value (ex-Aramco) ÷ Saudi nominal GDP. Warren Buffett's favourite gauge of whether a whole market is cheap or rich. <80% undervalued, 80–110% fair, 110–150% modestly rich, >150% overvalued (Saudi-calibrated). ${gTxt} Data: IMF, World Bank (CC BY 4.0).`;
   },
   ey:      'Earnings Yield — the inverse of the market P/E (1 ÷ P/E). The percentage of earnings the market produces per riyal invested. Directly comparable to bond yields: higher than the risk-free rate means equities are attractive.',
-  get erp() { const rf = _mktRiskFree(); return `Equity Risk Premium — earnings yield minus the risk-free rate (${(rf*100).toFixed(1)}%: ${rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting'} — change it in Settings → WACC assumptions; the history uses the same rate). The extra reward you get for holding stocks instead of government bonds. Above +2% = equities attractive vs bonds; negative = equities expensive vs bonds.`; },
+  get erp() { const rf = _mktRiskFree(); return `Earnings-yield gap (often called the equity risk premium) — earnings yield minus the risk-free rate (${(rf*100).toFixed(1)}%: ${rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting'} — change it in Settings → WACC assumptions; the history uses the same rate). It understates the true premium: the earnings yield is a real yield (earnings grow with inflation), the sukuk yield is nominal — add about 2% long-run inflation for the implied premium. Above +2% = equities attractive vs bonds; negative = equities expensive vs bonds.`; },
   get dy() { return 'Dividend Yield — total trailing-12-month dividends paid (cash-flow statements) ÷ total market cap of the dividend-paying companies, ex-Aramco (REITs included). Higher yields usually accompany cheaper markets. The verdict is the percentile within its own history' + _mktRangeTxt('dy', v => (v*100).toFixed(1)+'%') + '.'; },
   get pb() { return 'Price-to-Book — aggregate market value ÷ aggregate latest reported book (net-asset) value, ex-Aramco (REITs included; companies with negative equity left out). This index-level ratio of totals is less distorted by earnings cycles than P/E and less skewed than averaging individual P/Bs. The verdict is the percentile within its own history' + _mktRangeTxt('pb', v => v.toFixed(2)+'x') + '.'; },
   br50:    'Breadth >SMA-50 — the share of stocks trading above their own 50-day moving average. Measures how broadly the market is participating in the trend. >60% is a healthy broad uptrend, <40% is weak.',
@@ -19301,7 +19310,7 @@ const _IND_HIST_META = {
   trend:   { label:'Trend Gauge',         yLabel:'Score (0–100)',   color:'#22c55e', fmt: v => Math.round(v)+'/100',           mField: null              },
   buffett: { label:'Buffett Indicator',   yLabel:'Mkt Cap / GDP',   color:'#4f9cf9', fmt: v => (v*100).toFixed(1)+'%',         mField: 'buffettExAramco' },
   ey:      { label:'Earnings Yield',      yLabel:'Earnings Yield',  color:'#22c55e', fmt: v => (v*100).toFixed(2)+'%',         mField: 'earningsYield'   },
-  erp:     { label:'Equity Risk Premium', yLabel:'ERP',             color:'#22c55e', fmt: v => (v>=0?'+':'')+(v*100).toFixed(2)+'%', mField: 'erp'        },
+  erp:     { label:'Earnings-yield gap', yLabel:'EY gap',             color:'#22c55e', fmt: v => (v>=0?'+':'')+(v*100).toFixed(2)+'%', mField: 'erp'        },
   dy:      { label:'Div Yield',           yLabel:'Dividend Yield',  color:'#f59e0b', fmt: v => (v*100).toFixed(2)+'%',         mField: 'wtdDY'           },
   pb:      { label:'Market P/B',          yLabel:'P/B Ratio',       color:'#4f9cf9', fmt: v => v.toFixed(2)+'x',               mField: 'wtdPB'           },
   br50:    { label:'Breadth >SMA-50',     yLabel:'% Above SMA-50',  color:'#22c55e', fmt: v => (v*100).toFixed(0)+'%',         mField: 'breadth'         },
@@ -19873,11 +19882,17 @@ function _renderMarketConditions() {
   // Verdict relative to the indicator's OWN reconstructed history (percentile), falling back
   // to the fixed absolute thresholds (absFn) only when there isn't enough history yet. The
   // sub-label shows the percentile so "Cheap · 12th %ile" reads at a glance.
+  // Review 2026-12-05: the history is short (since Mar '22) — a reading can be "cheap vs history" yet rich on the
+  // fixed long-run scale. Label the percentile as RELATIVE, and when the two disagree by ≥ 2 colour steps show
+  // amber + the fixed-scale verdict instead of a confident green / red.
+  const _GOOD = { '#2ed573': 2, '#7bed9f': 1, '#f5a623': 0, '#ff7f50': -1, '#e74c3c': -2 };
   const relVerdict = (histKey, val, dir, absFn) => {
-    const pct = _indHistPctile(histKey, val);
-    if (pct == null) return absFn();
+    const pct = _indHistPctile(histKey, val), a = absFn();
+    if (pct == null) return a;
     const v = _pctileVerdict(pct, dir);
-    return { col: v.col, verdict: `${v.label} · ${_ordinal(Math.round(pct*100))} %ile` };
+    const clash = Math.abs((_GOOD[v.col] ?? 0) - (_GOOD[a.col] ?? 0)) >= 2;
+    return { col: clash ? '#f5a623' : v.col,
+             verdict: `${v.label} vs history · ${_ordinal(Math.round(pct*100))} %ile` + (clash ? ` · fixed scale: ${a.verdict}` : '') };
   };
 
   const tiles = [];
@@ -19925,9 +19940,12 @@ function _renderMarketConditions() {
     const { col, verdict } = relVerdict('erp', e, 'richLow', () => e > 0.03
       ? { col:'#2ed573', verdict:'Stocks cheap vs bonds' } : e > 0.01 ? { col:'#7bed9f', verdict:'Fair' } : e > 0 ? { col:'#f5a623', verdict:'Slightly rich' } : { col:'#e74c3c', verdict:'Stocks rich vs bonds' });
     const rfSrc = m.rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting';
-    tiles.push(tile('erp', 'Equity Risk Premium', (e>=0?'+':'')+(e*100).toFixed(1)+'%',
-      verdict, col,
-      `Earnings yield minus the risk-free rate (${(m.rf*100).toFixed(1)}% — ${rfSrc}; change it in Settings → WACC assumptions, the DCF uses the same input). The extra return equities offer over Saudi government bonds. The history uses the same rate for every date. Verdict is the percentile within its reconstructed history.`));
+    // Review 2026-12-05 (economist): earnings yield is a REAL yield (company earnings grow with inflation) while the
+    // sukuk yield is NOMINAL, so EY − rf understates the premium. Implied premium ≈ EY + long-run inflation − rf.
+    const _INFL = 0.02, impl = e + _INFL;
+    tiles.push(tile('erp', 'Earnings-yield gap', (e>=0?'+':'')+(e*100).toFixed(1)+'%',
+      `${verdict} · implied premium ≈ ${(impl>=0?'+':'')+(impl*100).toFixed(1)}%`, col,
+      `Earnings yield minus the risk-free rate (${(m.rf*100).toFixed(1)}% — ${rfSrc}; change it in Settings → WACC assumptions, the DCF uses the same input). Often called the equity risk premium, but it understates it: the earnings yield is a real yield (earnings grow with inflation) while the sukuk yield is nominal. Adding about ${(_INFL*100).toFixed(0)}% long-run inflation gives the implied premium ≈ ${(impl*100).toFixed(1)}%. The history uses the same rate for every date. Verdict = percentile within its reconstructed history (since 2022), checked against a fixed scale.`));
   }
 
   // 4. Market Dividend Yield (a HIGH yield is cheap → richLow)
@@ -22817,7 +22835,7 @@ const _BT_LS_MAX = 4;          // browser runs kept (one per weight set, newest 
 let _btRepoRes = null;         // data/backtest.json — the weekly server job, DEFAULT weights (fresh profile)
 const _btSessionRuns = [];     // browser runs of this page session (kept even if localStorage is full)
 let _btView = 'mine';          // the panel shows 'mine' (results for this device's Settings weights) or 'default' (server)
-const _btAuto = { tried: new Set(), wait: null };
+const _btAuto = { tried: new Set(), wait: null, want: false };
 
 // Weight-set signature in whole percents, WEIGHT_KEYS order — '30/20/35/15/0/0'. A key missing from
 // older results (no momentum) counts as 0. No weights → null.
@@ -22886,16 +22904,16 @@ function _btMineFresh() {
 function _btReadyCount() {
   return allData.filter(d => (d.closes || []).length > 200 && d.rawTwelveData && (d.rawTwelveData.annual || d.rawTwelveData.quarterly)).length;
 }
-// Owner 2026-12-02: the backtest must use HIS weights. When the panel is open and the Settings weights
-// differ from the server results' weights with no fresh run for them, start the in-browser run once
-// (per weight set and snapshot day), waiting for the data to finish loading if needed.
+// Owner 2026-12-02: the backtest must use HIS weights. Review 2026-12-05: starting that run by itself froze
+// the phone for up to a minute → it now starts only when asked (▶ Backtest my weights); if the data is
+// still loading at that moment, the request waits here (`_btAuto.want`) and starts once ≥ 100 stocks are ready.
 function _btMaybeAutoRun() {
   clearTimeout(_btAuto.wait);
+  if (!_btAuto.want) return;
   if (!document.getElementById('bt-modal') || !_btLoadState.loaded || _btRun._busy || !_btRepoRes) return;
   const my = _btMyWKey();
   if (!my || my === _btResWKey(_btRepoRes) || _btMineFresh()) return;
   const tag = my + '|' + _btLocalKey();
-  if (_btAuto.tried.has(tag)) return;
   if (_btReadyCount() < 100) {
     document.querySelectorAll('#bt-modal .bt-pmsg').forEach(el => { el.textContent = 'Waiting for the price and statement data to finish loading — then the backtest runs with your weights…'; });
     _btStatusShow();
@@ -22903,6 +22921,7 @@ function _btMaybeAutoRun() {
     return;
   }
   _btAuto.tried.add(tag);
+  _btAuto.want = false;
   _btRunInBrowser({ auto: true });
 }
 // Settings weights changed (save / reset / momentum preset): re-pick the matching results (radar
@@ -23077,7 +23096,7 @@ function _btWeightsBannerHTML(res) {
     h += `<div class="bt-note" style="margin:0">⏳ <b>Backtesting your weights ${escapeHTML(my)}</b> in this browser (${lbl}) — the results shown use the default weights ${escapeHTML(defW)} until it finishes.</div>`;
   } else {
     h += `<div class="bt-note" style="margin:0">These results use the <b>default weights ${escapeHTML(defW)}</b> (${lbl}); your Settings use <b>${escapeHTML(my)}</b>.</div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="bt-btn bt-runbtn" onclick="_btRunInBrowser()">▶ Backtest my weights</button><span class="bt-small bt-pmsg">runs in this browser · about 5–60 s</span></div>`;
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="bt-btn bt-runbtn" onclick="_btRunInBrowser()">▶ Backtest my weights</button><span class="bt-small bt-pmsg">runs in this browser · about 5–60 s on a computer, up to ~1 min on a phone (the page is busy meanwhile)</span></div>`;
   }
   return h + `</div>`;
 }
@@ -23667,7 +23686,10 @@ async function _btRunInBrowser(opts) {
   const ready = _btReadyCount();
   const msgs = () => document.querySelectorAll('#bt-modal .bt-pmsg'), bars = () => document.querySelectorAll('#bt-modal .bt-pbar');
   const say = t => { msgs().forEach(el => { el.textContent = t; }); _btStatusShow(); };
-  if (ready < 100) { say(`⚠ Only ${ready} stocks have price history and statements loaded — wait for the data to finish loading, then try again.`); return; }
+  if (ready < 100) {
+    _btAuto.want = true; clearTimeout(_btAuto.wait); _btAuto.wait = setTimeout(_btMaybeAutoRun, 3000);
+    say(`Waiting for the price and statement data to finish loading (${ready} stocks ready) — the backtest with your weights starts by itself…`); return;
+  }
   _btProg.p = 0; _btProg.m = (opts && opts.auto) ? 'Starting the backtest with your weights…' : 'Starting…';
   const runP = _btRun({ env: 'browser' }, (p, m) => {
     _btProg.p = p; _btProg.m = m;
@@ -24361,8 +24383,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
     <div class="sp-h">Google Drive</div>
     <div class="sp-desc" style="margin-bottom:8px">Keeps your portfolio and saved data in your own Google Drive and in sync across your devices.</div>
     <div class="sp-row" style="align-items:center;gap:10px">
-      <button class="sp-btn sp-btn-sec" onclick="connectGoogleDrive()">🔗 Connect</button>
-      <button class="sp-btn" onclick="disconnectGoogleDrive()" style="font-size:9px">Disconnect</button>
+      <button class="sp-btn" id="gd-btn-connect" onclick="connectGoogleDrive()">🔗 Connect</button>
+      <button class="sp-btn sp-btn-sec" id="gd-btn-disconnect" onclick="disconnectGoogleDrive()" style="font-size:9px" hidden>Disconnect</button>
       <span id="gd-status" style="font-family:var(--mono);font-size:9px;color:var(--tx3)">● Not connected</span>
     </div>
     <details class="sp-adv" id="gd-setup">
