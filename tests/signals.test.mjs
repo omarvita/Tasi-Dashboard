@@ -66,12 +66,12 @@ function extractFunction(name) {
   for (const u of [null, NaN, -1, -2, -0.5, 0, 0.5, 1, 3]) { ctx.__u = u; if (vm.runInContext('dcfUpsideToScore(__u)', ctx) !== fairValueScore(u)) eq(fairValueScore(u), 'page value', `fairValueScore(${u}) edge case`); else passed++; }
   eq(combinedFrom({ f: null, t: null, b: null, p: null, fv: null, m: null }, DEF), 50, 'no component with data → 50 (as the dashboard)');
 
-  // Signal zones: the dashboard's _stockOpportunity zone line + getSig (Buy ≥ 65 / Hold ≥ 45 / Watch)
+  // Signal zones: the dashboard's _stockOpportunity zone line + getSig (Strong Buy ≥ 75 / Buy ≥ 65 / Hold ≥ 45 / Sell)
   const zl = extractFunction('_stockOpportunity').match(/const zone = c == null \? 'hold' : c >= (\d+) \? 'strong' : c >= (\d+) \? 'accumulate' : c >= (\d+) \? 'hold' : 'avoid';/);
   eq(zl ? zl.slice(1).map(Number) : null, [75, 65, 45], 'dashboard signal zones are 75 / 65 / 45 (signalOf mirrors them)');
   const gctx = vm.createContext({}); vm.runInContext(extractFunction('getSig'), gctx);
-  let gs = 0; for (let c = 0; c <= 100; c++) { const L = vm.runInContext(`getSig(${c}).label`, gctx), s = signalOf(c); if ((L === 'Buy') === (s === 'BUY' || s === 'STRONG BUY') && (L === 'Hold') === (s === 'HOLD') && (L === 'Watch') === (s === 'SELL')) gs++; }
-  eq(gs, 101, 'signalOf agrees with the dashboard\'s getSig Buy / Hold / Watch for every score 0–100');
+  let gs = 0; for (let c = 0; c <= 100; c++) { const L = vm.runInContext(`getSig(${c}).label`, gctx), s = signalOf(c); if (L.toUpperCase() === s) gs++; }
+  eq(gs, 101, 'signalOf = the dashboard\'s getSig label (Strong Buy / Buy / Hold / Sell) for every score 0–100');
   eq([0, 44, 45, 64, 65, 74, 75, 100, null, NaN].map(signalOf), ['SELL', 'SELL', 'HOLD', 'HOLD', 'BUY', 'BUY', 'STRONG BUY', 'STRONG BUY', null, null], 'signalOf boundaries');
 }
 
