@@ -10,7 +10,13 @@
 // RULES (mergeCloseSeries):
 //   • same trading day in both → the FRESH value wins (Yahoo's final close replaces an intraday one);
 //   • a day only in the previous series is KEPT — leading days (older than Yahoo's window), interior days
-//     (a day Yahoo dropped) and trailing days (newer than Yahoo's last bar);
+//     (a day Yahoo dropped) and trailing days (newer than Yahoo's last bar). Interior days can be filtered with
+//     opts.innerOk(day): the market job / restore keep an interior day only when Yahoo dropped it for MANY stocks
+//     (glitchDays: ≥ GLITCH_SHARE of the fresh series spanning that day lack it — e.g. 2026-11-15, 233 of 246).
+//     A bar Yahoo removed for ONE stock is respected: Yahoo shows a "today" bar for every stock during the day,
+//     then deletes it where nothing traded (the history read 2026-11 → 12: of 199 such single-stock bars 170 were
+//     the previous close repeated and 25 of the other 29 the exact midpoint of their neighbours — placeholders);
+//     those are counted as `removed`, not kept;
 //   • Yahoo's `close` is split-adjusted (not dividend-adjusted) and Yahoo REWRITES its history when it applies a
 //     split. So the previous-only days are put on the fresh series' basis: the fresh/previous ratio is measured
 //     on the overlapping days NEXT TO each previous-only day (up to WIN days on each side, median). Ratio ≈ 1
@@ -28,6 +34,8 @@ export const ROUND_ABS = 0.01;     // both sources round closes to 2 decimals �
 export const WIN = 10;             // overlap days examined on each side of a previous-only day
 const CONSISTENT_SHARE = 0.7;      // ≥ 70 % of a window within tolerance of its median = a consistent ratio
 const MIN_N = 3;                   // fewer overlap days than this next to a day = too little evidence to rescale or drop it
+export const GLITCH_SHARE = 0.25;  // a day missing from ≥ 25 % of the fresh series that span it = a Yahoo gap (normal: 2–10 %)
+export const GLITCH_MIN_SERIES = 5;
 
 const dayOf = t => Math.floor((t < 1e11 ? t : t / 1000) / DAY);
 const r2 = x => Math.round(x * 100) / 100;
@@ -61,11 +69,12 @@ function windowRatio(ov, a, b) {
 }
 
 // Merge one series. prev / fresh: { c: [closes], t: [timestamps] } oldest → newest (either may be missing).
-// → { c, t, info: { fresh, carried, keptLead, keptInner, keptTrail, rescaled, factors, dropped, droppedDays,
+// opts.innerOk(day number) → false drops an interior previous-only day (counted as `removed`); opts.maxYears caps.
+// → { c, t, info: { fresh, carried, keptLead, keptInner, keptTrail, removed, rescaled, factors, dropped, droppedDays,
 //                    noisy, prevLast, freshLast, last } }   (days as YYYY-MM-DD in factors / droppedDays)
 export function mergeCloseSeries(prev, fresh, opts = {}) {
   const P = dayMap(prev), F = dayMap(fresh);
-  const info = { fresh: F.size, carried: false, keptLead: 0, keptInner: 0, keptTrail: 0, rescaled: 0, factors: [], dropped: 0, droppedDays: [], noisy: false,
+  const info = { fresh: F.size, carried: false, keptLead: 0, keptInner: 0, keptTrail: 0, removed: 0, rescaled: 0, factors: [], dropped: 0, droppedDays: [], noisy: false,
                  prevLast: null, freshLast: null, last: null };
   const iso = d => new Date(d * DAY * 1000).toISOString().slice(0, 10);
   const lastDay = m => (m.size ? Math.max(...m.keys()) : null);
@@ -93,6 +102,7 @@ export function mergeCloseSeries(prev, fresh, opts = {}) {
     const wr = k < ov.length ? windowRatio(ov, k, Math.min(ov.length, k + WIN)) : null;
     const left = wl && !wl.few ? wl : null, right = wr && !wr.few ? wr : null;
     const trailing = d > fLast;
+    if (!trailing && d > fFirst && opts.innerOk && !opts.innerOk(d)) { info.removed++; continue; }   // Yahoo removed this stock's bar
     let s = null, kind;
     if (!left && !right) {                                     // (almost) no overlap next to it: too little evidence — keep as stored
       s = 1; kind = d < fFirst ? 'lead' : trailing ? 'trail' : 'inner'; info.noisy = true;
@@ -138,23 +148,49 @@ function trim(res, opts) {
   return { c: res.c.slice(i), t: res.t.slice(i), info: { ...res.info, trimmed: i } };
 }
 
+// A tester for days (day numbers) that Yahoo dropped for MANY stocks: d is missing from ≥ GLITCH_SHARE of the series
+// in `map` ({ tk: { c, t } }) whose first..last day spans it (needs ≥ GLITCH_MIN_SERIES spanning series). A day NO
+// series has (2026-11-15 after Yahoo lost it everywhere) is 100 % missing. → { has(d), days() (the gap days seen) }.
+export function glitchDays(map, share = GLITCH_SHARE, minSeries = GLITCH_MIN_SERIES) {
+  const spans = [], count = new Map(), memo = new Map();
+  for (const s of Object.values(map || {})) {
+    const m = dayMap(s); if (!m.size) continue;
+    const ds = [...m.keys()];
+    spans.push([Math.min(...ds), Math.max(...ds)]);
+    for (const d of ds) count.set(d, (count.get(d) || 0) + 1);
+  }
+  const has = d => {
+    if (memo.has(d)) return memo.get(d);
+    let span = 0; for (const [a, b] of spans) if (a <= d && d <= b) span++;
+    const v = span >= minSeries && (span - (count.get(d) || 0)) / span >= share;
+    memo.set(d, v); return v;
+  };
+  // gap days among the days some series has (the fully missing ones show up in days() once asked about)
+  for (const d of count.keys()) has(d);
+  return { has, days: () => [...memo].filter(([, v]) => v).map(([d]) => d).sort((a, b) => a - b) };
+}
+
 // Merge a whole closes map ({ tk: { c, t } }) for the tickers of this run. Tickers missing from `fresh` keep
-// their previous series (carried); tickers not in `tickers` are left out (dropped from the universe).
-// → { closes, stats: { fresh, carried, keptLead, keptInner, keptTrail, rescaled: [{tk, factors}], dropped:
-//      [{tk, n, days}], noisy: [tk], trailStocks, firstDay, lastDays: {YYYY-MM-DD: n} } }
+// their previous series (carried); tickers not in `tickers` are left out (dropped from the universe). An interior
+// previous-only day is kept only on a market-wide Yahoo gap day of THIS download (glitchDays(freshMap)), unless
+// opts.innerOk is given.
+// → { closes, stats: { fresh, carried, keptLead, keptInner, keptTrail, removed, rescaled: [{tk, factors}], dropped:
+//      [{tk, n, days}], noisy: [tk], trailStocks, firstDay, lastDays: {YYYY-MM-DD: n}, gapDays: [YYYY-MM-DD] } }
 export function mergeClosesMap(prevMap, freshMap, tickers, opts = {}) {
   const closes = {};
-  const stats = { fresh: 0, carried: 0, keptLead: 0, keptInner: 0, keptTrail: 0, rescaled: [], dropped: [], noisy: [], trailStocks: 0, firstDay: null, lastDays: {} };
+  const gaps = glitchDays(freshMap);
+  const o2 = { ...opts, innerOk: opts.innerOk || gaps.has };
+  const stats = { fresh: 0, carried: 0, keptLead: 0, keptInner: 0, keptTrail: 0, removed: 0, rescaled: [], dropped: [], noisy: [], trailStocks: 0, firstDay: null, lastDays: {}, gapDays: [] };
   const list = tickers || [...new Set([...Object.keys(prevMap || {}), ...Object.keys(freshMap || {})])].sort();
   for (const tk of list) {
     const pv = prevMap && prevMap[tk], fr = freshMap && freshMap[tk];
     if (!pv && !fr) continue;
-    const m = mergeCloseSeries(pv, fr, opts);
+    const m = mergeCloseSeries(pv, fr, o2);
     if (!m.c.length) continue;
     closes[tk] = { c: m.c, t: m.t };
     const I = m.info;
     if (I.carried) stats.carried++; else if (I.fresh) stats.fresh++;
-    stats.keptLead += I.keptLead; stats.keptInner += I.keptInner; stats.keptTrail += I.keptTrail;
+    stats.keptLead += I.keptLead; stats.keptInner += I.keptInner; stats.keptTrail += I.keptTrail; stats.removed += I.removed;
     if (I.keptTrail) stats.trailStocks++;
     if (I.rescaled) stats.rescaled.push({ tk, factors: I.factors });
     if (I.dropped) stats.dropped.push({ tk, n: I.dropped, days: I.droppedDays });
@@ -163,6 +199,7 @@ export function mergeClosesMap(prevMap, freshMap, tickers, opts = {}) {
     if (!stats.firstDay || f < stats.firstDay) stats.firstDay = f;
     if (I.last) stats.lastDays[I.last] = (stats.lastDays[I.last] || 0) + 1;
   }
+  stats.gapDays = gaps.days().map(d => new Date(d * DAY * 1000).toISOString().slice(0, 10));
   return { closes, stats };
 }
 
@@ -177,7 +214,8 @@ export function mergeExternalSeries(prevEntry, freshEntry, opts = {}) {
 // public market data).
 export function describeMerge(stats, label = 'Closes') {
   const parts = [`${label}: merged with the previous snapshot by trading day — ${stats.fresh} fresh from Yahoo, ${stats.carried} carried (no fresh series)`,
-    `previous-only days kept: ${stats.keptLead} older than Yahoo's window, ${stats.keptInner} Yahoo dropped, ${stats.keptTrail} after Yahoo's last bar (${stats.trailStocks} series)`];
+    `previous-only days kept: ${stats.keptLead} older than Yahoo's window, ${stats.keptInner} on market-wide Yahoo gap days, ${stats.keptTrail} after Yahoo's last bar (${stats.trailStocks} series)` +
+      (stats.removed ? `; ${stats.removed} single-stock bars Yahoo removed not kept` : '')];
   if (stats.rescaled.length) parts.push(`rescaled (Yahoo applied a split): ${stats.rescaled.map(r => `${r.tk} ×${r.factors.map(f => f.f).join('/')}`).join(', ')}`);
   if (stats.dropped.length) parts.push(`dropped (ratio conflict/noise): ${stats.dropped.map(d => `${d.tk} ${d.n} (${d.days.join(' ')})`).join(', ')}`);
   if (stats.noisy.length) parts.push(`noisy overlap: ${stats.noisy.length} series`);
@@ -185,4 +223,54 @@ export function describeMerge(stats, label = 'Closes') {
   const ld = Object.entries(stats.lastDays).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 3).map(([d, n]) => `${d} ×${n}`).join(', ');
   if (ld) parts.push(`last close days ${ld}`);
   return parts.join(' · ');
+}
+
+// ── One-off restore (scripts/restore_closes_from_git.mjs) ─────────────────────────────────────────────────────────
+// Fill the days a snapshot `cur` lacks from an OLDER snapshot `old` (both full market snapshots): for every stock of
+// `cur.closes` and every ETF of `cur.external`, `cur` plays "fresh" (its values always win) and `old` "previous", so
+// only days missing in `cur` are added — rescaled / dropped by exactly the rules above. Mutates cur.closes /
+// cur.external in place and accumulates into `acc` (create with newRestoreAcc()). Call it newest → oldest snapshot so
+// a day comes from the newest snapshot that has it. Stocks only in `old` (no longer in the universe) are ignored.
+// Interior days (inside the current series' span) are restored only on market-wide gap days of the ORIGINAL
+// current file — newRestoreAcc(cur) computes them once, before anything is filled in.
+export function newRestoreAcc(cur) {
+  return { snaps: 0, stocks: {}, days: {}, ext: 0, rescaled: 0, dropped: 0, removed: 0, droppedStocks: {}, gaps: glitchDays(cur && cur.closes) };
+}
+export function fillFromOlderSnapshot(cur, old, acc) {
+  if (!cur || !old || typeof old !== 'object') return acc;
+  acc.snaps++;
+  const innerOk = acc.gaps.has;
+  const iso = t => new Date(dayOf(t) * DAY * 1000).toISOString().slice(0, 10);
+  for (const [tk, s] of Object.entries(cur.closes || {})) {
+    const o = old.closes && old.closes[tk];
+    if (!o || !Array.isArray(o.t) || !o.t.length) continue;
+    const have = new Set((s.t || []).map(dayOf));
+    const m = mergeCloseSeries(o, s, { innerOk });
+    acc.rescaled += m.info.rescaled; acc.dropped += m.info.dropped; acc.removed += m.info.removed;
+    if (m.info.dropped) acc.droppedStocks[tk] = (acc.droppedStocks[tk] || 0) + m.info.dropped;
+    const added = m.t.filter(t => !have.has(dayOf(t)));
+    if (!added.length) continue;
+    cur.closes[tk] = { ...s, c: m.c, t: m.t };
+    acc.stocks[tk] = (acc.stocks[tk] || 0) + added.length;
+    for (const t of added) { const d = iso(t); acc.days[d] = (acc.days[d] || 0) + 1; }
+  }
+  for (const [sym, e] of Object.entries(cur.external || {})) {
+    const o = old.external && old.external[sym];
+    if (!e || !o || !Array.isArray(o.timestamps) || !o.timestamps.length) continue;
+    const before = (e.timestamps || []).length;
+    const m = mergeExternalSeries(o, e);
+    if (m.timestamps.length > before) { cur.external[sym] = { ...e, closes: m.closes, timestamps: m.timestamps }; acc.ext += m.timestamps.length - before; }
+  }
+  return acc;
+}
+// First close day (YYYY-MM-DD) over all stocks of a closes map, and the number of close points.
+export function closesSpan(closes) {
+  let first = null, n = 0;
+  for (const s of Object.values(closes || {})) {
+    if (!s || !Array.isArray(s.t) || !s.t.length) continue;
+    n += s.t.length;
+    const f = new Date(dayOf(s.t[0]) * DAY * 1000).toISOString().slice(0, 10);
+    if (!first || f < first) first = f;
+  }
+  return { first, n };
 }
