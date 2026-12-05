@@ -125,6 +125,10 @@ function metricList(prefix) {
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
+    // Ordinary shareholders' share (2026-12-05): bank Tier-1 sukuk / perpetual instruments (e.g. SEC's government
+    // mudaraba) sit inside NetIncome and StockholdersEquity; minority interests are consolidated into EBITDA / FCF.
+    // Additive fields — the dashboard falls back to the totals when a row lacks them.
+    `${prefix}NetIncomeCommonStockholders`, `${prefix}CommonStockEquity`, `${prefix}MinorityInterest`,
   ].join(',');
 }
 
@@ -163,6 +167,7 @@ function parseTimeseries(data, period) {
     ebitda: r.ebitda ?? ((r.operatingIncome != null && r.depreciationAndAmortization != null)
       ? r.operatingIncome + Math.abs(r.depreciationAndAmortization) : null),
     operating_income: r.operatingIncome ?? null, net_income: r.netIncome ?? null,
+    net_income_common: r.netIncomeCommonStockholders ?? null,
     eps: r.basicEPS ?? null,
     interest_expense: r.interestExpense ?? null,
   })) : null;
@@ -170,6 +175,8 @@ function parseTimeseries(data, period) {
     fiscal_date: r.fiscal_date, total_assets: r.totalAssets ?? null,
     total_liabilities: r.totalLiabilitiesNetMinorityInterest ?? null,
     total_equity: r.stockholdersEquity ?? null,
+    common_equity: r.commonStockEquity ?? null,
+    minority_interest: r.minorityInterest ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
     short_term_debt: r.currentDebt ?? r.currentDebtAndCapitalLeaseObligation ?? null,

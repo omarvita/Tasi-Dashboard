@@ -6908,6 +6908,9 @@ async function fetchYahooTimeseries(ticker, period) {
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
+    // Ordinary shareholders' share + minority interests (2026-12-05; mirrors scripts/fetch_statements.mjs, additive):
+    // _rowNIc / _rowEqC / _rowMinority fall back to the totals when absent.
+    `${prefix}NetIncomeCommonStockholders`, `${prefix}CommonStockEquity`, `${prefix}MinorityInterest`,
   ].join(',');
   const url = `https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(ticker)}?type=${metrics}&period1=1388534400&period2=1900000000`;
   try {
@@ -6952,6 +6955,7 @@ function parseYahooTimeseries(data, period) {
     ebitda: r.ebitda ?? ((r.operatingIncome != null && r.depreciationAndAmortization != null)
       ? r.operatingIncome + Math.abs(r.depreciationAndAmortization) : null),
     operating_income: r.operatingIncome ?? null, net_income: r.netIncome ?? null,
+    net_income_common: r.netIncomeCommonStockholders ?? null,
     eps: r.basicEPS ?? null,
     interest_expense: r.interestExpense ?? null,
   })) : null;
@@ -6959,6 +6963,8 @@ function parseYahooTimeseries(data, period) {
     fiscal_date: r.fiscal_date, total_assets: r.totalAssets ?? null,
     total_liabilities: r.totalLiabilitiesNetMinorityInterest ?? null,
     total_equity: r.stockholdersEquity ?? null,
+    common_equity: r.commonStockEquity ?? null,
+    minority_interest: r.minorityInterest ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
     // CurrentDebt excludes leases (matches LongTermDebt, which also excludes them);
@@ -7002,6 +7008,7 @@ function parseYahooFinancials(summary, period) {
     ebitda:           r.ebitda?.raw       ?? null,
     operating_income: r.ebit?.raw         ?? null,
     net_income:       r.netIncome?.raw    ?? null,
+    net_income_common: r.netIncomeApplicableToCommonShares?.raw ?? null,
     eps:              r.basicEPS?.raw     ?? null,
   })) : null;
   const bs = bsArr.length ? bsArr.map(r => ({
@@ -7009,6 +7016,7 @@ function parseYahooFinancials(summary, period) {
     total_assets:         r.totalAssets?.raw              ?? null,
     total_liabilities:    r.totalLiab?.raw                ?? null,
     total_equity:         r.totalStockholderEquity?.raw   ?? null,
+    minority_interest:    r.minorityInterest?.raw         ?? null,
     cash_and_equivalents: r.cash?.raw                     ?? null,
     long_term_debt:       r.longTermDebt?.raw             ?? null,
     short_term_debt:      r.shortLongTermDebt?.raw ?? r.shortTermDebt?.raw ?? null,
