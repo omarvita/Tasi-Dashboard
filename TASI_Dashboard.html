@@ -7139,8 +7139,10 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // Method version of a cached DCF result (additive field dcfResult.ver). v2 (2026-12-02): cost of equity
 // uses the stock's own beta vs TASI for EVERY stock (was Yahoo's S&P-500 beta only for stocks that had been
 // opened) — results cached under an older method are recomputed, never reused. v3 (2026-12-04): that beta is
-// read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed).
-const DCF_VER = 3;
+// read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed). v4 (2026-12-05): bonus-proof
+// EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
+// equity deducted, newest balance sheet, no net-cash credit for banks/insurers.
+const DCF_VER = 4;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
@@ -15308,6 +15310,9 @@ async function buildDCF(d, _opts={}) {
     deRatio = _deOverride; deSource = 'override';
   } else if (_finCo) {
     deRatio = 0; deSource = 'n/a — equity basis (deposits ≠ debt)';
+  } else if (d.negEquity) {
+    // Negative equity (no D/E figure: the statements flag it, _syncStmtMetrics) → maximum leverage.
+    deRatio = 3.0; deSource = 'negative equity — capped';
   } else if (d.de != null && Number.isFinite(d.de)) {
     // Negative D/E only arises from negative equity → treat as maximum leverage.
     deRatio = d.de >= 0 ? d.de / 100 : 3.0;
@@ -15386,7 +15391,7 @@ async function buildDCF(d, _opts={}) {
 
   // ── FCF COMPUTATION (all upfront) ──
   let fcfProj=[], pvFCFs=[], sumPvFCF=0, termVal=0, pvTerm=0;
-  let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0';
+  let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0', minorityInt=0, nonCommonEq=0;
   let equityValue=0, shareCount=null, intrinsicPS=null, upside=null;
   let dcfEquityRaw=null; // EV − net debt before the ≤0 floor (for the exclusion warning)
   // 3-stage growth fade: run at full rate Y1-2, then fade toward terminal by Y5.
@@ -15397,14 +15402,23 @@ async function buildDCF(d, _opts={}) {
   // even when the FCF-DCF is not run (no FCF data / persistent cash burner) — previously a
   // stock without a DCF also lost its net debt (EV/EBITDA then ignored all debt).
   {
-    const bsRow = annualData?.bs?.[0];
+    // The NEWEST balance sheet (quarterly or annual, _newestBS) — the one the screener's D/E / P/B / ROE read — with a debt line.
+    const qtrData = d.rawTwelveData?.quarterly || null;
+    const hasDebt = r => _num(r?.long_term_debt) != null || _num(r?.short_term_debt) != null;
+    const bsRow = _newestBS(annualData, qtrData, hasDebt);
     const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
     // Banks/insurers: keep the long-term-borrowings-only definition — any short-term
     // funding line is deposit/interbank-like and must not be counted as financial debt.
     const stDebt = (!_finCo && bsRow?.short_term_debt != null) ? parseFloat(bsRow.short_term_debt) : NaN;
     const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
-    const eqBS   = bsRow?.total_equity != null ? parseFloat(bsRow.total_equity) : NaN;
-    if (!isNaN(ltDebt) || !isNaN(stDebt)) {
+    const eqRow0 = _newestBS(annualData, qtrData, r => _num(r?.total_equity) != null);
+    const eqBS   = eqRow0 ? _rowEqC(eqRow0) : NaN;
+    if (_finCo) {
+      // Banks/insurers: equity basis. Their "cash" is largely customers' deposits / policyholders' float and their
+      // borrowings are funding, so neither moves the value of the shares (the old net-cash credit read 1140 at
+      // 53 SAR vs a 21 SAR price). Only claims ahead of ordinary shareholders are deducted (below).
+      netDebt = 0; netDebtNote = 'equity basis (bank/insurer: no net-cash credit)';
+    } else if (!isNaN(ltDebt) || !isNaN(stDebt)) {
       // Prefer explicit balance-sheet debt lines (most accurate)
       const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
       const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
@@ -15420,6 +15434,18 @@ async function buildDCF(d, _opts={}) {
         netDebt = totalDebt - cash;
         netDebtNote = `est. debt = D/E ${d.de.toFixed(0)}% × equity ${(eqBook/1e9).toFixed(1)}B = ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
       }
+    }
+    // Claims ahead of ordinary shareholders, at book value, from the newest balance sheet that can tell: minority
+    // (non-controlling) interests — the FCF and EBITDA are consolidated, part of them belongs to minority owners
+    // (2190 ≈ 12 SAR/share, SABIC ≈ 9) — and non-common equity (bank Tier-1 sukuk, perpetual instruments such as
+    // SEC's government mudaraba; known once the statements carry common equity). EV = cap + net debt + both.
+    const eqRow = _newestBS(annualData, qtrData, r => _num(r?.total_equity) != null && _num(r?.total_assets) > 0) || eqRow0;
+    minorityInt = eqRow ? (_rowMinority(eqRow) || 0) : 0;
+    nonCommonEq = eqRow ? _rowNonCommonEq(eqRow) : 0;
+    if (minorityInt > 0 || nonCommonEq > 0) {
+      netDebt += minorityInt + nonCommonEq;
+      netDebtNote += (minorityInt > 0 ? ` + minority interests ${(minorityInt/1e9).toFixed(2)}B` : '')
+                   + (nonCommonEq > 0 ? ` + non-common equity ${(nonCommonEq/1e9).toFixed(2)}B` : '');
     }
   }
   shareCount = d.sharesOutstanding
@@ -15472,11 +15498,19 @@ async function buildDCF(d, _opts={}) {
       // Gordon growth prices NEXT year's dividend: P = D1 ÷ (ke − g), D1 = D0 × (1 + g).
       // (Using the trailing D0 understated the DDM value by the factor 1 + g.)
       // Spread floor 2% — same protection the FCF-DCF terminal value uses
-      const d1 = dps * (1 + gSustain);
+      // Banks: the dividend CONSISTENT with growth g. A bank that grows at g only needs to retain g ÷ ROE of its
+      // earnings, so it can pay out EPS × (1 − g/ROE); with g capped at 4% but the actual (lower) payout kept, the
+      // earnings retained above that growth added no value — contradicting the justified P/B next to it
+      // ((ROE − g) ÷ (ke − g), the same model in book terms). D0 = max(actual DPS, growth-consistent DPS).
+      // (2026-12-05 review: 1120 read 23.1 SAR on its 2.4% yield.) REITs keep their mandated ≥ 90% payout.
+      const dpsG = (isBanking && d.roe > gSustain && d.eps > 0) ? d.eps * (1 - gSustain / d.roe) : null;
+      const d0 = dpsG != null ? Math.max(dps, dpsG) : dps;
+      const d1 = d0 * (1 + gSustain);
       ddmPS = d1 / Math.max(ke - gSustain, 0.02);
       ddmUpside = (ddmPS - d.price) / d.price;
-      ddmG = gSustain; ddmD0 = dps; ddmD1 = d1; ddmPayout = payoutRatio;
-      ddmNotes = `D0 ≈ ${dps.toFixed(3)} SAR → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
+      const payEff = (isBanking && d.eps > 0) ? d0 / d.eps : payoutRatio;
+      ddmG = gSustain; ddmD0 = d0; ddmD1 = d1; ddmPayout = payEff;
+      ddmNotes = `D0 ≈ ${d0.toFixed(3)} SAR${d0 > dps ? ` (growth-consistent: EPS ${d.eps.toFixed(2)} × (1 − g/ROE ${(d.roe*100).toFixed(1)}%); paid ${dps.toFixed(3)})` : ''} → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payEff*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
     }
   }
 
@@ -15556,7 +15590,9 @@ async function buildDCF(d, _opts={}) {
   };
   const sectorPBMid = SECTOR_PB_MID[d.sector] || null;
   const bvpsFromRatio = d.pb && d.price && d.pb > 0 ? d.price / d.pb : null;
-  const totalEquityStmt = annualData?.bs?.[0]?.total_equity ? parseFloat(annualData.bs[0].total_equity) : null;
+  // Book value = common equity of the NEWEST balance sheet (quarterly or annual) — the screener's P/B basis.
+  const _pbRow = _newestBS(annualData, d.rawTwelveData?.quarterly || null, r => _num(r?.total_equity) != null);
+  const totalEquityStmt = _pbRow ? _rowEqC(_pbRow) : null;
   const bvpsFromStmt = (totalEquityStmt && shareCount) ? totalEquityStmt / shareCount : null;
   const bookValuePS = bvpsFromStmt || bvpsFromRatio;
   // For banks use the Gordon-Growth justified P/B = (ROE − g) ÷ (ke − g), with the SAME g as
@@ -15956,7 +15992,7 @@ async function buildDCF(d, _opts={}) {
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px">Dividend Discount Model — Bank Fair Value</div>
   <div class="mgrid4">
     <div class="mi"><div class="mil" ${T('dy')}>Dividend Yield</div><div class="miv">${(d.dy*100).toFixed(2)}%</div></div>
-    <div class="mi"><div class="mil" ${T('dps')}>DPS (est.)</div><div class="miv">${dps.toFixed(3)} SAR</div></div>
+    <div class="mi"><div class="mil" ${T('dps')}>DPS used (≥ growth-consistent)</div><div class="miv">${dps.toFixed(3)} SAR</div></div>
     <div class="mi"><div class="mil" ${T('payout')}>Payout Ratio</div><div class="miv">${(payoutRatio*100).toFixed(0)}%</div></div>
     <div class="mi"><div class="mil" ${T('roe')}>ROE</div><div class="miv">${(roe*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('sust_g')}>Sustainable Growth (g)</div><div class="miv">${(gSustain*100).toFixed(2)}%</div></div>
