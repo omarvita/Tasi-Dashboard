@@ -89,6 +89,73 @@ AND repository variable `DATA_ENCRYPT` = `1`. Until then the jobs write plain JS
     encrypted file with it and write plain). Change the passphrase: switch off → both jobs run once → change the secret →
     switch on → new passphrase on each device.
 
+## FULL REVIEW #2 — 2026-12-05 (5 reviewers: code, portfolio/security, pipeline, economist, UX) — OWNER: "do all"
+Status: [x] done · [~] partly · [ ] open. Batches in this order; each batch deployed when done. Never name the owner's holdings here.
+Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review2/ (portfolio e2e), review3/ (pipeline), review5/ (UX).
+### B1 Privacy
+- [ ] Market job fetches exactly ONE extra US ticker (`EXTERNAL` in fetch_market_data.mjs) → public snapshot `external.*` + Action log
+  identify a holding. Fix: fetch a broad list of common ETFs (holding not identifiable), log counts only.
+- [ ] Opening Portfolio auto-refreshes linked fund NAVs through public CORS proxies (fund codes leave the device). Make it manual with a
+  note; "Fill All Dividends" note that tickers go through a proxy.
+- [ ] Old fund codes in git history: rewrite NOT done (force-push of main; clones/caches keep copies) — owner informed.
+### B2 Price-history pipeline (scripts/fetch_market_data.mjs, workflows, paper)
+- [ ] CRITICAL: stock closes REPLACED each run (range=5y), never merged → 15 Nov 2026 lost for all stocks; history start drifts forward
+  ~1 day/day. Merge with previous snapshot by trading day (fresh wins), rescale old-only days by the overlap ratio when Yahoo applied a
+  split, refuse a last-close regression; one-off restore of lost days/early history from git history snapshots.
+- [ ] Night runs drop the latest close → signals events flip (40/64 reversed < 36 h), paper/backtest built on a short series (fixed by ↑).
+- [ ] Failure issues: `if: failure() || cancelled()` (timeouts), issue via `gh api` REST + retry (GraphQL fails), 3 push attempts in
+  market/statements/backtest; backtest workflow_run only on success + main.
+- [ ] StockAnalysis rows verified against THEMSELVES on later runs (stored SA rows treated as Yahoo) → compare only Yahoo-sourced values.
+- [ ] Quote dividend yield unchecked (one stock 35.9% with no dividends) → not used for scoring after B4; flag implausible values.
+- [ ] paper.mjs credits any dividend (one event = 63% of price) → same > 50% guard as the page; record corrections.
+- [ ] Unreadable plain previous market snapshot = "none" → index history would shrink to 1 point → throw like the encrypted case.
+- [ ] Paper rebalance can trade on an intraday snapshot → rebalance only on a post-close build.
+- [ ] (low) very old statements still scored without a flag; quote fundamentals carried silently when Yahoo cookie fails.
+### B3 Portfolio data safety (keep Drive schema; additive fields only)
+- [ ] Auto dividends run BEFORE the Drive merge (phone) → doubled with hand entries from another device (210 vs 109 SAR), pushed to
+  Drive; stale share counts. Run only after this session's merge; apply the [−15,+50] d duplicate window inside the merge (manual wins,
+  auto tombstoned); recompute auto amounts from the merged ledger; `_portV3SaveDiv` replaces a nearby auto entry.
+- [ ] Upload before merge (`_portV3GdSave` 4 s after any change) drops the other device's records from the Drive file → no upload until
+  `_portV3GdLoad` succeeded (or no file); save once after the merge if it changed anything.
+- [ ] Asset-detail row actions use the list POSITION → wrong record deleted (+ tombstoned everywhere) after a merge → pass ids; redraw an
+  open asset window after a merge.
+- [ ] Asset fields (name/target/ticker/ccy/unit/autoGold) follow the whole-file savedAt; cleared fields come back → per-field ts (additive).
+- [ ] JSON backup import undone by the other device → tombstone everything not in the file.
+- [ ] ★ watchlist / price-alert removals never stick across devices → removal tombstones (additive).
+- [ ] CSV same-day buy+sell in newest-first files → buys before sells within a date.
+- [ ] (low) alerts list `esc` inside onclick → `_jsArg`; `_appSyncPrefs` after Drive loads; `prefs.myAssets` unused (gold/BTC alerts
+  fire when not held); `sig.v` not checked.
+### B4 Score accuracy (changes scores → regenerate backtest + signals parity)
+- [ ] Live P/E = price ÷ Σ reported EPS → wrong after bonus issues (8010 12.4 vs 18.6; 4004, 4321; 4292 EPS 1000× small) → P/E = cap ÷
+  TTM NI like the backtest; PEG growth also bonus-proof.
+- [ ] Phone price tick / snapshot quote overwrite statement P/E, EPS, P/B, cap, yield (96 Combined change) → quotes give price (+cap) only,
+  derived metrics recomputed with ONE definition.
+- [ ] Dividend yield: live = last FY cash-flow dividends ÷ cap vs backtest = 12-m ex-date dividends ÷ price (50/191 differ > 1.5 pts) →
+  backtest definition live.
+- [ ] Bank DDM: g capped 4% but actual payout kept → D1 = max(DPS, EPS×(1−g/ROE))×(1+g).
+- [ ] Common equity / common earnings: Yahoo StockholdersEquity/NetIncome include bank AT1 sukuk + SEC govt mudaraba → fetch
+  CommonStockEquity + NetIncomeCommonStockholders; non-common equity counted as debt in DCF net debt.
+- [ ] Negative equity treated as missing / seed values used (4240); seed-only fields used live (growth, D/E, current ratio) but null in
+  backtest clones; 9641 semi-annual style misread (compare Dec row with the annual figure); minority interests not deducted in DCF/EV;
+  ROE/P/B/D/E from the last ANNUAL balance sheet when a newer quarter exists.
+- [ ] (unverified) stale share count after a bonus issue for one bank.
+### B5 Clarity
+- [ ] One signal vocabulary everywhere: STRONG BUY ≥75 / BUY 65–74 / HOLD 45–64 / SELL <45 (screener "Watch", radar Accumulate/Avoid,
+  Combined-box legend "70+/50–70" wrong).
+- [ ] Radar vs Strategy card contradict (Accumulate chip + Sell signal); "Next SAR" ignores slots; spike missing from the headline.
+- [ ] Wrong ranks for the first seconds (fair values pending) with no hint; Backtest panel auto re-run freezes the page (ask first).
+- [ ] "What to do today" line on Overview; Strategy card above the radar list; Main-Market-only in Rule settings (default on for new
+  configs); headline backtest numbers follow the selected rule; stock page uses the card's rank/status when held.
+- [ ] Market tiles "Cheap" vs absolute bands; small text on phones; Settings confirmations (reset weights, blank password, Force Reload);
+  guide stale texts (Main-only paragraph, "weekly" backtest, "240+ Main"); changelog readability; formatting nits.
+### B6 Method (lab-tested; only adopted if the both-halves rule holds)
+- [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
+  tie-break on the unrounded score.
+- [ ] Paper record: compare with TASI INCLUDING dividends, show a realistic expectation (+3…+8 %/yr over TASI) next to the in-sample
+  figure, pre-registered stop rule (12-m excess < −12 % or 24-m < −10 %), new track when default weights change.
+- [ ] Sector cap (max 3 per sector) as a lab variant; gold shown as allocation ("no timing evidence"); ERP tile relabel (earnings-yield
+  gap) + implied ERP; liquidity soft flag (< SAR 2 m/day) if volume data allows.
+
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
