@@ -68,8 +68,9 @@ export function personalise(snap, weights, opts) {
   return { v: SIGNALS_SCHEMA, weights: W, assets: snap.assets, stocks };
 }
 
-// Is this event wanted under the rules for this owner's list?
-export function wanted(e, mine, rules) {
+// Is this event wanted under the rules for this owner's list? assets = prefs.myAssets {gold, btc}: gold / Bitcoin
+// radar-zone alerts only for what is held (the page's list: gold holding / spot-bitcoin ETF).
+export function wanted(e, mine, rules, assets) {
   const R = { ...DEFAULT_RULES, ...(rules || {}) };
   const own = e.tk && mine.has(normTk(e.tk));
   switch (e.type) {
@@ -78,7 +79,7 @@ export function wanted(e, mine, rules) {
     case 'rank': return (R.myTop25Out && own && e.dir === 'out') || (R.anyTop25In && e.dir === 'in');
     case 'fv': return R.myFv && own;
     case 'trend': return (R.trendUp && e.dir === 'up') || (R.myTrendDown && own && e.dir === 'down');
-    case 'zone': return !!R.assets;
+    case 'zone': return !!R.assets && !!(assets && assets[e.asset] === true);
     default: return false;   // init / reset / new: housekeeping, never notified
   }
 }
@@ -97,6 +98,9 @@ function waitNote(e, s) {
 // stock that crossed its 200-day average in the same direction within TREND_REPEAT_DAYS is not alerted again (prices
 // hovering around the average). → { alerts:[{tk,type,msg,…}], snap: compact new feed, first }
 export function computeAlerts(prevSnap, sig, prefs, opts) {
+  // A feed of another schema version (the server moved on, this cached app code did not): no alerts and the stored
+  // snapshot is left alone — reading it as v1 would produce garbage alerts.
+  if (!sig || sig.v !== SIGNALS_SCHEMA) return { alerts: [], snap: prevSnap || null, first: false, unsupported: (sig && sig.v != null) ? sig.v : 'missing' };
   const snap = compactSignals(sig);
   if (!prevSnap || prevSnap.v !== SIGNALS_SCHEMA || !prevSnap.stocks) return { alerts: [], snap, first: true };
   if (snap.generated && prevSnap.generated && snap.generated <= prevSnap.generated) return { alerts: [], snap: prevSnap, first: false };
@@ -115,7 +119,7 @@ export function computeAlerts(prevSnap, sig, prefs, opts) {
     if (e.type === 'trend' && (trendOff || recent.has(`${normTk(e.tk)}|${e.dir}`))) continue;
     // Main Market only: Nomu stocks are not alerted unless they are on my own list
     if (PO.mainOnly && e.tk && nextP.stocks[e.tk] && nextP.stocks[e.tk].nomu && !mine.has(normTk(e.tk))) continue;
-    if (!wanted(e, mine, P.rules)) continue;
+    if (!wanted(e, mine, P.rules, P.myAssets)) continue;
     const k = `${e.tk}|${e.type}|${e.kind || ''}`;
     if (seen.has(k)) continue;
     seen.add(k);

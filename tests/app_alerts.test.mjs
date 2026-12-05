@@ -41,12 +41,16 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   next['A.SR'].comp = comp(70, 70, 70, 70, 70);                // A: HOLD → BUY (mine)
   next['Z05.SR'].fvUp = 45;                                    // Z05: fv crossed +30% (not mine)
   const feed = mk(2000, next, { gold: { score: 20, zone: 'avoid' }, btc: { score: 70, zone: 'accumulate' } });
-  const r = computeAlerts(prev, feed, { myTickers: ['a.sr'] });   // case-insensitive list
+  const r = computeAlerts(prev, feed, { myTickers: ['a.sr'], myAssets: { gold: true, btc: false } });   // case-insensitive list; gold held
   const kinds = r.alerts.map(a => `${a.tk}:${a.type}`);
   eq(kinds.includes('A.SR:statement') && kinds.includes('A.SR:signal'), true, 'my stock: new statement + signal change alerted');
   eq(kinds.includes('C.SR:signal'), true, 'any stock turning STRONG BUY is alerted');
   eq(kinds.includes('Z05.SR:fv'), false, 'fair-value crossing of a stock that is not mine is NOT alerted (default rules)');
-  eq(kinds.includes('GOLD:zone'), true, 'gold zone change alerted');
+  eq(kinds.includes('GOLD:zone'), true, 'gold zone change alerted (gold held)');
+  eq(computeAlerts(prev, feed, { myTickers: ['A.SR'] }).alerts.some(a => a.type === 'zone'), false, 'gold zone change NOT alerted when no gold is held (prefs.myAssets missing)');
+  eq(computeAlerts(prev, feed, { myTickers: ['A.SR'], myAssets: { gold: false, btc: true } }).alerts.some(a => a.type === 'zone'), false, 'gold zone change NOT alerted when only a bitcoin ETF is held');
+  const feedB = mk(2000, next, { gold: { score: 40, zone: 'hold' }, btc: { score: 20, zone: 'avoid' } });
+  eq(computeAlerts(prev, feedB, { myTickers: [], myAssets: { gold: false, btc: true } }).alerts.filter(a => a.type === 'zone').map(a => a.tk), ['BTC'], 'bitcoin zone change alerted when a spot-bitcoin ETF is held');
   eq(r.alerts[0].mine, true, 'own stocks come first');
   const r2 = computeAlerts(prev, feed, { myTickers: ['A.SR'], rules: { myStatements: false, anyStrongBuy: false, assets: false } });
   eq(r2.alerts.map(a => `${a.tk}:${a.type}`), ['A.SR:signal'], 'rules switched off are respected');
@@ -120,6 +124,16 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   eq(computeAlerts(prev, feed, { myTickers: ['9601.SR'], mainOnly: true }).alerts.some(a => a.tk === '9601.SR'), true, 'Main Market only: a Nomu stock on my own list is still alerted');
   const pm = personalise(compactSignals(feed), W0, { mainOnly: true });
   eq([pm.stocks['9601.SR'].r, pm.stocks['B.SR'].r], [null, 1], 'Main Market only: Nomu unranked, Main stocks ranked among themselves');
+}
+// a feed of another schema version → no alerts, stored snapshot untouched, reported
+{
+  const prev = compactSignals(mk(1000, base));
+  const v2 = mk(2000, base); v2.v = 2; for (const tk of Object.keys(v2.stocks)) v2.stocks[tk].comp = comp(99, 99, 99, 99, 99);
+  const r = computeAlerts(prev, v2, { myTickers: ['A.SR'], rules: { anyTop25In: true } });
+  eq([r.alerts.length, r.snap === prev, r.unsupported, r.first], [0, true, 2, false], 'feed v2 with this app code: no alerts, previous snapshot kept, unsupported version reported');
+  const nov = mk(2000, base); delete nov.v;
+  eq([computeAlerts(prev, nov, {}).alerts.length, computeAlerts(prev, nov, {}).unsupported], [0, 'missing'], 'feed without a version: no alerts');
+  eq(computeAlerts(null, v2, {}).snap, null, 'unsupported feed on the first check: nothing stored');
 }
 // an older or identical feed never produces alerts (e.g. a cached copy)
 {

@@ -37,9 +37,15 @@ export async function runAlertCheck({ base, notify = false, registration = null 
   if (!res.ok) throw new Error(`signals feed HTTP ${res.status}`);
   const sig = await res.json();
   const prev = await kvGet('lastSnap');
-  const { alerts, snap, first } = computeAlerts(prev, sig, prefs, { log: (await kvGet('alertLog')) || [], nowMs: Date.now() });
-  await kvSet('lastSnap', snap);
+  const { alerts, snap, first, unsupported } = computeAlerts(prev, sig, prefs, { log: (await kvGet('alertLog')) || [], nowMs: Date.now() });
   const now = new Date().toISOString();
+  if (unsupported != null) {   // feed version this app code does not know: nothing stored, nothing alerted — logged and shown in Settings
+    const error = `signals feed version ${unsupported} is not supported by this app version — reload the dashboard to update`;
+    console.warn('[alerts]', error);
+    await kvSet('lastCheck', { t: now, n: 0, generated: sig.generatedISO || null, first: false, bg: !!notify, error });
+    return { alerts: [], generated: sig.generatedISO || null, first: false, notifyError: null, error };
+  }
+  await kvSet('lastSnap', snap);
   const stamped = alerts.map(a => ({ ...a, t: now }));
   if (stamped.length) await kvSet('alertLog', [...stamped, ...((await kvGet('alertLog')) || [])].slice(0, 200));
   await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify });
