@@ -153,6 +153,47 @@ const at = (s, d) => { const i = s.t.findIndex(t => dayIdx(t) === d); return i <
   eq([m.closes, m.timestamps.map(dayIdx)], [[1, 2, 3.1, 4], [0, 1, 2, 3]], 'ETF {closes, timestamps} shape merged the same way');
 }
 
+// ── market-wide Yahoo gap days vs a bar Yahoo removed for ONE stock ──
+{
+  const days = range(0, 40);
+  const prevMap = {}, freshMap = {};
+  for (let k = 0; k < 10; k++) {
+    const tk = `S${k}.SR`, f = d => val(d) + k;
+    prevMap[tk] = ser(days, f);
+    // day 20 missing for EVERY stock (2026-11-15 case); day 30 missing only for S0 (Yahoo removed its placeholder)
+    freshMap[tk] = ser(days.filter(d => d !== 20 && !(k === 0 && d === 30)), f);
+  }
+  const g = (await import('../scripts/lib/closes_merge.mjs')).glitchDays(freshMap);
+  eq([g.has(D0 + 20), g.has(D0 + 30), g.has(D0 + 5)], [true, false, false], 'glitchDays: a day no series has = gap; one series missing (10 %) = not a gap');
+  const { closes, stats } = mergeClosesMap(prevMap, freshMap, Object.keys(prevMap));
+  eq([at(closes['S3.SR'], 20), at(closes['S0.SR'], 20), at(closes['S0.SR'], 30)], [val(20) + 3, val(20), null], 'map: market-wide gap day restored for every stock; the single-stock removed bar is not');
+  eq([stats.keptInner, stats.removed, stats.gapDays], [10, 1, [new Date(ts(20) * 1000).toISOString().slice(0, 10)]], 'map stats: 10 kept on the gap day, 1 removed bar, gap day listed');
+  const line = describeMerge(stats);
+  eq(/1 single-stock bars Yahoo removed not kept/.test(line), true, 'describeMerge mentions removed single-stock bars');
+  // the series-level filter: innerOk false → removed (counted), leading / trailing days never filtered
+  const m = mergeCloseSeries(ser(range(0, 30), val), ser(range(3, 27).filter(d => d !== 10), val), { innerOk: () => false });
+  eq([m.info.removed, m.info.keptLead, m.info.keptTrail, at(m, 10)], [1, 3, 3, null], 'innerOk=false drops only interior days; leading and trailing kept');
+}
+
+// ── one-off restore helper (scripts/restore_closes_from_git.mjs) ──
+{
+  const { fillFromOlderSnapshot, newRestoreAcc, closesSpan } = await import('../scripts/lib/closes_merge.mjs');
+  const mk = (from, to, skip = () => false, f = val) => { const o = {}; for (let k = 0; k < 6; k++) o[`S${k}.SR`] = ser(range(from, to).filter(d => !skip(d, k)), d => f(d) + k); return o; };
+  const cur = { generated: 3, closes: mk(10, 60, (d, k) => d === 40 || (k === 2 && d === 50)), external: { SPY: { p: 1, closes: [5, 6], timestamps: [ts(58), ts(59)] } }, quotes: { x: 1 } };
+  const newer = { closes: mk(5, 55), external: { SPY: { closes: [4, 5], timestamps: [ts(57), ts(58)] } } };    // has day 40 + day 50 for S2
+  const older = { closes: mk(0, 45, () => false, d => val(d) * 2) };                                             // a "split" since: ×2 basis
+  const acc = newRestoreAcc(cur);
+  const keep = JSON.stringify(cur.closes['S1.SR'].c.slice(-10));
+  fillFromOlderSnapshot(cur, newer, acc); fillFromOlderSnapshot(cur, older, acc);
+  eq([at(cur.closes['S1.SR'], 40), at(cur.closes['S2.SR'], 50)], [val(40) + 1, null], 'restore: market-wide gap day filled from the newest snapshot; single-stock removed bar not');
+  eq([dayIdx(cur.closes['S0.SR'].t[0]), at(cur.closes['S0.SR'], 7)], [0, val(7)], 'restore: older history filled (newest snapshot first wins day 7)');
+  eq(Math.abs(at(cur.closes['S0.SR'], 2) / ((val(2) * 2) * (val(12) / (val(12) * 2))) - 1) < 0.01, true, 'restore: days only in an older snapshot on another basis are rescaled onto today\'s');
+  eq(JSON.stringify(cur.closes['S1.SR'].c.slice(-10)), keep, 'restore: the current file\'s own values never change');
+  eq([cur.external.SPY.closes, cur.external.SPY.timestamps.map(dayIdx), cur.external.SPY.p, cur.quotes], [[4, 5, 6], [57, 58, 59], 1, { x: 1 }], 'restore: ETF closes filled, other fields untouched');
+  eq([acc.snaps, acc.days[new Date(ts(40) * 1000).toISOString().slice(0, 10)], acc.stocks['S0.SR']], [2, 6, 11], 'restore stats: snapshots read, stocks per restored day, days per stock');
+  eq(closesSpan(cur.closes).first, new Date(ts(0) * 1000).toISOString().slice(0, 10), 'closesSpan: earliest first close');
+}
+
 // ── real data: a git-history snapshot + the committed one (no network) ──
 {
   const cur = JSON.parse(readFileSync(join(ROOT, 'data', 'market_snapshot.json'), 'utf8'));
