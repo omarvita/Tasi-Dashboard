@@ -1246,6 +1246,8 @@ await import('./paper.test.mjs');
 await import('./market_valuation.test.mjs');
 // quarterly GDP for the Buffett indicator: IMF SDMX decoding, validation, merge/carry, 100-day lag, fallback order
 await import('./gdp.test.mjs');
+// stock / ETF daily closes merged by trading day with the previous snapshot (never lose a day; split rescale)
+await import('./closes_merge.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
