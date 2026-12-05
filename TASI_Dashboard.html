@@ -1319,18 +1319,112 @@ function _pv3TotalBought(a) {
 // the first migration ever changes it.
 function _pv3NormalizeAll(pf, opts = {}) {
   if (!pf?.assets) return;
-  let migrated = false;
+  let migrated = false, backedUp = false;
   for (const [id, a] of Object.entries(pf.assets)) {
     const needs = (a.history || []).some(h => !h.t || !h.id) || (a.dividends || []).some(d => !d.id);
-    if (needs && opts.backup && !migrated) {
+    if (needs && opts.backup && !backedUp) {
+      backedUp = true;
       try { if (!localStorage.getItem('TASI_portfolio_v3_backup_ledger'))
         localStorage.setItem('TASI_portfolio_v3_backup_ledger', JSON.stringify({ savedAt: Date.now(), data: pf })); } catch(e) {}
     }
     if (needs) migrated = _pv3MigrateAsset(id, a) || migrated;
     _pv3Rebuild(a);
     _pv3FundNavFromTrades(a);
+    if (_pv3AutoDivReconcile(a, Date.now())) migrated = true;   // automatic dividends follow the ledger / hand entries
   }
   return migrated;
+}
+
+// ── Automatic dividends: shared rules (also applied inside the Drive merge) ──────────────────────────
+// An automatic entry (id 'ad' + EX-date, auto:true) and a dividend recorded by hand from 15 days before to 50 days
+// after that EX-date are the same payment (hand entries are often dated on the payment day): the hand entry wins and
+// the automatic one is tombstoned (delDivs), so every device drops it. The automatic amount follows the ledger —
+// shares held the day before the ex-date × the amount per share — so a backdated buy, or the other device's trades
+// arriving with a Drive merge, correct it. Additive fields on automatic entries: ex (ex-date), sh (shares), payEst.
+function _pv3DayNum(iso) { const x = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z'); return isFinite(x) ? Math.round(x / 864e5) : NaN; }
+function _pv3IsoShift(iso, days) { return new Date(Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z') + days * 864e5).toISOString().slice(0, 10); }
+function _pv3AutoEx(dv) {   // ex-date of an automatic entry: its `ex` field, else from the id 'adYYYYMMDD', else its date
+  if (dv && /^\d{4}-\d{2}-\d{2}$/.test(dv.ex || '')) return dv.ex;
+  const m = /^ad(\d{4})(\d{2})(\d{2})$/.exec((dv && dv.id) || '');
+  return m ? m[1] + '-' + m[2] + '-' + m[3] : String((dv && dv.d) || '').slice(0, 10);
+}
+function _pv3SameDivWindow(handIso, exIso) {   // hand entry dated within [−15, +50] days of the ex-date
+  const y = _pv3DayNum(handIso), x = _pv3DayNum(exIso);
+  return isFinite(y) && isFinite(x) && y - x >= -15 && y - x <= 50;
+}
+function _pv3AutoShares(dv) {   // shares an automatic entry was computed with (field sh; older entries: from the note)
+  if (dv && dv.sh > 0) return +dv.sh;
+  const m = /\(([\d.]+) sh ×/.exec((dv && dv.note) || '');
+  return m && +m[1] > 0 ? +m[1] : null;
+}
+function _pv3AutoDivNote(sh, per, payEst) {
+  return 'Auto · server dividend data (' + sh + ' sh × ' + (+per).toFixed(4) + ')' + (payEst ? ' · ≈ estimated payment date' : '');
+}
+// → number of changes. Needs a rebuilt ledger (_pv3Rebuild) for the share counts.
+function _pv3AutoDivReconcile(a, nowMs) {
+  const divs = a && a.dividends;
+  if (!Array.isArray(divs) || !divs.some(d => d && d.auto)) return 0;
+  const hand = divs.filter(d => d && !d.auto && d.d);
+  let changed = 0; const keep = [];
+  for (const dv of divs) {
+    if (!dv || !dv.auto) { keep.push(dv); continue; }
+    const ex = _pv3AutoEx(dv);
+    if (hand.some(h => _pv3SameDivWindow(h.d, ex))) {   // recorded by hand → the hand entry counts, the automatic one goes everywhere
+      if (dv.id) { a.delDivs = Array.isArray(a.delDivs) ? a.delDivs : []; if (!a.delDivs.includes(dv.id)) a.delDivs.push(dv.id); }
+      changed++; continue;
+    }
+    const sh = _portV3SharesAt(a, _pv3IsoShift(ex, -1));
+    if (!(sh > 0)) { changed++; continue; }   // not entitled under this ledger (no tombstone: a backdated buy brings it back)
+    const sh0 = _pv3AutoShares(dv);
+    if (sh0 > 0 && Math.abs(sh - sh0) > 1e-6) {
+      const per = dv.amount > 0 ? dv.amount / sh0 : (+dv.perUnit || 0);
+      if (per > 0) {
+        dv.amount = +(per * sh).toFixed(2); dv.sh = sh; dv.perUnit = +per.toFixed(4);
+        dv.note = _pv3AutoDivNote(sh, per, dv.payEst); dv.ts = nowMs || Date.now(); changed++;
+      }
+    }
+    keep.push(dv);
+  }
+  if (keep.length !== divs.length) a.dividends = keep;
+  return changed;
+}
+
+// ── Asset fields you edit (target, a linked fund's ticker, name…) ─────────────────────────────────────
+// Each carries its own edit time in `fts` {field: ms} (ADDITIVE): the Drive merge takes every field from the side
+// that changed it last, not from the copy saved last (a stale device used to bring old values back). A cleared field
+// is stored as null — not deleted — so the clear survives a merge. Fields without a time on either side follow the
+// copy saved more recently (the old rule).
+function _pv3SetField(a, k, v) {
+  a[k] = (v === undefined || v === '') ? null : v;
+  if (!a.fts || typeof a.fts !== 'object' || Array.isArray(a.fts)) a.fts = {};
+  a.fts[k] = Date.now();
+}
+function _pv3IsRecordKey(k) {   // asset keys merged by their own rules, never by `fts`
+  return k === 'history' || k === 'dividends' || k === 'delRows' || k === 'delDivs' || k === 'holding' || k === 'ledgerIssues'
+    || k === 'navPrice' || k === 'navDate' || k === 'fts' || k === 'createdAt' || k === '__proto__';
+}
+
+// Content of a portfolio as the Drive copy would hold it (derived numbers and order left out) — the same text means
+// nothing to upload after a merge.
+function _pv3SyncSig(pf) {
+  const canon = v => {
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+    return JSON.stringify(v === undefined ? null : v);
+  };
+  const byId = (x, y) => String((x && x.id) || '').localeCompare(String((y && y.id) || ''));
+  const assets = {};
+  for (const [id, a] of Object.entries((pf && pf.assets) || {})) {
+    if (!a || typeof a !== 'object') { assets[id] = a; continue; }
+    const o = {};
+    for (const k of Object.keys(a)) if (k !== 'holding' && k !== 'ledgerIssues') o[k] = a[k];
+    o.history = (a.history || []).map(h => { const x = { ...h }; delete x.qty; delete x.cost; delete x.mv; delete x.reinvest; delete x.reinvestAmt; delete x.nav; return x; }).sort(byId);
+    o.dividends = (a.dividends || []).slice().sort(byId);
+    if (a.delRows) o.delRows = a.delRows.slice().sort();
+    if (a.delDivs) o.delDivs = a.delDivs.slice().sort();
+    assets[id] = o;
+  }
+  return canon({ fx: (pf && pf.fx) || {}, zakat: (pf && pf.zakat) || null, deletedAssets: (pf && pf.deletedAssets) || {}, assets });
 }
 
 function _portV3LoadLS() {
@@ -1384,9 +1478,11 @@ async function _portV3GdSave() {
 // day used to collapse into one). Deletions are kept as tombstones (`delRows`, `delDivs`
 // per asset, `deletedAssets` at the top level) so a record deleted on one device is not
 // resurrected by the other. When both sides edited the same record, the newer edit (`ts`)
-// wins; with no timestamps, the copy saved more recently wins. Scalar asset fields (name,
-// ticker, target…) come from the more recently saved copy. Afterwards every asset is
-// replayed (_pv3Rebuild) so qty/cost/holding are consistent with the merged transactions.
+// wins; with no timestamps, the copy saved more recently wins. Asset fields you edit (name,
+// ticker, target…) are taken field by field from the side that changed them last (`fts`
+// edit times; fields without one follow the copy saved more recently). Afterwards every asset
+// is replayed (_pv3Rebuild) so qty/cost/holding are consistent with the merged transactions,
+// and automatic dividends are reconciled with hand entries / the merged ledger.
 function _portV3MergeData(local, remote) {
   if (!remote?.schema || !remote?.assets) return local || remote;
   if (!local?.schema || !local?.assets) return remote;
@@ -1431,10 +1527,25 @@ function _portV3MergeData(local, remote) {
       navDate:  useRemoteNav ? (r.navDate ||l.navDate)  : l.navDate,
       history,
     };
+    // Edited fields: the side that changed each one last wins (a time beats no time; equal → copy saved last).
+    const isO = o => o && typeof o === 'object' && !Array.isArray(o);
+    const fl = isO(l.fts) ? l.fts : {}, fr = isO(r.fts) ? r.fts : {}, fts = {};
+    for (const k of new Set([...Object.keys(fl), ...Object.keys(fr)])) {
+      if (_pv3IsRecordKey(k)) continue;
+      const tl = +fl[k] || 0, tr = +fr[k] || 0;
+      const src = tl === tr ? (localNewer ? l : r) : (tl > tr ? l : r);
+      fts[k] = Math.max(tl, tr);
+      if (Object.prototype.hasOwnProperty.call(src, k)) asset[k] = src[k]; else delete asset[k];
+    }
+    if (Object.keys(fts).length) asset.fts = fts; else delete asset.fts;
+    const cAt = Math.max(+l.createdAt || 0, +r.createdAt || 0);   // a re-created copy keeps its (newer) creation time
+    if (cAt) asset.createdAt = cAt; else delete asset.createdAt;
     if (dividends.length) asset.dividends = dividends; else delete asset.dividends;
     if (delRows.length) asset.delRows = delRows; else delete asset.delRows;
     if (delDivs.length) asset.delDivs = delDivs; else delete asset.delDivs;
     _pv3Rebuild(asset);
+    _pv3AutoDivReconcile(asset, Date.now());   // hand entry within the window wins (auto tombstoned); amounts follow the merged ledger
+    if (asset.delDivs && asset.delDivs.length > 500) asset.delDivs = asset.delDivs.slice(-500);
     merged.assets[id] = asset;
   }
   return merged;
@@ -5703,11 +5814,11 @@ async function _portV3LinkFundSym(id, sym) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   sym = (sym || '').trim().toUpperCase();
   const msg = document.getElementById('pv3-fund-sym-msg');
-  if (!sym) { a.ticker = undefined; _portV3PersistLS(); if (msg) msg.textContent = 'Unlinked.'; return; }
+  if (!sym) { _pv3SetField(a, 'ticker', null); _portV3PersistLS(); if (msg) msg.textContent = 'Unlinked.'; return; }
   if (msg) { msg.style.color = 'var(--tx3)'; msg.textContent = '⏳ fetching…'; }
   const r = await _portV3FetchFundNav(sym);
   if (!r) { if (msg) { msg.style.color = 'var(--amb)'; msg.textContent = '⚠ no quote for ' + sym; } return; }
-  a.ticker = sym;
+  _pv3SetField(a, 'ticker', sym);
   a.navPrice = r.p; a.navDate = _pv3LocalISO();
   _portV3PersistLS();
   if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ ' + r.name + ' · ' + r.p.toFixed(2) + ' SAR'; }
@@ -5830,7 +5941,8 @@ function _portV3SaveTxn(id) {
 function _portV3SetTarget(id, val) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const p = parseFloat(val);
-  if (val === '' || val == null || isNaN(p) || p <= 0) { delete a.target; } else { a.target = +p.toFixed(2); }
+  // stored with its edit time (fts) so the Drive merge keeps the newest target; a cleared target stays cleared (null)
+  _pv3SetField(a, 'target', (val === '' || val == null || isNaN(p) || p <= 0) ? null : +p.toFixed(2));
   _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
   showToast('✓ Target allocation updated');
 }
