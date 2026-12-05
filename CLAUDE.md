@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85; backtest.test.mjs now 386) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 388) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -164,8 +164,9 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
 - [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
   tie-break on the unrounded score.
-- [ ] Paper record: compare with TASI INCLUDING dividends, show a realistic expectation (+3…+8 %/yr over TASI) next to the in-sample
-  figure, pre-registered stop rule (12-m excess < −12 % or 24-m < −10 %), new track when default weights change.
+- [x] (v20261205h) Live tab: `_paperVsTasiTR` (TASI × (1+_pv3TasiYieldNow().y)^yrs; `tasiTR`, `excess`), card "TASI + dividends",
+  realistic expectation text, stop rule `_PAPER_STOP` 12 m < −12 pts / 24 m < −10 pts on trailing windows (ready dates shown);
+  tests/paper_view.test.mjs (7). [ ] new track when default weights change (paper.mjs; today only a `notes` entry).
 - [ ] Sector cap (max 3 per sector) as a lab variant; gold shown as allocation ("no timing evidence"); [x] ERP tile relabel (earnings-yield
   gap) + implied ERP (v20261205c); liquidity soft flag (< SAR 2 m/day) if volume data allows.
 
