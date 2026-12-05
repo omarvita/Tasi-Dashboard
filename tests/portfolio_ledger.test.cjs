@@ -310,7 +310,7 @@ delete global.allData; delete global.tasiIndex;
   const keepFar = mkA([autoD('2026-11-17', 33.93, 100), { id: 'h2', ts: 1, d: '2027-03-01', amount: 40 }]); _pv3Rebuild(keepFar);
   ok(_pv3AutoDivReconcile(keepFar, 1) === 0 && keepFar.dividends.length === 2, 'hand entry for another dividend (outside the window) leaves the automatic one alone, nothing changed');
   const est = mkA([autoD('2026-11-17', 33.93, 100, { d: '2026-12-08', ex: '2026-11-17', payEst: true, sh: 100 })]); est.history.push({ id: 'b2', ts: 2, d: '2026-11-16', t: 'buy', u: 50, price: 25 }); _pv3Rebuild(est); _pv3AutoDivReconcile(est, 1);
-  ok(est.dividends[0].amount === 50.9 && est.dividends[0].d === '2026-12-08' && /estimated payment date/.test(est.dividends[0].note), 'entitlement counted the day before the EX-date (150 sh), even when the entry is dated on the payment day');
+  ok(Math.abs(est.dividends[0].amount - 50.895) < 0.006 && est.dividends[0].sh === 150 && est.dividends[0].d === '2026-12-08' && /estimated payment date/.test(est.dividends[0].note), 'entitlement counted the day before the EX-date (150 sh), even when the entry is dated on the payment day');
 }
 // ── B3: asset fields merge field by field (fts edit times), cleared fields stay cleared ──
 { const mk = (savedAt, a) => ({ schema: 3, savedAt, assets: { A: { ccy: 'SAR', type: 'tasi', history: [{ id: 'r1', d: '2025-01-05', t: 'buy', u: 1, price: 1 }], ...a } } });
@@ -319,9 +319,9 @@ delete global.allData; delete global.tasiIndex;
   const m1 = _portV3MergeData(clone(ph), clone(pc)).assets.A;
   ok(m1.name === 'New name' && m1.target === 25 && m1.fts.target === 4000, 'fields: the PC edit (fts) wins over the copy saved later with old values (was "Old name" / 10)');
   const pc2 = mk(7000, { name: 'New name', target: null, fts: { name: 4000, target: 6500 } });
-  const m2 = _portV3MergeData(clone(ph), clone(pc2)).assets.A;
+  const M2 = _portV3MergeData(clone(ph), clone(pc2)), m2 = M2.assets.A;
   ok(m2.target === null && Object.prototype.hasOwnProperty.call(m2, 'target'), 'fields: target cleared on the PC (null + time) stays cleared after the merge (was resurrected as 10)');
-  const m2b = _portV3MergeData(clone(m2), clone(mk(9000, { name: 'Old name', target: 10 }))).assets.A;
+  const m2b = _portV3MergeData(clone(M2), clone(mk(9000, { name: 'Old name', target: 10 }))).assets.A;
   ok(m2b.target === null && m2b.name === 'New name', 'fields: a later merge with an old copy (no times, saved later) does not bring the cleared target back');
   const both = _portV3MergeData(clone(mk(9000, { target: 11, fts: { target: 100 } })), clone(mk(1000, { target: 22, fts: { target: 200 } }))).assets.A;
   ok(both.target === 22, 'fields: both sides timed → the newer edit wins even from the copy saved earlier');
