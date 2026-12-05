@@ -25249,7 +25249,7 @@ async function _appRenderSettings() {
   h += '<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6">'
      + 'Notifications: ' + (perm === 'granted' ? 'allowed' : perm === 'denied' ? 'blocked (allow them in the browser/app settings)' : perm === 'unsupported' ? 'not supported here' : 'not asked yet')
      + ' · Background check: ' + (!bgSupported ? 'not available in this browser — alerts are checked whenever you open the app' : (tags && tags.indexOf('tasi-alerts') >= 0 ? 'on (about once a day — Android decides the timing)' : (installed ? 'off' : 'needs the installed app')))
-     + (last ? ' · Last check: ' + esc(new Date(last.t).toLocaleString()) + (last.first ? ' (first check — alerts start from the next update)' : ' — ' + last.n + ' new') : '')
+     + (last ? ' · Last check: ' + esc(new Date(last.t).toLocaleString()) + (last.error ? ' — ⚠ ' + esc(last.error) : last.first ? ' (first check — alerts start from the next update)' : ' — ' + last.n + ' new') : '')
      + '<br>Your list: ' + L.myTickers.length + ' stocks (holdings + ★ watchlist)' + (L.myAssets.gold ? ' + gold' : '') + (L.myAssets.btc ? ' + Bitcoin ETF' : '') + ' — kept on this device only.</div>';
   const R = (P && P.rules) || {};
   h += '<div style="margin:8px 0 4px;display:grid;gap:4px">' + _APP_RULES.map(function (r) {
@@ -25257,7 +25257,7 @@ async function _appRenderSettings() {
   }).join('') + '</div>';
   if (log.length) {
     h += '<div style="font-family:var(--mono);font-size:9px;color:var(--acc);margin-top:8px">RECENT ALERTS</div><div style="max-height:220px;overflow:auto">' + log.slice(0, 20).map(function (a) {
-      const open = a.tk && /\.SR$/.test(a.tk) ? ' style="cursor:pointer" onclick="hideSettings();openModalByTicker(\'' + esc(a.tk) + '\')"' : '';
+      const open = a.tk && /\.SR$/.test(a.tk) ? ' style="cursor:pointer" onclick="hideSettings();openModalByTicker(' + _jsArg(a.tk) + ')"' : '';
       return '<div' + open + ' class="sp-desc" style="margin:3px 0;padding:4px 0;border-bottom:1px solid var(--b1)">' + esc(a.msg || '') + ' <span style="color:var(--tx3);font-size:9px">' + esc(new Date(a.t).toLocaleDateString()) + '</span></div>';
     }).join('') + '</div>';
   } else h += '<div class="sp-desc" style="color:var(--tx3);margin-top:6px">No alerts yet. They appear here (and as notifications when alerts are on) after the server data changes.</div>';
@@ -25297,7 +25297,7 @@ async function _appCheckNow() {
   try {
     _appSyncPrefs(); await new Promise(function (r) { setTimeout(r, 450); });
     let r;
-    try { r = await _appAsk('check'); } catch (e) { const m = await _appMod(); const x = await m.runAlertCheck({ base: _appBase(), notify: false }); r = { ok: true, n: x.alerts.length, first: x.first }; }
+    try { r = await _appAsk('check'); } catch (e) { const m = await _appMod(); const x = await m.runAlertCheck({ base: _appBase(), notify: false }); r = { ok: !x.error, error: x.error, n: x.alerts.length, first: x.first }; }
     showToast(r && r.ok ? (r.first ? 'First check done — alerts start from the next server update' : (r.n ? '🔔 ' + r.n + ' new alert' + (r.n > 1 ? 's' : '') : 'No new alerts')) : 'Check failed: ' + (r && r.error));
   } catch (e) { showToast('Check failed: ' + (e && e.message || e)); }
   _appRenderSettings();
