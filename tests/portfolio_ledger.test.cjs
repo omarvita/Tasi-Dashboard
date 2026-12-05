@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
@@ -332,5 +332,60 @@ delete global.allData; delete global.tasiIndex;
   ok(_portV3MergeData(clone(c2), clone(c1)).assets.A.createdAt === 5000 && _portV3MergeData(clone(c1), clone(c2)).assets.A.createdAt === 5000, 'merge keeps the newer createdAt of a re-created asset (an older one would let an old tombstone delete it later)');
   ok(_pv3SyncSig(_portV3MergeData(clone(pc), clone(pc))) === _pv3SyncSig(clone(pc)), 'sync signature: merging a copy with itself = nothing to upload');
 }
+
+// ── B3 item 9 (owner 2026-12-05): automatic dividends dated on the PAYMENT day ──
+{ const sec = iso => Date.parse(iso + 'T06:00:00Z') / 1000;   // Yahoo-style timestamps (seconds, market morning)
+  const A0 = () => { const a = { type: 'tasi', ccy: 'SAR', ticker: '2222.SR', history: [{ id: 'b1', ts: 1, d: '2025-01-05', t: 'buy', u: 100, price: 28 }], dividends: [] }; _pv3Rebuild(a); return a; };
+  const run = (assets, today, ev, pairs, since) => _pv3AutoDivPass(assets, { today, since: since || '2026-01-01', now: 5e12, events: () => ev, pairs: () => pairs || [], fx: () => 1 });
+  const EV = [[sec('2026-11-17'), 0.3393]];
+  // known payment date
+  { const A = A0(); const r = run({ A }, '2026-12-05', EV, [[sec('2026-11-17'), sec('2026-12-02')]]); const d = A.dividends[0];
+    ok(r.n === 1 && d.id === 'ad20261117' && d.d === '2026-12-02' && d.ex === '2026-11-17' && !d.payEst && d.amount === 33.93 && d.sh === 100,
+      'pay date known: entry dated on the payment day 2026-12-02 (id/ex = ex-date 2026-11-17), 100 sh × 0.3393 = 33.93'); }
+  // not added before its payment date
+  { const A = A0(); const r = run({ A }, '2026-12-01', EV, [[sec('2026-11-17'), sec('2026-12-02')]]);
+    ok(r.n === 0 && !A.dividends.length, 'not added before its payment date (today 2026-12-01, paid 2026-12-02)'); }
+  // estimate from the stock's own lag (median of 14 / 16 / 30 = 16 days)
+  { const A = A0(); const pairs = [[sec('2025-05-10'), sec('2025-05-24')], [sec('2025-08-10'), sec('2025-08-26')], [sec('2026-02-10'), sec('2026-03-12')]];
+    run({ A }, '2026-12-05', EV, pairs); const d = A.dividends[0];
+    ok(d && d.d === '2026-12-03' && d.payEst === true && /≈ estimated payment date/.test(d.note), 'no pay date: estimated from the stock\'s own median ex→pay lag (16 d → 2026-12-03), payEst + note'); }
+  // default +21 days
+  { const A = A0(); const r1 = run({ A }, '2026-12-07', EV, []);
+    ok(r1.n === 0, 'no pay dates at all: +21 days → not added before 2026-12-08');
+    run({ A }, '2026-12-08', EV, []); const d = A.dividends[0];
+    ok(d && d.d === '2026-12-08' && d.payEst === true, 'no pay dates at all: dated ex-date + 21 days (2026-12-08), marked estimated');
+    // later correction: the real date arrives → moved, same id, newer ts, no longer estimated
+    const r2 = _pv3AutoDivPass({ A }, { today: '2026-12-09', since: '2026-01-01', now: 6e12, events: () => EV, pairs: () => [[sec('2026-11-17'), sec('2026-12-03')]], fx: () => 1 });
+    ok(r2.moved === 1 && A.dividends.length === 1 && A.dividends[0].id === 'ad20261117' && A.dividends[0].d === '2026-12-03' && !A.dividends[0].payEst && A.dividends[0].ts === 6e12 && !/estimated/.test(A.dividends[0].note),
+      'real payment date arrives later: entry moved to it, same id, ts updated (Drive merge carries it), no longer estimated');
+    const r3 = _pv3AutoDivPass({ A }, { today: '2026-12-10', since: '2026-01-01', now: 7e12, events: () => EV, pairs: () => [[sec('2026-11-17'), sec('2026-12-03')]], fx: () => 1 });
+    ok(r3.moved === 0 && r3.n === 0 && A.dividends[0].ts === 6e12, 'second pass: nothing changes (idempotent)'); }
+  // existing entries recorded on the EX-date (feature live since 2026-12-03) are moved — never into the future
+  { const old = () => ({ id: 'ad20261117', ts: 1, d: '2026-11-17', amount: 33.93, perUnit: 0.3393, auto: true, note: 'Auto · server dividend data (100 sh × 0.3393)' });
+    const A = A0(); A.dividends = [old()]; const r = run({ A }, '2026-12-05', EV, []);
+    ok(r.moved === 0 && A.dividends[0].d === '2026-11-17', 'old ex-dated entry whose estimated payment day (2026-12-08) is still ahead: left on its ex-date until then');
+    run({ A }, '2026-12-08', EV, []);
+    ok(A.dividends[0].d === '2026-12-08' && A.dividends[0].payEst && A.dividends[0].ex === '2026-11-17' && A.dividends[0].sh === 100, 'old ex-dated entry moved to its estimated payment day once it has passed (id kept, ex/sh filled in)');
+    const B = A0(); B.dividends = [old()]; run({ B }, '2026-12-05', EV, [[sec('2026-11-17'), sec('2026-12-01')]]);
+    ok(B.dividends[0].d === '2026-12-01' && !B.dividends[0].payEst, 'old ex-dated entry moved to its real payment day when known'); }
+  // entitlement still by the EX-date
+  { const A = A0(); A.history.push({ id: 'b2', ts: 2, d: '2026-11-17', t: 'buy', u: 50, price: 25 }, { id: 'b3', ts: 3, d: '2026-11-25', t: 'buy', u: 30, price: 25 }); _pv3Rebuild(A);
+    run({ A }, '2026-12-05', EV, [[sec('2026-11-17'), sec('2026-12-02')]]);
+    ok(A.dividends[0].sh === 100 && A.dividends[0].amount === 33.93, 'entitlement by ex-date: shares bought ON the ex-date or between ex-date and payment are not counted (100 sh)'); }
+  // hand entry dated on the payment day (35 days after the ex-date) → no automatic one; tombstone respected
+  { const A = A0(); A.dividends = [{ id: 'h', ts: 1, d: '2026-12-22', amount: 33.93 }]; run({ A }, '2026-12-30', EV, [[sec('2026-11-17'), sec('2026-12-22')]]);
+    ok(A.dividends.length === 1 && A.dividends[0].id === 'h', 'hand entry dated on the payment day (+35 d after ex) = the same dividend → nothing added');
+    const B = A0(); B.delDivs = ['ad20261117']; run({ B }, '2026-12-30', EV, []);
+    ok(!B.dividends.length, 'deleted automatic entry stays deleted'); }
+  // pay-date lookup edge cases
+  ok(_pv3PayDateFor('2026-11-17', [[sec('2026-11-18'), sec('2026-12-02')]]).est === false && _pv3PayDateFor('2026-11-17', [[sec('2026-11-19'), sec('2026-12-02')]]).est === true,
+    'pay-date pair matched within ±1 day of the ex-date only');
+  ok(_pv3PayDateFor('2026-11-17', [[sec('2026-11-17'), sec('2026-11-10')]]).d === '2026-12-08', 'implausible pair (paid before the ex-date) ignored → +21 days');
+}
+// ── B3 item 3: row actions find records by id ──
+{ const L = [{ id: 'b1', d: '2025-01-05' }, { id: 'pcB', d: '2025-03-01' }, { id: 'b2', d: '2025-06-01' }];
+  ok(_pv3RecIdx(L, 'b2') === 2 && _pv3RecIdx(L, 'gone') === -1 && _pv3RecIdx(L, '') === -1 && _pv3RecIdx(null, 'b2') === -1, 'record lookup by id (a removed record → −1, never another row)');
+  ok(_pv3RowLabel({ t: 'buy', u: 50, price: 26, d: '2025-06-01' }, {}) === 'Buy 50 units @ 26.00 on 2025-06-01' && /^NAV \/ price update 11\.20 on 2026-01-01$/.test(_pv3RowLabel({ t: 'nav', price: 11.2, d: '2026-01-01' }, {})),
+    'confirm text names the record actually deleted (kind, units, price, date)'); }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

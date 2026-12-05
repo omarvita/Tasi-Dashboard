@@ -1447,9 +1447,14 @@ function _portV3PersistLS() {
   _portV3SaveTimer = setTimeout(_portV3GdSave, 4000);
 }
 
+// Uploads wait until THIS session has read and merged the Drive copy (or found there is none): a phone that uploaded
+// its stale copy first (4 s after any change) replaced the other device's records in the Drive file. The merge then
+// saves once by itself if it changed anything (_pv3GdLoadRun). Reset when the Drive token is renewed.
+let _pv3GdMerged = false;
 async function _portV3GdSave() {
-  if (!GD_TOKEN || !portfolioV3) return;
-  _portV3SaveTimer = null;
+  if (!GD_TOKEN || !portfolioV3) return false;
+  clearTimeout(_portV3SaveTimer); _portV3SaveTimer = null;
+  if (!_pv3GdMerged) { _portV3GdLoad(); return false; }   // merge first — the load uploads the merged result itself
   try {
     const body = JSON.stringify({ ...portfolioV3, savedAt: Date.now() });
     const form = new FormData();
@@ -1464,13 +1469,36 @@ async function _portV3GdSave() {
     if (res.ok) {
       if (!_portV3FileId) { const m = await res.json().catch(()=>({})); if (m?.id) { _portV3FileId = m.id; localStorage.setItem('TASI_portv3_gd_id', m.id); } }
       console.log('[GD] Portfolio v3 saved');
+      return true;
     } else if (res.status === 401) {
-      GD_TOKEN = null; sessionStorage.removeItem('TASI_gd_token'); updateGDStatus();
+      _pv3GdTokenLost();
     } else if (res.status === 404 || res.status === 410) {
       _portV3FileId = null; localStorage.removeItem('TASI_portv3_gd_id');
+      _pv3GdMerged = false;   // the file is gone — look again (another device may have made a new one) before writing
       clearTimeout(_portV3SaveTimer); _portV3SaveTimer = setTimeout(_portV3GdSave, 2000);
     }
   } catch(e) { console.warn('_portV3GdSave:', e); }
+  return false;
+}
+function _pv3GdTokenLost() {
+  GD_TOKEN = null; _pv3GdMerged = false; _prefsSynced = false;
+  try { sessionStorage.removeItem('TASI_gd_token'); } catch (e) {}
+  try { updateGDStatus(); } catch (e) {}
+  try { _gdArmAutoReconnect(); } catch (e) {}
+}
+// ☁ Save to Drive (Tools tab): merge first, then upload — never overwrite the Drive copy unread.
+async function _portV3GdSaveNow() {
+  if (!GD_TOKEN) { showToast('Connect Google Drive first (⚙ Settings)'); return; }
+  if (!_pv3GdMerged) {
+    await _portV3GdLoad();
+    if (!_pv3GdMerged) {
+      if (!GD_TOKEN) { showToast('⚠ Google Drive session ended — tap again to reconnect, then save'); return; }
+      if (!confirm('The portfolio file on Google Drive could not be read (network, or the file is damaged).\n\nOverwrite it with this device\'s portfolio? Records that only exist in the Drive copy would be lost.')) { showToast('Not saved'); return; }
+      _pv3GdMerged = true;
+    }
+  }
+  const ok = await _portV3GdSave();
+  showToast(ok ? '✓ Saved to Google Drive' : '⚠ Could not save to Google Drive — try again');
 }
 
 // Deep merge two portfolio v3 objects (this device vs the Drive copy).
@@ -1551,32 +1579,67 @@ function _portV3MergeData(local, remote) {
   return merged;
 }
 
-async function _portV3GdLoad() {
-  if (!GD_TOKEN) return false;
+// Read the Drive copy and merge it into this device's portfolio. One run at a time; marks the session merged (uploads
+// allowed), saves once if the merge changed anything, then runs what waited for it (automatic dividends, alert list,
+// open windows). A Drive search that returns no file also counts (this device's copy becomes the first one).
+let _pv3GdLoadP = null;
+function _portV3GdLoad() {
+  if (!GD_TOKEN) return Promise.resolve(false);
+  if (!_pv3GdLoadP) _pv3GdLoadP = _pv3GdLoadRun(false).finally(() => { _pv3GdLoadP = null; });
+  return _pv3GdLoadP;
+}
+async function _pv3GdLoadRun(retried) {
   try {
+    const H = { Authorization: `Bearer ${GD_TOKEN}` };
     let fileId = _portV3FileId;
     if (!fileId) {
       const sr = await fetch(
         `https://www.googleapis.com/drive/v3/files?q=name%3D'TASI_portfolio_v3.json'%20and%20trashed%3Dfalse&fields=files(id,modifiedTime)`,
-        { headers: { Authorization: `Bearer ${GD_TOKEN}` }, signal: AbortSignal.timeout(8000) }
+        { headers: H, signal: AbortSignal.timeout(8000) }
       );
-      const sj = await sr.json().catch(()=>({}));
-      if (sj.files?.length) { fileId = sj.files[0].id; _portV3FileId = fileId; localStorage.setItem('TASI_portv3_gd_id', fileId); }
+      if (sr.status === 401) { _pv3GdTokenLost(); return false; }
+      if (!sr.ok) return false;
+      const sj = await sr.json().catch(() => null);
+      if (!sj || !Array.isArray(sj.files)) return false;   // unreadable answer ≠ "no file"
+      if (!sj.files.length) {   // no Drive copy yet: this device's portfolio becomes the first one
+        _pv3GdMerged = true;
+        _pv3AfterDriveMerge();
+        if (portfolioV3?.assets && Object.keys(portfolioV3.assets).length) _portV3GdSave();
+        return false;
+      }
+      fileId = sj.files[0].id; _portV3FileId = fileId; localStorage.setItem('TASI_portv3_gd_id', fileId);
     }
-    if (!fileId) return false;
     const fr = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-      { headers: { Authorization: `Bearer ${GD_TOKEN}` }, signal: AbortSignal.timeout(10000) });
-    if (!fr.ok) { if (fr.status === 404 || fr.status === 410) { _portV3FileId = null; localStorage.removeItem('TASI_portv3_gd_id'); } return false; }
+      { headers: H, signal: AbortSignal.timeout(10000) });
+    if (!fr.ok) {
+      if (fr.status === 401) { _pv3GdTokenLost(); return false; }
+      if ((fr.status === 404 || fr.status === 410) && !retried) {   // remembered file is gone → search again
+        _portV3FileId = null; localStorage.removeItem('TASI_portv3_gd_id');
+        return _pv3GdLoadRun(true);
+      }
+      return false;
+    }
     const data = await fr.json().catch(()=>null);
     if (data?.schema === 3 && data?.assets) {
+      const sig0 = _pv3SyncSig(data);   // what the Drive file holds now (before the merge normalises it)
       portfolioV3 = _portV3MergeData(portfolioV3, data);
-      localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3));
+      try { localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); } catch (e) {}
+      _pv3GdMerged = true;
       console.log(`[GD] Portfolio v3 loaded (${Object.keys(data.assets).length} assets)`);
-      if (document.getElementById('portfolio-panel')) _portV3Render();
+      _pv3AfterDriveMerge();   // may add automatic dividends (they persist + schedule a save)
+      if (_pv3SyncSig(portfolioV3) !== sig0) { console.log('[GD] merged copy differs from Drive → saving'); _portV3GdSave(); }
       return true;
     }
+    console.warn('[GD] Drive portfolio file is not a schema-3 portfolio — not merged, nothing uploaded');
   } catch(e) { console.warn('_portV3GdLoad:', e); }
   return false;
+}
+// Things that must wait for this session's Drive merge.
+function _pv3AfterDriveMerge() {
+  try { _pv3AutoDivFromEvents(); } catch (e) {}
+  try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // holdings feed the app's alert list
+  try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
+  try { _pv3RedrawOpenAsset(); } catch (e) {}
 }
 
 // Current SAR price info for a v3 asset — live TASI, snapshot external quote (USD→SAR), manual NAV
@@ -5542,11 +5605,13 @@ function _portV3AssetDetail(id) {
   const fmt = v => v>=1e6?(v/1e6).toFixed(2)+'M':Math.round(v).toLocaleString();
   const stat = (l,v,c,tip) => `<div class="mi" style="padding:8px"${tip?` title="${tip}"`:''}><div class="mil">${l}</div><div class="miv" style="font-size:11px;${c?'color:'+c:''}">${v}</div></div>`;
 
+  // Row actions carry the RECORD ID (not the list position): after a Drive merge or a new automatic dividend the list
+  // shifts, and a position-based 🗑 deleted — and tombstoned on every device — a different record.
   const histRows = hist.slice().reverse().map((h, dispIdx) => {
     const arrIdx = hist.length - 1 - dispIdx;
     const hp = h.cost>0&&h.mv>0?((h.mv-h.cost)/h.cost*100):null;
     const hc = hp==null?'var(--tx3)':hp>=0?'var(--green)':'var(--red)';
-    return `<tr id="pv3-hist-row-${arrIdx}" style="border-bottom:1px solid var(--b1)">
+    return `<tr id="pv3-hist-row-${arrIdx}" data-rid="${escapeHTML(String(h.id ?? ''))}" style="border-bottom:1px solid var(--b1)">
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.qty??'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.price!=null?h.price.toFixed(2):'—'}</td>
@@ -5554,26 +5619,26 @@ function _portV3AssetDetail(id) {
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.mv!=null?Math.round(h.mv).toLocaleString():'—'}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:${hc}">${hp!=null?(hp>=0?'+':'')+hp.toFixed(1)+'%':'—'}</td>
       <td style="padding:2px 4px;text-align:right;white-space:nowrap">
-        <button onclick="_portV3EditHistRow(${_jsArg(id)},${arrIdx})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
-        <button onclick="_portV3DeleteHistRow(${_jsArg(id)},${arrIdx})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
+        <button onclick="_portV3EditHistRow(${_jsArg(id)},${_jsArg(h.id)})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
+        <button onclick="_portV3DeleteHistRow(${_jsArg(id)},${_jsArg(h.id)})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
       </td>
     </tr>`;
   }).join('');
 
   const divRows = divs.slice().reverse().map((d, dispIdx) => {
-    const arrIdx = divs.length - 1 - dispIdx;
-    return `<tr style="border-bottom:1px solid var(--b1)">
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)">${(d.d||'').slice(0,10)}</td>
+    const autoTip = d.auto ? `Recorded automatically from the server's dividend data — ex-date ${_pv3AutoEx(d)}${d.payEst ? '; payment date estimated (the data has no payment date yet — it moves to the real date once known)' : '; dated on the payment day'}` : '';
+    return `<tr data-did="${escapeHTML(String(d.id ?? ''))}" style="border-bottom:1px solid var(--b1)">
+      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)"${autoTip ? ` title="${escapeHTML(autoTip)}"` : ''}>${(d.d||'').slice(0,10)}${d.auto ? ` <span style="color:var(--tx3)">${d.payEst ? '≈' : ''}auto</span>` : ''}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:var(--green)">+${Math.round(d.amount||0).toLocaleString()}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${d.perUnit?d.perUnit.toFixed(4):''}</td>
       <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx3)">${escapeHTML(d.note||'')}</td>
       <td style="padding:2px 4px;text-align:right">
-        <button onclick="_portV3DeleteDiv(${_jsArg(id)},${arrIdx})" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
+        <button onclick="_portV3DeleteDiv(${_jsArg(id)},${_jsArg(d.id)})" title="Delete dividend" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
       </td>
     </tr>`;
   }).join('');
 
-  const html = `<div class="mo" id="portv3-asset-modal" onclick="if(event.target===this)this.remove()" style="z-index:1200">
+  const html = `<div class="mo" id="portv3-asset-modal" data-aid="${escapeHTML(String(id))}" onclick="if(event.target===this)this.remove()" style="z-index:1200">
     <div class="modal" style="width:700px;max-width:95vw;max-height:92vh">
       <div class="mhead"><div class="mhtop">
         <div>
@@ -6006,14 +6071,35 @@ function _portV3SaveDiv(id) {
     if (sh > 0) entry.perUnit = +(total / sh).toFixed(4);
   }
   if (note) entry.note = note;
+  // An automatic entry of the same dividend (its ex-date from 50 days before to 15 days after this date) is replaced by
+  // yours and tombstoned, so no device counts it twice.
+  const repl = a.dividends.filter(x => x && x.auto && _pv3SameDivWindow(dateStr, _pv3AutoEx(x)));
+  if (repl.length) {
+    a.dividends = a.dividends.filter(x => !repl.includes(x));
+    a.delDivs = a.delDivs || []; for (const x of repl) if (x.id && !a.delDivs.includes(x.id)) a.delDivs.push(x.id);
+  }
   a.dividends.push(entry);
   a.dividends.sort((x,y) => (x.d||'').localeCompare(y.d||''));
   _portV3PersistLS();
   _portV3AssetDetail(id);
-  showToast('✓ Dividend added — +' + total.toFixed(0) + ' SAR');
+  showToast('✓ Dividend added — +' + total.toFixed(0) + ' SAR' + (repl.length ? ' · replaced the automatic entry (ex-date ' + repl.map(x => _pv3AutoEx(x) + ', ' + Math.round(x.amount || 0).toLocaleString() + ' SAR').join('; ') + ')' : ''), repl.length ? 6000 : 3000);
 }
 
 // Shares held on a given date = cumulative qty of the latest transaction on/before that date
+// Redraw the open asset window with the current data (after a Drive merge or automatic dividends) — unless a form or a
+// row edit is open in it (typed input would be lost; the row buttons work by id anyway).
+function _pv3RedrawOpenAsset() {
+  const m = document.getElementById('portv3-asset-modal'); if (!m) return false;
+  const aid = m.dataset.aid; if (!aid) return false;
+  const forms = document.getElementById('pv3-detail-forms');
+  if ((forms && forms.children.length) || document.getElementById('pv3-he-d')) return false;
+  if (!portfolioV3?.assets?.[aid]) { m.remove(); return true; }
+  const sc = m.querySelector('.mbody'), top = sc ? sc.scrollTop : 0;
+  _portV3AssetDetail(aid);
+  const sc2 = document.querySelector('#portv3-asset-modal .mbody'); if (sc2) sc2.scrollTop = top;
+  return true;
+}
+
 function _portV3SharesAt(asset, dateStr) {
   const hist = (asset.history || []).filter(h => h.d && h.d <= dateStr).sort((x,y)=>(x.d||'').localeCompare(y.d||''));
   if (!hist.length) return 0;
@@ -6120,10 +6206,26 @@ async function _portV3AutoDividendsAll() {
   }
 }
 
-function _portV3DeleteDiv(id, idx) {
-  const a = portfolioV3?.assets?.[id]; if (!a?.dividends?.[idx]) return;
-  const amt = (a.dividends[idx].amount||0).toFixed(0);
-  if (!confirm('Delete dividend of ' + amt + ' SAR?')) return;
+// Index of a record by its id (row actions pass ids; −1 when it no longer exists, e.g. removed by a Drive merge).
+function _pv3RecIdx(list, rid) {
+  if (!Array.isArray(list) || rid == null || rid === '') return -1;
+  return list.findIndex(r => r && r.id != null && String(r.id) === String(rid));
+}
+function _pv3Gone(id) { showToast('That entry was changed on another device — the list has been refreshed'); _portV3AssetDetail(id); }
+// Plain description of a history row for confirmations: "Buy 50 units @ 26.00 on 2025-06-01".
+function _pv3RowLabel(h, a) {
+  const unit = a && a.unit === 'gram' ? 'g' : ' units', n = x => (+x || 0).toLocaleString(undefined, { maximumFractionDigits: 6 });
+  const px = h.price > 0 ? ' @ ' + (+h.price).toFixed(2) : '';
+  const kind = h.t === 'nav' ? 'NAV / price update' + (h.price > 0 ? ' ' + (+h.price).toFixed(2) : '')
+    : (h.t === 'sell' ? 'Sell ' : h.t === 'reinvest' ? 'DRIP (reinvested) ' : 'Buy ') + n(h.u) + unit + px;
+  return kind + ' on ' + String(h.d || '').slice(0, 10);
+}
+function _portV3DeleteDiv(id, rid) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return;
+  const idx = _pv3RecIdx(a.dividends, rid); if (idx < 0) { _pv3Gone(id); return; }
+  const dv = a.dividends[idx];
+  if (!confirm('Delete the dividend of ' + (+dv.amount || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' SAR dated ' + String(dv.d || '').slice(0, 10)
+    + (dv.auto ? ' (recorded automatically — it will not be added again)' : '') + '?')) return;
   const [gone] = a.dividends.splice(idx, 1);
   if (gone?.id) (a.delDivs = a.delDivs || []).push(gone.id);   // tombstone: stays deleted after Drive sync
   _portV3PersistLS();
@@ -6162,11 +6264,11 @@ function _pv3SyncNavPrice(a) {
   }
 }
 
-function _portV3DeleteHistRow(id, idx) {
-  const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
+function _portV3DeleteHistRow(id, rid) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return;
+  const idx = _pv3RecIdx(a.history, rid); if (idx < 0) { _pv3Gone(id); return; }
   const row = a.history[idx];
-  const label = (row.d||'').slice(0,10);
-  if (!confirm('Delete history entry for ' + label + '? This cannot be undone.')) return;
+  if (!confirm('Delete this entry: ' + _pv3RowLabel(row, a) + '?\n\nThis cannot be undone.')) return;
   a.history.splice(idx, 1);
   if (row.id) (a.delRows = a.delRows || []).push(row.id);   // tombstone for Drive sync
   if ((row.t === 'nav' || (_pv3IsFund(a) && row.price > 0)) && a.navDate === row.d) { delete a.navPrice; delete a.navDate; _pv3SyncNavPrice(a); }
@@ -6178,10 +6280,11 @@ function _portV3DeleteHistRow(id, idx) {
 
 // Edit the TRANSACTION (date, units, price, fee) — or the NAV for a valuation row. Running
 // totals are recomputed by the ledger replay.
-function _portV3EditHistRow(id, idx) {
-  const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
+function _portV3EditHistRow(id, rid) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return;
+  const idx = _pv3RecIdx(a.history, rid); if (idx < 0) { _pv3Gone(id); return; }
   const h = a.history[idx];
-  const tr = document.getElementById('pv3-hist-row-' + idx); if (!tr) return;
+  const tr = Array.from(document.querySelectorAll('#portv3-asset-modal tr[data-rid]')).find(t => t.dataset.rid === String(rid)); if (!tr) return;
   const isNav = h.t === 'nav';
   const inp = (fid, ph, val, w) => `<input type="number" id="${fid}" placeholder="${ph}" value="${val ?? ''}" step="any" style="${_PV3_INP};width:${w}px;padding:4px 6px;font-size:9px">`;
   tr.innerHTML = `<td colspan="7" style="padding:4px">
@@ -6191,14 +6294,15 @@ function _portV3EditHistRow(id, idx) {
       ${isNav ? '' : inp('pv3-he-u', 'units', h.u, 75)}
       ${inp('pv3-he-price', isNav ? 'NAV' : 'price/unit', h.price, 80)}
       ${isNav ? '' : inp('pv3-he-fee', 'fee', h.fee, 60)}
-      <button onclick="_portV3SaveHistEdit(${_jsArg(id)},${idx})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
+      <button onclick="_portV3SaveHistEdit(${_jsArg(id)},${_jsArg(h.id)})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
       <button onclick="_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
     </div>
   </td>`;
 }
 
-function _portV3SaveHistEdit(id, idx) {
-  const a = portfolioV3?.assets?.[id]; if (!a?.history?.[idx]) return;
+function _portV3SaveHistEdit(id, rid) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return;
+  const idx = _pv3RecIdx(a.history, rid); if (idx < 0) { _pv3Gone(id); return; }
   const h = a.history[idx];
   const before = { d: h.d, u: h.u, price: h.price, fee: h.fee };
   const d     = document.getElementById('pv3-he-d')?.value || h.d;
@@ -7497,6 +7601,7 @@ function connectGoogleDrive(opts) {
       callback: resp => {
         if (resp.error) { if (logEl) logEl.innerHTML = `<span style="color:var(--red)">✗ ${escapeHTML(resp.error)}: ${escapeHTML(resp.error_description || '')}</span>`; return; }
         GD_TOKEN = resp.access_token;
+        _pv3GdMerged = false; _prefsSynced = false;   // new session with Drive: read + merge before any upload
         sessionStorage.setItem('TASI_gd_token', GD_TOKEN);
         try { localStorage.setItem('TASI_gd_wanted', '1'); } catch (e) {}   // reconnect by itself next time (_gdArmAutoReconnect)
         updateGDStatus();
@@ -9081,7 +9186,7 @@ function renderPortfolioV3HTML() {
     ${tool(`<button onclick="_portV3ImportFile()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Replace with a newer portfolio.json file">📂 Import File</button>`, 'Replace the portfolio with a newer portfolio.json file — checked and confirmed first; a backup copy stays on this device.')}
     ${tool(`<button onclick="_portV3ShowCSVImport()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Bulk import transactions and dividends from CSV">📥 CSV Import</button>`, 'Bulk import transactions and dividends from a CSV file (preview before importing).')}
     ${tool(gdConnected
-      ? `<button onclick="_portV3GdSave().then(()=>showToast('✓ Saved to Google Drive'))" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
+      ? `<button onclick="_portV3GdSaveNow()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
       : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`,
       gdConnected ? 'Save the portfolio to your Google Drive now.' : 'Connect Google Drive in ⚙ Settings to enable cloud save.')}
     ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding). The request goes through a public proxy site, which sees these tickers — the automatic dividends below use the dashboard\'s own data instead.'):''}
@@ -24829,46 +24934,108 @@ function _pv3AutoDivSince() {
   try { let s = localStorage.getItem('tasi_auto_div_since'); if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) { s = _pv3LocalISO(); localStorage.setItem('tasi_auto_div_since', s); } return s; }
   catch (e) { return _pv3LocalISO(); }
 }
-// For each TASI holding: every ex-date (≤ today) since the first buy → shares held the DAY BEFORE × amount per share.
-// Deterministic id 'ad' + YYYYMMDD per asset: Drive merges by id (no duplicates across devices) and a deleted one
-// stays deleted (tombstone delDivs). An entry recorded by hand from 15 days before to 50 days after the ex-date counts as
-// the same dividend. Only ex-dates on/after the day automatic recording started (_pv3AutoDivSince).
-function _pv3AutoDivFromEvents() {
-  const res = { n: 0, sar: 0 };
-  if (!_pv3AutoDivOn() || typeof portfolioV3 === 'undefined' || !portfolioV3 || !portfolioV3.assets || typeof _divsFor !== 'function') return res;
-  const today = _pv3LocalISO(), since = _pv3AutoDivSince();
-  for (const a of Object.values(portfolioV3.assets)) {
+// Drive in use on this device (connected now, or connected before and reconnecting on the first tap).
+function _pv3DriveInUse() {
+  try { return !!GD_TOKEN || (localStorage.getItem('TASI_gd_wanted') === '1' && !!getGDClientId()); } catch (e) { return !!GD_TOKEN; }
+}
+// Automatic dividends wait for this session's Drive merge: run on a phone's stale copy they were doubled with entries
+// made by hand on another device, with stale share counts, and pushed to Drive.
+function _pv3AutoDivReady() { return !_pv3DriveInUse() || (typeof _pv3GdMerged !== 'undefined' && _pv3GdMerged); }
+// Payment date for an ex-date. pairs = [[exSec, paySec], …] (snapshot divPay, Yahoo): the pair whose ex-date is within
+// ±1 day; else ex-date + the stock's own median ex→pay lag from its known pairs; else ex-date + 21 days. Pairs with a
+// lag outside 0–120 days are ignored. → { d: 'YYYY-MM-DD', est: bool, lag }
+function _pv3PayDateFor(exIso, pairs) {
+  const x = _pv3DayNum(exIso); const lags = []; let hit = null;
+  const day = v => Math.floor((v < 1e12 ? v * 1000 : v) / 864e5);
+  for (const p of (Array.isArray(pairs) ? pairs : [])) {
+    if (!Array.isArray(p)) continue;
+    const e = Number(p[0]), q = Number(p[1]);
+    if (!(e > 0) || !(q > 0)) continue;
+    const ed = day(e), pd = day(q), lag = pd - ed;
+    if (!(lag >= 0 && lag <= 120)) continue;
+    lags.push(lag);
+    const dist = Math.abs(ed - x);
+    if (dist <= 1 && (!hit || dist < hit.dist)) hit = { pd, dist, lag };
+  }
+  const iso = n => new Date(n * 864e5).toISOString().slice(0, 10);
+  if (hit) return { d: iso(hit.pd), est: false, lag: hit.lag };
+  if (lags.length) {
+    lags.sort((a, b) => a - b); const m = lags.length >> 1;
+    const med = lags.length % 2 ? lags[m] : Math.round((lags[m - 1] + lags[m]) / 2);
+    return { d: iso(x + med), est: true, lag: med };
+  }
+  return { d: iso(x + 21), est: true, lag: 21 };
+}
+function _pv3PayPairs(tk) {   // snapshot divPay (additive; may be missing) for one ticker
+  const dp = (typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.divPay && _snapshotData.divPay.data) || null;
+  if (!dp || !tk) return [];
+  const v = dp[tk] || dp[String(tk).replace(/\.SR$/i, '')];
+  return Array.isArray(v) ? v : [];
+}
+// One pass over the TASI holdings (pure apart from reading `events(ticker)` / `pairs(ticker)`): new entries for every
+// ex-date (≥ since, > first buy) whose PAYMENT date ≤ today, dated on the payment day (entitlement: shares held the day
+// before the EX-date); existing automatic entries moved to their payment day (the real one once known — id kept, ts
+// updated so the Drive merge carries the move); never dated in the future. Hand entries within [−15, +50] days of the
+// ex-date count as the same dividend. → { n, sar, moved, touched:Set(asset) }
+function _pv3AutoDivPass(assets, o) {
+  const res = { n: 0, sar: 0, moved: 0, touched: new Set() };
+  const today = o.today, since = o.since, now = o.now || Date.now();
+  for (const a of Object.values(assets || {})) {
     if (!a || a.type !== 'tasi' || !a.ticker || !/\.SR$/i.test(a.ticker)) continue;
-    const ev = _divsFor(a.ticker) || []; if (!ev.length) continue;
-    const dead = new Set(a.delDivs || []), ids = new Set((a.dividends || []).map(function (d) { return d && d.id; }));
-    const haveDays = (a.dividends || []).map(function (d) { return Date.parse(String(d.d || '').slice(0, 10) + 'T00:00:00Z') / 864e5; }).filter(isFinite);
-    const firstBuy = (a.history || []).map(function (h) { return h.d; }).filter(Boolean).sort()[0] || null;
-    const fx = _pv3Fx(a); let added = 0;
-    for (const e of ev) {
+    const pairs = o.pairs(a.ticker) || [];
+    for (const dv of (a.dividends || [])) {   // 1) existing automatic entries → payment day
+      if (!dv || !dv.auto) continue;
+      const ex = _pv3AutoEx(dv), p = _pv3PayDateFor(ex, pairs);
+      if (p.d > today) continue;
+      const move = p.est ? (!dv.payEst && dv.d === ex && p.d !== ex)   // dated on its ex-date (before pay dates existed)
+                         : (dv.d !== p.d || !!dv.payEst);              // real payment date known (or corrected)
+      if (!move) continue;
+      dv.d = p.d; dv.ex = ex;
+      if (p.est) dv.payEst = true; else delete dv.payEst;
+      const sh = _pv3AutoShares(dv); if (sh > 0 && dv.amount > 0) { dv.sh = sh; dv.note = _pv3AutoDivNote(sh, dv.amount / sh, dv.payEst); }
+      dv.ts = now; res.moved++; res.touched.add(a);
+    }
+    const ev = o.events(a.ticker) || []; if (!ev.length) continue;
+    const dead = new Set(a.delDivs || []), ids = new Set((a.dividends || []).map(d => d && d.id));
+    const hand = (a.dividends || []).filter(d => d && !d.auto && d.d);
+    const firstBuy = (a.history || []).map(h => h.d).filter(Boolean).sort()[0] || null;
+    const fx = o.fx ? o.fx(a) : 1;
+    for (const e of ev) {   // 2) new ex-dates
       const exSec = Number(e[0]), amt = Number(e[1]);
       if (!(exSec > 0) || !(amt > 0)) continue;
       const exDate = new Date(exSec < 1e12 ? exSec * 1000 : exSec).toISOString().slice(0, 10);
       if (exDate > today || exDate < since || (firstBuy && exDate <= firstBuy)) continue;
       const id = 'ad' + exDate.replace(/-/g, '');
       if (dead.has(id) || ids.has(id)) continue;
-      const x = Date.parse(exDate + 'T00:00:00Z') / 864e5;
-      if (haveDays.some(function (y) { return y - x >= -15 && y - x <= 50; })) continue;   // same dividend recorded by hand (often on the payment date, up to ~7 weeks later)
-      const dayBefore = new Date(Date.parse(exDate + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
-      const sh = _portV3SharesAt(a, dayBefore);
+      if (hand.some(h => _pv3SameDivWindow(h.d, exDate))) continue;   // recorded by hand (ex-date or payment day)
+      const p = _pv3PayDateFor(exDate, pairs);
+      if (p.d > today) continue;   // not paid yet → recorded on its payment day
+      const sh = _portV3SharesAt(a, _pv3IsoShift(exDate, -1));
       if (!(sh > 0)) continue;
       const per = amt * fx, total = per * sh;
       if (!(total > 0)) continue;
-      (a.dividends = a.dividends || []).push({ id: id, ts: Date.now(), d: exDate, amount: +total.toFixed(2), perUnit: +per.toFixed(4), auto: true,
-        note: 'Auto · server dividend data (' + sh + ' sh × ' + amt.toFixed(4) + ')' });
-      ids.add(id); haveDays.push(x); added++; res.n++; res.sar += total;
+      const ent = { id, ts: now, d: p.d, ex: exDate, amount: +total.toFixed(2), perUnit: +per.toFixed(4), sh, auto: true, note: _pv3AutoDivNote(sh, per, p.est) };
+      if (p.est) ent.payEst = true;
+      (a.dividends = a.dividends || []).push(ent);
+      ids.add(id); res.n++; res.sar += total; res.touched.add(a);
     }
-    if (added) a.dividends.sort(function (p, q) { return String(p.d || '').localeCompare(String(q.d || '')); });
   }
-  if (res.n) {
+  for (const a of res.touched) a.dividends.sort((p, q) => String(p.d || '').localeCompare(String(q.d || '')));
+  return res;
+}
+function _pv3AutoDivFromEvents() {
+  const res = { n: 0, sar: 0, moved: 0 };
+  if (!_pv3AutoDivOn() || typeof portfolioV3 === 'undefined' || !portfolioV3 || !portfolioV3.assets || typeof _divsFor !== 'function') return res;
+  if (!_pv3AutoDivReady()) { res.waiting = true; return res; }   // runs again right after the Drive merge
+  const r = _pv3AutoDivPass(portfolioV3.assets, { today: _pv3LocalISO(), since: _pv3AutoDivSince(), now: Date.now(),
+    events: _divsFor, pairs: _pv3PayPairs, fx: _pv3Fx });
+  res.n = r.n; res.sar = r.sar; res.moved = r.moved;
+  if (r.n || r.moved) {
     try { _portV3PersistLS(); } catch (e) {}
     try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
-    if (typeof showToast === 'function') showToast('💰 Added ' + res.n + ' dividend' + (res.n > 1 ? 's' : '') + ' automatically (+' + Math.round(res.sar).toLocaleString() + ' SAR) — Portfolio → Income', 6000);
+    try { _pv3RedrawOpenAsset(); } catch (e) {}
   }
+  if (r.n && typeof showToast === 'function') showToast('💰 Added ' + r.n + ' dividend' + (r.n > 1 ? 's' : '') + ' automatically (+' + Math.round(r.sar).toLocaleString() + ' SAR, dated on the payment day) — Portfolio → Income', 6000);
   return res;
 }
 // ── Prices refresh while open during market hours ──
