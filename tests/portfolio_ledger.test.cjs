@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
@@ -433,6 +433,23 @@ delete global.allData; delete global.tasiIndex;
     'newest-first file: each day replayed in reverse file order (buy before the same-day sell) → holding 0, no oversell');
   const asc = imp([{ date: '2025-04-10', type: 'sell', units: 100, price: 12 }, { date: '2025-04-10', type: 'buy', units: 100, price: 11 }], [{ id: 'old', ts: 1, seq: 1, d: '2025-01-05', t: 'buy', u: 100, price: 10 }]);
   ok(asc.holding.qty === 100 && asc.holding.cost === 1100 && _portV3CashflowsAndStats(asc).realized === 200, 'same-day sell then buy that is possible (shares held before) keeps the file order (sold the old lot, re-bought at 11)');
+}
+
+// ── B3 item 6: ★ watchlist / price-alert removals stick across devices ──
+{ const phone = { watchlist: ['1120.SR', '2010.SR'], alerts: { '1120.SR': { target: 90, dir: 'below' }, '2222.SR': { target: 25, dir: 'below' } } };   // stale, no times (old data)
+  const drive = { watchlist: ['1120.SR'], alerts: { '1120.SR': { target: 90, dir: 'below' } }, watchDel: { '2010.SR': 5000 }, alertDel: { '2222.SR': 5000 } };   // PC removed 2010 + the 2222 alert
+  const m = _prefsMerge(phone, drive);
+  ok(m.watchlist.join() === '1120.SR' && !m.alerts['2222.SR'] && m.watchDel['2010.SR'] === 5000, 'un-starred on the PC → removed on the phone too (was brought back by the union); removed alert stays removed');
+  const m2 = _prefsMerge({ ...phone, watchAdd: { '2010.SR': 6000 }, alerts: { ...phone.alerts, '2222.SR': { target: 24, dir: 'below', ts: 6000 } } }, drive);
+  ok(m2.watchlist.includes('2010.SR') && m2.alerts['2222.SR'].target === 24 && !m2.watchDel['2010.SR'] && !m2.alertDel['2222.SR'], 'starred again / alert set again AFTER the removal → kept, tombstone dropped');
+  const old = _prefsMerge({ watchlist: ['4030.SR'], alerts: {} }, { watchlist: ['1120.SR'], alerts: { '1120.SR': { target: 1, dir: 'above' } } });
+  ok(old.watchlist.sort().join() === '1120.SR,4030.SR' && old.alerts['1120.SR'].target === 1, 'old Drive file without times: both devices\' stars kept (union), Drive alert kept');
+  const tie = _prefsMerge({ watchlist: [], alerts: { X: { target: 5, dir: 'below' } } }, { watchlist: [], alerts: { X: { target: 6, dir: 'below' } } });
+  const newer = _prefsMerge({ watchlist: [], alerts: { X: { target: 5, dir: 'below', ts: 9 } } }, { watchlist: [], alerts: { X: { target: 6, dir: 'below', ts: 3 } } });
+  ok(tie.alerts.X.target === 6 && newer.alerts.X.target === 5, 'same alert on both: newer setting (ts) wins; without times the Drive copy (old rule)');
+  ok(_prefsSig(_prefsMerge(m, m)) === _prefsSig(m) && _prefsSig(_prefsMerge(m, {})) === _prefsSig(m), 'prefs merge is idempotent (nothing to upload twice)');
+  const file = JSON.parse(JSON.stringify({ savedAt: 1, watchlist: m2.watchlist, alerts: m2.alerts, watchAdd: m2.watchAdd, watchDel: m2.watchDel, alertDel: m2.alertDel }));
+  ok(Array.isArray(file.watchlist) && Object.values(file.alerts).every(a => a.target > 0 && (a.dir === 'below' || a.dir === 'above')), 'file stays readable by old clients (watchlist array, alerts {target, dir} + extra ts)');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
