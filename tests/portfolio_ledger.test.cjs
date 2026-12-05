@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
@@ -287,6 +287,50 @@ delete global.allData; delete global.tasiIndex;
   const S = { type: 'manual', unit: 'unit', ccy: 'SAR', navPrice: 10, navDate: '2026-06-01', history: [
     { id: 's1', ts: 5, d: '2026-06-01', t: 'nav', nav: true, price: 10 }, { id: 's2', ts: 9, d: '2026-06-01', t: 'buy', u: 5, price: 10.2 } ] };
   _pv3SyncNavPrice(S); ok(S.navPrice === 10.2, 'fund: same-day NAV row and buy → the most recently entered price wins');
+}
+
+// ── B3 (review #2, 2026-12-05): automatic dividends vs the Drive merge ──
+{ const mkA = (divs, extraRows) => ({ type: 'tasi', ccy: 'SAR', ticker: '2222.SR', history: [{ id: 'b1', ts: 1, d: '2025-01-05', t: 'buy', u: 100, price: 28 }, ...(extraRows || [])], dividends: divs });
+  const autoD = (ex, amt, sh, extra) => ({ id: 'ad' + ex.replace(/-/g, ''), ts: 9000, d: ex, amount: amt, perUnit: +(amt / sh).toFixed(4), auto: true, note: 'Auto · server dividend data (' + sh + ' sh × ' + (amt / sh).toFixed(4) + ')', ...(extra || {}) });
+  const phoneA = { schema: 3, savedAt: 9000, assets: { A: mkA([autoD('2026-11-17', 33.93, 100)]) } };
+  const pcA = { schema: 3, savedAt: 8000, assets: { A: mkA([{ id: 'm1', ts: 8000, d: '2026-12-02', amount: 33.93, note: 'received' }]) } };
+  const m = _portV3MergeData(clone(phoneA), clone(pcA)), ma = m.assets.A;
+  ok(ma.dividends.map(d => d.id).join() === 'm1' && (ma.delDivs || []).includes('ad20261117') && _portV3CashflowsAndStats(ma).totalDivs === 33.93,
+    'merge: automatic entry + hand entry 15 days after its ex-date → the hand entry wins, automatic one tombstoned (totalDivs 33.93, was 67.86)');
+  const again = _portV3MergeData(clone(phoneA), clone(m)).assets.A;
+  ok(again.dividends.map(d => d.id).join() === 'm1', 'merge: a device still holding the automatic entry drops it (tombstone travels with the Drive copy)');
+  const win = off => { const x = mkA([autoD('2026-11-17', 33.93, 100), { id: 'h', ts: 1, d: _pv3IsoShift('2026-11-17', off), amount: 30 }]); _pv3Rebuild(x); _pv3AutoDivReconcile(x, 1); return x.dividends.some(d => d.auto); };
+  ok(!win(-15) && win(-16) && !win(50) && win(51) && !win(0), 'window: hand entry from 15 days before to 50 days after the EX-date counts as the same dividend (−16 / +51 do not)');
+  // amounts follow the MERGED ledger: the phone computed 100 shares, the PC has a backdated buy of 10 more before the ex-date
+  const pcB = clone(pcA); pcB.assets.A.dividends = []; pcB.assets.A.history.push({ id: 'pcB', ts: 7000, d: '2025-03-01', t: 'buy', u: 10, price: 27 });
+  const mb = _portV3MergeData(clone(phoneA), pcB).assets.A, ad = mb.dividends.find(d => d.id === 'ad20261117');
+  ok(ad && ad.sh === 110 && ad.amount === 37.32 && /\(110 sh × 0\.3393\)/.test(ad.note), 'merge: automatic amount recomputed from the merged ledger (110 sh × 0.3393 = 37.32, was 33.93 on the stale phone)');
+  const ex2 = mkA([autoD('2025-01-01', 50, 100)]); _pv3Rebuild(ex2); _pv3AutoDivReconcile(ex2, 1);
+  ok(!ex2.dividends.length && !(ex2.delDivs || []).length, 'automatic entry for an ex-date before the first buy (0 shares) is removed, not tombstoned');
+  const keepFar = mkA([autoD('2026-11-17', 33.93, 100), { id: 'h2', ts: 1, d: '2027-03-01', amount: 40 }]); _pv3Rebuild(keepFar);
+  ok(_pv3AutoDivReconcile(keepFar, 1) === 0 && keepFar.dividends.length === 2, 'hand entry for another dividend (outside the window) leaves the automatic one alone, nothing changed');
+  const est = mkA([autoD('2026-11-17', 33.93, 100, { d: '2026-12-08', ex: '2026-11-17', payEst: true, sh: 100 })]); est.history.push({ id: 'b2', ts: 2, d: '2026-11-16', t: 'buy', u: 50, price: 25 }); _pv3Rebuild(est); _pv3AutoDivReconcile(est, 1);
+  ok(est.dividends[0].amount === 50.9 && est.dividends[0].d === '2026-12-08' && /estimated payment date/.test(est.dividends[0].note), 'entitlement counted the day before the EX-date (150 sh), even when the entry is dated on the payment day');
+}
+// ── B3: asset fields merge field by field (fts edit times), cleared fields stay cleared ──
+{ const mk = (savedAt, a) => ({ schema: 3, savedAt, assets: { A: { ccy: 'SAR', type: 'tasi', history: [{ id: 'r1', d: '2025-01-05', t: 'buy', u: 1, price: 1 }], ...a } } });
+  const pc = mk(5000, { name: 'New name', target: 25, fts: { name: 4000, target: 4000 } });
+  const ph = mk(6000, { name: 'Old name', target: 10 });   // auto-persisted later, never touched the fields
+  const m1 = _portV3MergeData(clone(ph), clone(pc)).assets.A;
+  ok(m1.name === 'New name' && m1.target === 25 && m1.fts.target === 4000, 'fields: the PC edit (fts) wins over the copy saved later with old values (was "Old name" / 10)');
+  const pc2 = mk(7000, { name: 'New name', target: null, fts: { name: 4000, target: 6500 } });
+  const m2 = _portV3MergeData(clone(ph), clone(pc2)).assets.A;
+  ok(m2.target === null && Object.prototype.hasOwnProperty.call(m2, 'target'), 'fields: target cleared on the PC (null + time) stays cleared after the merge (was resurrected as 10)');
+  const m2b = _portV3MergeData(clone(m2), clone(mk(9000, { name: 'Old name', target: 10 }))).assets.A;
+  ok(m2b.target === null && m2b.name === 'New name', 'fields: a later merge with an old copy (no times, saved later) does not bring the cleared target back');
+  const both = _portV3MergeData(clone(mk(9000, { target: 11, fts: { target: 100 } })), clone(mk(1000, { target: 22, fts: { target: 200 } }))).assets.A;
+  ok(both.target === 22, 'fields: both sides timed → the newer edit wins even from the copy saved earlier');
+  const none = _portV3MergeData(clone(mk(9000, { target: 11 })), clone(mk(1000, { target: 22 }))).assets.A;
+  ok(none.target === 11 && !none.fts, 'fields without times on either side: old rule (copy saved last), no fts added');
+  const A = { type: 'tasi' }; _pv3SetField(A, 'target', ''); ok(A.target === null && A.fts.target > 0, '_pv3SetField stores a cleared field as null with its edit time');
+  const c1 = mk(1, { createdAt: 1000 }), c2 = mk(2, { createdAt: 5000 });
+  ok(_portV3MergeData(clone(c2), clone(c1)).assets.A.createdAt === 5000 && _portV3MergeData(clone(c1), clone(c2)).assets.A.createdAt === 5000, 'merge keeps the newer createdAt of a re-created asset (an older one would let an old tombstone delete it later)');
+  ok(_pv3SyncSig(_portV3MergeData(clone(pc), clone(pc))) === _pv3SyncSig(clone(pc)), 'sync signature: merging a copy with itself = nothing to upload');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
