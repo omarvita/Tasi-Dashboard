@@ -10026,13 +10026,14 @@ function _cycleMetrics(d){
   const aIS = d.rawTwelveData?.annual?.is, aBS = d.rawTwelveData?.annual?.bs;
   if (!Array.isArray(aIS) || aIS.length < 2) return null;
   const eqByYear = {};
-  (aBS || []).forEach(r => { const y=(r.fiscal_date||r.date||'').slice(0,4); const eq=_rowEqC(r); if (y && eq>0) eqByYear[y]=eq; });
+  const eqCommon = {};   // years whose equity is the COMMON equity → ROE on common net income (same basis)
+  (aBS || []).forEach(r => { const y=(r.fiscal_date||r.date||'').slice(0,4); const eq=_rowEqC(r); if (y && eq>0) { eqByYear[y]=eq; if (_num(r.common_equity)!=null && eq===_num(r.common_equity)) eqCommon[y]=true; } });
   const roes=[], npms=[];
   for (const r of aIS.slice(0,5)) {
     const y=(r.fiscal_date||r.date||'').slice(0,4);
     const ni=parseFloat(r.net_income), rev=parseFloat(r.revenue), eq=eqByYear[y];
     if (isFinite(ni) && rev>0) npms.push(ni/rev);
-    const nic=_rowNIc(r); if (nic!=null && isFinite(nic) && eq>0)  roes.push(nic/eq);   // ROE on ordinary shareholders (like the live ROE)
+    const nic=eqCommon[y] ? _rowNIc(r) : ni; if (nic!=null && isFinite(nic) && eq>0)  roes.push(nic/eq);   // ROE on ordinary shareholders (like the live ROE)
   }
   const med = arr => { if (!arr.length) return null; const s=[...arr].sort((a,b)=>a-b); const m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; };
   const roe = roes.length>=2 ? med(roes) : null, npm = npms.length>=2 ? med(npms) : null;
@@ -11434,7 +11435,12 @@ function deriveMetricsFromStatements(annual, quarterly){
   if (bsE) { out.eqDate = bsE.fiscal_date ?? bsE.date ?? null; if (eqC > 0) out.eqC = eqC; else out.negEquity = true; }
   const taRow = _newestBS(annual, quarterly, r => _num(r?.total_assets) > 0);
   if (taRow) out.assets = _num(taRow.total_assets)/1e9;
-  if (ttmNIc!=null && out.eqC>0) out.roe = ttmNIc/out.eqC;
+  // Numerator on the same basis as the equity: common net income over COMMON equity only when the balance sheet
+  // carries Yahoo's common equity; otherwise total net income over total equity (a common-earnings estimate over an
+  // equity that still includes Tier-1 / mudaraba capital would understate ROE — SEC 1.7 % instead of ~5 %).
+  const _eqIsCommon = !!bsE && _num(bsE.common_equity) != null && eqC === _num(bsE.common_equity);
+  const _niForRoe = _eqIsCommon ? ttmNIc : ttmNI;
+  if (_niForRoe!=null && out.eqC>0) out.roe = _niForRoe/out.eqC;
   // D/E (%) from FINANCIAL debt: LT + ST when the data carries it — matches the DCF's
   // netDebt definition so the screener and fair-value model agree on leverage.
   // (Still avoids total-liabilities, which overstates for banks via deposits.) Same row for debt and equity.
