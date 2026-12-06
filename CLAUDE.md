@@ -1323,4 +1323,15 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   revenue/earnings growth = > 3 % (= the +2 band; label was > 5 %) and null when missing. Probe: every box state ≡ its step points on all
   291 scored stocks. TIPS.buffett_score lists the 12 criteria. Guide v4.2 §5: table rewritten = the 12 boxes in order with exact point bands,
   colours, "criteria passed", moat rule. run_tests 484 (+6 criterion-flag tests); test sandboxes load `_ROE_THRESH_BF`.
+- 2026-12-06 (v20261206q, DEPLOYED): owner: "tables fonts consistent" (holding-page screenshot) + "a figure in Performance with total return per
+  asset in % and money, overall not per year". (1) CSS `.pv3-tbl` / `.pv3-tsub` (mono, 9 px cells / 8 px uppercase headers; phone 10 / 9 px;
+  dates + notes left, numbers right, headers aligned with their column; dividend note wraps, `th.note`/`td.note` 12 px gap) on the holding
+  page's history, dividends, open + realized tax-lot tables (inline 7.5/8/8.5/9 px styles removed). (2) `_pv3TrAll/_pv3TrRows/_pv3TrChartConfig/
+  _pv3TrModeHTML/_pv3TrNote/_pv3SetTrMode` — card "💰 Total Return by Asset (since first buy)" after the CAGR card (canvas `pv3-tr`, chart key
+  'tr', expand type 'tr'): per asset `totalReturn` = pnl + divs + realized − fees (= holding page Total Return), % ÷ `_pv3TotalBought` (fallback
+  cost); fully sold positions from the new `_portV3ComputeRows().closedRows` (rows with mv 0 and cost 0 that had dividends / sales / fees —
+  their amounts were ALREADY in the totals) as faded "sold" bars → Σ bars ≡ Overview Total Return card (smoke: 13,998.8 = 13,998.8). View SAR
+  (default) | % — localStorage `tasi_pv3_tr_mode` (device). `_pv3BarLabels` accepts [line1, line2] (stacked). Printable snapshot Total Return
+  now − fees and % on the money put in (= card). Smoke (scratchpad charts/tr_smoke.cjs, made-up portfolio): 390 + 1280 px, 0 errors, no overflow,
+  tables th/td aligned, bar tap opens the holding. Guide v4.3 (Charts list + Performance tab row).
 
