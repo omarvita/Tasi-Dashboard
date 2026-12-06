@@ -1334,4 +1334,19 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   (default) | % — localStorage `tasi_pv3_tr_mode` (device). `_pv3BarLabels` accepts [line1, line2] (stacked). Printable snapshot Total Return
   now − fees and % on the money put in (= card). Smoke (scratchpad charts/tr_smoke.cjs, made-up portfolio): 390 + 1280 px, 0 errors, no overflow,
   tables th/td aligned, bar tap opens the holding. Guide v4.3 (Charts list + Performance tab row).
+- 2026-12-06 (v20261206r, DEPLOYED): owner (Sukuk holding-page screenshot): "revisit ALL tables — consistent, clean; text close to the border; the
+  last table scrolls a little to the right". ROOT CAUSES: the screener's phone card rules `td{padding:7px 2px!important}` / `th{…8px}` were
+  GLOBAL → every table on a phone had 2-px side padding (now `#scr-tbl td/th`); the global `th` (uppercase, pointer) leaked into all tables.
+  ONE design "DATA TABLES" (CSS block next to `.pv3-cnote`): vars `--t-fs/--t-hfs/--t-sfs/--t-py/--t-px/--t-edge` (desktop 10/9/8.5 px, 5/6 px
+  padding, 10-px first/last cell; phone 10.5/9.5/9 px, 5 px, 9-px edges) for `.ft` (statements, holdings, closed, DCF), `.bt-t` (backtest), `.pv3-tbl`
+  (holding page) and the new `.dt` (8 one-off tables: CSV preview, zakat, radar signals, validate tickers, dividend calendar, target allocation,
+  earnings estimates, statement-vs-overview; `.dt` cells default LEFT — their number cells set right alignment themselves). Headers normal case,
+  WRAP (no longer widen a table); helpers `.l` `.r` `.sub` (2nd line) `.ph` (phone-only) `.dk` (hidden on phones), backtest keeps `.bt-hide-m`.
+  Phone inline-size overrides (`#portfolio-modal [style*=font-size:9px]` …) now skip th/td. Removed old `.ft`/`.bt-t` phone overrides and the
+  `#bt-modal/#portfolio-modal table td{10px!important}` rule. Holdings (`.pv3-hold`): phone = Asset (+type) | Units (+@avg) | Value (+price) | P&L
+  (+%) | CAGR; Closed = Asset (+dates) | Invested | Total Return (+%) | Ann. Holding page: Cost hidden on phones; tax lots `_pv3UnitsTxt` (17, 1.5) /
+  `_pv3PxTxt` (2–4 decimals), realized lots Cost/u + Sale/u columns (closing month under the opening one on phones), "(SAR)" in headers instead of
+  every cell. Backtest phones: lab Held/Cash, weights Technical/In-sample, RSI "In", time-machine P/E hidden; names narrower. AUDIT (scratchpad
+  tbl/audit.cjs, made-up portfolio, every view): 360 px → every table fits except the statements (quarterly/annual time series with a sticky label
+  column — sideways by design; desktop quarterly 12–18 px); all th 9.5 / td 10.5 px; edge 9 px. Guide v4.4.
 
