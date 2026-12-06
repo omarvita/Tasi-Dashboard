@@ -139,20 +139,23 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   🗑 confirm names the record; 390 px no overflow; XSS none.
 - Known limits: later uploads in a session don't re-read Drive (both devices open at once → last upload wins until the next session
   merges it back; each device keeps its copy); no Drive reconnect in a session → no auto dividends that session.
-### B4 Score accuracy (changes scores → regenerate backtest + signals parity)
-- [ ] Live P/E = price ÷ Σ reported EPS → wrong after bonus issues (8010 12.4 vs 18.6; 4004, 4321; 4292 EPS 1000× small) → P/E = cap ÷
-  TTM NI like the backtest; PEG growth also bonus-proof.
-- [ ] Phone price tick / snapshot quote overwrite statement P/E, EPS, P/B, cap, yield (96 Combined change) → quotes give price (+cap) only,
-  derived metrics recomputed with ONE definition.
-- [ ] Dividend yield: live = last FY cash-flow dividends ÷ cap vs backtest = 12-m ex-date dividends ÷ price (50/191 differ > 1.5 pts) →
-  backtest definition live.
-- [ ] Bank DDM: g capped 4% but actual payout kept → D1 = max(DPS, EPS×(1−g/ROE))×(1+g).
-- [ ] Common equity / common earnings: Yahoo StockholdersEquity/NetIncome include bank AT1 sukuk + SEC govt mudaraba → fetch
-  CommonStockEquity + NetIncomeCommonStockholders; non-common equity counted as debt in DCF net debt.
-- [ ] Negative equity treated as missing / seed values used (4240); seed-only fields used live (growth, D/E, current ratio) but null in
-  backtest clones; 9641 semi-annual style misread (compare Dec row with the annual figure); minority interests not deducted in DCF/EV;
-  ROE/P/B/D/E from the last ANNUAL balance sheet when a newer quarter exists.
-- [ ] (unverified) stale share count after a bonus issue for one bank.
+### B4 Score accuracy — [x] ALL DONE v20261206e (agent, merged; backtest regenerated on the merged code)
+- ONE definition `_syncStmtMetrics(d)` (first in `recomputeAllScores`; live, phone tick, signals builder, `_btStockAt` clones via `_dyCtx`):
+  P/E = cap ÷ TTM COMMON net income (`ttmNIc`, `_rowNIc`; EPS × period-end shares fallback when all 4 quarters show a > 2% deduction = 8 banks
+  + SEC until Yahoo's common NI arrives), EPS = price ÷ P/E; P/B = cap ÷ common equity of the NEWEST balance sheet (`_newestBS`, `_rowEqC`);
+  yield = 12-month ex-date dividends ÷ price (`_dyFromEvents`, `_btCleanFor().divs`) with statement fallback; ROE same basis; negative equity
+  → `negEquity` (worst leverage band, no P/B/ROE credit); stocks with statements NEVER use seed or quote values. Quotes: `_quoteCap` (snapshot
+  sets shares; TV/Yahoo give price only). Half-year style vs the annual report (`_semiStyle`). PEG growth on net income.
+- DCF: growth-consistent bank DDM D1 = max(DPS, EPS×(1−g/ROE))×(1+g); minority interests + non-common equity in net debt (`_rowMinority`,
+  `_rowNonCommonEq`); banks/insurers no net-cash credit; `DCF_VER` 4. New statement fields `net_income_common` / `common_equity` /
+  `minority_interest` (fetch_statements + page parsers, additive) — arrive with the next statements run (SEC mudaraba deducted then).
+- Effects: 8010 P/E 12.4 → 18.6, 4004 8.1 → 9.6, 4292 17.3 → 12.1; 1020 yield 0.1 → 4.6%, 3091 35.9% → 0; 1120 FV 36.4 → 49.6; 4240 37 → 35;
+  9641 P/E 21.8 → 11.9 (rank 31 → 14); 2190 FV 51.2 → 42.7 (rank 25 → 45); 1213 P/B 18.8 → 2.05; 166/247 Combined changed, 12 signals.
+- Tests: run_tests 432+, backtest.test 406+. OPEN: SA-filled rows lack common figures (sa_supplement); D/E on total equity.
+- BACKTEST regenerated on the MERGED code (B4 + B2 restored history, data to 2026-12-03, 57 rebal., split 2024-06-30, self-checks 0 diff):
+  top10 7.5% (19.5/−2.6) DD 25 · hold65 10.1% (20.9/1.0) · hold65t200 14.0% (24.7/4.9) DD 19.9 · hold65t200Main 15.5% (22.8/9.0) DD 19.9 ·
+  top10t200Main 13.6% (22.9/5.6). vs B4 alone on the old history: H2 IDENTICAL, H1 lower + DD higher — the restored 2021-06…12 prices make
+  12-1 momentum available from 2022-06 (was 2022-12) → different picks in the falling 2022 market. Before all of it (production): 14.6/16.0.
 ### B5 Clarity
 - [x] (v20261205d) one vocabulary: `getSig` → {label Strong Buy/Buy/Hold/Sell/—, key strong/buy/hold/sell/none}; `_sigIsBuy`; screener
   filter values strong/buy(65+)/hold/sell (saved views map old Buy/Hold/Watch); Combined legend 75/65/45; radar stock rows
@@ -172,7 +175,7 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   -disconnect`, `updateGDStatus`). Backtest with own weights only on request (`_btAuto.want`; no auto-run on open/weights change).
   Guide: tiles/gap, backtest run, Main-only paragraph (re-rank), "daily after statements", ~225 Main + ~20 Nomu.
 - [x] (v20261206b) small text on phones: ≤480 px CSS overrides inline 7–9 px inside #portfolio-modal/#portv3-asset-modal/#bt-modal (→ 10/10.5 px),
-  bt phone table rule 8.5 → 10 px; measured small-text items bt assets 1694 → 17, lab 412 → 37, holdings 74 → 1, 0 page overflow. [x] changelog readability; [ ] formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
+  bt phone table rule 8.5 → 10 px; measured small-text items bt assets 1694 → 17, lab 412 → 37, holdings 74 → 1, 0 page overflow. [x] changelog readability; [ ] formatting nits; [x] guide backtest numbers (v20261206e).
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
 - [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
   tie-break on the unrounded score.
