@@ -47,6 +47,8 @@ for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE 
   const m = html.match(re); if (m) vm.runInContext(m[0], ctx);
 }
 vm.runInContext('let sectorMedianPE = {}; let sectorMedianNormPE = {};', ctx);
+// Buffett book rules: the scored-rule points table (a const object)
+{ const m = html.match(/^const _BOOK_POINTS = [^\n]+;$/m); if (!m) throw new Error('_BOOK_POINTS not found'); vm.runInContext(m[0], ctx); }
 // Test hook: set the cyclical normalized-P/E sector medians (a `let` in the dashboard).
 vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', ctx);
 // _computeOverallScore depends on the _clamp01 helper (a const arrow) — eval it first.
@@ -59,7 +61,7 @@ for (const fn of ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommo
                   '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps',
                   // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
                   '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit',
-                  '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
+                  '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
                   '_dcfProject', '_reverseDCF', '_impliedGrowthVerdict', '_impliedROE', 'scorePEGFor', 'computeRiskRating', 'yoyGrowth',
                   '_prevPeriodIdx', '_isSemiAnnualRows', '_stmtFillGaps', 'mergeStatements', '_mergeStmtByAge', '_profitSpike', '_profitSpikeWhy']) {
   vm.runInContext(extractFunction(fn), ctx);

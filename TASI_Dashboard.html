@@ -10822,6 +10822,157 @@ function _piotroski(d){
   return { applicable:true, fy:t, prevFy:p, tests, passed, avail, norm, grade, verdict, col, assetBasis: startBasis ? 'start-of-year' : 'year-end' };
 }
 
+// ── Buffett BOOK checklist (Mary Buffett & David Clark, "Warren Buffett and the Interpretation of Financial Statements") ──
+// Seven durable-advantage rules from the stored ANNUAL statements (one row per fiscal year, newest first, last ≤ 5 years).
+// Point-in-time by construction: a backtest clone's rawTwelveData holds only the reports published by its date.
+// Each rule → { key, label, pass: true | false | null (n/a), tone: 'good' | 'neutral' | 'bad' | 'na', val, det, pts }.
+//   gm      gross margin ≥ 40 % in the median year AND stable: no year below 30 %, spread ≤ 15 points (≥ 3 years)
+//   int     interest expense < 15 % of operating income (latest year with both)
+//   dep     depreciation (≈ EBITDA − operating income) < 10 % of gross profit (latest year with all three)
+//   capex   capital spending ≤ 25 % of net earnings (good) / ≤ 50 % (acceptable), summed over the years with both
+//   cons    earnings consistency: no loss year AND net income up in most years (≥ 3 years)
+//   ltd     long-term debt ≤ 4 × net earnings (latest year)
+//   shares  share count falling (buybacks), oldest → newest year (≥ 2 years apart). Bonus issues / splits are NOT dilution:
+//           the older count is put on the newer basis with the listed split events (unless the counts were already restated
+//           — same test as _shareFactorTimeline), and an unexplained rise with no new equity beyond retained profit is a bonus
+//           issue → n/a, not a fail (same test as the Piotroski dilution check).
+// Banks / insurers: n/a where the rule is meaningless for them (gm, int, dep, capex, ltd); REITs: capex n/a.
+// SCORED: only the rules in _BOOK_POINTS (method lab 2026-12-06, each rule alone with the default weights, split 2024-06-30:
+// only earnings consistency raised the Buffett component's 3- AND 12-month rank IC in BOTH halves without making the
+// Strategy-card rules worse in both; gm missed by 0.0001 (12m, first half), int / dep / capex / ltd / shares lowered it).
+// The other rules are shown as an information-only checklist on the stock page (buildBuffett).
+const _BOOK_POINTS = { cons: { good: 5, neutral: 0, bad: -3, na: 0 } };
+function _bookYears(d){
+  const A = d?.rawTwelveData?.annual; if (!A || !Array.isArray(A.is)) return [];
+  const yOf = r => { const y = String(r?.fiscal_date ?? r?.date ?? '').slice(0, 4); return /^\d{4}$/.test(y) ? +y : null; };
+  const pick = rows => { const m = new Map(); for (const r of [...(rows || [])].sort((a, b) => String(b?.fiscal_date || '').localeCompare(String(a?.fiscal_date || '')))) { const y = yOf(r); if (y != null && !m.has(y)) m.set(y, r); } return m; };
+  const I = pick(A.is), B = pick(A.bs), C = pick(A.cf);
+  return [...I.keys()].sort((a, b) => b - a).slice(0, 5).map(y => ({ y, is: I.get(y), bs: B.get(y) || null, cf: C.get(y) || null }));
+}
+function _buffettBook(d){
+  const fin = d?.sector === 'Banking' || d?.sector === 'Insurance';
+  const reit = !!(d?.isReit ?? d?.r) || d?.sector === 'REITs';
+  const Y = _bookYears(d);
+  const n = x => _num(x);
+  const pc = x => (x * 100).toFixed(x !== 0 && Math.abs(x) < 0.1 ? 1 : 0) + '%';
+  const yrs = a => a.length ? (a.length === 1 ? `${a[0].y}` : `${a[a.length - 1].y}–${a[0].y}`) : '';
+  const med = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const out = [];
+  const R = (key, label, pass, tone, val, det) => {
+    const t = tone || (pass === true ? 'good' : pass === false ? 'bad' : 'na'), P = _BOOK_POINTS[key];
+    out.push({ key, label, pass, tone: t, val, det, scored: !!P, pts: P ? (P[t] || 0) : 0 });
+  };
+  // gm) gross margin — level and stability
+  {
+    const L = 'Gross margin ≥ 40% and stable';
+    const gm = Y.filter(r => n(r.is?.revenue) > 0 && n(r.is?.gross_profit) != null).map(r => ({ y: r.y, v: n(r.is.gross_profit) / n(r.is.revenue) }));
+    if (fin) R('gm', L, null, 'na', 'n/a', 'Banks and insurers have no gross profit line.');
+    else if (gm.length < 3) R('gm', L, null, 'na', gm.length ? `${pc(gm[0].v)} (${gm.length} yr)` : 'no data', 'Needs gross profit for at least 3 years to judge the level AND its stability.');
+    else {
+      const vs = gm.map(x => x.v), m = med(vs), lo = Math.min(...vs), hi = Math.max(...vs);
+      const ok = m >= 0.40 && lo >= 0.30 && hi - lo <= 0.15;
+      R('gm', L, ok, null, `median ${pc(m)} (${pc(lo)}–${pc(hi)}, ${yrs(gm)})`,
+        ok ? 'A high, steady gross margin: the company can price well above its direct costs year after year — the book\'s first sign of a durable advantage.'
+           : (m < 0.40 ? 'Below 40% in the median year: the book reads this as competition limiting the price the company can charge.' : 'The level is fine, but it moved too much (a year below 30% or a spread over 15 points) to count as durable.'));
+    }
+  }
+  // int) interest expense vs operating income (latest year with both)
+  {
+    const L = 'Interest < 15% of operating income';
+    const r = Y.find(x => n(x.is?.operating_income) != null && n(x.is?.interest_expense) != null);
+    if (fin) R('int', L, null, 'na', 'n/a', 'For a bank or insurer, interest is the cost of its raw material, not a sign of debt.');
+    else if (!r) R('int', L, null, 'na', 'no data', 'Operating income or interest expense not reported.');
+    else {
+      const oi = n(r.is.operating_income), ie = Math.abs(n(r.is.interest_expense));
+      if (!(oi > 0)) R('int', L, false, null, `operating loss (${r.y})`, 'No operating profit to carry the interest bill.');
+      else { const x = ie / oi; R('int', L, x < 0.15, null, `${pc(x)} (${r.y})`, x < 0.15 ? 'Debt costs take a small slice of operating profit.' : 'A big share of operating profit goes to lenders — the book\'s sign of a business that needs debt.'); }
+    }
+  }
+  // dep) depreciation (EBITDA − operating income) vs gross profit
+  {
+    const L = 'Depreciation < 10% of gross profit';
+    const r = Y.find(x => n(x.is?.ebitda) != null && n(x.is?.operating_income) != null && n(x.is?.gross_profit) != null);
+    if (fin) R('dep', L, null, 'na', 'n/a', 'Banks and insurers have no gross profit line.');
+    else if (!r) R('dep', L, null, 'na', 'no data', 'Needs EBITDA, operating income and gross profit for the same year.');
+    else {
+      const dep = n(r.is.ebitda) - n(r.is.operating_income), gp = n(r.is.gross_profit);
+      if (dep < 0) R('dep', L, null, 'na', 'inconsistent', `EBITDA is below operating income in ${r.y} — the two lines are defined differently, so depreciation cannot be read from them.`);
+      else if (!(gp > 0)) R('dep', L, false, null, `no gross profit (${r.y})`, 'Gross profit is zero or negative.');
+      else { const x = dep / gp; R('dep', L, x < 0.10, null, `${pc(x)} (${r.y})`, x < 0.10 ? 'Little of the gross profit is eaten by wear and tear on assets.' : 'Heavy depreciation: the business needs a lot of plant and equipment to earn its profit.'); }
+    }
+  }
+  // capex) capital spending vs net earnings (sums over the years with both)
+  {
+    const L = 'Capex < 25% of net earnings';
+    const rows = Y.filter(x => n(x.cf?.capital_expenditure) != null && _rowNIc(x.is) != null);
+    if (fin || reit) R('capex', L, null, 'na', 'n/a', fin ? 'Not meaningful for banks and insurers.' : 'For a REIT, buying property is the business itself.');
+    else if (!rows.length) R('capex', L, null, 'na', 'no data', 'Capital expenditure or net income not reported.');
+    else {
+      const cx = rows.reduce((s, x) => s + Math.abs(n(x.cf.capital_expenditure)), 0), ni = rows.reduce((s, x) => s + _rowNIc(x.is), 0);
+      if (!(ni > 0)) R('capex', L, false, null, `losses (${yrs(rows)})`, 'No net earnings over these years to fund the spending from.');
+      else { const x = cx / ni; R('capex', L, x <= 0.25, x <= 0.25 ? 'good' : x <= 0.5 ? 'neutral' : 'bad', `${pc(x)} (${yrs(rows)})`,
+        x <= 0.25 ? 'Keeping the business going takes little of what it earns.' : x <= 0.5 ? 'Between 25% and 50%: acceptable in the book, not outstanding.' : 'Over half of the earnings go back into plant and equipment — the book\'s mark of a capital-hungry business.'); }
+    }
+  }
+  // cons) earnings consistency — profit every year, rising in most
+  {
+    const L = 'Earnings consistent and rising';
+    const ni = Y.map(x => ({ y: x.y, v: _rowNIc(x.is) })).filter(x => x.v != null);
+    if (ni.length < 3) R('cons', L, null, 'na', `${ni.length} yr`, 'Needs at least 3 years of net income.');
+    else {
+      const loss = ni.filter(x => x.v <= 0).length;
+      let up = 0; for (let i = 0; i + 1 < ni.length; i++) if (ni[i].v > ni[i + 1].v) up++;
+      const ch = ni.length - 1, most = up > ch / 2;
+      if (loss) R('cons', L, false, 'bad', `${loss} loss year${loss > 1 ? 's' : ''} (${yrs(ni)})`, 'A loss year breaks the steady earnings the book looks for.');
+      else R('cons', L, most, most ? 'good' : 'neutral', `profit every year, up ${up} of ${ch} (${yrs(ni)})`, most ? 'Profitable every year and growing in most of them.' : 'Profitable every year, but not growing in most of them.');
+    }
+  }
+  // ltd) long-term debt ≤ 4 × net earnings (latest year)
+  {
+    const L = 'Long-term debt ≤ 4 × earnings';
+    const r = Y.find(x => n(x.bs?.long_term_debt) != null && _rowNIc(x.is) != null);
+    if (fin) R('ltd', L, null, 'na', 'n/a', 'Banks and insurers borrow as part of their business; their debt test is capital adequacy.');
+    else if (!r) R('ltd', L, null, 'na', 'no data', 'Long-term debt not reported.');
+    else {
+      const ltd = n(r.bs.long_term_debt), ni = _rowNIc(r.is);
+      if (!(ltd > 0)) R('ltd', L, true, null, `no long-term debt (${r.y})`, 'Nothing to repay.');
+      else if (!(ni > 0)) R('ltd', L, false, null, `debt, no earnings (${r.y})`, 'Long-term debt with no net earnings to repay it from.');
+      else { const x = ltd / ni; R('ltd', L, x <= 4, null, `${x.toFixed(1)}× (${r.y})`, x <= 4 ? 'Could repay its long-term debt from about 4 years of earnings or less.' : 'Would need more than 4 years of earnings to repay its long-term debt.'); }
+    }
+  }
+  // shares) share count falling (buybacks) — bonus issues / splits excluded
+  {
+    const L = 'Share count falling (buybacks)';
+    const pts = Y.filter(x => n(x.bs?.ordinary_shares_number) > 0);
+    if (pts.length < 2 || pts[0].y - pts[pts.length - 1].y < 2) R('shares', L, null, 'na', pts.length ? 'too few years' : 'no data', 'Needs the share count at least 2 years apart.');
+    else {
+      const nw = pts[0], od = pts[pts.length - 1];
+      const tN = _rowTime(nw.bs), tO = _rowTime(od.bs);
+      const sh0 = n(od.bs.ordinary_shares_number), sh1 = n(nw.bs.ordinary_shares_number);
+      const splits = (typeof _corpEv !== 'undefined' && d?.ticker && _corpEv[d.ticker] && Array.isArray(_corpEv[d.ticker].s)) ? _corpEv[d.ticker].s : [];
+      let ratio = 1;
+      for (const s of splits) { const ms = s[0] < 1e12 ? s[0] * 1000 : s[0], q = s[1] / s[2]; if (tO != null && tN != null && ms > tO && ms <= tN && q > 0 && isFinite(q) && q !== 1) ratio *= q; }
+      const raw = sh1 / sh0;
+      // apply the listed splits unless the counts were already restated for them (closer to unchanged than to the ratio)
+      const restated = ratio !== 1 && Math.abs(Math.log(raw / ratio)) > Math.abs(Math.log(raw));
+      const chg = (ratio !== 1 && !restated ? raw / ratio : raw) - 1;
+      const note = ratio !== 1 && !restated ? ' (split / bonus issue adjusted)' : '';
+      const span = `${od.y}→${nw.y}`;
+      if (chg <= -0.01) R('shares', L, true, 'good', `${pc(chg)} ${span}${note}`, 'Fewer shares than before: the company bought back its own stock, so each share owns more of the business.');
+      else if (chg <= 0.02) R('shares', L, false, 'neutral', `${chg >= 0 ? '+' : ''}${pc(chg)} ${span}${note}`, 'About the same number of shares — no buybacks, no new shares.');
+      else {
+        // New money (rights issue / placement) or an unlisted bonus issue? Bonus shares add no equity beyond retained profit.
+        const e1 = n(nw.bs.total_equity), e0 = n(od.bs.total_equity);
+        let kept = 0; for (const x of Y) if (x.y > od.y && x.y <= nw.y) kept += (_rowNIc(x.is) || 0) - Math.abs(n(x.cf?.dividends_paid) || 0);
+        const raised = (e1 != null && e0 > 0) ? (e1 - e0) - kept : null;
+        if (raised != null && raised < 0.3 * chg * e0) R('shares', L, null, 'na', `+${pc(chg)} ${span} — bonus shares`, 'More shares, but equity grew no more than retained profit — a bonus issue / split, not new shares sold (not counted).');
+        else R('shares', L, false, 'bad', `+${pc(chg)} ${span}${note}`, 'New shares were issued (rights issue, placement or share-based deal): each share owns less of the business.');
+      }
+    }
+  }
+  return out;
+}
+
 // ── Debt capacity: net debt / EBITDA and interest cover (non-financial companies) ──
 // Net debt = long-term + short-term debt − cash, from the most recent balance sheet (quarterly
 // or annual). EBITDA / operating income / interest: TTM when the last 4 quarterly rows are
@@ -11492,6 +11643,22 @@ function scoreBuffett(d){
       add("Earnings Growth",(eg*100).toFixed(1)+"%",-15,"Earnings declining significantly. Buffett would stay away.",
         "Buffett Book: 'We want good businesses, not cheap businesses.' A business with rapidly declining earnings is NOT a good business regardless of price. The market P/E will contract AND earnings are falling — a double compression that creates severe stock losses.",
         "earningsGrowth");
+    }
+  }
+
+  // ── Earnings consistency (book rule — the only one of the seven book checks that is SCORED; _buffettBook) ──
+  // Profit every year AND net income up in most of the last 3–5 fiscal years: +5; profit every year but not rising: 0;
+  // any loss year: −3; fewer than 3 years: n/a (0).
+  {
+    const bk = _buffettBook(d).find(x => x.key === 'cons');
+    if (bk) {
+      add("Earnings Consistency (book)", bk.val, bk.pts,
+        bk.tone === 'good' ? "Profit every year and rising in most — the book's steady-earnings sign of a durable advantage."
+          : bk.tone === 'bad' ? "A loss year in the last 3–5 years — earnings are not consistent."
+          : bk.tone === 'neutral' ? "Profitable every year, but net income did not rise in most years."
+          : "Fewer than 3 years of net income — not assessable yet.",
+        "The book (Mary Buffett & David Clark) looks for net earnings that are positive every year and trend upward: a company with a durable competitive advantage shows steady, rising earnings, while erratic earnings or losses point to a business exposed to competition or the cycle. Judged on the last 3–5 fiscal years of annual net income (ordinary shareholders): profit every year and higher than the year before in most of them +5 · profit every year but not rising in most 0 · any loss year −3 · fewer than 3 years n/a (0). Added 2026-12-06: in the backtest it raised the Buffett score's link with later returns in both halves of the test period.", null);
+      crit.consistentEarnings = bk.pass;
     }
   }
 
@@ -16533,21 +16700,23 @@ function buildBuffett(d){
     goodLiquidity:{label:"Current ratio > 1.3",chapter:"Ch.14 — Financial strength",book:"A financial fortress can survive recessions and acquire at cycle lows."},
     revenueGrowth:{label:"Revenue growth > 5%",chapter:"Ch.3 — Growing franchise",book:"'A business with a durable advantage grows revenues without constant new capital.'"},
     earningsGrowth:{label:"Earnings growth > 5%",chapter:"Ch.7 — Earnings per share trend",book:"'Look for companies where EPS has grown consistently for 10+ years.' Compounding."},
+    consistentEarnings:{label:"Profit every year, rising in most",chapter:"Book rule — consistent earnings",book:"The book's test of a durable advantage: net earnings positive every year and trending upward (last 3–5 fiscal years)."},
   };
+  const nCrit=Object.keys(critMeta).length;
   return`
   <div class="strio">
     <div class="scard hl" style="grid-column:1/3"><div class="slbl">Buffett Score</div><div class="sval" style="color:${d.buffett!=null?sc(d.buffett):'var(--tx3)'}">${d.buffett!=null?d.buffett:'—'}/100</div></div>
-    <div class="scard" style="grid-column:3/5"><div class="slbl">Criteria Passed</div><div class="sval" style="color:${passed>=7?"var(--green)":passed>=5?"var(--amb)":"var(--red)"}">${passed}/10</div></div>
+    <div class="scard" style="grid-column:3/5"><div class="slbl">Criteria Passed</div><div class="sval" style="color:${passed>=nCrit*0.7?"var(--green)":passed>=nCrit*0.5?"var(--amb)":"var(--red)"}">${passed}/${nCrit}</div></div>
   </div>
   ${crit.hasMoat
     ?`<div style="background:var(--pdim);border:1px solid var(--pur);border-radius:6px;padding:8px 11px;font-size:10px;color:var(--pur);margin-bottom:8px">✓ DURABLE MOAT CANDIDATE — Passes 3+ of 4 core moat signals (high ROE, strong margins, low debt, positive FCF). Buffett calls this the 'economic moat' — the company's ability to maintain competitive advantages to protect long-term profits.</div>`
     :`<div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:8px 11px;font-size:10px;color:var(--tx3);margin-bottom:8px">⚠ No confirmed durable moat. Fails 2+ of: ROE>${d.isReit?6:15}%, margin>${d.isReit?35:12}%, low debt, positive FCF. Buffett: 'A moat is what protects the castle (earnings) from attackers (competitors).' Without a moat, high returns attract competitors who erode profits.</div>`}
-  <div class="secl">10 Buffett Criteria — click any to expand Buffett's reasoning</div>
+  <div class="secl">${nCrit} Buffett Criteria — click any to expand Buffett's reasoning</div>
   <div style="display:flex;flex-direction:column;gap:4px">
     ${Object.keys(critMeta).map(key=>{
       const meta=critMeta[key];
       const passed2=crit[key];
-      const step=bsteps.find(s=>s.label&&s.label.toLowerCase().includes(key==="highROE"?"roe":key==="goodMargins"?"margin":key==="lowDebt"?"debt":key==="reasonablePE"?"p/e":key==="belowBook"?"p/b":key==="paysDividend"?"dividend":key==="positiveFCF"?"cashflow":key==="goodLiquidity"?"liquidity":key==="revenueGrowth"?"revenue growth":key==="earningsGrowth"?"earnings growth":"__none__"))||null;
+      const step=bsteps.find(s=>s.label&&s.label.toLowerCase().includes(key==="highROE"?"roe":key==="goodMargins"?"margin":key==="lowDebt"?"debt":key==="reasonablePE"?"p/e":key==="belowBook"?"p/b":key==="paysDividend"?"dividend":key==="positiveFCF"?"cashflow":key==="goodLiquidity"?"liquidity":key==="revenueGrowth"?"revenue growth":key==="earningsGrowth"?"earnings growth":key==="consistentEarnings"?"earnings consistency":"__none__"))||null;
       const detail=step?.detail||"See score breakdown tab for detailed analysis of this criterion.";
       const raw=step?.raw||"—";
       const pts=step?.delta;
@@ -16573,7 +16742,35 @@ function buildBuffett(d){
       </div>`;
     }).join("")}
   </div>
+  ${_bookChecklistHTML(d)}
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:7px;border-top:1px solid var(--b1);padding-top:7px">Scoring based on "Warren Buffett and the Interpretation of Financial Statements" by Mary Buffett & David Clark · Not financial advice.</div>`;
+}
+// 📘 Book checklist on the Buffett tab: the seven book rules (_buffettBook) with ✓ / – / ✗ / n/a and the numbers. Only the
+// rules in _BOOK_POINTS count in the Buffett score (marked); the rest are INFORMATION ONLY — they did not improve the score's
+// link with later returns in the backtest (method lab 2026-12-06), so they never change a score, rank or signal.
+function _bookChecklistHTML(d){
+  let B = [];
+  try { B = _buffettBook(d); } catch (e) { return ''; }
+  if (!B.length) return '';
+  const ic = { good: ['✓', 'var(--green)'], neutral: ['–', 'var(--amb)'], bad: ['✗', 'var(--red)'], na: ['n/a', 'var(--tx3)'] };
+  const rows = B.map(r => {
+    const [sym, col] = ic[r.tone] || ic.na;
+    const tag = r.scored ? `<span style="color:var(--acc);margin-left:6px">in score ${r.pts > 0 ? '+' : ''}${r.pts}</span>` : `<span style="color:var(--tx3);margin-left:6px">info only</span>`;
+    return `<div style="display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-top:1px solid var(--b1)">
+      <span style="font-family:var(--mono);font-size:10px;color:${col};min-width:24px;text-align:center;flex-shrink:0">${sym}</span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:10px;color:var(--tx)">${escapeHTML(r.label)}<span style="font-family:var(--mono);font-size:9px">${tag}</span></div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--tx2);overflow-wrap:anywhere">${escapeHTML(r.val)}</div>
+        <div style="font-size:9px;color:var(--tx3);line-height:1.5">${escapeHTML(r.det)}</div>
+      </div>
+    </div>`;
+  }).join('');
+  const nOk = B.filter(r => r.pass === true).length, nAv = B.filter(r => r.pass != null).length;
+  return `<div id="bf-book" style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:9px 11px;margin-top:10px">
+    <div style="font-size:11px;color:var(--tx);margin-bottom:2px">📘 Book checklist <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">${nOk} of ${nAv} assessable rules met</span></div>
+    <div style="font-size:9px;color:var(--tx3);line-height:1.5;margin-bottom:4px">Seven more rules from Mary Buffett &amp; David Clark's book, computed from the last 3–5 annual reports. <strong style="color:var(--tx2)">Information only — not part of the score</strong>, except earnings consistency (marked "in score"): tested on the backtest (each rule alone, both halves of the test period), only that one made the Buffett score better at picking later winners; the others did not, so they are shown here to read, not scored. Bonus issues and splits do not count as new shares.</div>
+    ${rows}
+  </div>`;
 }
 
 // Chart state
