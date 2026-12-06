@@ -53,7 +53,9 @@ vm.runInContext(html.match(/^const _btCleanMemo = new WeakMap\(\);$/m)[0], ctx);
 // weight keys / defaults / momentum constants exactly as in the page
 for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _CLASSIC_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
                   /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m, /^let _liveRankLast = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
-const FNS = ['_num', '_isQuarterlySeq', 'deriveMetricsFromStatements', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
+vm.runInContext(html.match(/^const _stmtMetricsMemo = new WeakMap\(\);$/m)[0], ctx);
+const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
+  '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
   'applyDerivedMetrics', 'recomputeAllScores', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', '_median', '_sectorMedians',
@@ -1157,6 +1159,98 @@ const DAY = 864e5;
   eq(JSON.stringify(twice), JSON.stringify(once), 'filtering an already-filtered set gives the same rows (idempotent)');
   eq((once.quarterly.is || []).map(r => r.fiscal_date)[0], '2022-12-31', 'March year-end: the December quarter is a normal quarter (45-day lag) — public by end of February');
   eq(Object.keys(once).includes('_yeMonths'), false, 'year-end metadata is not an enumerable key of the statements object');
+}
+
+// ════════ B4 (2026-12-05): ONE definition of the statement-derived inputs — live ≡ backtest clone ════════
+{
+  vm.runInContext('__tdFuture = null; sectorMedianPE = {}; sectorMedianNormPE = {}; tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null };', ctx);
+  vm.runInContext('globalThis.__divs = {}; _divsFor = function (tk) { return __divs[tk] || []; };', ctx);
+  const DAYMS = 864e5, now = Date.now(), today = Math.floor(now / DAYMS) * DAYMS;
+  const ts = Array.from({ length: 400 }, (_, i) => (today - (399 - i) * DAYMS) / 1000);
+  const qd = ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31'];
+  // 3:2 bonus issue after these quarters: reported EPS 0.25 on the OLD 100 shares; Yahoo's share count is now 150.
+  const stm = () => ({
+    quarterly: { is: qd.map(d => ({ fiscal_date: d, revenue: 250, net_income: 25, eps: 0.25 })),
+                 bs: qd.map(d => ({ fiscal_date: d, total_assets: 2000, total_equity: 750, ordinary_shares_number: 100 })) },
+    annual: { is: [ { fiscal_date: '2025-12-31', revenue: 1000, net_income: 100, eps: 1 }, { fiscal_date: '2024-12-31', revenue: 900, net_income: 80, eps: 0.8 } ],
+              bs: [ { fiscal_date: '2025-12-31', total_assets: 1900, total_equity: 700, ordinary_shares_number: 100 } ],
+              cf: [ { fiscal_date: '2025-12-31', operating_activities: 140, capital_expenditure: -40, free_cash_flow: 100, dividends_paid: -40 } ] } });
+  const divs = [[(today - 30 * DAYMS) / 1000, 0.2], [(today - 200 * DAYMS) / 1000, 0.3], [(today - 500 * DAYMS) / 1000, 0.9]];
+  vm.runInContext('__divs = ' + JSON.stringify({ 'LIV.SR': divs }) + '; _corpEvVer++;', ctx);
+  const mkL = over => Object.assign({ ticker: 'LIV.SR', name: 'Live Co', sector: 'Consumer', isReit: false, closes: ts.map(() => 10), timestamps: ts.slice(),
+    price: 10, sharesOutstanding: 150, mktCap: 1500, priceLoaded: true,
+    // seed-table values that statements cannot replace must NOT survive (they were scored live, null in clones)
+    pe: 4, eps: 9, pb: 0.3, dy: 0.2, roe: 0.9, de: 55, cr: 1.5, rawTwelveData: stm() }, over || {});
+  const L = mkL();
+  G('recomputeAllScores')(L);
+  eq([L.pe, L.eps], [15, +(10 / 15).toFixed(4)], 'P/E = market cap ÷ TTM net income (1500 ÷ 100 = 15) — bonus-proof (price ÷ ΣEPS read 10)');
+  eq(L.pb, 2, 'P/B = market cap ÷ equity of the NEWEST balance sheet (Q3 750, not FY 700)');
+  eq(L.dy, 0.5 / 10, 'yield = ex-date dividends of the last 365 days ÷ price (0.2 + 0.3; the older 0.9 left out)');
+  eq([L.cr, L.de], [null, null], 'fields the statements cannot give are NONE, not the seed table (current ratio 1.5, D/E 55)');
+  // the backtest clone at the same moment reads exactly the same numbers
+  const h = G('_btStockAt')(L, now, { divs, splits: null, sfTl: null });
+  eq([h.pe, h.eps, h.pb, h.dy, h.roe], [L.pe, L.eps, L.pb, L.dy, L.roe], 'live ≡ backtest clone: P/E, EPS, P/B, yield, ROE (one definition)');
+  // a quote (snapshot / TradingView / Yahoo) cannot change a derived input
+  const snap = () => [L.pe, L.eps, L.pb, L.dy, L.roe, L.de, L.fundamental, L.buffett, L.pegScore, L.combined];
+  const before = snap();
+  Object.assign(L, { pe: 99, eps: 50, pb: 9, dy: 0.3, roe: 0.9, de: 400 });
+  G('recomputeAllScores')(L);
+  eq(snap(), before, 'quote P/E / EPS / P/B / yield / ROE written over the inputs → re-derived, scores unchanged');
+  // a price tick only moves the price-dependent ratios
+  L.price = 11; G('_quoteCap')(L, 9e9, false);
+  eq(L.mktCap, 150 * 11, 'live tick: cap = snapshot share count × new price (the quote\'s own cap ignored)');
+  G('recomputeAllScores')(L);
+  eq([L.pe, L.pb, +L.dy.toFixed(6)], [16.5, 2.2, +(0.5 / 11).toFixed(6)], 'price 10 → 11: P/E 15 → 16.5, P/B 2 → 2.2, yield ÷ 1.1 — genuine price effects only');
+  G('_quoteCap')(L, 3300, true);
+  eq([L.sharesOutstanding, L.mktCap], [300, 3300], 'server snapshot quote: its cap sets the share count (follows bonus issues)');
+  // no dividend event at all → cash-flow statement yield (dividends paid ÷ cap)
+  vm.runInContext('__divs = {}; _corpEvVer++;', ctx);
+  const L2 = mkL({ closes: ts.map(() => 10) }); G('recomputeAllScores')(L2);
+  eq(L2.dy, 40 / 1500, 'no dividend events → statement yield (40 ÷ cap 1500)');
+  vm.runInContext('__divs = ' + JSON.stringify({ 'LIV.SR': divs }) + '; _corpEvVer++;', ctx);
+  // stock without statements keeps its quote values
+  const Q = { ticker: 'NOS.SR', sector: 'Consumer', price: 10, pe: 12, pb: 1.1, dy: 0.03, mktCap: 1000 };
+  eq([G('_syncStmtMetrics')(Q), Q.pe, Q.pb, Q.dy], [false, 12, 1.1, 0.03], 'no statements → quote values kept (nothing to derive from)');
+  // banks / insurers: no D/E, no current ratio, even when the rows carry the lines
+  const Bk = mkL({ ticker: 'BNK.SR', sector: 'Banking', rawTwelveData: Object.assign(stm(), { annual: Object.assign(stm().annual, {
+    bs: [ { fiscal_date: '2025-12-31', total_assets: 1900, total_equity: 700, long_term_debt: 300, current_assets: 500, current_liabilities: 400 } ] }) }) });
+  G('recomputeAllScores')(Bk);
+  eq([Bk.de, Bk.cr], [null, null], 'banks: no D/E and no current ratio from statements or seeds');
+  // negative equity: worst leverage band, no P/B / ROE credit
+  const N = mkL({ ticker: 'NEG.SR', rawTwelveData: { annual: { is: stm().annual.is, bs: [ { fiscal_date: '2025-12-31', total_assets: 900, total_equity: -120, long_term_debt: 300 } ] } } });
+  G('recomputeAllScores')(N);
+  eq([N.negEquity, N.pb, N.roe, N.de], [true, null, null, null], 'negative equity → flag, no P/B / ROE / D/E (no seed values 0.3 / 0.9 / 55)');
+  const fS = N.fundSteps, bS = N.buffSteps;
+  eq([fS.find(s => s.label === 'Leverage').delta, fS.find(s => s.label === 'P/B Ratio').delta, fS.find(s => s.label === 'ROE').raw], [-14, 0, 'n/a (neg. equity)'],
+     'Fundamental: worst leverage band −14, P/B no credit, ROE n/a');
+  eq([bS.find(s => s.label === 'Debt / Equity Ratio').delta, N.criteria.lowDebt, N.criteria.belowBook], [-18, false, false], 'Buffett: worst debt band −18, no low-debt / below-book credit');
+  // DDM for banks: dividend consistent with growth g — D1 = max(DPS, EPS × (1 − g/ROE)) × (1 + g)
+  const D0 = { ticker: 'DDM.SR', name: 'Bank', sector: 'Banking', isReit: false, price: 20, dy: 0.03, pe: 10, eps: 2, roe: 0.18, pb: null,
+               sharesOutstanding: 100, mktCap: 2000, closes: [], timestamps: [] };
+  eq(G('_betaVsTasi')(D0), null, '(DDM test: no own beta → sector beta 0.80)');
+  G('buildDCF')(D0, { noFetch: true, noHtml: true });
+  const ke = G('getWaccRf')() + 0.80 * G('getWaccErp')(), g = Math.min(0.18 * (1 - 0.3), 0.04, ke - 0.005);
+  const ddm = Math.max(0.6, 2 * (1 - g / 0.18)) * (1 + g) / Math.max(ke - g, 0.02), peFV = 2 * 11;
+  eq(+D0.dcfPS.toFixed(6), +((0.12 * peFV + 0.50 * ddm) / 0.62).toFixed(6), 'bank composite = P/E (12%) + growth-consistent DDM (50%)');
+  ok(ddm > 0.6 * (1 + g) / Math.max(ke - g, 0.02) * 2.5, 'growth-consistent DDM ≫ the old DPS-only DDM (payout 30% → 78%)');
+  // minority interests are deducted from the FCF-DCF and EV/EBITDA equity value
+  const mkI = mi => ({ ticker: 'IND.SR', name: 'Ind', sector: 'Industrial', isReit: false, price: 10, sharesOutstanding: 100, mktCap: 1000, closes: [], timestamps: [], priceLoaded: true,
+    rawTwelveData: { annual: { is: [ { fiscal_date: '2025-12-31', revenue: 1000, net_income: 100, eps: 1, ebitda: 200 } ],
+      bs: [ { fiscal_date: '2025-12-31', total_assets: 2000, total_liabilities: 900, total_equity: 1000, minority_interest: mi, long_term_debt: 200, cash_and_equivalents: 100 } ],
+      cf: [ { fiscal_date: '2025-12-31', operating_activities: 120, capital_expenditure: -40, free_cash_flow: 80, dividends_paid: -30 } ] } } });
+  const I0 = mkI(0), I1 = mkI(50);
+  G('recomputeAllScores')(I0); G('recomputeAllScores')(I1);
+  G('buildDCF')(I0, { noFetch: true, noHtml: true }); G('buildDCF')(I1, { noFetch: true, noHtml: true });
+  eq(+(I0.dcfPS - I1.dcfPS).toFixed(6), +((0.20 + 0.45) / 1.00 * 50 / 100).toFixed(6), 'minority interest 50 (0.5/share) cuts the FCF-DCF (20%) and EV/EBITDA (45%) parts of the composite');
+  // banks / insurers: equity basis — deposits' cash is no net-cash credit in the cash-flow DCF
+  const mkZ = cash => ({ ticker: 'BKZ.SR', name: 'BankZ', sector: 'Banking', isReit: false, price: 10, sharesOutstanding: 100, mktCap: 1000, closes: [], timestamps: [], priceLoaded: true,
+    rawTwelveData: { annual: { is: [ { fiscal_date: '2025-12-31', revenue: 400, net_income: 120, eps: 1.2 } ],
+      bs: [ { fiscal_date: '2025-12-31', total_assets: 9000, total_liabilities: 8000, total_equity: 1000, long_term_debt: 300, cash_and_equivalents: cash } ],
+      cf: [ { fiscal_date: '2025-12-31', operating_activities: 150, capital_expenditure: -20, free_cash_flow: 130, dividends_paid: -60 } ] } } });
+  const Z0 = mkZ(0), Z1 = mkZ(5000);
+  for (const z of [Z0, Z1]) { G('recomputeAllScores')(z); G('buildDCF')(z, { noFetch: true, noHtml: true }); }
+  eq(Z1.dcfPS, Z0.dcfPS, 'bank: 5,000 of cash on the balance sheet does not raise the fair value (equity basis)');
+  vm.runInContext('__divs = {}; _divsFor = function () { return []; }; _corpEvVer++;', ctx);
 }
 
 console.log(`backtest tests: ${passed} passed, ${failed} failed`);
