@@ -51,21 +51,38 @@ jobs:
             echo "No changes to commit"
           else
             git commit -m "chore: statements snapshot $(date -u +'%Y-%m-%d %H:%M UTC')"
-            git pull --rebase origin main
-            git push origin main
+            # 3 attempts (another data job may push to main at the same moment).
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase origin main && git push origin main; then ok=1; break; fi
+              git rebase --abort 2>/dev/null || true
+              sleep $((i * 10))
+            done
+            [ "$ok" = 1 ]
           fi
 
       # A dead statements pipeline silently ages every fundamental — file an issue.
       - name: Open issue on failure
-        if: failure()
+        # also after a timeout (the job is then cancelled, not failed)
+        if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TITLE="Statements workflow failed"
-          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number --jq '.[0].number' || echo "")
-          BODY="Run failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} ($(date -u +'%Y-%m-%d %H:%M UTC')). Financial statements stop refreshing until this is fixed."
-          if [ -n "$EXISTING" ]; then
-            gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "$BODY"
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
-          fi
+          BODY="Run failed, timed out or was cancelled: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} ($(date -u +'%Y-%m-%d %H:%M UTC')). Financial statements stop refreshing until this is fixed."
+          # REST only: `gh issue list/create` use GraphQL, which failed in run 40339876629. A few retries each.
+          NUM=""
+          for i in 1 2 3; do
+            if NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" --jq "[.[] | select(.pull_request == null and .title == \"${TITLE}\")][0].number // empty"); then break; fi
+            NUM=""; sleep $((i * 10))
+          done
+          for i in 1 2 3; do
+            if [ -n "$NUM" ]; then
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUM}/comments" -f body="$BODY" > /dev/null && exit 0
+            else
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues" -f title="$TITLE" -f body="$BODY" > /dev/null && exit 0
+            fi
+            sleep $((i * 10))
+          done
+          echo "::error::could not open or comment the failure issue"
+          exit 1

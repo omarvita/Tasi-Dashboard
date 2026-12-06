@@ -7,7 +7,8 @@
 // {
 //   generated: 1760000000000, generatedISO: "...",
 //   quotes: { "1010.SR": { p, c, pe, eps, pb, mc, v, av, h52, l52, dy } },
-//   closes: { "1010.SR": { c: [..], t: [..] } },          // ~5y daily
+//   closes: { "1010.SR": { c: [..], t: [..] } },          // daily, ACCUMULATED: Yahoo's 5y window merged by trading
+//                                                         // day with the previous snapshot (scripts/lib/closes_merge.mjs)
 //   tasi:   { price, change, closes, timestamps, ytdReturn },
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
 //   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // daily since ~2000
@@ -15,12 +16,15 @@
 //   gdp:    { "2025": SAR, … }                                    // World Bank annual nominal GDP (actuals)
 //   gdpQ:   { src, series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched, q: { "2026-Q1": SAR, … } }   // IMF QNEA quarterly GDP
 //   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
+//   divPay: { fetched, stats, data: { "1120.SR": [[exSec, paySec], …] } }   // dividend PAYMENT dates (scripts/lib/dividends.mjs)
 // }
 
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
+import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
+import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -69,6 +73,9 @@ const r2 = x => x == null ? null : Math.round(x * 100) / 100;
 const r4 = x => x == null ? null : Math.round(x * 10000) / 10000;
 
 // ── 3. Bulk quotes via v7 (rich fields). Falls back to spark-derived prices. ──
+// Dividend dates seen in the v7 replies (dividendDate = latest / next PAYMENT date, exDividendDate), per symbol —
+// kept out of the quote objects (their shape stays as is); used for the additive `divPay` block.
+const quoteDivDates = {};
 async function fetchQuotes(tickers, auth) {
   const out = {};
   if (!auth) return out;
@@ -81,6 +88,7 @@ async function fetchQuotes(tickers, auth) {
         headers);
       for (const q of j?.quoteResponse?.result || []) {
         if (!q.symbol || q.regularMarketPrice == null) continue;
+        if (q.dividendDate != null || q.exDividendDate != null) quoteDivDates[q.symbol] = { pay: q.dividendDate ?? null, ex: q.exDividendDate ?? null };
         // dividendYield comes back in PERCENT — normalize to a fraction here so the
         // dashboard can apply it without unit guessing.
         let dy = q.trailingAnnualDividendYield ?? (q.dividendYield != null ? q.dividendYield / 100 : null);
@@ -103,6 +111,9 @@ async function fetchQuotes(tickers, auth) {
 }
 
 // ── 4. Daily closes via spark (no crumb needed) ──
+// The download is Yahoo's rolling 5-year window; main() merges it by trading day with the previous snapshot's
+// series (scripts/lib/closes_merge.mjs), so the stored history only grows (capped at STOCK_HIST_YEARS).
+const STOCK_HIST_YEARS = 30;
 async function fetchCloses(tickers) {
   const out = {};
   for (let i = 0; i < tickers.length; i += 20) {
@@ -622,15 +633,17 @@ async function fetchEvents(tickers, prev) {
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
-// Previous snapshot — fundamentals fallback if this run's crumb flow breaks. Plain JSON or, once data
-// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
-// file that cannot be opened STOPS the run (it carries TASI/gold/BTC histories that must never be dropped).
+// Previous snapshot — fundamentals fallback if this run's crumb flow breaks, and the base every history is merged
+// into. Plain JSON or, once data encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first
+// run); a file that EXISTS but cannot be parsed, or an encrypted one that cannot be opened, STOPS the run (it carries
+// the TASI / gold / BTC / close histories that must never be dropped — the job fails and files an issue).
 const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'market_snapshot.json'));
 
 const auth = await getCrumb();
 console.log(auth ? 'Yahoo crumb OK' : 'No crumb — falling back to spark-derived quotes');
 
-let [quotes, closes, tasi] = [
+// freshCloses = this run's Yahoo download only (5y window); `closes` (below) = merged with the previous snapshot.
+let [quotes, freshCloses, tasi] = [
   await fetchQuotes(tickers, auth),
   await fetchCloses(tickers),
   await fetchTasi(),
@@ -680,9 +693,17 @@ const EXTERNAL = ['SPY', 'VOO', 'IVV', 'VTI', 'QQQ', 'VT', 'VXUS', 'VEA', 'VWO',
                   'VNQ', 'BND', 'TLT', 'GLD', 'IAU', 'SLV', 'IBIT', 'FBTC', 'ETHA', 'ARKK'];
 const [extQuotes, extCloses] = [await fetchQuotes(EXTERNAL, auth), await fetchCloses(EXTERNAL)];
 const external = {};
+// Closes merged by trading day with the previous snapshot's (like the stocks: Yahoo's window drops days and
+// moves forward; a split Yahoo applied rescales the older days). Counts only in the log (public).
+const extMerge = { merged: 0, kept: 0, rescaled: 0, dropped: 0 };
+const mergeExt = (s, c) => {
+  const m = mergeExternalSeries(prevSnap?.external?.[s], c ? { closes: c.c, timestamps: c.t } : null, { maxYears: STOCK_HIST_YEARS });
+  extMerge.merged++; extMerge.kept += m.info.keptLead + m.info.keptInner + m.info.keptTrail; extMerge.rescaled += m.info.rescaled; extMerge.dropped += m.info.dropped;
+  return m;
+};
 for (const s of EXTERNAL) {
   const q = extQuotes[s], c = extCloses[s];
-  if (q?.p > 0) external[s] = { p: q.p, c: q.c, ccy: 'USD', closes: c?.c || [], timestamps: c?.t || [] };
+  if (q?.p > 0) { const m = mergeExt(s, c); external[s] = { p: q.p, c: q.c, ccy: 'USD', closes: m.closes, timestamps: m.timestamps }; }
   else if (prevSnap?.external?.[s]) external[s] = prevSnap.external[s]; // carry forward on a failed fetch
 }
 
@@ -698,11 +719,11 @@ if (SAR_FUNDS.length) {
   // v7/quote carries the fund name; fall back to a chart-meta lookup if the crumb flow degraded.
   for (const s of SAR_FUNDS) {
     const q = fq[s], c = fc[s];
-    if (q?.p > 0) external[s] = { p: q.p, c: q.c, ccy: 'SAR', closes: c?.c || [], timestamps: c?.t || [], fund: true };
+    if (q?.p > 0) { const m = mergeExt(s, c); external[s] = { p: q.p, c: q.c, ccy: 'SAR', closes: m.closes, timestamps: m.timestamps, fund: true }; }
     else if (prevSnap?.external?.[s]) external[s] = prevSnap.external[s];
   }
 }
-console.log(`External: ${Object.keys(external).length}/${EXTERNAL.length + SAR_FUNDS.length} ETFs priced`);   // counts only (public log)
+console.log(`External: ${Object.keys(external).length}/${EXTERNAL.length + SAR_FUNDS.length} ETFs priced · closes merged with the previous snapshot for ${extMerge.merged} (${extMerge.kept} previous-only days kept, ${extMerge.rescaled} rescaled, ${extMerge.dropped} dropped)`);   // counts only (public log)
 
 // ── Gold spot → SAR/gram for manually-tracked gold holdings. ──────────────────
 // Yahoo quotes gold in USD per troy ounce (XAUUSD=X spot, GC=F COMEX front-month
@@ -880,9 +901,10 @@ try {
 // history for suspended/delisted stocks, so "spark answered" must not mean "traded today".
 let derived = 0;
 const derivedLastTrade = {};
+// Only THIS RUN's Yahoo closes count here (a series carried from the previous snapshot proves nothing new).
 for (const t of tickers) {
-  if (quotes[t] || !closes[t]) continue;
-  const c = closes[t].c, tArr = closes[t].t || [];
+  if (quotes[t] || !freshCloses[t]) continue;
+  const c = freshCloses[t].c, tArr = freshCloses[t].t || [];
   if (c.length < 2) continue;
   let lastMs = tArr.length ? tArr[tArr.length - 1] : 0;
   if (lastMs && lastMs < 1e12) lastMs *= 1000;
@@ -908,14 +930,17 @@ for (const [t, q] of Object.entries(quotes)) {
 }
 if (carried) console.warn(`Carried fundamentals forward from previous snapshot for ${carried} tickers (crumb flow degraded?)`);
 
-// Spark can fail wholesale while v7 succeeds — never commit an empty/sparse closes map
-// or a null TASI over good previous data (fresh sessions would lose all price history
-// and the technical scores would silently vanish until the next successful run).
-if (Object.keys(closes).length < tickers.length * 0.3 && prevSnap?.closes) {
-  let cf = 0;
-  for (const [t, c] of Object.entries(prevSnap.closes)) if (!closes[t]) { closes[t] = c; cf++; }
-  if (cf) console.warn(`Closes sparse this run — carried ${cf} close-series forward from previous snapshot`);
-}
+// Daily closes = Yahoo's fresh 5y window MERGED BY TRADING DAY with the previous snapshot (fresh wins the same
+// day; days only the previous snapshot has are kept — older than the window, dropped by Yahoo, or after Yahoo's
+// last bar at night — rescaled onto the fresh basis when Yahoo applied a split; a stock missing from this run
+// keeps its series). Before 2026-12-05 the fresh download REPLACED the stored series: days were lost for good
+// (2026-11-15), the first close moved forward ~1 day per day and night runs published an older last close.
+// The last close day of a series can never move backwards (asserted in the merge). Never commit an empty map.
+const nFresh = Object.keys(freshCloses).length;
+if (nFresh < tickers.length * 0.3) console.warn(`Closes sparse this run (${nFresh}/${tickers.length} from Yahoo) — the rest carried from the previous snapshot`);
+const mergedCloses = mergeClosesMap(prevSnap?.closes, freshCloses, tickers, { maxYears: STOCK_HIST_YEARS });
+const closes = mergedCloses.closes;
+console.log(describeMerge(mergedCloses.stats));
 if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   // Only today's price is available: append it to the saved history (same day → replace).
   const u = unionByDay(prevSnap.tasi, { timestamps: [tasi.time], closes: [tasi.price] });
@@ -978,8 +1003,33 @@ let events = prevSnap?.events || null;
 try { events = await fetchEvents(tickers, prevSnap?.events); }
 catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
 
+// Quote dividend-yield guard: Yahoo's trailing yield was stored unchecked (one stock 35.9 % with no dividend in 11 years of
+// events). Null it when > 20 %, or > 3× the yield of the last 13 months of event dividends (min 1 %). Never fatal.
+try {
+  const g = guardQuoteDy(quotes, events, Date.now() / 1000);
+  if (g.nulled.length) console.warn(`Dividend yield: ${g.nulled.length} of ${g.checked} quote values nulled as implausible (> 20 %, or > 3× the last 13 months of dividends): ` +
+    g.nulled.slice(0, 15).map(x => `${x.tk} ${(x.dy * 100).toFixed(1)}%${x.implied != null ? ` vs ${(x.implied * 100).toFixed(1)}%` : ''}`).join(', ') + (g.nulled.length > 15 ? ' …' : ''));
+  else console.log(`Dividend yield: ${g.checked} quote values checked, none implausible`);
+} catch (e) { console.warn(`Dividend yield guard: ${e.message}`); }
+
+// Dividend PAYMENT dates (additive `divPay`, accumulated; scripts/lib/dividends.mjs): v7 dividendDate, then quoteSummary
+// calendarEvents (same crumb) for stocks with a recent / upcoming ex-date and no v7 date (≤ 60 requests). Never fatal.
+let divPay = prevSnap?.divPay || null;
+try {
+  const qd = {}; for (const t of tickers) if (quoteDivDates[t]) qd[t] = quoteDivDates[t];
+  const getCE = auth ? (tk => fetchJSON(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(tk)}?modules=calendarEvents&crumb=${encodeURIComponent(auth.crumb)}`,
+    { ...UA, Cookie: auth.cookie }, 1, 10000)) : null;
+  const r = await collectDivPay({ tickers, quoteDiv: qd, events, prev: prevSnap?.divPay, get: getCE, nowSec: Date.now() / 1000,
+    quotesOk: !!auth && Object.values(quotes).some(q => q.pe != null || q.mc != null) });
+  divPay = r.block;
+  console.log(`dividend pay dates: ${r.block.stats.stocks} stocks (v7 ${r.stats.v7}, calendarEvents ${r.stats.ce}), pairs total ${r.block.stats.pairs}` +
+    ` · ${r.added} new, ${r.changed} revised · v7 replies with a date: ${Object.keys(qd).length}` +
+    (getCE ? ` · calendarEvents ${r.stats.ceReq} answered / ${r.stats.ceFail} failed of ${r.stats.ceTried} tried (${r.stats.ceCands} candidates)` : ' · calendarEvents skipped (no crumb)') +
+    (r.stats.dropped ? ` · ${r.stats.dropped} dates outside ex … ex+120 d dropped` : ''));
+} catch (e) { console.warn(`dividend pay dates: ${e.message} — previous block carried forward`); }
+
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}) };
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);

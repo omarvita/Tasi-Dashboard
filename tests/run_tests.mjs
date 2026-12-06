@@ -1249,7 +1249,12 @@ await import('./paper.test.mjs');
 await import('./market_valuation.test.mjs');
 // quarterly GDP for the Buffett indicator: IMF SDMX decoding, validation, merge/carry, 100-day lag, fallback order
 await import('./gdp.test.mjs');
+// live record view: TASI + dividends comparison and the stop rule set in advance
 await import('./paper_view.test.mjs');
+// stock / ETF daily closes merged by trading day with the previous snapshot (never lose a day; split rescale)
+await import('./closes_merge.test.mjs');
+// market job: quote dividend-yield guard + dividend PAYMENT dates (divPay)
+await import('./dividends.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

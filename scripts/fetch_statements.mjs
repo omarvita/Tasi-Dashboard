@@ -29,7 +29,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
-import { fetchSaPages, chooseKeys, rowsFromChosen, mergeInto, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
+import { fetchSaPages, supplementPeriod, applyDeferred, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
 import { extractFinancialData } from './lib/sa_parse.mjs';
 import { checkAll, verifyFlags, figureSource, makePageGetter, DATA_CHECKS_V, fmtAmt } from './lib/stmt_checks.mjs';
 
@@ -194,24 +194,31 @@ function parseTimeseries(data, period) {
 async function fetchStatement(ticker, period) {
   const prefix = period === 'quarterly' ? 'quarterly' : 'annual';
   const url = `https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(ticker)}?type=${metricList(prefix)}&period1=1388534400&period2=1900000000`;
+  const st = yahooStatus[ticker] || (yahooStatus[ticker] = {});
   try {
     const data = await fetchJSON(url);
-    return parseTimeseries(data, period);
+    const rows = parseTimeseries(data, period);
+    st[period] = rows ? 'ok' : 'empty';
+    return rows;
   } catch (e) {
     // Was swallowed silently — tally reasons so a broken Yahoo endpoint shows up in the log.
     const k = String(e?.message || e).slice(0, 80); fetchErrors[k] = (fetchErrors[k] || 0) + 1;
+    st[period] = e?.permanent ? 'empty' : 'fail';     // 404 = Yahoo has nothing for it; anything else = try again next run
     return null;
   }
 }
 const fetchErrors = {};
+// ticker → { annual, quarterly }: 'ok' (rows downloaded) | 'empty' (Yahoo has none) | 'fail' (request failed this run)
+const yahooStatus = {};
 
 // ── main ──
 const tickers = extractTickers();
 console.log(`Tickers: ${tickers.length}`);
 
 // Previous snapshot — keep a ticker's last good statements when this run fails for it. Plain JSON or, once data
-// encryption is switched on, an encrypted envelope (DATA_KEY). Missing/corrupt → null as before; an encrypted
-// file that cannot be opened STOPS the run (carried statements / StockAnalysis history must never be dropped).
+// encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first run); a file that EXISTS but
+// cannot be parsed, or an encrypted one that cannot be opened, STOPS the run (carried statements / StockAnalysis
+// history must never be dropped — the job fails and files an issue).
 const prevSnap = readPrevSnapshot(join(ROOT, 'data', 'statements_snapshot.json'));
 
 const statements = {};
@@ -231,8 +238,10 @@ for (let i = 0; i < tickers.length; i += CONCURRENCY) {
       if (annual) fresh.annual = annual;
       if (quarterly) fresh.quarterly = quarterly;
       yahooFresh[t] = fresh;
-      // Accumulate against the previous snapshot so older periods aren't dropped.
-      statements[t] = mergeStatementEntry(fresh, prevSnap?.statements?.[t]);
+      // Accumulate against the previous snapshot so older periods aren't dropped. A COPY of the fresh rows: the
+      // supplement later replaces statements[t][period][kind]; yahooFresh must stay exactly Yahoo's download (the
+      // StockAnalysis verification and the data checks' figure source read it).
+      statements[t] = mergeStatementEntry(JSON.parse(JSON.stringify(fresh)), prevSnap?.statements?.[t]);
       ok++;
     } else if (prevSnap?.statements?.[t]) {
       statements[t] = prevSnap.statements[t];
@@ -311,10 +320,11 @@ async function supplementFromStockAnalysis() {
   console.log(`StockAnalysis supplement: latest due quarter ${expQ}, fiscal year ${expFY} · ${todo.length} stocks to check (${nHist} with the one-time history backfill; ${Math.max(0, histLeft)} left for later runs)`);
   if (!todo.length) return res;
 
-  const ver = {};           // field → {ok, mismatch}
+  const ver = {};           // field → {ok, mismatch}   (StockAnalysis vs THIS RUN's Yahoo download only)
   const howN = {};          // how fields were accepted: strict / robust / no-overlap
   const reasons = {};       // mismatch reason (key-level) → count
-  const deferred = [];      // statements with NO Yahoo rows — used only if verification broadly agrees
+  const deferred = [];      // statements with NO Yahoo rows this run — used only if verification broadly agrees
+  let skippedFail = 0, storedNoRef = 0;
   const note = (t, period, dates) => {
     if (!dates.length) return;
     const s = supplemented[t] || (supplemented[t] = {});
@@ -323,33 +333,34 @@ async function supplementFromStockAnalysis() {
   };
   for (const { t, periods, hist } of todo) {
     if (SA.aborted) break;
-    const code = t.replace(/\.SR$/, ''); let found = false; res.checked++;
+    const code = t.replace(/\.SR$/, ''); let found = false, done = 0; res.checked++;
     for (const period of periods) {
+      // Yahoo's request failed this run → nothing to verify against (stored rows may hold StockAnalysis values from
+      // earlier runs and would verify StockAnalysis against itself) → this period waits for the next run.
+      if (yahooStatus[t]?.[period] === 'fail') { skippedFail++; continue; }
+      done++;
       const pages = await fetchSaPages(code, period, saGetText);
       SA.pages.set(`${code}|${period}`, pages);
       const cap = period === 'quarterly' ? STMT_QTR_MAX : STMT_ANNUAL_MAX;
-      const added = new Set();
-      for (const kind of ['is', 'bs', 'cf']) {
-        const fd = pages[kind]; if (!fd) continue;
-        const yArr = statements[t]?.[period]?.[kind];
-        if (!yArr?.length) { deferred.push({ t, period, kind, fd }); continue; }
-        const chosen = chooseKeys(fd, yArr, kind);
-        for (const [f, v] of Object.entries(chosen)) { if (v.how) howN[v.how] = (howN[v.how] || 0) + 1; }
-        for (const [f, v] of Object.entries(chosen)) {
-          if (v.why === 'absent' || v.why === 'no shared values' || v.how === 'no-overlap') continue;
-          const s = ver[f] || (ver[f] = { ok: 0, mismatch: 0 }); v.key ? s.ok++ : s.mismatch++;
-          if (!v.key) { const r = `${f}: ${String(v.why).replace(/\(.*\)/, '').trim()}`; reasons[r] = (reasons[r] || 0) + 1; }
-        }
-        if (!Object.values(chosen).some(v => v.key)) continue;
-        const m = mergeInto(yArr, rowsFromChosen(fd, chosen, kind), cap);
-        statements[t][period][kind] = m.rows;
-        m.added.forEach(d => added.add(d));
-        res.fieldsFilled += m.filled; if (m.added.length || m.filled) { found = true; res.changed = true; }
+      // verified against THIS RUN's Yahoo download only, merged into the stored rows (scripts/lib/sa_supplement.mjs)
+      const r = supplementPeriod(statements[t]?.[period], yahooFresh[t]?.[period], pages, cap);
+      for (const c of r.checks) {
+        if (c.how) howN[c.how] = (howN[c.how] || 0) + 1;
+        if (c.why === 'absent' || c.why === 'no shared values' || c.how === 'no-overlap') continue;
+        const s = ver[c.field] || (ver[c.field] = { ok: 0, mismatch: 0 }); c.key ? s.ok++ : s.mismatch++;
+        if (!c.key) { const rr = `${c.field}: ${String(c.why).replace(/\(.*\)/, '').trim()}`; reasons[rr] = (reasons[rr] || 0) + 1; }
       }
-      note(t, period, [...added]);
+      for (const d of r.deferred) { deferred.push({ t, period, kind: d.kind, fd: d.fd }); if (statements[t]?.[period]?.[d.kind]?.length) storedNoRef++; }
+      if (r.changed) {
+        statements[t] = statements[t] || {};
+        statements[t][period] = r.period;
+        res.fieldsFilled += r.filled; found = true; res.changed = true;
+      }
+      note(t, period, r.added);
     }
+    if (!done) { res.checked--; continue; }   // every period skipped: saCheck untouched → retried next run
     saCheck[t] = { ts: Date.now(), found, ...(saCheck[t]?.hist ? { hist: saCheck[t].hist, v: saCheck[t].v } : {}) };
-    if (hist && !SA.aborted) { saCheck[t].hist = Date.now(); saCheck[t].v = SA_RULES_V; }
+    if (hist && !SA.aborted && done === periods.length) { saCheck[t].hist = Date.now(); saCheck[t].v = SA_RULES_V; }
   }
   res.aborted = SA.aborted;
 
@@ -358,29 +369,32 @@ async function supplementFromStockAnalysis() {
   const tot = Object.values(ver).reduce((a, v) => ({ ok: a.ok + v.ok, n: a.n + v.ok + v.mismatch }), { ok: 0, n: 0 });
   // Trust is judged on the CORE figures only (definitions of EBITDA / operating income / FCF legitimately
   // differ between providers and are verified per stock anyway), and unverified statements get core figures only.
-  const CORE = { is: ['revenue', 'net_income', 'eps'], bs: ['total_assets', 'total_liabilities', 'total_equity', 'cash_and_equivalents'], cf: ['operating_activities', 'investing_activities', 'financing_activities'] };
-  const coreF = new Set(Object.values(CORE).flat());
+  const CORE_F = { is: ['revenue', 'net_income', 'eps'], bs: ['total_assets', 'total_liabilities', 'total_equity', 'cash_and_equivalents'], cf: ['operating_activities', 'investing_activities', 'financing_activities'] };
+  const coreF = new Set(Object.values(CORE_F).flat());
   const core = Object.entries(ver).filter(([f]) => coreF.has(f)).reduce((a, [, v]) => ({ ok: a.ok + v.ok, n: a.n + v.ok + v.mismatch }), { ok: 0, n: 0 });
   const trust = core.n >= 50 && core.ok / core.n >= 0.85;
   let unverifiedStocks = 0;
   if (deferred.length && trust) {
     const seen = new Set();
     for (const { t, period, kind, fd } of deferred) {
-      const chosen = chooseKeys(fd, null, kind, true);
-      for (const f of Object.keys(chosen)) if (!CORE[kind].includes(f)) chosen[f] = { key: null, why: 'unverified, not a core figure' };
-      const rows = rowsFromChosen(fd, chosen, kind); if (!rows.length) continue;
       const cap = period === 'quarterly' ? STMT_QTR_MAX : STMT_ANNUAL_MAX;
+      // core figures only, merged into what is stored (only adds periods / fills nulls — a period StockAnalysis no
+      // longer shows is kept; before, the stored rows were replaced)
+      const m = applyDeferred(statements[t]?.[period]?.[kind], kind, fd, cap);
+      if (!m.added.length && !m.filled) continue;
       statements[t] = statements[t] || {};
       statements[t][period] = statements[t][period] || { is: null, bs: null, cf: null };
-      statements[t][period][kind] = rows.slice(0, cap);
-      note(t, period, rows.slice(0, cap).map(r => r.fiscal_date));
+      statements[t][period][kind] = m.rows;
+      note(t, period, m.added); res.fieldsFilled += m.filled; res.changed = true;
       if (saCheck[t]) saCheck[t].found = true;
       if (!seen.has(t)) { seen.add(t); unverifiedStocks++; }
     }
   }
   console.log(`StockAnalysis: checked ${res.checked} stocks · ${res.periodsAdded} periods added · ${res.fieldsFilled} empty fields filled` +
     ` · ${unverifiedStocks} stocks filled where Yahoo has no statement (core figures only)${deferred.length && !trust ? ` (SKIPPED ${deferred.length} statements: core figures agreed on only ${core.ok}/${core.n})` : ''}${res.aborted ? ' · STOPPED EARLY' : ''}`);
-  console.log(`StockAnalysis verification (fields agreeing with Yahoo on shared periods): ${tot.ok}/${tot.n}, core ${core.ok}/${core.n} — ` +
+  console.log(`  verified against THIS RUN's Yahoo download only: ${storedNoRef} statements had stored rows but no Yahoo rows this run (stored rows are never the reference — they can hold StockAnalysis values) → core figures only` +
+    `${skippedFail ? ` · ${skippedFail} stock-periods skipped: Yahoo request failed this run (retried next run)` : ''}`);
+  console.log(`StockAnalysis verification (fields agreeing with this run's Yahoo download on shared periods): ${tot.ok}/${tot.n}, core ${core.ok}/${core.n} — ` +
     Object.entries(ver).map(([f, v]) => `${f} ${v.ok}/${v.ok + v.mismatch}`).join(', '));
   console.log(`  accepted fields by rule: ${JSON.stringify(howN)}`);
   const topR = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 10);
