@@ -98,7 +98,15 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [x] (v20261205b) `EXTERNAL` = 20 widely held ETFs in one spark batch (never shorten it to what someone owns); log prints counts only.
 - [x] (v20261205b) no automatic `_portV3RefreshLinkedFunds` on panel open; ⚙ Tools "⟳ Linked fund prices" on request (returns bool);
   proxy notes on the fund-link form and "Fill All Dividends". Guide asset table + linking section.
-- [ ] Old fund codes in git history: rewrite NOT done (force-push of main; clones/caches keep copies) — owner informed.
+- [x] (2026-12-06, owner: "rewrite the git history") Old fund codes + fund names REMOVED from git history: git-filter-repo 2.43
+  `--replace-text`/`--replace-message` (expressions kept only in the session scratchpad — they contain the codes; never commit them),
+  PARTIAL rewrite `--refs main <branch> ^193d1c3 ^b1ddc6e` (frontier = last commits before the first affected one, 2026-06-20) so the
+  1,203-commit prefix incl. GitHub's signed first commit and the May branches keep their IDs (a full rewrite strips signatures → every ID
+  changes); 882 commits rewritten, first changed old ca075be; tip tree byte-identical (site unchanged); data workflows disabled during the
+  force-push (--force-with-lease) and re-enabled. Local clones/worktrees made before 2026-12-06 18:50 UTC hold the OLD history — re-clone or
+  `git fetch && git reset --hard origin/<branch>`; never push old history back. GitHub still serves the orphaned old commits by exact SHA until
+  GitHub Support purges them (owner's call; first changed commit ca075bedb131e4284bcc9b2375c6e21ceb7a5845). Left in history on purpose: the
+  months when the market job priced a single US ETF (it is now one of 20 in the public list).
 ### B2 Price-history pipeline — [x] ALL DONE v20261206d (agent, merged; restore run on main)
 - `scripts/lib/closes_merge.mjs`: `mergeCloseSeries(prev, fresh, {innerOk, maxYears})`, `mergeClosesMap` (`glitchDays(freshMap)`: an
   interior day missing from fresh is kept only if ≥ 25% of spanning series lack it = a market-wide Yahoo gap; single-stock placeholder
