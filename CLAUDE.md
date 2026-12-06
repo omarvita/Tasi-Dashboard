@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (140 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1194,3 +1194,17 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   definite height (88dvh) — its `.mbody{flex:1 1 0}` used to ignore the inline 68vh and collapse to ~220 px on phones; chart kept in
   `_portV3Charts._exp`. CSS `.pv3-xbtn/.pv3-donut/.pv3-leg/.pv3-rng/.pv3-cnote`. Smoke (made-up portfolio, scratchpad charts/shots.cjs)
   390 + 1280 px: 0 page errors, no horizontal overflow, 1Y → 13 points, legend tap, bar tap opens the holding. Guide v3.4 (Charts).
+- 2026-12-06 (v20261206h, DEPLOYED): B6/B7 merged — see FULL REVIEW #2 B6/B7 entries (earnings-consistency Buffett rule scored, 📘 Book
+  checklist info-only, bank changes rejected, sector-cap lab rows). Guide v3.5.
+- 2026-12-06 (v20261206i, DEPLOYED): owner: "CAGR + dividends button — dividend stocks look weak". `_pv3CagrBase` (shared by both),
+  `_portV3AssetCAGR` (unchanged numbers), `_pv3DivPool(asset)` (avg-cost pool: each dividend's CASH part joins, DRIP reinvested amounts kept
+  as `drip` = taken off the cost, a sell removes its fraction of both, full sale empties; same-day dividends before trades; uses the new
+  `reinvOf` return of `_portV3CashflowsAndStats` = same DRIP matching), `_portV3AssetCAGRDiv` = price/avg × (mv + div)/mv × cost/(cost − drip),
+  same years/≥3-month rule → no dividends ⇒ identical to price CAGR. Rows `cagrDiv`; chart toggle `_pv3CagrModeHTML` (`.pv3-rng[data-k=cagr]`;
+  range chips now `data-k=range` and `_pv3SetRange` only touches those), localStorage `tasi_pv3_cagr_div` (device), `_pv3CagrRows` /
+  `_pv3CagrNote` / `_pv3SetCagrDiv`, tooltip shows the other basis + dividends received, expand view keeps the mode; scale reserves 35% of the
+  range past each end (negative labels ran into the names). Holding page stat "CAGR + Dividends"; CSV export column CAGR+Div% (appended).
+  Ledger tests +9 (140). Guide v3.6. OWNER Q "new Main Market IPOs added automatically?" → NO: the universe = the hard-coded `STOCKS` list in
+  TASI_Dashboard.html (247; the data job's `extractTickers()` greps \d{4}.SR from the page) — a new listing must be added by hand (offered:
+  automatic discovery job; needs a listing source reachable from GitHub runners — sandbox can reach none).
+
