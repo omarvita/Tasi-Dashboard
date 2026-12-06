@@ -890,6 +890,89 @@ const pioStock = (over = {}) => ({
   eq(_piotroski({ ...pioStock(), sector:'Banking' }).applicable, false, 'banks → not applicable');
   eq(_piotroski(pioStock({ is:[ { fiscal_date:'2025-12-31', net_income:1 }, { fiscal_date:'2023-12-31', net_income:1 } ] })), null, 'non-consecutive fiscal years → null');
 }
+
+// ════════ Buffett BOOK rules (_buffettBook) — only earnings consistency is scored ════════
+{
+  const { _buffettBook, _bookYears } = ctx;
+  const yr = (y, o) => Object.assign({ fiscal_date: `${y}-12-31` }, o);
+  // A steady, conservatively financed business: 5 years, margins ~50%, profit rising every year, small capex, buybacks.
+  const good = (over = {}) => ({ ticker: 'T1.SR', sector: over.sector || 'Consumer', isReit: over.isReit, rawTwelveData: { annual: {
+    is: over.is || [2025, 2024, 2023, 2022, 2021].map((y, i) => yr(y, { revenue: 1000 - i * 50, gross_profit: 520 - i * 25, operating_income: 300 - i * 10,
+      ebitda: 320 - i * 10, interest_expense: -10, net_income: 200 - i * 20 })),
+    bs: over.bs || [2025, 2024, 2023, 2022, 2021].map((y, i) => yr(y, { long_term_debt: 300, ordinary_shares_number: 95 + i * 1.25, total_equity: 1000 - i * 50 })),
+    cf: over.cf || [2025, 2024, 2023, 2022, 2021].map(y => yr(y, { capital_expenditure: -30, dividends_paid: -100 })) } } });
+  const rule = (d, k) => _buffettBook(d).find(x => x.key === k);
+  const B = _buffettBook(good());
+  eq(B.map(x => x.key).join(','), 'gm,int,dep,capex,cons,ltd,shares', 'book: seven rules in a fixed order');
+  eq(B.map(x => x.tone).join(','), 'good,good,good,good,good,good,good', 'book: a steady business passes all seven');
+  eq(rule(good(), 'cons').val, 'profit every year, up 4 of 4 (2021–2025)', 'book cons: reading names the years');
+  eq(B.filter(x => x.scored).map(x => x.key).join(','), 'cons', 'book: only earnings consistency is scored');
+  eq([rule(good(), 'cons').pts, rule(good(), 'gm').pts], [5, 0], 'book: scored rule carries its points, info rules 0');
+  // earnings consistency: loss year → bad −3; profit every year but falling → neutral 0; < 3 years → n/a
+  const ni = vals => good({ is: vals.map((v, i) => yr(2025 - i, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: v })) });
+  eq([rule(ni([200, -50, 150, 100, 90]), 'cons').tone, rule(ni([200, -50, 150, 100, 90]), 'cons').pts], ['bad', -3], 'book cons: one loss year → bad (−3)');
+  eq([rule(ni([100, 120, 130, 140, 150]), 'cons').tone, rule(ni([100, 120, 130, 140, 150]), 'cons').pts], ['neutral', 0], 'book cons: profitable but falling → neutral (0)');
+  eq(rule(ni([100, 90, 95, 80]), 'cons').tone, 'good', 'book cons: up 2 of 3 changes = most → good');
+  eq(rule(ni([100, 90]), 'cons').pass, null, 'book cons: fewer than 3 years → n/a');
+  eq(rule(ni([100, 90, 95]), 'cons').tone, 'neutral', 'book cons: up 1 of 2 is not "most" → neutral');
+  // the scored step inside scoreBuffett: +5 / 0 / −3, criterion flag, n/a step at 0
+  const sb = d => { const r = scoreBuffett(Object.assign({ pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null }, d));
+    return [r.steps.find(s => s.label === 'Earnings Consistency (book)')?.delta, r.criteria.consistentEarnings]; };
+  eq(sb(good()), [5, true], 'scoreBuffett: consistent earnings → +5, criterion passed');
+  eq(sb(ni([200, -50, 150, 100, 90])), [-3, false], 'scoreBuffett: a loss year → −3');
+  eq(sb(ni([100, 90])), [0, null], 'scoreBuffett: < 3 years → 0, criterion n/a');
+  eq(scoreBuffett({ ...good(), pe: null }).buffett - scoreBuffett({ ...ni([100, 120, 130, 140, 150]), pe: null }).buffett >= 1, true, 'scoreBuffett: the +5 moves the 0–100 score');
+  // banks / insurers / REITs: n/a where meaningless
+  const bank = _buffettBook(good({ sector: 'Banking' }));
+  eq(bank.filter(x => x.pass == null).map(x => x.key).join(','), 'gm,int,dep,capex,ltd', 'book: banks n/a on gm / interest / depreciation / capex / long-term debt');
+  eq(rule(good({ sector: 'Banking' }), 'cons').tone, 'good', 'book: banks still judged on earnings consistency');
+  eq(rule(good({ sector: 'Insurance' }), 'gm').pass, null, 'book: insurers n/a on gross margin');
+  eq(rule(good({ sector: 'REITs', isReit: true }), 'capex').pass, null, 'book: REIT capex n/a (buying property is the business)');
+  // gross margin: level AND stability
+  const gmS = gms => good({ is: gms.map((g, i) => yr(2025 - i, { revenue: 1000, gross_profit: g * 1000, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: 200 - i * 10 })) });
+  eq(rule(gmS([0.45, 0.30, 0.50]), 'gm').tone, 'bad', 'book gm: spread 20 points → not stable');
+  eq(rule(gmS([0.45, 0.42, 0.25]), 'gm').tone, 'bad', 'book gm: a year below 30% → not stable');
+  eq(rule(gmS([0.35, 0.36, 0.34]), 'gm').tone, 'bad', 'book gm: steady but below 40%');
+  eq(rule(gmS([0.45, 0.42]), 'gm').pass, null, 'book gm: 2 years → n/a');
+  // interest / depreciation / capex / long-term debt bands
+  const one = isRow => good({ is: [2025, 2024, 2023].map((y, i) => yr(y, Object.assign({ revenue: 1000, gross_profit: 500, operating_income: 200, ebitda: 230, interest_expense: -10, net_income: 150 - i * 10 }, i === 0 ? isRow : {}))) });
+  eq(rule(one({ interest_expense: -40 }), 'int').tone, 'bad', 'book int: 20% of operating income → fail');
+  eq(rule(one({ operating_income: -5, ebitda: 20 }), 'int').val, 'operating loss (2025)', 'book int: operating loss → fail with reason');
+  eq(rule(one({ ebitda: 290 }), 'dep').tone, 'bad', 'book dep: (290−200)/500 = 18% → fail');
+  eq(rule(one({ ebitda: 190 }), 'dep').pass, null, 'book dep: EBITDA below operating income → n/a (inconsistent lines)');
+  const cx = c => good({ cf: [2025, 2024, 2023].map(y => yr(y, { capital_expenditure: c })), is: [2025, 2024, 2023].map(y => yr(y, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: 100 })) });
+  eq([rule(cx(-20), 'capex').tone, rule(cx(-40), 'capex').tone, rule(cx(-80), 'capex').tone], ['good', 'neutral', 'bad'], 'book capex: 20% good · 40% acceptable · 80% bad');
+  const lt = (debt, niV) => good({ bs: [yr(2025, { long_term_debt: debt, ordinary_shares_number: 100, total_equity: 900 }), yr(2023, { ordinary_shares_number: 100, total_equity: 800 })],
+    is: [2025, 2024, 2023].map((y, i) => yr(y, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: niV + i })) });
+  eq([rule(lt(0, 100), 'ltd').tone, rule(lt(400, 100), 'ltd').tone, rule(lt(500, 100), 'ltd').tone, rule(lt(500, -5), 'ltd').tone], ['good', 'good', 'bad', 'bad'], 'book ltd: none / 4× pass · 5× / debt with losses fail');
+  // SHARE COUNT — buybacks vs bonus issues (splits are not dilution)
+  const sh = (s25, s22, eq25, eq22, more = {}) => good({ bs: [yr(2025, { long_term_debt: 0, ordinary_shares_number: s25, total_equity: eq25 }), yr(2022, { ordinary_shares_number: s22, total_equity: eq22 })], ...more });
+  const shR = (d, ev) => { vm.runInContext(`globalThis._corpEv = ${JSON.stringify(ev || {})};`, ctx); const r = rule(d, 'shares'); vm.runInContext('delete globalThis._corpEv;', ctx); return r; };
+  eq(shR(sh(95, 100, 1000, 900)).tone, 'good', 'book shares: −5% → buybacks (good)');
+  eq(shR(sh(100.5, 100, 1000, 900)).tone, 'neutral', 'book shares: +0.5% → about the same (neutral)');
+  // 1-for-4 bonus issue in 2024 (5 shares for 4: split event [sec, 5, 4]) → counts adjusted → +0% → neutral, NOT dilution
+  const bonusEv = { 'T1.SR': { s: [[Date.UTC(2024, 4, 15) / 1000, 5, 4]] } };
+  const rb = shR(sh(125, 100, 1000, 900), bonusEv);
+  eq([rb.tone, /split \/ bonus issue adjusted/.test(rb.val)], ['neutral', true], 'book shares: listed 5-for-4 bonus issue → adjusted, +0% (not dilution)');
+  // the same bonus issue already restated by the source (both counts on the new basis) → not applied twice
+  eq(shR(sh(125, 125, 1000, 900), bonusEv).tone, 'neutral', 'book shares: counts already restated for the bonus → not divided again');
+  // a bonus issue NOT listed as an event: equity grew no more than retained profit → n/a (bonus shares), not a fail
+  const rU = shR(sh(125, 100, 1000, 900));
+  eq([rU.pass, /bonus shares/.test(rU.val)], [null, true], 'book shares: unlisted bonus issue (no new equity beyond profit) → n/a');
+  // a rights issue: +25% shares AND equity jumps far beyond retained profit → dilution (bad)
+  eq(shR(sh(125, 100, 2000, 900)).tone, 'bad', 'book shares: rights issue (new equity raised) → bad');
+  // a buyback hidden by a listed split: 2-for-1 split, count 190 vs 100 → adjusted −5% → buybacks
+  eq(shR(sh(190, 100, 1000, 900), { 'T1.SR': { s: [[Date.UTC(2023, 6, 1) / 1000, 2, 1]] } }).tone, 'good', 'book shares: 2-for-1 split + 5% buyback → good');
+  // a split AFTER the newest balance sheet does not touch the comparison (point-in-time)
+  eq(shR(sh(95, 100, 1000, 900), { 'T1.SR': { s: [[Date.UTC(2026, 2, 1) / 1000, 2, 1]] } }).tone, 'good', 'book shares: split after the newest report is ignored');
+  eq(shR(good({ bs: [yr(2025, { ordinary_shares_number: 100 }), yr(2024, { ordinary_shares_number: 90 })] })).pass, null, 'book shares: counts only 1 year apart → n/a');
+  // years: one row per fiscal year (newest kept), at most 5, newest first
+  const dup = { rawTwelveData: { annual: { is: [yr(2020, { net_income: 1 }), yr(2025, { net_income: 6 }), yr(2024, { net_income: 5 }), yr(2023, { net_income: 4 }), yr(2022, { net_income: 3 }), yr(2021, { net_income: 2 }),
+    { fiscal_date: '2025-06-30', net_income: 99 }] } } };
+  eq(_bookYears(dup).map(x => x.y).join(','), '2025,2024,2023,2022,2021', 'book years: newest 5 fiscal years, one row each');
+  eq(_bookYears(dup)[0].is.net_income, 6, 'book years: the year-end row wins a same-year duplicate (newest date)');
+  eq(_buffettBook({ rawTwelveData: null }).every(x => x.pass == null), true, 'book: no statements → every rule n/a');
+}
 {
   // Value-trap guard inside the Fundamental score. Cheap on P/E (8 → +22) and P/B (0.8 → +16).
   const bad = { sector:'Industrial', pe:8, pb:0.8, roe:null, npm:null, de:null, dy:null, fcf:null, rg:null, eg:null, rawTwelveData:{ annual:{
