@@ -109,6 +109,9 @@ ok(/scanner\.tradingview\.com\/ksa\/scan/.test(html) && !/scanner\.tradingview\.
 for (const [c, wrong] of [['4011', 'Dur Hospitality'], ['4031', 'Saudi Chemical Company'], ['4051', 'Batic'], ['6020', 'Al Dawaa'], ['9653', 'KDL Co.",s:"Banking'], ['4326', 'REIT']])
   ok(!new RegExp(`\\{t:"${c}\\.SR",n:"[^"]*${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(html) && !(c === '9653' && /\{t:"9653\.SR",n:"[^"]*",s:"Banking"/.test(html)), `page list: ${c} no longer "${wrong}"`);
 
+// the data job's "already listed" set = the page's stock DEFINITIONS, never any code mentioned in a comment
+const job = fs.readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8');
+ok(/await updateUniverse\(definedTickers\(\)\)/.test(job) && /function definedTickers\(\)[\s\S]{0,400}\\\{t:"/.test(job), 'data job: discovery compares with the page\'s stock definitions only (a code in a comment never counts as listed)');
 console.log(`universe tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
 export default { pass, fail };
