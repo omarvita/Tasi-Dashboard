@@ -43,7 +43,7 @@ const ctx = vm.createContext({ console });
 }
 // Scoring helpers depend on the _DE_TOLERANCE / _CYCLICAL_SCORE consts and on
 // sectorMedianPE (a mutable global) — eval those before the functions that use them.
-for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE = new Set\([\s\S]*?\);/]) {
+for (const re of [/const _ROE_THRESH_BF = \{[^\n]*\};/, /const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE = new Set\([\s\S]*?\);/]) {
   const m = html.match(re); if (m) vm.runInContext(m[0], ctx);
 }
 vm.runInContext('let sectorMedianPE = {}; let sectorMedianNormPE = {};', ctx);
@@ -944,6 +944,16 @@ const pioStock = (over = {}) => ({
   // depreciation is SCORED (2026-12-06): +5 under 10 % of gross profit, −3 at 10 % or more, 0 when n/a
   const dstep = d => scoreBuffett(Object.assign({ pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null }, d)).steps.find(x => x.label === 'Depreciation < 10% of gross profit (book)')?.delta;
   eq([dstep(good()), dstep(one({ ebitda: 290 })), dstep(one({ ebitda: 190 })), dstep(good({ sector: 'Banking' }))], [5, -3, 0, 0], 'scoreBuffett: depreciation step +5 / −3 / n/a 0 / bank 0');
+  // criterion flags behind the Buffett tab's boxes (2026-12-06): met / not met / n/a (null) — never a "fail" for a rule that does not apply
+  const crit = (d, k) => scoreBuffett(Object.assign({ pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null }, d)).criteria[k];
+  eq([crit(good(), 'lowDepreciation'), crit(one({ ebitda: 290 }), 'lowDepreciation'), crit(one({ ebitda: 190 }), 'lowDepreciation'), crit(good({ sector: 'Banking' }), 'lowDepreciation')],
+    [true, false, null, null], 'criteria: depreciation met / not met / n/a (inconsistent lines) / n/a (bank)');
+  eq([crit({ sector: 'Banking', de: null }, 'lowDebt'), crit({ sector: 'Banking', cr: null }, 'goodLiquidity')], [null, null], 'criteria: bank D/E and current ratio → n/a, not a fail');
+  eq([crit({ rg: 0.04 }, 'revenueGrowth'), crit({ rg: 0.02 }, 'revenueGrowth'), crit({ rg: null }, 'revenueGrowth')], [true, false, null], 'criteria: revenue growth > 3% = met (it earns +2), 2% not met, missing n/a');
+  eq([crit({ eg: 0.04 }, 'earningsGrowth'), crit({ eg: -0.2 }, 'earningsGrowth'), crit({ eg: null }, 'earningsGrowth')], [true, false, null], 'criteria: earnings growth > 3% met, falling not met, missing n/a');
+  eq([crit({ pb: 1.2 }, 'belowBook'), crit({ pb: 4 }, 'belowBook'), crit({ pb: null }, 'belowBook'), crit({ pb: null, negEquity: true }, 'belowBook')], [true, false, null, false], 'criteria: P/B met / not met / missing n/a / negative equity not met');
+  const sbr = d => scoreBuffett(Object.assign({ pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null }, d));
+  eq(sbr({ sector: 'Banking', de: null, cr: null }).buffett, sbr({ sector: 'Banking', de: null, cr: null, criteria: { x: 1 } }).buffett, 'criteria flags never change the Buffett score (display only)');
   // video rules (information only): liabilities < 0.8 × equity; SG&A < 30 % of gross profit (30–80 % middle, > 80 % weak)
   const lb = (tl, te) => good({ bs: [yr(2025, { total_liabilities: tl, total_equity: te })] });
   eq([rule(lb(500, 1000), 'liab').tone, rule(lb(900, 1000), 'liab').tone, rule(lb(900, -50), 'liab').tone, rule(good({ bs: [yr(2025, { total_equity: 1000 })] }), 'liab').pass],

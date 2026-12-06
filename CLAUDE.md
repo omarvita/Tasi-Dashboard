@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 478, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1313,4 +1313,14 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   2022-01-23..27 (24.6 → 10.33 ×2 → 22.82); nothing else. A first version (2 × lim only) also flattened 2288.SR's real Nomu-era +29 % day
   (2024-01-03) → card Main 10.8 → 13.3 % from that one stock — rejected (owner: leave Nomu/IPO-era moves as they are). Backtest with the final
   rule ≡ before (card 10.6 / Main 10.8, IC +0.0001). display_series tests 55.
+- 2026-12-06 (v20261206p, DEPLOYED): owner (Bahri Buffett-tab screenshots): "put depreciation in the boxes above + make everything consistent
+  + in the guide". buildBuffett rewritten: 12 boxes (`critMeta` + `m` = words of the matching buffSteps label; the old substring matcher
+  missed "Leverage (D/E + capacity)" → Bahri's debt box showed "Value: —"), state per box pass/fail/part/na (book rules from `_buffettBook`
+  tone: cons neutral = "partly"; else crit true/false/null), colours green/red/amber/grey + legend, "Criteria passed" = met ÷ ASSESSABLE
+  (+ "k of 12 not assessable"), labels with the stock's real thresholds (`_ROE_THRESH_BF` hoisted global, `_DE_TOLERANCE`; "(sector)").
+  scoreBuffett crit flags (DISPLAY ONLY — score/hasMoat unchanged, parity 292/292 buffett/combined/rank/moat): `crit.lowDepreciation`
+  (book dep pass), bank D/E N/A and current-ratio N/A → null (was false = red), belowBook null when no P/B (neg. equity stays false),
+  revenue/earnings growth = > 3 % (= the +2 band; label was > 5 %) and null when missing. Probe: every box state ≡ its step points on all
+  291 scored stocks. TIPS.buffett_score lists the 12 criteria. Guide v4.2 §5: table rewritten = the 12 boxes in order with exact point bands,
+  colours, "criteria passed", moat rule. run_tests 484 (+6 criterion-flag tests); test sandboxes load `_ROE_THRESH_BF`.
 
