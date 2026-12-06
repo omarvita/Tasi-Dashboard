@@ -22075,7 +22075,8 @@ function _priceRepairNoteHTML(d, withinDays) {
 // quarterly rows _MKT_Q_LAG_MS (45 d), annual rows _MKT_A_LAG_MS (90 d) — the CMA-deadline lags the
 // market history uses (_stmtTimeline). A "quarterly" row ending in a fiscal-YEAR-END month (the
 // months annual rows end in; December when there are none) is the Q4/H2 figure carved out of the
-// annual report, so it waits for the ANNUAL lag. Rows come back newest first (what every live
+// annual report, so it waits for the ANNUAL lag. The first quarter of a half-year split evenly into two
+// identical quarters by the data provider waits for its pair (see splitPub below). Rows come back newest first (what every live
 // consumer assumes); undated rows are dropped (publication date unknown). Rows are shared, not
 // copied — no scoring code mutates statement rows.
 function _btFilterStmts(raw, tMs) {
@@ -22094,11 +22095,37 @@ function _btFilterStmts(raw, tMs) {
   if (!yeMonths.size) yeMonths.add('12');
   Object.defineProperty(out, '_yeMonths', { value: [...yeMonths], enumerable: false });
   const lagOf = (key, r) => key === 'annual' || yeMonths.has(String(r.fiscal_date ?? r.date).slice(5, 7)) ? _MKT_A_LAG_MS : _MKT_Q_LAG_MS;
+  // HALF-YEAR FIGURES SPLIT INTO TWO "QUARTERS" (found 2026-12-06): for companies that reported semi-annually (Nomu
+  // listings before their move to the Main Market, new listings' pre-IPO years) the data providers fill BOTH quarters of
+  // a half-year with the SAME figures — income and cash flow = half of the half-year each, the balance sheet copied
+  // (e.g. 2288.SR 2023-03-31 = 2023-06-30: revenue 77,810,687 / net income 11,025,728 in both rows; 60 pairs on 20 stocks). The
+  // first quarter of such a pair did not exist on its own: it became known with the half-year report, so it counts from
+  // the SECOND quarter's publication date (else the backtest saw half of H1 six weeks after March, half of H2 in
+  // November). A pair = two consecutive quarterly income rows ~3 months apart with equal revenue AND equal net income
+  // (± 1 SAR rounding), the second ending in a half-year month (fiscal year end or 6 months before), the quarter before them
+  // different. Only rows up to the pair's second quarter are read (filtering twice gives the same rows); the stored
+  // rows and every live figure are unchanged — this moves publication dates only.
+  const splitPub = new Map();   // first quarter's period end (YYYY-MM-DD) → publication time of its pair
+  {
+    const q = (((raw.quarterly && raw.quarterly.is) || []).filter(r => _rowTime(r) != null)).sort((a, b) => _rowTime(a) - _rowTime(b));
+    const num = x => (x == null || x === '') ? null : (Number.isFinite(Number(x)) ? Number(x) : null);
+    const near = (a, b) => a != null && b != null && Math.abs(a - b) <= 1.5;   // halves split with rounding: ≤ 1 SAR apart
+    const same = (a, b) => { if (!a || !b) return false; const ra = num(a.revenue), na = num(a.net_income);
+      return ra != null && ra !== 0 && na != null && near(ra, num(b.revenue)) && near(na, num(b.net_income)); };
+    const half = new Set(); for (const m of yeMonths) { half.add(m); half.add(String((+m + 5) % 12 + 1).padStart(2, '0')); }
+    for (let i = 0; i + 1 < q.length; i++) {
+      const a = q[i], b = q[i + 1], gap = (_rowTime(b) - _rowTime(a)) / 864e5;
+      if (gap < 80 || gap > 100 || !half.has(String(b.fiscal_date ?? b.date).slice(5, 7)) || !same(a, b) || same(q[i - 1], a)) continue;
+      splitPub.set(String(a.fiscal_date ?? a.date).slice(0, 10), _rowTime(b) + lagOf('quarterly', b));
+    }
+  }
+  const pubOf = (key, r) => (key === 'quarterly' && splitPub.size && splitPub.has(String(r.fiscal_date ?? r.date).slice(0, 10)))
+    ? splitPub.get(String(r.fiscal_date ?? r.date).slice(0, 10)) : _rowTime(r) + lagOf(key, r);
   for (const key of ['annual', 'quarterly']) {
     const src = raw[key]; if (!src) continue;
     const o = {}; let any = false;
     for (const k of ['is', 'bs', 'cf']) {
-      const rows = (src[k] || []).filter(r => { const p = _rowTime(r); return p != null && p + lagOf(key, r) <= tMs; })
+      const rows = (src[k] || []).filter(r => { const p = _rowTime(r); return p != null && pubOf(key, r) <= tMs; })
                                 .sort((a, b) => _rowTime(b) - _rowTime(a));
       if (rows.length) { o[k] = rows; any = true; }
     }

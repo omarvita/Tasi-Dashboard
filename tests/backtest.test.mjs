@@ -1195,6 +1195,53 @@ const DAY = 864e5;
   eq(Object.keys(once).includes('_yeMonths'), false, 'year-end metadata is not an enumerable key of the statements object');
 }
 
+// ════════ half-year figures split into two identical "quarters" wait for their pair (2026-12-06) ════════
+{
+  const F = G('_btFilterStmts');
+  const T = s => Date.parse(s + 'T00:00:00Z');
+  // Semi-annual reporter as the providers deliver it (2288.SR pattern): Q1 = Q2 = H1 ÷ 2, Q3 = Q4 = H2 ÷ 2, balance sheet copied.
+  const qIS = [
+    { fiscal_date: '2022-12-31', revenue: 60, net_income: 6 }, { fiscal_date: '2022-09-30', revenue: 60, net_income: 6 },
+    { fiscal_date: '2023-03-31', revenue: 77810687, net_income: 11025728, eps: 0.114851 },
+    { fiscal_date: '2023-06-30', revenue: 77810687, net_income: 11025728, eps: 0.114851 },
+    { fiscal_date: '2023-09-30', revenue: 80000001, net_income: 9000000 }, { fiscal_date: '2023-12-31', revenue: 80000000, net_income: 9000001 },   // ± rounding
+    { fiscal_date: '2024-03-31', revenue: 50, net_income: 5 }, { fiscal_date: '2024-06-30', revenue: 70, net_income: 7 } ];   // real quarters from 2024
+  const bs = d => ({ fiscal_date: d, total_assets: 143438737, total_equity: 85668546 });
+  const raw = { annual: { is: [{ fiscal_date: '2023-12-31', revenue: 315621375, net_income: 40051457 }, { fiscal_date: '2022-12-31', revenue: 240, net_income: 24 }] },
+                quarterly: { is: qIS, bs: ['2023-03-31', '2023-06-30', '2023-12-31', '2023-09-30'].map(bs), cf: [{ fiscal_date: '2023-03-31', free_cash_flow: 14909007 }, { fiscal_date: '2023-06-30', free_cash_flow: 14909007 }] } };
+  const q = (t, k = 'is') => ((F(raw, T(t)).quarterly || {})[k] || []).map(r => r.fiscal_date);
+  eq(q('2023-05-20').includes('2023-03-31'), false, 'split pair: the first quarter (half of H1) is NOT public 45 days after March');
+  eq(q('2023-05-20', 'bs').includes('2023-03-31'), false, 'split pair: its copied balance sheet waits too');
+  eq(q('2023-05-20', 'cf'), [], 'split pair: its cash flow waits too');
+  eq(q('2023-08-13').includes('2023-03-31'), false, 'split pair: still hidden one day before the half-year report counts (Jun 30 + 45 d)');
+  eq(q('2023-08-14').slice(0, 2), ['2023-06-30', '2023-03-31'], 'split pair: both quarters public with the half-year report');
+  eq(q('2023-08-14', 'bs'), ['2023-06-30', '2023-03-31'], 'split pair: balance sheets public with the half-year report');
+  eq(q('2024-02-20').includes('2023-09-30'), false, 'H2 split pair (Sep = Dec): the September "quarter" waits for the annual report, not Nov 14');
+  eq(q('2024-03-30').slice(0, 2), ['2023-12-31', '2023-09-30'], 'H2 split pair: both public with the annual report (90 days)');
+  eq(q('2023-02-15').includes('2022-09-30'), false, 'H2 split pair at the start of the data (no earlier quarter) is recognised too');
+  eq(q('2024-05-16').slice(0, 1), ['2024-03-31'], 'real quarters (different figures) keep the normal 45-day lag');
+  // filtering twice gives the same rows on every date (the rule reads nothing after the pair's second quarter)
+  for (const t of ['2023-05-20', '2023-08-13', '2023-08-14', '2023-11-20', '2024-02-20', '2024-03-30', '2024-05-16', '2024-09-01']) {
+    const once = F(raw, T(t)), twice = F(once, T(t));
+    eq(JSON.stringify(twice), JSON.stringify(once), `split pair: idempotent on ${t}`);
+  }
+  // NOT a split: identical runs longer than a pair (synthetic flat data), a pair not ending in a half-year month,
+  // equal revenue with different profit, zero revenue
+  const flat = { quarterly: { is: ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31'].map(d => ({ fiscal_date: d, revenue: 250, net_income: 25 })) } };
+  eq((F(flat, T('2026-05-16')).quarterly.is || []).map(r => r.fiscal_date)[0], '2026-03-31', 'a run of identical quarters is not a half-year split (normal lag)');
+  const mis = { quarterly: { is: [{ fiscal_date: '2023-06-30', revenue: 9, net_income: 1 }, { fiscal_date: '2023-09-30', revenue: 9, net_income: 1 }, { fiscal_date: '2023-03-31', revenue: 5, net_income: 2 }] } };
+  eq((F(mis, T('2023-08-14')).quarterly.is || []).map(r => r.fiscal_date)[0], '2023-06-30', 'equal Jun/Sep quarters (not a calendar half-year) keep the normal lag');
+  const diffNI = { quarterly: { is: [{ fiscal_date: '2023-03-31', revenue: 9, net_income: 1 }, { fiscal_date: '2023-06-30', revenue: 9, net_income: 3 }] } };
+  eq((F(diffNI, T('2023-05-15')).quarterly.is || []).map(r => r.fiscal_date), ['2023-03-31'], 'equal revenue but different net income: real quarters');
+  const zero = { quarterly: { is: [{ fiscal_date: '2023-03-31', revenue: 0, net_income: 0 }, { fiscal_date: '2023-06-30', revenue: 0, net_income: 0 }] } };
+  eq((F(zero, T('2023-05-15')).quarterly.is || []).map(r => r.fiscal_date), ['2023-03-31'], 'zero-revenue quarters are not treated as a split');
+  // March fiscal year: half-years end in March and September
+  const mar = { annual: { is: [{ fiscal_date: '2024-03-31', revenue: 400, net_income: 40 }] },
+                quarterly: { is: [{ fiscal_date: '2024-06-30', revenue: 10, net_income: 1 }, { fiscal_date: '2024-09-30', revenue: 10, net_income: 1 }] } };
+  eq(F(mar, T('2024-08-20')).quarterly, undefined, 'March year-end: Jun = Sep pair waits for the September half-year report');
+  eq(F(mar, T('2024-11-14')).quarterly.is.map(r => r.fiscal_date), ['2024-09-30', '2024-06-30'], 'March year-end: both public 45 days after September');
+}
+
 // ════════ B4 (2026-12-05): ONE definition of the statement-derived inputs — live ≡ backtest clone ════════
 {
   vm.runInContext('__tdFuture = null; sectorMedianPE = {}; sectorMedianNormPE = {}; tasiIndex = { price:null, change:null, closes:[], timestamps:[], ytdReturn:null };', ctx);
