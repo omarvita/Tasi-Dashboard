@@ -196,7 +196,9 @@ earnings; share count falling (buybacks; bonus issues excluded via `_shareFactor
 treasury stock. PLAN (after B4 merges): add as Buffett checks with modest points, test in the lab (Buffett component IC 3m & 12m must not
 fall in either half; card rules not worse in both halves) → adopt, else show as an info-only "book checklist" in the Buffett breakdown.
 Ask the owner to paste the video's criteria list (or a screenshot) to cover anything beyond the book.
-- [ ] implement + lab test + decide
+- [~] (2026-12-06) agent running: B7 Buffett book rules + B6 bank bands/+3, tie-break (report only), sector-cap lab variants, paper new track.
+- divPay FIRST REAL RUN (market data 2026-12-06 02:36): stocks 0 / pairs 0 / v7 0 / calendarEvents 36 requests 0 dates → Yahoo has NO dividend
+  payment dates for .SR stocks; auto dividends use the estimate (own median lag, else ex + 21 d, `payEst`).
 
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
