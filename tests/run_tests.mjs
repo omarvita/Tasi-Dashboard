@@ -1425,6 +1425,8 @@ await import('./closes_merge.test.mjs');
 await import('./dividends.test.mjs');
 // automatic stock discovery: TradingView ksa + StockAnalysis lists → data/universe.json (Main Market only)
 await import('./universe.test.mjs');
+// SEC / banks: live-only common equity from the quote book value, confirmed by the EPS-coupon reading
+await import('./common_equity.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

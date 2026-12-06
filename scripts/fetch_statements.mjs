@@ -441,7 +441,7 @@ async function runDataChecks() {
   const getFd = makePageGetter({ cache: SA.pages, status: SA.status, fetchText: saGetText, pageUrl: saPageUrl, parse: extractFinancialData,
     rowsOf: (t, period, stmt) => statements[t]?.[period]?.[stmt] || [], enabled: saOn, blocked: () => SA.aborted });
   const prevFlags = prevSnap?.dataChecks?.v === DATA_CHECKS_V ? prevSnap.dataChecks.flags : null;
-  const { flags, stats } = await verifyFlags(raw, { prevFlags, getFd, now, maxFetch: +(process.env.DATA_CHECKS_MAX_PAGES || 30) });
+  const { flags, stats } = await verifyFlags(raw, { prevFlags, getFd, now, maxFetch: +(process.env.DATA_CHECKS_MAX_PAGES || 60) });   // weekly job (2026-12-06): 60 pages a run
   console.log(`data checks: ${stats.flags} flags on ${stats.stocks} stocks — ${stats.confirmed} confirmed / ${stats.unclear} unclear / ${stats.disagree} disagree / ${stats.unverified} unverified` +
     ` (${stats.pages} extra StockAnalysis pages fetched, ${stats.reused} verdicts reused from earlier runs${saOn ? '' : '; StockAnalysis switched off'})`);
   for (const [t, arr] of Object.entries(flags)) for (const f of arr)

@@ -655,6 +655,11 @@ async function fetchText(url, init = {}, tries = 2) {
 async function updateUniverse(pageTickers) {
   const prev = readUniverse();
   if (process.env.UNIVERSE_DISCOVER === '0') { console.log('Stock list: discovery off (UNIVERSE_DISCOVER=0)'); return prev; }
+  // New listings are announced days ahead — one check a day is enough (UNIVERSE_DISCOVER=1 forces one).
+  const todayUTC = new Date().toISOString().slice(0, 10);
+  if (process.env.UNIVERSE_DISCOVER !== '1' && prev && prev.checked === todayUTC) {
+    console.log(`Stock list: already checked today (${todayUTC}) — ${Object.keys(prev.stocks || {}).length} discovered stocks kept`); return prev;
+  }
   try {
     const [tvTxt, saTxt] = await Promise.all([
       fetchText(TV_SCAN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(tvScanBody()) }),
@@ -705,9 +710,15 @@ let [quotes, freshCloses, tasi] = [
   await fetchTasi(),
 ];
 
+// GDP changes at most once a quarter: World Bank / IMF quarterly / IMF WEO are fetched at most ONCE A DAY (owner
+// 2026-12-06: "fetch only what needs fetching") — within 20 h of the last good quarterly fetch all three are carried
+// forward unchanged. GDP_REFRESH=1 forces a fetch.
+const GDP_EVERY_MS = 20 * 36e5;
+const gdpSkip = process.env.GDP_REFRESH !== '1' && !!prevSnap?.gdp && prevSnap?.gdpQ?.fetched > 0 && Date.now() - prevSnap.gdpQ.fetched < GDP_EVERY_MS;
+if (gdpSkip) console.log(`GDP: fetched ${((Date.now() - prevSnap.gdpQ.fetched) / 36e5).toFixed(1)} h ago — carried forward (World Bank, IMF quarterly, IMF WEO; at most once a day)`);
 // Saudi GDP — carry the previous snapshot forward if the WB call hiccups so the
 // Buffett denominator never silently drops to its hardcoded fallback.
-const gdp = (await fetchGDP()) || prevSnap?.gdp || null;
+const gdp = gdpSkip ? prevSnap.gdp : ((await fetchGDP()) || prevSnap?.gdp || null);
 if (gdp) console.log(`GDP: ${Object.keys(gdp).length} years (latest ${Math.max(...Object.keys(gdp).map(Number))})`);
 else console.warn('GDP: unavailable this run — dashboard will use its hardcoded table');
 
@@ -715,7 +726,7 @@ else console.warn('GDP: unavailable this run — dashboard will use its hardcode
 // previous snapshot (never lose a known quarter/year; same quarter → the newer value = revision) and
 // carried forward unchanged on failure. Never fatal.
 let gdpQ = prevSnap?.gdpQ || null, gdpF = prevSnap?.gdpF || null;
-try {
+if (!gdpSkip) try {
   const fq = await fetchGDPQuarterly(fetchJSON, gdp);
   const mq = mergeGdpQ(prevSnap?.gdpQ, fq);
   gdpQ = mq.block;
@@ -728,7 +739,7 @@ try {
       (fq ? ` · ${mq.added} new, ${mq.revised} revised` : ' — fetch failed, previous quarters carried forward'));
   } else console.warn('GDP quarterly: unavailable (fetch failed and no previous quarters) — dashboard uses annual GDP');
 } catch (e) { console.warn(`GDP quarterly: ${e.message} — previous block carried forward`); }
-try {
+if (!gdpSkip) try {
   const ff = await fetchGDPForecast();
   const mf = mergeGdpF(prevSnap?.gdpF, ff);
   gdpF = mf.block;
@@ -1073,14 +1084,16 @@ try {
 let divPay = prevSnap?.divPay || null;
 try {
   const qd = {}; for (const t of tickers) if (quoteDivDates[t]) qd[t] = quoteDivDates[t];
-  const getCE = auth ? (tk => fetchJSON(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(tk)}?modules=calendarEvents&crumb=${encodeURIComponent(auth.crumb)}`,
+  // calendarEvents OFF by default (2026-12-06): every run asked ~44 stocks and Yahoo never had a payment date for a .SR
+  // stock (first real runs: 0 dates) — the dashboard estimates the payment day instead. DIVPAY_CE=1 turns it back on.
+  const getCE = auth && process.env.DIVPAY_CE === '1' ? (tk => fetchJSON(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(tk)}?modules=calendarEvents&crumb=${encodeURIComponent(auth.crumb)}`,
     { ...UA, Cookie: auth.cookie }, 1, 10000)) : null;
   const r = await collectDivPay({ tickers, quoteDiv: qd, events, prev: prevSnap?.divPay, get: getCE, nowSec: Date.now() / 1000,
     quotesOk: !!auth && Object.values(quotes).some(q => q.pe != null || q.mc != null) });
   divPay = r.block;
   console.log(`dividend pay dates: ${r.block.stats.stocks} stocks (v7 ${r.stats.v7}, calendarEvents ${r.stats.ce}), pairs total ${r.block.stats.pairs}` +
     ` · ${r.added} new, ${r.changed} revised · v7 replies with a date: ${Object.keys(qd).length}` +
-    (getCE ? ` · calendarEvents ${r.stats.ceReq} answered / ${r.stats.ceFail} failed of ${r.stats.ceTried} tried (${r.stats.ceCands} candidates)` : ' · calendarEvents skipped (no crumb)') +
+    (getCE ? ` · calendarEvents ${r.stats.ceReq} answered / ${r.stats.ceFail} failed of ${r.stats.ceTried} tried (${r.stats.ceCands} candidates)` : ` · calendarEvents off${auth ? '' : ' (no crumb)'}`) +
     (r.stats.dropped ? ` · ${r.stats.dropped} dates outside ex … ex+120 d dropped` : ''));
 } catch (e) { console.warn(`dividend pay dates: ${e.message} — previous block carried forward`); }
 

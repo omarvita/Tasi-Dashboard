@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261206l'; // bump this string on every deploy that matters
+  var V='20261206m'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -546,7 +546,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206l · Backtest fix: half-year figures that data providers split into two identical quarters are now counted only once the half-year was published (no peeking ahead). Weights re-tested on the full 290-stock list — no better mix found, weights unchanged · v20261206k · New stocks join by themselves: the server checks the full Tadawul list every run and adds Main Market listings the dashboard is missing (first check: 45 added, e.g. Riyadh Cables, Rasan, Derayah); 17 wrong names/sectors corrected (e.g. 9653 KDL had been scored as a bank); TradingView live prices work again · v20261206j · Portfolio CAGR chart now shows each holding's yearly TOTAL return by default (price + all dividends, every buy and sell counted from its own date — like Total CAGR); "Price only" uses the same method without dividends, and replaces yesterday's "CAGR + Dividends"</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206m · SEC and the banks: P/B, ROE and fair value now use only ordinary shareholders' equity when two sources confirm it (SEC fair value 49.9 → 25.1 SAR). Live record shows today's backtest next to its start figure. Statements now refresh weekly (Sunday); repeated useless downloads cut · v20261206l · Backtest fix: half-year figures that data providers split into two identical quarters are now counted only once the half-year was published (no peeking ahead). Weights re-tested on the full 290-stock list — no better mix found, weights unchanged · v20261206k · New stocks join by themselves: the server checks the full Tadawul list every run and adds Main Market listings the dashboard is missing (first check: 45 added, e.g. Riyadh Cables, Rasan, Derayah); 17 wrong names/sectors corrected (e.g. 9653 KDL had been scored as a bank); TradingView live prices work again</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -7613,8 +7613,9 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // opened) — results cached under an older method are recomputed, never reused. v3 (2026-12-04): that beta is
 // read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed). v4 (2026-12-05): bonus-proof
 // EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
-// equity deducted, newest balance sheet, no net-cash credit for banks/insurers.
-const DCF_VER = 4;
+// equity deducted, newest balance sheet, no net-cash credit for banks/insurers. v5 (2026-12-06): SEC and the banks value
+// ordinary shareholders' equity from Yahoo's book value per share when it is confirmed (_quoteCommonEq).
+const DCF_VER = 5;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
@@ -11898,6 +11899,49 @@ function _rowNonCommonEq(r){
   const te = _num(r?.total_equity), ce = _rowEqC(r);
   return (te != null && ce != null && te - ce > 0) ? te - ce : 0;
 }
+// Earnings NOT available to ordinary shareholders over the last 4 consecutive quarters, as the company itself reports them:
+// Σ (net income − EPS × that quarter's period-end ordinary shares), only when EVERY quarter shows a deduction > 2 % (bank
+// Tier-1 sukuk profit, SEC's mudaraba) — the same test as the common-net-income fallback in deriveMetricsFromStatements.
+function _commonDeductionTTM(raw){
+  const Q = raw && raw.quarterly;
+  const is = (Array.isArray(Q?.is) ? Q.is : []).filter(r => _rowTime(r) != null).slice().sort((a, b) => _rowTime(b) - _rowTime(a));
+  if (is.length < 4) return null;
+  const last4 = is.slice(0, 4);
+  if ((_rowTime(last4[0]) - _rowTime(last4[3])) / 864e5 > 300) return null;          // 4 consecutive quarters
+  const key = r => String(r?.fiscal_date ?? r?.date ?? '').slice(0, 7);
+  const shBy = new Map((Array.isArray(Q?.bs) ? Q.bs : []).map(r => [key(r), _num(r?.ordinary_shares_number)]));
+  let ded = 0;
+  for (const q of last4) {
+    const e = _num(q.eps), n = _num(q.net_income), sh = shBy.get(key(q));
+    if (e == null || n == null || !(sh > 0)) return null;
+    const c = e * sh; if (!(n - c > 0.02 * Math.abs(n))) return null;
+    ded += n - c;
+  }
+  return ded;
+}
+// LIVE ONLY — equity of ORDINARY shareholders of SEC (5110) and the banks (owner 2026-12-06). Their statements carry no
+// separate common equity (Yahoo's CommonStockEquity = total equity), so P/B and fair value counted SEC's government
+// mudaraba and the banks' Tier-1 sukuk as shareholders' money. Yahoo's QUOTE book value per share is per common share:
+// common equity ≈ market cap ÷ quote P/B (the server snapshot's own pair, d._qBook). Used only when two independent
+// readings agree — the non-common part it implies (total − common) must be within a factor 1.5 of the one implied by the
+// coupons the company deducts from its own EPS (_commonDeductionTTM ÷ _AT1_RATE ≈ 6 %) — and common equity is 25–97 % of
+// the total (for the other 270 stocks the two equities match: median ratio 1.000). On 2026-12-06 data: SEC (90 bn of
+// 264 bn), Al Rajhi, SNB, Alinma, Fransi, SAB, SAIB, AlJazira; Riyad, ANB and AlBilad disagree → total equity kept.
+// The backtest never uses it (a clone has no quote; past book values per share are not in the data).
+const _AT1_RATE = 0.06;
+function _quoteCommonEq(d){
+  if (!d || d._bt || !(d.sector === 'Banking' || d.ticker === '5110.SR')) return null;
+  const qb = d._qBook, raw = d.rawTwelveData;
+  if (!qb || !(qb.pb > 0) || !(qb.mc > 0) || !raw) return null;
+  const row = _newestBS(raw.annual, raw.quarterly, r => _num(r?.total_equity) != null);
+  const te = _num(row?.total_equity); if (!(te > 0)) return null;
+  const eq = qb.mc / qb.pb, ratio = eq / te;
+  if (!(ratio >= 0.25 && ratio <= 0.97)) return null;
+  const ded = _commonDeductionTTM(raw); if (!(ded > 0)) return null;
+  const k = (te - eq) / (ded / _AT1_RATE);
+  if (!(k >= 2 / 3 && k <= 1.5)) return null;
+  return { eq, nonCommon: te - eq, te, ded, k, date: row.fiscal_date ?? row.date ?? null };
+}
 // Minority (non-controlling) interests: Yahoo's MinorityInterest, else total assets − liabilities (Yahoo's line is net of
 // minorities) − stockholders' equity when that is a plausible positive amount (0.1 %–50 % of assets); 0 when the row says
 // none; null when the row cannot tell.
@@ -12243,9 +12287,15 @@ function _syncStmtMetrics(d){
     d.pe = (m.eps > 0 && px) ? +(px / m.eps).toFixed(2) : null;
     d.livepeLoaded = true;
   } else { d.pe = null; d.eps = null; }
-  // P/B on common equity of the newest balance sheet
-  if (m.negEquity || !(m.eqC > 0) || !cap) d.pb = null;
-  else { const pb = +(cap / m.eqC).toFixed(2); d.pb = (pb > 0 && pb < 50) ? pb : null; }
+  // P/B on common equity of the newest balance sheet (SEC / banks: the confirmed quote-based figure, live only)
+  const qce = m.negEquity ? null : _quoteCommonEq(d);
+  d._commonEq = qce;
+  const eqC = qce ? qce.eq : m.eqC;
+  // ROE on the same basis: earnings to ordinary shareholders (net income less the coupons deducted from EPS, never above the
+  // common net income already in use) over that common equity.
+  if (qce && d.ttmNIc != null) d.roe = Math.min(d.ttmNIc, d.ttmNI != null ? d.ttmNI - qce.ded : d.ttmNIc) / qce.eq;
+  if (m.negEquity || !(eqC > 0) || !cap) d.pb = null;
+  else { const pb = +(cap / eqC).toFixed(2); d.pb = (pb > 0 && pb < 50) ? pb : null; }
   // Dividend yield: events (backtest definition) else the cash-flow statement
   const ev = _dyEventsFor(d);
   let dy = ev ? _dyFromEvents(ev.divs, ev.tMs, px) : undefined;
@@ -16151,7 +16201,8 @@ async function buildDCF(d, _opts={}) {
     // SEC's government mudaraba; known once the statements carry common equity). EV = cap + net debt + both.
     const eqRow = _newestBS(annualData, qtrData, r => _num(r?.total_equity) != null && _num(r?.total_assets) > 0) || eqRow0;
     minorityInt = eqRow ? (_rowMinority(eqRow) || 0) : 0;
-    nonCommonEq = eqRow ? _rowNonCommonEq(eqRow) : 0;
+    const _qce = _quoteCommonEq(d);   // SEC / banks: confirmed quote-based common equity (live only)
+    nonCommonEq = _qce ? _qce.nonCommon : (eqRow ? _rowNonCommonEq(eqRow) : 0);
     if (minorityInt > 0 || nonCommonEq > 0) {
       netDebt += minorityInt + nonCommonEq;
       netDebtNote += (minorityInt > 0 ? ` + minority interests ${(minorityInt/1e9).toFixed(2)}B` : '')
@@ -16302,7 +16353,8 @@ async function buildDCF(d, _opts={}) {
   const bvpsFromRatio = d.pb && d.price && d.pb > 0 ? d.price / d.pb : null;
   // Book value = common equity of the NEWEST balance sheet (quarterly or annual) — the screener's P/B basis.
   const _pbRow = _newestBS(annualData, d.rawTwelveData?.quarterly || null, r => _num(r?.total_equity) != null);
-  const totalEquityStmt = _pbRow ? _rowEqC(_pbRow) : null;
+  const _qceB = _quoteCommonEq(d);   // SEC / banks: confirmed quote-based common equity (live only)
+  const totalEquityStmt = _qceB ? _qceB.eq : (_pbRow ? _rowEqC(_pbRow) : null);
   const bvpsFromStmt = (totalEquityStmt && shareCount) ? totalEquityStmt / shareCount : null;
   const bookValuePS = bvpsFromStmt || bvpsFromRatio;
   // For banks use the Gordon-Growth justified P/B = (ROE − g) ÷ (ke − g), with the SAME g as
@@ -17937,6 +17989,8 @@ async function loadRepoSnapshot() {
         d.dataDate = snapDate;
         // Market cap → the share count (Yahoo's, follows bonus issues); the price moves the cap from here on.
         _quoteCap(d, q.mc, true);
+        // Quote market cap + P/B pair (book value per COMMON share) — read only by _quoteCommonEq (SEC / banks, live).
+        d._qBook = (q.pb > 0 && q.mc > 0) ? { pb: q.pb, mc: q.mc } : null;
         // The quote's P/E / EPS / P/B / yield only for a stock WITHOUT statements — with statements every score input
         // comes from _syncStmtMetrics (one definition; the server builder and the phone read the same numbers).
         if (!_hasStmtData(d)) {
@@ -18085,7 +18139,7 @@ function _stmtAutoStatusRender() {
   const have = lq ? st.filter(d => (latestQuarterlyDate(d) || '') >= lq).length : 0;
   const qLbl = lq ? `Q${Math.ceil(+lq.slice(5, 7) / 3)} ${lq.slice(0, 4)}` : '';
   const when = _stmtSnapGenerated ? new Date(_stmtSnapGenerated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : null;
-  el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements every day (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
+  el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements once a week, on Sunday (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
     (lq ? ` <b>${have}</b> of ${st.length} stocks have the latest due quarter (${qLbl}); the rest have not published it yet or no source has it.` : '') +
     ` Press 📊 only if you need a stock sooner.` + _universeStatusHTML() + _dcStatusHTML();
 }
@@ -24677,6 +24731,23 @@ function _paperLiveHTML() {
   if (!_paperState.loaded || Date.now() - _paperState.at > _PAPER_RELOAD_MS) setTimeout(() => _paperLoad(), 0);
   return `<div id="bt-live">${_paperLiveInner()}</div>`;
 }
+// The latest backtest's figures for the record's rule (Main Market card rule, default weights) — the record's own
+// expectation stays frozen at its start (data/paper.json expect.main); this one moves with every backtest (owner
+// 2026-12-06: the start figure was 16%/yr on the old 246-stock list, the full list now reads about 11%).
+// 'f/t/b/p/fv/m' in % — the live record's rule.weights format (scripts/lib/paper.mjs weightsKey); backtest params carry fractions.
+function _paperWeightsKey(w) {
+  if (!w || typeof w !== 'object') return null;
+  const K = ['fundamental', 'technical', 'buffett', 'peg', 'dcf', 'momentum'], v = K.map(k => Number(w[k]) || 0);
+  const f = v.every(x => x <= 1.0001) ? 100 : 1;
+  return v.map(x => Math.round(x * f)).join('/');
+}
+function _paperLatestExp(P) {
+  const R = window._btResults, v = R && R.lab && Array.isArray(R.lab.variants) ? R.lab.variants.find(x => x && x.id === 'hold65t200Main') : null;
+  if (!v || typeof v.cagr !== 'number') return null;
+  const w = R.params && R.params.weights, rw = P && P.rule && P.rule.weights;
+  const same = !w || !rw || (typeof rw === 'string' ? rw === _paperWeightsKey(w) : JSON.stringify(rw) === JSON.stringify(w));
+  return same ? { cagr: v.cagr, h2: v.h2 && typeof v.h2.cagr === 'number' ? v.h2.cagr : null, asOf: R.generatedISO || (R.generated ? new Date(R.generated).toISOString() : null) } : null;
+}
 function _paperLiveInner() {
   const P = _paperState.data;
   const head = `<div class="bt-sec" ${T('paper_live')}>📈 Live track record — the Strategy card's rule, forward</div>`;
@@ -24693,10 +24764,10 @@ function _paperLiveInner() {
   const sar = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(v).toLocaleString('en-US') : '—';
   const nextR = _paperNextRebal(Tm.lastRebal);
   const months = s.days / 30.44;
-  const ex = s.exp, M1 = Tm.nav.length < 2;
+  const ex = s.exp, M1 = Tm.nav.length < 2, lx = _paperLatestExp(P);
   let h = head;
   h += `<div class="bt-note">A paper portfolio of <b>${sar(R.startValue || 100000)} SAR</b> that follows the 📋 Strategy card's default rule for the <b>Main Market</b> since <b>${escapeHTML(P.start)}</b>: keep a stock while it ranks in the top ${R.keepRank || 25} of the Main Market and scores ≥ ${R.keepScore || 65}; new buys only in the top ${R.buyRank || 25} <i>and</i> above their 200-day average; ${R.slots || 10} equal slots, reset on the first data update of each month; empty slots wait in cash. Default weights ${escapeHTML(R.weights || '—')}, ${((R.costPerSide || 0) * 100).toFixed(3)}% per buy/sell, dividends added as cash. Unlike the backtest, nothing here can be fitted after the fact.</div>`;
-  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0">⚠ <b>${months < 1 ? 'Day ' + Math.round(s.days) : Math.floor(months) + ' month' + (Math.floor(months) === 1 ? '' : 's')} of live results${months < 6 ? ' — mostly noise' : ''}.</b> A 10-stock portfolio easily drifts ±5–10% from the market in a quarter by chance alone, so judge the rule after <b>6–12 months</b> (better a full year or more)${ex && typeof ex.h2 === 'number' ? `, and against the backtest's <b>2nd half</b> (${pc(ex.h2)}/yr) — the closest thing it had to unseen data — rather than its full-period ${pc(ex.cagr)}/yr` : ''}. <b>Realistic expectation:</b> the backtest's figures were found on the same past years the rules were chosen on — a fair hope is roughly <b>3–8% a year more than TASI with dividends</b>, with falls of 25–45% possible in a bad market.</div>
+  h += `<div class="bt-warnbox"><div class="bt-note" style="margin:0">⚠ <b>${months < 1 ? 'Day ' + Math.round(s.days) : Math.floor(months) + ' month' + (Math.floor(months) === 1 ? '' : 's')} of live results${months < 6 ? ' — mostly noise' : ''}.</b> A 10-stock portfolio easily drifts ±5–10% from the market in a quarter by chance alone, so judge the rule after <b>6–12 months</b> (better a full year or more)${ex && typeof ex.h2 === 'number' ? `, and against the backtest's <b>2nd half</b> (${pc(ex.h2)}/yr) — the closest thing it had to unseen data — rather than its full-period ${pc(ex.cagr)}/yr` : ''}${lx ? ` (today's backtest on the full stock list: ${pc(lx.cagr)}/yr${lx.h2 != null ? `, 2nd half ${pc(lx.h2)}` : ''})` : ''}. <b>Realistic expectation:</b> the backtest's figures were found on the same past years the rules were chosen on — a fair hope is closer to its <b>2nd-half</b> result than to the full-period figure, with falls of 25–45% possible in a bad market.</div>
     <div class="bt-note" style="margin:6px 0 0">🛑 <b>Stop rule, set in advance:</b> review the rule (don't just keep going) if it trails TASI + dividends by more than <b>12 points over 12 months</b> or more than <b>10 points over 24 months</b>. ${s.stop.map(r => r.ready ? (r.hit ? `<span style="color:var(--red)">${r.months} months: ${_btP(r.excess, 1)} vs TASI + dividends — <b>stop rule reached, review the rule</b></span>` : `<span style="color:var(--green)">${r.months} months: ${_btP(r.excess, 1)} vs TASI + dividends — OK</span>`) : `<span style="color:var(--tx3)">${r.months}-month check from ${escapeHTML(r.from)}</span>`).join(' · ')}</div></div>`;
   const ann = s.ann != null ? `<div class="bt-cv" style="color:${_btCol(s.ann)}">${pc(s.ann)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">since ${escapeHTML(P.start)}</div>`
     : `<div class="bt-cv" style="font-size:13px;color:var(--tx3)">after 3 months</div><div class="bt-cs">from ${escapeHTML(new Date(_paperDay(P.start) + 91 * 864e5).toISOString().slice(0, 10))} — a yearly rate of a few weeks means nothing</div>`;
@@ -24704,7 +24775,7 @@ function _paperLiveInner() {
     <div class="bt-card" ${T('paper_live')}><div class="bt-cl">Main Market rule</div><div class="bt-cv" style="color:${_btCol(s.ret)}">${pc(s.ret)}</div><div class="bt-cs">${sar(s.value)} SAR on ${escapeHTML(s.date)} · ${Math.round(s.days)} days</div></div>
     <div class="bt-card" ${T('paper_tasi')}><div class="bt-cl">TASI + dividends</div><div class="bt-cv" style="color:${_btCol(s.tasiTR)}">${s.tasiTR != null ? pc(s.tasiTR) : '—'}</div><div class="bt-cs">index ${pc(s.tasiRet)} + ~${_btP(s.tasiY, 1, false)}/yr dividends · rule ${s.excess != null ? (s.excess >= 0 ? 'ahead by ' : 'behind by ') + _btP(Math.abs(s.excess), 1, false) : '—'}</div></div>
     <div class="bt-card" ${T('paper_ann')}><div class="bt-cl">Annualised</div>${ann}</div>
-    <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)})` : 'no backtest line recorded'}</div></div>
+    <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)}) — recorded at the start` : 'no backtest line recorded'}${lx ? `<br>latest backtest: ${pc(lx.cagr)}/yr${lx.h2 != null ? ` (2nd half ${pc(lx.h2)})` : ''}` : ''}</div></div>
     <div class="bt-card"><div class="bt-cl">Worst fall</div><div class="bt-cv">${s.maxDD > 0 ? '−' + _btP(s.maxDD, 1, false) : '0%'}</div><div class="bt-cs">from a peak, daily values${ex && ex.maxDD != null ? ` · backtest −${_btP(ex.maxDD, 0, false)}` : ''}</div></div>
     <div class="bt-card"><div class="bt-cl">All stocks (comparison)</div><div class="bt-cv" style="color:${_btCol(a && a.ret)}">${a ? pc(a.ret) : '—'}</div><div class="bt-cs">same rule incl. Nomu · overall rank</div></div>
   </div>`;
@@ -25540,7 +25611,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <summary>Advanced &amp; troubleshooting <span style="color:var(--tx3)">— rarely needed</span></summary>
 
       <div class="sp-h" style="margin-top:10px">Financial statements</div>
-      <div class="sp-desc" style="margin-bottom:8px">The server fills these automatically every day. Use these only if one stock is still missing a quarter you need today, or Drive holds newer data from another device. Scores recalculate by themselves after any change.</div>
+      <div class="sp-desc" style="margin-bottom:8px">The server fills these automatically once a week (Sunday). Use these only if one stock is still missing a quarter you need today, or Drive holds newer data from another device. Scores recalculate by themselves after any change.</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
         <button class="sp-btn" id="fetch-all-fin-btn" onclick="fetchAllFinancials()" title="Fetch financial statements for ALL stocks, derive every overview metric (ROE, margin, D/E, growth…), recompute all scores (Fundamental, Buffett, PEG, Fair Value) and save everything to Google Drive. Takes a few minutes; makes future loads instant.">📊 Retrieve All Financial Statements</button>
         <button class="sp-btn sp-btn-sec" id="gd-load-stmts-btn" onclick="gdForceReloadStatements()" title="Re-download the financial statements file from Google Drive right now — bypasses the 'already loaded' cache guard. Use when Drive has newer data than what is shown (e.g. statements were saved from another device/session).">☁ Load Statements from Drive</button>
@@ -25596,7 +25667,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
 
       <div class="sp-h" style="margin-top:10px">Scheduled auto-refresh <span style="color:var(--tx3)">(not needed for most users)</span></div>
       <div class="sp-desc" style="margin-bottom:8px">
-        The server already updates prices several times a day and statements daily, even when the page is closed. This option additionally refreshes everything in THIS browser at the chosen hour (only while the page is open) and saves it to Google Drive.
+        The server already updates prices several times a day and statements weekly, even when the page is closed. This option additionally refreshes everything in THIS browser at the chosen hour (only while the page is open) and saves it to Google Drive.
       </div>
       <div class="sp-row" style="align-items:center;gap:10px;flex-wrap:wrap">
         <label style="font-family:var(--mono);font-size:10px;color:var(--tx2);display:flex;align-items:center;gap:6px;cursor:pointer">

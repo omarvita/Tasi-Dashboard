@@ -55,7 +55,8 @@ for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\
                   /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m, /^let _liveRankLast = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 vm.runInContext(html.match(/^const _stmtMetricsMemo = new WeakMap\(\);$/m)[0], ctx);
 vm.runInContext(html.match(/^const _BOOK_POINTS = [^\n]+;$/m)[0], ctx);
-const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
+vm.runInContext(html.match(/^const _AT1_RATE = [^\n]+;$/m)[0], ctx);
+const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',

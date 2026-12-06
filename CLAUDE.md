@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47 + tests/common_equity.test.mjs 14; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -37,7 +37,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   `_computeOverallScore` (~12950–14300).
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day; also GDP: `gdp` World Bank annual,
   `gdpQ` IMF QNEA quarterly, `gdpF` IMF WEO annual forecasts — see the 2026-12-04 QUARTERLY GDP entry).
-- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY 03:00 UTC; backtest.yml re-runs after it via workflow_run) — Yahoo,
+- `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (WEEKLY — Sunday 03:00 UTC since 2026-12-06; backtest.yml re-runs after it via workflow_run) — Yahoo,
   then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
 - STOCK LIST: page `STOCKS`/`MORE_TICKERS` + `data/universe.json` (automatic discovery, see the 2026-12-06 v20261206k entry) —
   every job's ticker list = page ∪ universe.
@@ -1265,4 +1265,19 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   halves + no Combined IC fall in either half + DD ≤ +2); the default sits on the IC frontier; its 20 neighbours give card Main 9.3–14.2%
   (median 11.3) = noise. Hindsight best (not adopted): 20/0/0/30/15/35 card Main 17.5% (29.7/7.2) t 2.5; 35/0/25/10/0/30 19.3% t 2.1.
   DEFAULT 25/0/10/25/15/25 KEPT. Note: paper.json `expect` stays frozen at the 2026-12-03 backtest (15–16%); today's full-list backtest says ~11%.
+- 2026-12-06 (v20261206m, DEPLOYED): owner: "leave the Nomu/IPO price question; what else needs fixing; what must be fetched — statements
+  only weekly". Owner chose: statements WEEKLY (Sunday, `statements-data.yml` cron '0 3 * * 0'; run by hand for a fresh pull; data-check
+  page cap 30 → 60/run; SA history backfill was already complete 292/292). Market job: divPay calendarEvents OFF (0 dates ever for .SR;
+  `DIVPAY_CE=1` re-enables), GDP (WB + IMF Q + WEO) at most once / 20 h (`GDP_REFRESH=1` forces), stock-list discovery once a day
+  (universe `checked` = today → skip; `UNIVERSE_DISCOVER=1` forces). LIVE RECORD: `_paperLatestExp` / `_paperWeightsKey` — the Live tab shows
+  the frozen start expectation AND the latest backtest (hold65t200Main, same weights only); expectation text now "closer to the 2nd-half
+  result" (no fixed 3–8% claim). SEC / BANK COMMON EQUITY (live only): `_commonDeductionTTM(raw)` (Σ NI − EPS × period-end shares, all 4
+  consecutive quarters > 2 %), `_quoteCommonEq(d)` (Banking or 5110, not `d._bt`, quote pair `d._qBook` {pb, mc} kept at snapshot apply;
+  common = mc ÷ pb, 25–97 % of total equity, non-common within a factor 1.5 of deduction ÷ `_AT1_RATE` 0.06) → `_syncStmtMetrics` P/B
+  + ROE (min(ttmNIc, ttmNI − ded) ÷ common), buildDCF non-common equity + P/B-fair-value book value; `DCF_VER` 5. Checked on 270 non-banks:
+  mc/pb ≈ statement equity (median 1.000, p10 .996, p90 1.023). Applies to SEC (90 of 264 bn), 1120 1180 1150 1050 1060 1030 1020; NOT
+  1010 / 1080 / 1140 (readings disagree: 22.7 vs 8.0, 12.4 vs 7.8, 5.6 vs 3.4 bn). Effect: SEC FV 49.87 → 25.08 (upside +216 → +59 %), Combined
+  80 → 77, Main rank 4 → 8; 1030 77 (FV up — ROE on common equity), 1020 62; 3 Combined changed, Main top 25 unchanged; backtest untouched.
+  Tests: common_equity 14 (vm, real functions); backtest.test sandbox gets `_AT1_RATE`, `_commonDeductionTTM`, `_quoteCommonEq`. Guide v4.0
+  (weekly statements wording, SEC/bank equity paragraph). Owner decisions kept: no Nomu-transfer dates, no price backfill for the 45.
 
