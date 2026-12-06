@@ -1349,4 +1349,22 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   every cell. Backtest phones: lab Held/Cash, weights Technical/In-sample, RSI "In", time-machine P/E hidden; names narrower. AUDIT (scratchpad
   tbl/audit.cjs, made-up portfolio, every view): 360 px → every table fits except the statements (quarterly/annual time series with a sticky label
   column — sideways by design; desktop quarterly 12–18 px); all th 9.5 / td 10.5 px; edge 9 px. Guide v4.4.
+- 2026-12-06 (v20261206s, DEPLOYED): owner: "a lot of text — make extra-info text small, tap to expand; check ALL texts". Mechanism: CSS `.xn`
+  (one line, `-webkit-line-clamp:1`, ⓘ via ::before, 9 px / phone 10 px) and `.xn2` (two-line preview for long findings/warnings); `.xo` =
+  open; `.xn:empty` hidden; ONE capture-phase document click handler (end-of-body script, before the changelog splitter) toggles `.xo` and
+  stops propagation (tapping a note never also opens the row/stock under it; a, button, input, select, label, summary inside keep their
+  action). INVENTORY (scratchpad xn/inv.cjs: every view, leaf text blocks ≥ 110 chars): 126 unique small-print explanations; ~40 now `.xn` /
+  `.xn2`. RULE: actions / results / warnings stay plain (Strategy keep/sell/buy rows, "⚖ Market risk dial weak → fill new slots in stages",
+  🎯 best buy-timing line, 💵 Next SAR target, bt verdicts, lab answer lists, gold/BTC findings); their "why / how / source" moves into a `.xn`.
+  Applied: portfolio (chart notes `.pv3-cnote xn`, Overview CAGR/TWR note, Performance benchmark note, Closed-positions footnote, Tools
+  descriptions `.xn2`, Strategy card rule paragraph / dial readings / row notes (spike, thin trading) / evidence `.xn2` / honest note / settings
+  note / rank note, Radar headline split into visible action + `.xn` why (upside basis, spike, wait, dial, watch, next-SAR reason), radar
+  legend; radar reason "(same words everywhere …)" removed; sell label "(still a Buy at N, but the rule keeps only the top 25)"), stock page
+  (Combined formula + band legend wrapped in `.xn` — 📋 buy rule stays visible; `.spike-note xn`; `.dc-note … xn`; Piotroski footnote;
+  dividend source; statements "How to read" / source / annual notes; breakdown `.formula-box xn2`; fair-value method note; reverse-DCF/implied
+  ROE `_card` verdict `.xn2` + note `.xn`; DCF warning boxes `.xn2`; insider text `.xn2`; Buffett checklist intro), screener `.fnote xn`,
+  market panel (`#mpe-ind-desc`, `#mkt-hist-caveat`, `#mpe-hist-note`), Settings `.sp-desc xn` (Drive setup, weights, advanced ×4; custom-ticker
+  text updated to the server discovery), backtest (`.bt-small xn` captions ×26 — NOT the time-machine name line or table titles; `.bt-note
+  xn/xn2` ×17; caveat list items `li.xn`; gold/BTC "Read with care" + "How close to TradingView" lists → `<details>`). Smoke 390 px: 30 `.xn` +
+  10 `.xn2` on the portfolio, tap opens 15 → 91 px and closes, no stock modal opened, 0 page errors, no overflow. Guide v4.5 (§1 ⓘ callout).
 
