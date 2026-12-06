@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1245,4 +1245,24 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   stocks, 291 scored + ranked, Main 272 — all 45 discovered scored; in the Main top 25: 4165 Al Majed for Oud #10 (75, Strong Buy), 1321 East
   Pipes #13, 1324 Al Rashed #14. Tests CI failed once on a timing flake in the new CAGR equality tests (P and T read Date.now() ms apart) →
   compared with a 1e-9 tolerance (test-only change, no V bump).
+- 2026-12-06 (v20261206l, DEPLOYED): owner: "check why the backtest dropped with the 45 + optimise the weights if needed" (agent study,
+  scratch scratchpad/wopt/: lib.cjs, attrib_fix.cjs, methods.cjs, wsearch.cjs, wanalyze.cjs, ws_*_fix.json). FINDINGS: the gap (card Main
+  13.2 → 10.9, t −1.4; card 12.9 → 10.6; Top-10 9.6 → 5.8, t −2.1) comes from OWNING some of the 45 (excluding them from buys only →
+  13.3%), mostly REAL falls vs their sectors: 4165 Al Majed (held 2026-03→09, −3.4 pts), 3092 Riyadh Cement (2025-04→10, −3.3), 4180 Fitaihi
+  (2022, FY2021 one-off gain → P/E 7.4, −2.6), 1321 East Pipes (−0.8), 1324 Al Rashed (Top-10 only, young IPO). DATA BUG FIXED (agent commit
+  2ad44e0): providers split HALF-YEAR figures into two identical quarters (60 pairs / 20 stocks, e.g. 2288 2023-03-31 = 2023-06-30) → the
+  first quarter of a pair now counts from its pair's publication (`_btFilterStmts` `splitPub`; detection = consecutive quarters 80–100 d
+  apart, equal revenue AND net income ±1.5 SAR, second in a half-year month, prior quarter different; idempotent; live figures/scores
+  unchanged — signals 292/292 identical). backtest.test 419 → 443. Backtest regenerated: top10 5.8 (15.2/−2.3) DD 23.4 · hold65 8.6 (18.8/
+  −0.1) · hold65t200 10.6 (21.4/1.5) DD 20.6 · hold65t200Main 10.9 (19.9/3.1) DD 20.6; all self-checks 0 diff (look-ahead 317,570 values).
+  OPEN (owner decisions / follow-ups): (1) price cleaner zeroes one-day moves > 11.5% as corporate actions — wrong for Nomu-era / IPO-day
+  trading (±30% limits): 74 such moves on 25 of the 45 (65 on 51 originals); keeping them as returns for the 12 heaviest → card Main 12.1%,
+  card 12.7% (originals unchanged) → needs each stock's Main-Market transfer / listing date (not in any data we fetch). (2) the 45 have prices
+  only from 2021-12-06 (originals from 2021-06-17) → one-time Yahoo period1/period2 backfill in the data job (like gold) would give them
+  momentum in 2022-H2. (3) one-off profit guard (NI > revenue → no cheap-P/E/ROE/margin credit) narrowly missed the rule (3m IC H2 −0.0005).
+  METHOD TESTS (missing momentum → 50 / not ranked / not bought; missing FV → 50; FCF normalisation): none passes the both-halves rule.
+  WEIGHTS: 13,628 sets (family 380, coarse 6-key 3,003, full tech-0 step-5 10,625) — 0 pass the pre-set rule (beat both card rules in both
+  halves + no Combined IC fall in either half + DD ≤ +2); the default sits on the IC frontier; its 20 neighbours give card Main 9.3–14.2%
+  (median 11.3) = noise. Hindsight best (not adopted): 20/0/0/30/15/35 card Main 17.5% (29.7/7.2) t 2.5; 35/0/25/10/0/30 19.3% t 2.1.
+  DEFAULT 25/0/10/25/15/25 KEPT. Note: paper.json `expect` stays frozen at the 2026-12-03 backtest (15–16%); today's full-list backtest says ~11%.
 
