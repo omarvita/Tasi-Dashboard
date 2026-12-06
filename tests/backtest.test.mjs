@@ -54,9 +54,10 @@ vm.runInContext(html.match(/^const _btCleanMemo = new WeakMap\(\);$/m)[0], ctx);
 for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\n]+;$/m, /^const _DEFAULT_SCORE_WEIGHTS = [^\n]+;$/m, /^const _CLASSIC_SCORE_WEIGHTS = [^\n]+;$/m, /^const _MOM_MIN_N = [^\n]+;$/m,
                   /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m, /^let _liveRankLast = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 vm.runInContext(html.match(/^const _stmtMetricsMemo = new WeakMap\(\);$/m)[0], ctx);
+vm.runInContext(html.match(/^const _BOOK_POINTS = [^\n]+;$/m)[0], ctx);
 const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
-  '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
+  '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
   'applyDerivedMetrics', 'recomputeAllScores', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', '_median', '_sectorMedians',
   'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', '_betaCloses', '_betaVsTasi', 'buildDCF', '_dcfRescore',
@@ -596,6 +597,39 @@ const DAY = 864e5;
   const exp2 = G('_btSimulate')(P, i => recs2[i], pret, rec => new Map((rec.j < 4 ? rec.ranked.slice(0, 10) : gT(rec)).map(r => [r.k, 0.1])), 1, 0.00155);
   eq([L2.trendFrom, V2.top10t200.cagr], [new Date(recs[4].day * DAY).toISOString().slice(0, 10), cagr(exp2)], 'readings start at month 5 → plain Top-10 slots for 4 months, the trend gate afterwards (trendFrom = that date)');
   ok(L2.notes.some(n => /fewer than half of the stocks had 200 closes/.test(n)), 'the notes say why the first months are not gated');
+  // SECTOR CAP variants: permanent, hindsight (built on the trend rule), never re-added as "best Main" picks
+  eq(['hold65t200Cap3', 'hold65t200MainCap3'].every(id => V[id] && V[id].group === 'sector' && V[id].hindsight), true, 'the two sector-cap variants are always in the lab');
+  eq([V.hold65t200Cap3.cagr, V.hold65t200MainCap3.cagr], [V.hold65t200.cagr, V.hold65t200Main.cagr], 'no sectors known → every stock its own sector → the cap never binds (= the card rule)');
+  ok(L.variants.filter(v => v.group === 'main').every(v => !/Cap3/.test(v.id)), 'sector-cap variants are not re-added as hindsight "Main Market" picks');
+  ok(L.notes.some(n => /at most 3 of the 10 positions/.test(n) && /never sold because of the cap/.test(n)), 'notes define the sector cap');
+  // every stock in ONE sector → at most 3 positions, the other 7 slots wait in cash
+  const L3 = G('_btLabRun')({ recs, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, ewRets: ew, tasiRets: ew.map(() => 0), costPerSide: 0.00155,
+    curW: [0.3, 0.2, 0.35, 0.15, 0], isNomuK: k => k >= 25, iso: d => new Date(d * DAY).toISOString().slice(0, 10), tk: Array.from({ length: 30 }, (_, k) => 'S' + k), splitISO: null, minN: 20,
+    sectorK: () => 'Banking' });
+  const V3 = Object.fromEntries(L3.variants.map(v => [v.id, v]));
+  eq([V3.hold65t200Cap3.avgHoldings, V3.hold65t200Cap3.avgInvested], [3, 0.3], 'one sector only → 3 positions, 70% waits in cash');
+  eq(V3.hold65t200.cagr, V.hold65t200.cagr, 'the card rule itself ignores sectors');
+}
+// ════════ _btHoldPickGate — sector cap (lab variants only) ════════
+{
+  const gate = G('_btHoldPickGate');
+  // ranks 0..11: sectors A A A A B A C C C C D D; all pass the gate
+  const secs = ['A', 'A', 'A', 'A', 'B', 'A', 'C', 'C', 'C', 'C', 'D', 'D'];
+  const ranked = secs.map((s, k) => ({ k, c: 90 - k, f: { above200: 1 } }));
+  const secOf = k => secs[k];
+  const keys = m => [...m.keys()].sort((a, b) => a - b);
+  eq(keys(gate(ranked, null, 10, 25, 65, null, null, 25)), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'no cap: the 10 best-ranked');
+  eq(keys(gate(ranked, null, 10, 25, 65, null, null, 25, secOf, 3)), [0, 1, 2, 4, 6, 7, 8, 10, 11], 'cap 3: 4th and 5th A and 4th C skipped for the next-ranked; only 9 qualify → 1 slot in cash');
+  eq(gate(ranked, null, 10, 25, 65, null, null, 25, secOf, 3).size, 9, '… the 10th slot waits in cash (weights stay 1/10)');
+  // a kept portfolio already holding 4 of sector A (bought before the cap) keeps them all — the cap only limits buys
+  const held = new Map([[0, 0.1], [1, 0.1], [2, 0.1], [3, 0.1]]);
+  const g = gate(ranked, held, 10, 25, 65, null, null, 25, secOf, 3);
+  eq([[0, 1, 2, 3].every(k => g.has(k)), g.has(5), keys(g)], [true, false, [0, 1, 2, 3, 4, 6, 7, 8, 10, 11]], 'kept holdings are never sold for the cap; no further A bought');
+  // a stock with no sector counts as its own sector
+  eq(gate(ranked, null, 10, 25, 65, null, null, 25, () => null, 1).size, 10, 'no sector → each stock its own sector (cap never binds)');
+  // entry gate still applies before the cap: below-average stocks are not bought and do not use a sector place
+  const ranked2 = ranked.map(r => Object.assign({}, r, { f: { above200: r.k === 0 ? 0 : 1 } }));
+  eq(keys(gate(ranked2, null, 10, 25, 65, G('_btAbove200'), null, 25, secOf, 3)), [1, 2, 3, 4, 6, 7, 8, 10, 11], 'entry gate first: rank 0 (below average) skipped, A filled by ranks 1–3');
 }
 
 // ════════ 12-1 MOMENTUM — one definition (window, cleaned total return, short history) ════════
