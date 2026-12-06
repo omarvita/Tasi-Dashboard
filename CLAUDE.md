@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 388) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -167,8 +167,9 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [x] (v20261205h) Live tab: `_paperVsTasiTR` (TASI × (1+_pv3TasiYieldNow().y)^yrs; `tasiTR`, `excess`), card "TASI + dividends",
   realistic expectation text, stop rule `_PAPER_STOP` 12 m < −12 pts / 24 m < −10 pts on trailing windows (ready dates shown);
   tests/paper_view.test.mjs (7). [ ] new track when default weights change (paper.mjs; today only a `notes` entry).
-- [ ] Sector cap (max 3 per sector) as a lab variant; gold shown as allocation ("no timing evidence"); [x] ERP tile relabel (earnings-yield
-  gap) + implied ERP (v20261205c); liquidity soft flag (< SAR 2 m/day) if volume data allows.
+- [ ] Sector cap (max 3 per sector) as a lab variant. [x] (v20261206a) gold/BTC "No timing evidence — hold a steady share" line in
+  `_pv3AssetBtLine` when verdict tone 'none'; [x] ERP relabel (v20261205c); [x] (v20261206a) liquidity note `_liqInfo`/`_liqShort`/`_liqTxt`
+  (`_LIQ_THIN_SAR` 2 m = avgVolume3M × price; 71 stocks today): stock header chip + Strategy card rows (info only).
 
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
