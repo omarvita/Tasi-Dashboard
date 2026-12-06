@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -39,6 +39,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   `gdpQ` IMF QNEA quarterly, `gdpF` IMF WEO annual forecasts — see the 2026-12-04 QUARTERLY GDP entry).
 - `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (DAILY 03:00 UTC; backtest.yml re-runs after it via workflow_run) — Yahoo,
   then StockAnalysis supplement `scripts/lib/sa_supplement.mjs` + safe literal parser `scripts/lib/sa_parse.mjs`.
+- STOCK LIST: page `STOCKS`/`MORE_TICKERS` + `data/universe.json` (automatic discovery, see the 2026-12-06 v20261206k entry) —
+  every job's ticker list = page ∪ universe.
 - `scripts/build_signals.mjs` → `data/signals.json` (Action `signals.yml` after every successful market-data / statements run;
   headless page like run_backtest; pure diff `scripts/lib/signals_diff.mjs`) — see SIGNALS FEED section.
 - `docs/guide.html` user guide (update when behaviour changes).
@@ -1215,4 +1217,28 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   No dividends ⇒ Price ≡ Total exactly; fees in both. Rows `cagr` (price) / `cagrTot`; chart default TOTAL (localStorage `tasi_pv3_cagr_mode`
   'total'|'price'; old `tasi_pv3_cagr_div` ignored), buttons "Total return | Price only"; holding page Price CAGR + Total CAGR (no "CAGR +
   Dividends"); CSV CAGR% (price, new method) + TotalCAGR%. Single-lot holdings without dividends read as before. Ledger tests 139. Guide v3.7.
+- 2026-12-06 (v20261206k, DEPLOYED): AUTOMATIC STOCK DISCOVERY (owner: "check current stocks + automatic discovery"). Probed from a runner
+  (temporary workflow, removed): TradingView scanner market `ksa` (POST …/ksa/scan; `saudi` = 404) = 407 Tadawul listings with type/subtype
+  (388 stock/common incl. REITs, 16 ETF, 3 closed-end) + sector/industry; StockAnalysis /list/saudi-stock-exchange/ = 383 stocks (no REITs,
+  SvelteKit `stockData:[{no,s:"tadawul/dddd",n,marketCap,subtype,…}]`); Yahoo screener 429 from runners. CHECK RESULT: page had 247; missing
+  45 Main + 99 Nomu; 8270 on neither list (delisted); 17 page entries had the WRONG company name (several wrong sector — 9653 KDL scored as
+  Banking, 4326 Dar Al Majed as a REIT with REIT seed fundamentals, 4011 Lazurde as "Dur Hospitality", 4031 SGS as "Saudi Chemical", 4051
+  Baazeem as "Batic", 6020 GACO as "Al Dawaa", 6090 Jazan Dev as "Saudi Marketing", 8180 Al Sagr as "Alinma Tokio Marine", 9622/9626/9627,
+  7204 2P, 2240 ABI, 1213 Naseej; 9612/9647 sectors) → FIXED in the page list. Effects: Main top 25 unchanged; 4326 37→47, 9653 32→45 (Sell→Hold);
+  ~50 Combined ±1–2 via sector medians. `scripts/lib/universe.mjs` (pure; rules + file schema in its header): `parseTradingView`,
+  `parseStockAnalysisList`, `mapSector` (TV_INDUSTRY table built from the 244 shared stocks, TV_SECTOR fallback; REIT only by name; car-rental
+  leasing → Transportation; unknown Finance → Consumer, never a bank), `discover` (add = TV stock AND on StockAnalysis (REIT by name exempt),
+  Main only unless `UNIVERSE_NOMU=1`, never remove — `gone` date when on neither list, both sources must answer ≥ MIN_ROWS 200, > MAX_ADDS 160
+  → none added; page-listed codes dropped from the file), `formatUniverse` (one stock per line), `universeTickers`/`universeSectors`.
+  fetch_market_data `updateUniverse` (every run, never fatal, writes only on content change incl. `checked` date) → tickers = page ∪ universe;
+  market-data.yml adds data/universe.json to the commit (+ push path universe.mjs); fetch_statements extractTickers/extractSectors include it.
+  Page: `_universeReady()` (fetch once, awaited by loadRepoSnapshot + loadRepoStatements) → `_applyUniverse` (rows via the new `_initStockRow`
+  = init's builder; overrides only rows from the OLD in-browser discovery / custom 'auto'), `_universeStatusHTML` in Settings → Data status;
+  `autoDiscoverSaudiStocks` skipped when the server list loaded; sw.js precaches data/universe.json. `_fetchTVQuotes` URL saudi → ksa (live
+  TradingView prices were silently 404). data/universe.json committed with the deploy (45 stocks, checked 2026-12-06) so the statements job
+  triggered by the push covers them at once. Tests: tests/universe.test.mjs 47 (real fixtures tests/fixtures/tv_ksa_scan.json +
+  sa_tadawul_list.html); data_crypto source check narrowed to snapshot writes. Signals builder with the list: 292 stocks, 45 unranked until
+  statements, all 246 Combined reproduced. Guide v3.8 §17 #stock-list. Known: opening a discovered stock before its statements arrive scores
+  it from neutral defaults for that session (pre-existing MORE_TICKERS behaviour). VERIFY: market-data run log "Stock list: TradingView 388
+  stocks · StockAnalysis 383 stocks · 45 discovered…", statements run covers 292 tickers, backtest/signals afterwards OK.
 

@@ -115,7 +115,8 @@ try {
 for (const [f, snap] of [['fetch_market_data.mjs', 'market_snapshot.json'], ['fetch_statements.mjs', 'statements_snapshot.json']]) {
   const src = readFileSync(join(ROOT, 'scripts', f), 'utf8');
   eq([/readPrevSnapshot\(join\(ROOT, 'data', '[a-z_]+\.json'\)\)/.test(src) && src.includes(snap), /writeDataJSON\(join\(ROOT, 'data', '[a-z_]+\.json'\), snapshot\)/.test(src),
-      /JSON\.parse\(readFileSync\([^)]*snapshot/.test(src), /writeFileSync\(/.test(src)],
+      // (writeFileSync of OTHER files is fine — data/universe.json is public listing facts, always plain)
+      /JSON\.parse\(readFileSync\([^)]*snapshot/.test(src), /writeFileSync\([^)]*snapshot/.test(src)],
      [true, true, false, false], `${f}: reads the previous snapshot with readPrevSnapshot and writes with writeDataJSON`);
 }
 

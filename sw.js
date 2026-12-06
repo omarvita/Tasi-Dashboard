@@ -13,7 +13,7 @@ const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.pn
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
 // Data files for offline use. On the first visit the page has just downloaded them (before this worker existed), so
 // 'force-cache' normally takes them from the browser's HTTP cache instead of downloading ~7 MB again.
-const DATA = ['data/market_snapshot.json', 'data/statements_snapshot.json', 'data/signals.json', 'data/backtest.json'].map(p => BASE + p);
+const DATA = ['data/market_snapshot.json', 'data/statements_snapshot.json', 'data/signals.json', 'data/backtest.json', 'data/universe.json'].map(p => BASE + p);
 const CHART = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/';
 
 self.addEventListener('install', e => {
