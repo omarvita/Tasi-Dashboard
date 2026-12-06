@@ -19,12 +19,13 @@
 //   divPay: { fetched, stats, data: { "1120.SR": [[exSec, paySec], …] } }   // dividend PAYMENT dates (scripts/lib/dividends.mjs)
 // }
 
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
+import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL } from './lib/universe.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -629,9 +630,64 @@ async function fetchEvents(tickers, prev) {
   return out;
 }
 
+// ── Stock universe: automatic discovery of new Tadawul listings (scripts/lib/universe.mjs) ──
+// Every run: TradingView's full Tadawul list (ksa scanner) cross-checked with StockAnalysis's list. A Main Market stock
+// on both that the page does not list yet is added to data/universe.json (plain JSON, public listing facts) — this job,
+// the statements job and the dashboard all cover those stocks too. Never fatal: on any failure the previous file stays.
+// UNIVERSE_DISCOVER=0 skips the fetch (uses the file as it is); UNIVERSE_NOMU=1 also adds Nomu (9xxx) listings.
+const UNIVERSE_PATH = join(ROOT, 'data', 'universe.json');
+function readUniverse() {
+  if (!existsSync(UNIVERSE_PATH)) return null;
+  try { return JSON.parse(readFileSync(UNIVERSE_PATH, 'utf8')); }
+  catch (e) { console.warn(`Stock list: data/universe.json unreadable (${e.message}) — starting a new one`); return null; }
+}
+async function fetchText(url, init = {}, tries = 2) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetch(url, { ...init, headers: { ...UA, ...(init.headers || {}) }, signal: AbortSignal.timeout(30000) });
+      if (r.ok) return await r.text();
+      if (r.status === 404 || r.status === 403) return null;
+    } catch (e) { /* retry */ }
+    await sleep(2000 * (i + 1));
+  }
+  return null;
+}
+async function updateUniverse(pageTickers) {
+  const prev = readUniverse();
+  if (process.env.UNIVERSE_DISCOVER === '0') { console.log('Stock list: discovery off (UNIVERSE_DISCOVER=0)'); return prev; }
+  try {
+    const [tvTxt, saTxt] = await Promise.all([
+      fetchText(TV_SCAN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(tvScanBody()) }),
+      fetchText(SA_LIST_URL),
+    ]);
+    let tv = null; try { tv = tvTxt ? parseTradingView(JSON.parse(tvTxt)) : null; } catch (e) { tv = null; }
+    const sa = saTxt ? parseStockAnalysisList(saTxt) : null;
+    const today = new Date().toISOString().slice(0, 10);
+    const { uni, report: R } = discover({ base: new Set(pageTickers), prev, tv, sa, today, nomu: process.env.UNIVERSE_NOMU === '1' });
+    const src = `TradingView ${R.tvOk ? tv.filter(r => r.type === 'stock').length + ' stocks' : 'UNAVAILABLE'} · StockAnalysis ${R.saOk ? sa.size + ' stocks' : 'UNAVAILABLE'}`;
+    if (!R.tvOk || !R.saOk) console.warn(`Stock list: ${src} — no new stocks checked this run (both sources are needed); previous list kept`);
+    else console.log(`Stock list: ${src} · ${Object.keys(uni.stocks).length} discovered in total · ${R.added.length} new this run · ` +
+      `${R.nomuSkipped} Nomu listings not added (Main Market only)${R.unconfirmed.length ? ` · ${R.unconfirmed.length} on TradingView only (not added): ${R.unconfirmed.join(' ')}` : ''}`);
+    if (R.tooMany) console.warn(`Stock list: ${R.tooMany} new stocks in one run — more than expected, NOTHING added (check the sources)`);
+    for (const a of R.added) console.log(`  + ${a.tk} ${a.n} → ${a.s}`);
+    for (const tk of R.gone) console.warn(`  − ${tk} ${uni.stocks[tk]?.n || ''}: on neither list any more (kept; the delisting clock decides)`);
+    for (const tk of R.back) console.log(`  ↺ ${tk} ${uni.stocks[tk]?.n || ''}: listed again`);
+    if (R.notListed.length) console.warn(`Stock list: in the dashboard but on neither list: ${R.notListed.join(' ')}`);
+    const txt = formatUniverse(uni);
+    const cur = existsSync(UNIVERSE_PATH) ? readFileSync(UNIVERSE_PATH, 'utf8') : null;
+    if (txt !== cur) { mkdirSync(dirname(UNIVERSE_PATH), { recursive: true }); writeFileSync(UNIVERSE_PATH, txt); }
+    return uni;
+  } catch (e) {
+    console.warn(`Stock list: discovery failed (${e.message}) — previous list kept`);
+    return prev;
+  }
+}
+
 // ── main ──
-const tickers = extractTickers();
-console.log(`Tickers: ${tickers.length}`);
+const pageTickers = extractTickers();
+const universe = await updateUniverse(pageTickers);
+const tickers = [...new Set([...pageTickers, ...universeTickers(universe)])].sort();
+console.log(`Tickers: ${tickers.length} (${pageTickers.length} in the dashboard's list + ${tickers.length - pageTickers.length} discovered)`);
 
 // Previous snapshot — fundamentals fallback if this run's crumb flow breaks, and the base every history is merged
 // into. Plain JSON or, once data encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first

@@ -25,21 +25,31 @@
 //                                                               StockAnalysis cross-check (additive, INFORMATION ONLY —
 //                                                               schema in scripts/lib/stmt_checks.mjs)
 
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { fetchSaPages, supplementPeriod, applyDeferred, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
 import { extractFinancialData } from './lib/sa_parse.mjs';
+import { universeTickers, universeSectors } from './lib/universe.mjs';
 import { checkAll, verifyFlags, figureSource, makePageGetter, DATA_CHECKS_V, fmtAmt } from './lib/stmt_checks.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
 
+// Stocks found by the market-data job's automatic discovery (data/universe.json; missing / unreadable → none).
+function readUniverse() {
+  const p = join(ROOT, 'data', 'universe.json');
+  if (!existsSync(p)) return null;
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch (e) { console.warn(`data/universe.json unreadable (${e.message}) — discovered stocks skipped this run`); return null; }
+}
 function extractTickers() {
   const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
   const set = new Set(html.match(/\b\d{4}\.SR\b/g) || []);
   if (set.size < 50) throw new Error(`Only ${set.size} tickers extracted — parse problem?`);
+  const page = set.size;
+  for (const t of universeTickers(readUniverse())) set.add(t);
+  if (set.size > page) console.log(`Tickers: ${page} in the dashboard's list + ${set.size - page} discovered (data/universe.json)`);
   return [...set].sort();
 }
 // Sector of each stock from the dashboard's own stock list ({t:"1010.SR",n:"…",s:"Banking",…}) — the data checks
@@ -48,6 +58,7 @@ function extractSectors() {
   const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
   const out = {}; const re = /\{t:"(\d{4}\.SR)",n:"[^"]*",s:"([^"]+)"/g; let m;
   while ((m = re.exec(html))) out[m[1]] = m[2];
+  for (const [t, s] of Object.entries(universeSectors(readUniverse()))) if (!out[t]) out[t] = s;
   return out;
 }
 

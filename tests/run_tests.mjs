@@ -1423,6 +1423,8 @@ await import('./paper_view.test.mjs');
 await import('./closes_merge.test.mjs');
 // market job: quote dividend-yield guard + dividend PAYMENT dates (divPay)
 await import('./dividends.test.mjs');
+// automatic stock discovery: TradingView ksa + StockAnalysis lists → data/universe.json (Main Market only)
+await import('./universe.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
