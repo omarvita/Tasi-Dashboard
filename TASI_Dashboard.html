@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261206p'; // bump this string on every deploy that matters
+  var V='20261206q'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -201,6 +201,17 @@ tr.data-row:hover td{background:rgba(255,255,255,.025);cursor:pointer}
 .pv3-rng button{font-family:var(--mono);font-size:11px;padding:5px 11px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx2);cursor:pointer}
 .pv3-rng button.on{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}
 .pv3-cnote{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.45;margin-top:6px}
+/* Holding page tables (history, dividends, tax lots): ONE style — same font, size, padding; headers aligned with their
+   column (dates / notes left, numbers right); long notes wrap instead of widening the table. */
+.pv3-tbl{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:9px;font-variant-numeric:tabular-nums}
+.pv3-tbl th{font-size:8px;font-weight:400;color:var(--tx3);text-transform:uppercase;letter-spacing:.04em;padding:3px 5px;text-align:right;white-space:nowrap;position:sticky;top:0;background:var(--bg3);border-bottom:1px solid var(--b2)}
+.pv3-tbl td{padding:3px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--b1);vertical-align:middle}
+.pv3-tbl .l{text-align:left}
+.pv3-tbl .dim{color:var(--tx2)}
+.pv3-tbl td.note,.pv3-tbl th.note{text-align:left;padding-left:12px}
+.pv3-tbl td.note{white-space:normal;overflow-wrap:anywhere;color:var(--tx3);min-width:90px}
+.pv3-tbl td.act{padding:2px 4px}
+.pv3-tsub{font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em}
 /* Readability on phones (review 2026-12-05: 8–9 px decision text on the radar / Strategy card / backtest tabs). Inline styles
    are overridden only inside the portfolio, asset-detail and backtest windows, and only on narrow screens. */
 @media (max-width:480px){
@@ -212,6 +223,7 @@ tr.data-row:hover td{background:rgba(255,255,255,.025);cursor:pointer}
   #bt-modal .bt-cs,#bt-modal .bt-small{font-size:10.5px!important}
   #bt-modal table td,#bt-modal table th,#portfolio-modal table td,#portfolio-modal table th{font-size:10px!important}
   .pv3-cnote{font-size:10.5px}
+  .pv3-tbl{font-size:10px} .pv3-tbl th,.pv3-tsub{font-size:9px}
 }
 .mil{font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:2px}
 .miv{font-size:12px;font-weight:500;font-family:var(--mono)}
@@ -546,7 +558,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206p · Buffett tab: depreciation now has its own criteria box (12 boxes). Each box now matches its points: banks show grey "not assessable" instead of red for D/E, free cash flow and current ratio; Criteria passed counts only assessable boxes; growth boxes read > 3% like the points; the debt box shows its value again · v20261206o · Overheads rule (SG&A under 30% of gross profit) tested on the newly downloaded figures: it did not improve the Buffett score, so it stays information only · v20261206n · Buffett score: "depreciation under 10% of gross profit" now counts (re-tested on the full stock list); the checklist adds two rules from the video you shared (liabilities vs equity, overheads vs gross profit — information only). A one-day price glitch no Saudi stock can make (6050 on 20 Sep: 65 → 20 → 61) is now removed</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206q · Portfolio → Performance: new chart "Total Return by Asset" — what each holding made since the first buy, in SAR or %, incl. dividends and sold positions (the bars add up to the Total Return card). Holding page: the history, dividend and tax-lot tables now use one font, size and alignment; long notes wrap · v20261206p · Buffett tab: depreciation now has its own criteria box (12 boxes). Each box now matches its points: banks show grey "not assessable" instead of red for D/E, free cash flow and current ratio; Criteria passed counts only assessable boxes; growth boxes read > 3% like the points; the debt box shows its value again · v20261206o · Overheads rule (SG&A under 30% of gross profit) tested on the newly downloaded figures: it did not improve the Buffett score, so it stays information only</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -2379,7 +2391,7 @@ function _portV3PrintSnapshot() {
 
   const { rows, totalMV, totalCost, totalDivs, totalRealized, totalFees } = _portV3ComputeRows();
   const totalPnl  = totalMV - totalCost;
-  const totalRet  = totalPnl + totalDivs + totalRealized;
+  const totalRet  = totalPnl + totalDivs + totalRealized - totalFees;   // = the Total Return card (fees were left out here)
   const cagr      = _portV3TotalCAGR();
   const twr       = _portV3TWR();
   const risk      = _portV3RiskMetrics();
@@ -2459,7 +2471,7 @@ function _portV3PrintSnapshot() {
   <div class="card"><div class="card-label">Total Value</div><div class="card-val">${fmt(totalMV)} SAR</div></div>
   <div class="card"><div class="card-label">Total Cost</div><div class="card-val">${fmt(totalCost)} SAR</div></div>
   <div class="card"><div class="card-label">Unrealised P&amp;L</div><div class="card-val" style="${clr(totalPnl)}">${fmt(totalPnl)} SAR</div><div class="card-sub" style="${clr(totalPnl)}">${totalCost>0 ? fmtP(totalPnl/totalCost*100) : '—'}</div></div>
-  <div class="card"><div class="card-label">Total Return</div><div class="card-val" style="${clr(totalRet)}">${fmt(totalRet)} SAR</div><div class="card-sub" style="${clr(totalRet)}">${totalCost>0 ? fmtP(totalRet/totalCost*100) : '—'}</div></div>
+  <div class="card"><div class="card-label">Total Return</div><div class="card-val" style="${clr(totalRet)}">${fmt(totalRet)} SAR</div><div class="card-sub" style="${clr(totalRet)}">${(()=>{ const b = Object.values(portfolioV3?.assets||{}).reduce((s,a)=>s+_pv3TotalBought(a),0); return b>0 ? fmtP(totalRet/b*100) : totalCost>0 ? fmtP(totalRet/totalCost*100) : '—'; })()}</div></div>
   <div class="card"><div class="card-label">Dividends received</div><div class="card-val">${fmt(totalDivs)} SAR</div></div>
   <div class="card"><div class="card-label">Realized P&amp;L</div><div class="card-val" style="${clr(totalRealized)}">${fmt(totalRealized)} SAR</div></div>
   <div class="card"><div class="card-label">Fees paid</div><div class="card-val">${fmt(totalFees)} SAR</div></div>
@@ -2553,8 +2565,14 @@ function _portV3ComputeRows() {
     totalDivs += ds.totalDivs; totalTtmDivs += ds.ttmDivs; totalRealized += ds.realized; totalFees += ds.fees;
     if (pi?.dayChangePct != null && qty > 0) { totalDayChange += (pi.dayChangePct / 100) * mv; dayChangeable++; }
     return { id, a, pi, qty, cost, mv, pnl, pnlPct, cagr, cagrTot, divs: ds.totalDivs, realized: ds.realized, fees: ds.fees, totalReturn };
-  }).filter(r => r.mv > 0 || r.cost > 0).sort((a,b) => b.mv - a.mv);
-  return { rows, totalMV, totalCost, totalDayChange, dayChangeable, totalDivs, totalTtmDivs, totalRealized, totalFees };
+  });
+  // Fully sold positions (no units, no cost left) are not holdings any more; what they earned — gains booked on the sales,
+  // dividends, fees — is already in the totals above (summed before this filter) and is listed as `closedRows` for the
+  // Performance tab's total-return-by-asset chart, so its bars add up to the Total Return card.
+  const closedRows = rows.filter(r => !(r.mv > 0 || r.cost > 0) && (r.divs || r.realized || r.fees))
+    .map(r => ({ id: r.id, a: r.a, divs: r.divs, realized: r.realized, fees: r.fees, totalReturn: r.totalReturn }));
+  const open = rows.filter(r => r.mv > 0 || r.cost > 0).sort((a,b) => b.mv - a.mv);
+  return { rows: open, closedRows, totalMV, totalCost, totalDayChange, dayChangeable, totalDivs, totalTtmDivs, totalRealized, totalFees };
 }
 
 // ── Closed positions: assets fully sold (qty≈0) but kept in history ──
@@ -5530,7 +5548,7 @@ function _pv3HeldYears(a) {
 }
 function _pv3HeldTxt(y) { return y == null ? '' : y < 1 ? Math.max(1, Math.round(y * 12)) + ' mo' : y.toFixed(1) + ' yr'; }
 // Values printed on the bars (inline plugin — no extra download, CSP unchanged). options.plugins.pv3BarLabels =
-// { fmt(v, i) → text, size, color, inColor }. Horizontal bars: text just past the bar end (on the bar's own side
+// { fmt(v, i) → text or [line1, line2], size, color, inColor } (two lines are stacked around the bar's middle). Horizontal bars: text just past the bar end (on the bar's own side
 // of zero); when the canvas edge is too close it goes INSIDE the bar end in a contrasting colour; never on the
 // other side of zero (it would read as the opposite sign). Vertical bars: text above the bar.
 const _pv3BarLabels = { id: 'pv3BarLabels', afterDatasetsDraw(chart, args, o) {
@@ -5540,19 +5558,21 @@ const _pv3BarLabels = { id: 'pv3BarLabels', afterDatasetsDraw(chart, args, o) {
   ctx.save(); ctx.font = `${o.size || 10}px 'IBM Plex Mono', monospace`;
   meta.data.forEach((bar, i) => {
     const v = ds.data[i]; if (v == null || !isFinite(v)) return;
-    const t = o.fmt(v, i); if (!t) return;
-    const w = ctx.measureText(t).width;
+    const t0 = o.fmt(v, i); if (!t0) return;
+    const L = (Array.isArray(t0) ? t0 : [t0]).filter(Boolean); if (!L.length) return;
+    const w = Math.max(...L.map(x => ctx.measureText(x).width)), lh = (o.size || 10) + 1;
+    const put = (x, y) => L.forEach((x2, k) => ctx.fillText(x2, x, y + (k - (L.length - 1) / 2) * lh));
     if (horiz) {
       const neg = v < 0, len = Math.abs(bar.x - bar.base);
       let x = neg ? bar.x - 5 - w : bar.x + 5, inside = false;
       const fits = neg ? x >= A.left : x + w <= chart.width - 2;
       if (!fits && len >= w + 10) { inside = true; x = neg ? bar.x + 5 : bar.x - 5 - w; }
       ctx.fillStyle = inside ? (o.inColor || '#fff') : (o.color || '#9aa');
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, bar.y);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; put(x, bar.y);
     } else {
       ctx.fillStyle = o.color || '#9aa';
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-      ctx.fillText(t, bar.x, Math.max(A.top + 10, v >= 0 ? bar.y - 3 : bar.base - 3));
+      put(bar.x, Math.max(A.top + 10, v >= 0 ? bar.y - 3 : bar.base - 3) - (L.length - 1) * lh / 2);
     }
   });
   ctx.restore();
@@ -5611,6 +5631,82 @@ function _pv3CagrChartConfig(rows, th, big) {
       // used to run into the names column): the scale reaches at least 35% of the data range past each end.
       scales: { x: { suggestedMin: xLo < 0 ? xLo - 0.35 * xSpan : 0, suggestedMax: xHi > 0 ? xHi + 0.35 * xSpan : 0,
                      ticks: { color: th.tick, font: { size: big ? 11 : 9 }, maxTicksLimit: phone ? 5 : 8, callback: v => Math.round(v * 10) / 10 + '%' },
+                     grid: { color: c => c.tick && c.tick.value === 0 ? (th.light ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.35)') : th.grid } },
+                y: { ticks: { color: th.tick, font: { size: big ? 11 : 10 }, autoSkip: false }, grid: { display: false } } } } };
+}
+// ── Total return by asset, since the first buy — NOT per year (owner 2026-12-06: "total return per asset in percentage and
+// money, not per year but overall"). One bar per holding and per fully sold position (`closedRows`, faded, "sold"):
+// result = price gain/loss on the units still held + gains booked on units sold + all dividends (cash or ♻ reinvested)
+// − fees = the holding page's "Total Return"; % = that ÷ every riyal put in with your own cash (_pv3TotalBought; ♻ DRIP is
+// the dividend, not new money; fallback: cost). The bars add up to the Overview's Total Return card (same rows, same
+// formula). View: SAR (default) | % — per device (localStorage tasi_pv3_tr_mode), not Drive.
+function _pv3TrPct() { try { return localStorage.getItem('tasi_pv3_tr_mode') === 'pct'; } catch (e) { return false; } }
+function _pv3TrAll(C) {
+  C = C || _portV3ComputeRows();
+  const all = C.rows.map(r => ({ id: r.id, a: r.a, closed: false, sar: r.totalReturn, unreal: r.pnl, realized: r.realized, divs: r.divs, fees: r.fees, bought: _pv3TotalBought(r.a) || r.cost }))
+    .concat((C.closedRows || []).map(c => ({ id: c.id, a: c.a, closed: true, sar: c.totalReturn, unreal: 0, realized: c.realized, divs: c.divs, fees: c.fees, bought: _pv3TotalBought(c.a) })));
+  for (const o of all) o.pct = o.bought > 0 ? o.sar / o.bought : null;
+  return all;
+}
+function _pv3TrRows(C) {
+  const k = _pv3TrPct() ? 'pct' : 'sar';
+  return _pv3TrAll(C).filter(o => o[k] != null && isFinite(o[k])).sort((x, y) => (y[k] - x[k]) || (y.sar - x.sar));
+}
+function _pv3TrMoney(v) { const a = Math.abs(v), sg = v >= 0 ? '+' : '-';
+  return sg + (a >= 1e6 ? (a / 1e6).toFixed(2) + 'M' : a >= 1e5 ? Math.round(a / 1e3) + 'k' : Math.round(a).toLocaleString('en-US')); }
+function _pv3TrPctTxt(p) { if (p == null || !isFinite(p)) return ''; const x = p * 100; return (x >= 0 ? '+' : '-') + Math.abs(x).toFixed(Math.abs(x) >= 10 ? 0 : 1) + '%'; }
+function _pv3TrModeHTML(exp) {
+  const pc = _pv3TrPct();
+  const b = (v, l, tip) => `<button type="button" class="${pc === v ? 'on' : ''}" aria-pressed="${pc === v}" title="${tip}" onclick="_pv3SetTrMode('${v ? 'pct' : 'sar'}'${exp ? ',1' : ''})">${l}</button>`;
+  return `<div class="pv3-rng" data-k="trm" role="group" aria-label="Total return shown in"><span>Show</span>${b(false, 'SAR', 'Money gained or lost on each holding since your first buy')}${b(true, '%', 'The same as a share of the money you put in')}</div>`;
+}
+function _pv3TrNote(exp, C) {
+  C = C || _portV3ComputeRows();
+  const all = _pv3TrAll(C), tot = all.reduce((s, o) => s + o.sar, 0);
+  const bought = Object.values(portfolioV3?.assets || {}).reduce((s, a) => s + _pv3TotalBought(a), 0);
+  const pc = bought > 0 ? tot / bought : (C.totalCost > 0 ? tot / C.totalCost : null);
+  const nSold = all.filter(o => o.closed).length;
+  return `Your <b>overall result</b> on each holding since the first buy — <b>not per year</b>: price gain or loss on the units you hold + gains booked on units sold + <b>all dividends</b> (cash or reinvested) − fees. <b>%</b> = that result ÷ all the money you put into the holding (♻ reinvested dividends are not new money).`
+    + (nSold ? ` Faded bars: positions you have sold completely.` : '')
+    + ` Together: <b style="color:${tot >= 0 ? 'var(--green)' : 'var(--red)'}">${_pv3TrMoney(tot)} SAR${pc != null ? ' (' + _pv3TrPctTxt(pc) + ')' : ''}</b> — the Total Return card on Overview.` + (exp ? '' : ' Tap a bar to open that holding.');
+}
+function _pv3SetTrMode(m, exp) {
+  try { localStorage.setItem('tasi_pv3_tr_mode', m === 'pct' ? 'pct' : 'sar'); } catch (e) {}
+  _portV3DrawCharts();
+  if (exp && document.getElementById('portv3-expand-modal')) _portV3ExpandChart('tr');
+}
+function _pv3TrChartConfig(rows, th, big) {
+  const phone = window.innerWidth < 640, maxL = big ? (phone ? 20 : 40) : (phone ? 18 : 30);
+  const pcm = _pv3TrPct();
+  const vals = rows.map(r => pcm ? +(r.pct * 100).toFixed(1) : Math.round(r.sar));
+  const col = r => ((pcm ? r.pct : r.sar) >= 0 ? 'rgba(76,175,80,' : 'rgba(224,82,96,') + (r.closed ? '0.4)' : '0.9)');
+  const xLo = Math.min(0, ...vals), xHi = Math.max(0, ...vals), xSpan = (xHi - xLo) || (pcm ? 10 : 1000);
+  const fs = big ? 11 : 10, full = v => (v >= 0 ? '+' : '-') + Math.round(Math.abs(v)).toLocaleString('en-US') + ' SAR';
+  const tick = v => pcm ? Math.round(v * 10) / 10 + '%' : (Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v)));
+  return { type: 'bar', plugins: [_pv3BarLabels],
+    data: { labels: rows.map(r => { const n = _pv3Trunc(_pv3ChartName(r.a, r.id), maxL); return r.closed ? [n, 'sold'] : n; }),
+      datasets: [{ data: vals, backgroundColor: rows.map(col), borderColor: rows.map(r => (pcm ? r.pct : r.sar) >= 0 ? th.green : th.red),
+        borderWidth: rows.map(r => r.closed ? 1 : 0), borderRadius: 3, maxBarThickness: big ? 22 : 16 }] },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, layout: { padding: { right: 4 } },
+      onClick: (e, els) => { if (!els || !els.length) return; const r = rows[els[0].index]; if (!r) return;
+        document.getElementById('portv3-expand-modal')?.remove(); _portV3AssetDetail(r.id); },
+      onHover: (e, els) => { if (e.native && e.native.target) e.native.target.style.cursor = els && els.length ? 'pointer' : 'default'; },
+      plugins: { legend: { display: false },
+        // two lines next to each bar: the chosen unit first, the other one under it
+        pv3BarLabels: { size: fs, color: th.tick, inColor: th.light ? '#111' : '#fff',
+          fmt: (v, i) => { const r = rows[i]; return pcm ? [_pv3TrPctTxt(r.pct), _pv3TrMoney(r.sar) + ' SAR'] : [_pv3TrMoney(r.sar), _pv3TrPctTxt(r.pct)]; } },
+        tooltip: { callbacks: { title: it => it.length ? _pv3ChartName(rows[it[0].dataIndex].a, rows[it[0].dataIndex].id) + (rows[it[0].dataIndex].closed ? ' (sold)' : '') : '',
+          label: c => { const r = rows[c.dataIndex]; return 'Total return ' + full(r.sar) + (r.pct != null ? ' (' + _pv3TrPctTxt(r.pct) + ')' : ''); },
+          afterLabel: c => { const r = rows[c.dataIndex], m = v => (v >= 0 ? '+' : '-') + Math.round(Math.abs(v)).toLocaleString('en-US');
+            return (r.closed ? '' : 'price gain/loss on units held ' + m(r.unreal) + '\n')
+              + (r.realized ? 'gains booked on units sold ' + m(r.realized) + '\n' : '')
+              + (r.divs ? 'dividends ' + m(r.divs) + '\n' : '')
+              + (r.fees ? 'fees -' + Math.round(r.fees).toLocaleString('en-US') + '\n' : '')
+              + (r.bought > 0 ? 'money put in ' + Math.round(r.bought).toLocaleString('en-US') + ' SAR\n' : '')
+              + 'since the first buy, not per year · tap to open'; } } } },
+      // room for the two-line labels on both sides of the bars (as on the CAGR chart, a little more)
+      scales: { x: { suggestedMin: xLo < 0 ? xLo - 0.45 * xSpan : 0, suggestedMax: xHi > 0 ? xHi + 0.45 * xSpan : 0,
+                     ticks: { color: th.tick, font: { size: big ? 11 : 9 }, maxTicksLimit: phone ? 5 : 8, callback: tick },
                      grid: { color: c => c.tick && c.tick.value === 0 ? (th.light ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.35)') : th.grid } },
                 y: { ticks: { color: th.tick, font: { size: big ? 11 : 10 }, autoSkip: false }, grid: { display: false } } } } };
 }
@@ -5674,7 +5770,7 @@ function _portV3DrawCharts() {
   // Cap CDN-wait retries (~10s) — an endless 200ms poll drains mobile battery if the CDN is down
   if (typeof Chart === 'undefined') { if ((_portV3DrawCharts._n=(_portV3DrawCharts._n||0)+1) <= 50) setTimeout(_portV3DrawCharts, 200); return; }
   _portV3DrawCharts._n = 0;
-  ['perf','alloc','apr','sector','divyear','cumret','drawdown'].forEach(k => { if (_portV3Charts[k]) { try { _portV3Charts[k].destroy(); } catch(e){} delete _portV3Charts[k]; } });
+  ['perf','alloc','apr','tr','sector','divyear','cumret','drawdown'].forEach(k => { if (_portV3Charts[k]) { try { _portV3Charts[k].destroy(); } catch(e){} delete _portV3Charts[k]; } });
   const th = _portV3ChartTheme();
   const { rows, totalMV, totalCost } = _portV3ComputeRows();
   const nRange = _pv3RangePoints();
@@ -5704,6 +5800,16 @@ function _portV3DrawCharts() {
   if (aprEl && aprRows.length) {
     if (aprEl.parentElement) aprEl.parentElement.style.height = _pv3BarsHeight(aprRows.length, false) + 'px';
     _portV3Charts.apr = new Chart(aprEl, _pv3CagrChartConfig(aprRows, th, false));
+  }
+
+  // 3b ── Total return by asset since the first buy (SAR | %), incl. fully sold positions ──
+  const trEl = document.getElementById('pv3-tr');
+  const C3 = _portV3ComputeRows(), trRows = _pv3TrRows(C3);
+  const trMode = document.getElementById('pv3-tr-mode'); if (trMode) trMode.innerHTML = _pv3TrModeHTML(false);
+  const trNote = document.getElementById('pv3-tr-note'); if (trNote) trNote.innerHTML = _pv3TrNote(false, C3);
+  if (trEl && trRows.length) {
+    if (trEl.parentElement) trEl.parentElement.style.height = _pv3BarsHeight(trRows.length, false) + 'px';
+    _portV3Charts.tr = new Chart(trEl, _pv3TrChartConfig(trRows, th, false));
   }
 
   // 4 ── Sector / asset-class allocation donut (+ list) ──
@@ -5793,14 +5899,14 @@ function _portV3AssetDetail(id) {
     const arrIdx = hist.length - 1 - dispIdx;
     const hp = h.cost>0&&h.mv>0?((h.mv-h.cost)/h.cost*100):null;
     const hc = hp==null?'var(--tx3)':hp>=0?'var(--green)':'var(--red)';
-    return `<tr id="pv3-hist-row-${arrIdx}" data-rid="${escapeHTML(String(h.id ?? ''))}" style="border-bottom:1px solid var(--b1)">
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.qty??'—'}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.price!=null?h.price.toFixed(2):'—'}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.cost!=null?Math.round(h.cost).toLocaleString():'—'}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${h.mv!=null?Math.round(h.mv).toLocaleString():'—'}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:${hc}">${hp!=null?(hp>=0?'+':'')+hp.toFixed(1)+'%':'—'}</td>
-      <td style="padding:2px 4px;text-align:right;white-space:nowrap">
+    return `<tr id="pv3-hist-row-${arrIdx}" data-rid="${escapeHTML(String(h.id ?? ''))}" >
+      <td class="l dim">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}</td>
+      <td>${h.qty??'—'}</td>
+      <td>${h.price!=null?h.price.toFixed(2):'—'}</td>
+      <td>${h.cost!=null?Math.round(h.cost).toLocaleString():'—'}</td>
+      <td>${h.mv!=null?Math.round(h.mv).toLocaleString():'—'}</td>
+      <td style="color:${hc}">${hp!=null?(hp>=0?'+':'')+hp.toFixed(1)+'%':'—'}</td>
+      <td class="act">
         <button onclick="_portV3EditHistRow(${_jsArg(id)},${_jsArg(h.id)})" title="Edit row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:2px;cursor:pointer">✎</button>
         <button onclick="_portV3DeleteHistRow(${_jsArg(id)},${_jsArg(h.id)})" title="Delete row" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer;margin-left:2px">🗑</button>
       </td>
@@ -5809,12 +5915,12 @@ function _portV3AssetDetail(id) {
 
   const divRows = divs.slice().reverse().map((d, dispIdx) => {
     const autoTip = d.auto ? `Recorded automatically from the server's dividend data — ex-date ${_pv3AutoEx(d)}${d.payEst ? '; payment date estimated (the data has no payment date yet — it moves to the real date once known)' : '; dated on the payment day'}` : '';
-    return `<tr data-did="${escapeHTML(String(d.id ?? ''))}" style="border-bottom:1px solid var(--b1)">
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx2)"${autoTip ? ` title="${escapeHTML(autoTip)}"` : ''}>${(d.d||'').slice(0,10)}${d.auto ? ` <span style="color:var(--tx3)">${d.payEst ? '≈' : ''}auto</span>` : ''}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right;color:var(--green)">+${Math.round(d.amount||0).toLocaleString()}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;text-align:right">${d.perUnit?d.perUnit.toFixed(4):''}</td>
-      <td style="font-family:var(--mono);font-size:9px;padding:3px 5px;color:var(--tx3)">${escapeHTML(d.note||'')}</td>
-      <td style="padding:2px 4px;text-align:right">
+    return `<tr data-did="${escapeHTML(String(d.id ?? ''))}">
+      <td class="l dim"${autoTip ? ` title="${escapeHTML(autoTip)}"` : ''}>${(d.d||'').slice(0,10)}${d.auto ? ` <span style="color:var(--tx3)">${d.payEst ? '≈' : ''}auto</span>` : ''}</td>
+      <td style="color:var(--green)">+${Math.round(d.amount||0).toLocaleString()}</td>
+      <td>${d.perUnit?d.perUnit.toFixed(4):''}</td>
+      <td class="note">${escapeHTML(d.note||'')}</td>
+      <td class="act">
         <button onclick="_portV3DeleteDiv(${_jsArg(id)},${_jsArg(d.id)})" title="Delete dividend" style="font-size:8px;font-family:var(--mono);padding:1px 5px;background:var(--rdim);color:var(--red);border:1px solid #e0526040;border-radius:2px;cursor:pointer">🗑</button>
       </td>
     </tr>`;
@@ -5882,21 +5988,21 @@ function _portV3AssetDetail(id) {
         </div>
         <div id="pv3-detail-forms"></div>
 
-        <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">Transaction / Monthly History${fx!==1?` <span style="text-transform:none;color:var(--amb)">· prices &amp; values below are in ${a.ccy||'USD'} (native); summary cards above are converted to SAR ×${fx}</span>`:''}</div>
+        <div class="pv3-tsub">Transaction / Monthly History${fx!==1?` <span style="text-transform:none;color:var(--amb)">· prices &amp; values below are in ${a.ccy||'USD'} (native); summary cards above are converted to SAR ×${fx}</span>`:''}</div>
         <div style="overflow-x:auto;max-height:200px;overflow-y:auto;margin-bottom:12px">
-          <table style="width:100%;border-collapse:collapse">
-            <thead><tr style="border-bottom:1px solid var(--b2)">
-              ${['Date','Units','Price','Cost','Mkt Val','P&L%',''].map(h=>`<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-align:right;padding:3px 5px;font-weight:400;position:sticky;top:0;background:var(--bg3);white-space:nowrap">${h}</th>`).join('')}
+          <table class="pv3-tbl">
+            <thead><tr>
+              ${['Date','Units','Price','Cost','Mkt Val','P&L%',''].map((h,i)=>`<th${i===0?' class="l"':''}>${h}</th>`).join('')}
             </tr></thead>
             <tbody id="pv3-hist-tbody">${histRows}</tbody>
           </table>
         </div>
 
-        <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">Dividends${totalDivs>0?' — Total: +'+fmt(totalDivs)+' SAR':''}</div>
+        <div class="pv3-tsub">Dividends${totalDivs>0?' — Total: +'+fmt(totalDivs)+' SAR':''}</div>
         <div style="overflow-x:auto;max-height:140px;overflow-y:auto">
-          ${divs.length?`<table style="width:100%;border-collapse:collapse">
-            <thead><tr style="border-bottom:1px solid var(--b2)">
-              ${['Date','Amount (SAR)','Per Unit','Note',''].map(h=>`<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-align:right;padding:3px 5px;font-weight:400;position:sticky;top:0;background:var(--bg3)">${h}</th>`).join('')}
+          ${divs.length?`<table class="pv3-tbl">
+            <thead><tr>
+              ${['Date','Amount (SAR)','Per Unit','Note',''].map((h,i)=>`<th${i===0?' class="l"':i===3?' class="note"':''}>${h}</th>`).join('')}
             </tr></thead>
             <tbody>${divRows}</tbody>
           </table>`
@@ -5909,33 +6015,33 @@ function _portV3AssetDetail(id) {
           if (!lots.open.length && !lots.closed.length) return '';
           const ccy2 = fx>1?(a.ccy||'USD'):'SAR';
           const curP = lots.curPU;
-          let s = `<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:8px 0 4px;text-transform:uppercase;letter-spacing:.06em">📋 Tax Lots (FIFO) · prices in ${ccy2}</div>`;
+          let s = `<div class="pv3-tsub" style="margin-top:10px">📋 Tax Lots (FIFO) · prices in ${ccy2}</div>`;
           if (lots.open.length) {
             const openRows = lots.open.map(l=>{
               const unrlzd = curP>0?(curP-l.price)*l.qty*fx:null;
               const uc = unrlzd==null?'var(--tx3)':unrlzd>=0?'var(--green)':'var(--red)';
-              return `<tr style="border-bottom:1px solid var(--b1)">
-                <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;color:var(--tx2)">${(l.d||'').slice(0,7)}</td>
-                <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${l.qty.toFixed(l.qty<10?4:2)}</td>
-                <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${l.price.toFixed(4)}</td>
-                <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${curP>0?curP.toFixed(4):'—'}</td>
-                <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right;color:${uc}">${unrlzd!=null?(unrlzd>=0?'+':'')+Math.round(unrlzd).toLocaleString()+' SAR':'—'}</td>
+              return `<tr>
+                <td class="l dim">${(l.d||'').slice(0,7)}</td>
+                <td>${l.qty.toFixed(l.qty<10?4:2)}</td>
+                <td>${l.price.toFixed(4)}</td>
+                <td>${curP>0?curP.toFixed(4):'—'}</td>
+                <td style="color:${uc}">${unrlzd!=null?(unrlzd>=0?'+':'')+Math.round(unrlzd).toLocaleString()+' SAR':'—'}</td>
               </tr>`;}).join('');
-            s+=`<div style="overflow-x:auto;max-height:160px;overflow-y:auto;margin-bottom:4px"><table style="width:100%;border-collapse:collapse">
-              <thead><tr style="border-bottom:1px solid var(--b2)">${['Opened','Units','Cost/u','Now','Unrealized P&L'].map(h=>`<th style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);text-align:right;padding:2px 5px;font-weight:400;position:sticky;top:0;background:var(--bg3)">${h}</th>`).join('')}</tr></thead>
+            s+=`<div style="overflow-x:auto;max-height:160px;overflow-y:auto;margin-bottom:4px"><table class="pv3-tbl">
+              <thead><tr>${['Opened','Units','Cost/u','Now','Unrealized P&L'].map((h,i)=>`<th${i===0?' class="l"':''}>${h}</th>`).join('')}</tr></thead>
               <tbody>${openRows}</tbody></table></div>`;
           }
           if (lots.closed.length) {
-            const closedRows = lots.closed.slice().reverse().map(l=>`<tr style="border-bottom:1px solid var(--b1)">
-              <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;color:var(--tx2)">${(l.openD||'').slice(0,7)}</td>
-              <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${(l.closeD||'').slice(0,7)}</td>
-              <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${l.qty.toFixed(2)}</td>
-              <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right">${l.costPU.toFixed(4)} → ${l.salePU.toFixed(4)}</td>
-              <td style="font-family:var(--mono);font-size:8.5px;padding:2px 5px;text-align:right;color:${l.gain>=0?'var(--green)':'var(--red)'}">${l.gain>=0?'+':''}${Math.round(l.gain).toLocaleString()} SAR</td>
+            const closedRows = lots.closed.slice().reverse().map(l=>`<tr>
+              <td class="l dim">${(l.openD||'').slice(0,7)}</td>
+              <td>${(l.closeD||'').slice(0,7)}</td>
+              <td>${l.qty.toFixed(2)}</td>
+              <td>${l.costPU.toFixed(4)} → ${l.salePU.toFixed(4)}</td>
+              <td style="color:${l.gain>=0?'var(--green)':'var(--red)'}">${l.gain>=0?'+':''}${Math.round(l.gain).toLocaleString()} SAR</td>
             </tr>`).join('');
-            s+=`<div style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);margin-top:4px;margin-bottom:2px;text-transform:uppercase">Realized lots</div>
-              <div style="overflow-x:auto;max-height:120px;overflow-y:auto"><table style="width:100%;border-collapse:collapse">
-              <thead><tr style="border-bottom:1px solid var(--b2)">${['Opened','Closed','Units','Cost→Sale/u','Realized P&L'].map(h=>`<th style="font-family:var(--mono);font-size:7.5px;color:var(--tx3);text-align:right;padding:2px 5px;font-weight:400;position:sticky;top:0;background:var(--bg3)">${h}</th>`).join('')}</tr></thead>
+            s+=`<div class="pv3-tsub" style="margin-top:6px">Realized lots</div>
+              <div style="overflow-x:auto;max-height:120px;overflow-y:auto"><table class="pv3-tbl">
+              <thead><tr>${['Opened','Closed','Units','Cost→Sale/u','Realized P&L'].map((h,i)=>`<th${i===0?' class="l"':''}>${h}</th>`).join('')}</tr></thead>
               <tbody>${closedRows}</tbody></table></div>`;
           }
           return s;
@@ -6544,17 +6650,18 @@ function _portV3CalcPeriodReturn(id) {
 function _portV3ExpandChart(type, id) {
   document.getElementById('portv3-expand-modal')?.remove();
   if (_portV3Charts._exp) { try { _portV3Charts._exp.destroy(); } catch (e) {} delete _portV3Charts._exp; }
-  const titles = { detail:(document.getElementById('portv3-asset-title')?.textContent||'Asset'), perf:'Portfolio Performance', alloc:'Allocation', apr:'Annualized Return (CAGR)', sector:'Sector / Class Allocation', divyear:'Dividend Income by Year', cumret:'Return on Cost over Time', drawdown:'Portfolio Drawdown' };
+  const titles = { detail:(document.getElementById('portv3-asset-title')?.textContent||'Asset'), perf:'Portfolio Performance', alloc:'Allocation', apr:'Annualized Return (CAGR)', tr:'Total Return by Asset (since first buy)', sector:'Sector / Class Allocation', divyear:'Dividend Income by Year', cumret:'Return on Cost over Time', drawdown:'Portfolio Drawdown' };
   const title = titles[type] || 'Chart';
   const th = _portV3ChartTheme();
   const timeType = type === 'perf' || type === 'cumret' || type === 'drawdown';
   // Data first: the body layout depends on it (bars grow with the holdings, donuts get a list, time charts a range).
   const C = _portV3ComputeRows();
-  let ts = null, aprRows = null, donut = null;
+  let ts = null, aprRows = null, donut = null, trRows = null;
   if (timeType) {
     ts = _portV3TimeSeries();
     if (ts.months.length) { ts.mv[ts.mv.length-1] = Math.round(C.totalMV); ts.cost[ts.cost.length-1] = Math.round(C.totalCost); }
   } else if (type === 'apr') aprRows = _pv3CagrRows(C.rows);
+  else if (type === 'tr') trRows = _pv3TrRows(C);
   else if (type === 'alloc') {
     const ar = C.rows.filter(r => r.mv > 0).sort((x, y) => y.mv - x.mv);
     donut = { L: ar.map(r => _pv3ChartName(r.a, r.id)), V: ar.map(r => Math.round(r.mv)), C: ar.map((_, i) => _PV3_PALETTE[i % _PV3_PALETTE.length]), T: C.totalMV };
@@ -6563,7 +6670,8 @@ function _portV3ExpandChart(type, id) {
   }
   const canvas = '<canvas id="pv3-expand-canvas"></canvas>';
   let body;
-  if (aprRows) body = `<div style="margin-bottom:8px">${_pv3CagrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(aprRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote">${_pv3CagrNote(true)}</div>`;
+  if (trRows) body = `<div style="margin-bottom:8px">${_pv3TrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(trRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote">${_pv3TrNote(true, C)}</div>`
+  else if (aprRows) body = `<div style="margin-bottom:8px">${_pv3CagrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(aprRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote">${_pv3CagrNote(true)}</div>`;
   else if (donut) body = `<div class="pv3-donut big"><div class="pv3-donut-c">${canvas}</div><div class="pv3-leg" data-leg="exp">${_pv3LegendHTML('exp', donut.L, donut.V, donut.C, donut.T, true)}</div></div>`;
   else body = `<div style="display:flex;flex-direction:column;gap:8px;height:100%">${timeType && ts ? _pv3RangeChipsHTML(ts.months.length, type) : ''}<div style="position:relative;flex:1 1 auto;min-height:0">${canvas}</div></div>`;
   const html = `<div class="mo" id="portv3-expand-modal" onclick="if(event.target===this)this.remove()" style="z-index:1300">
@@ -6598,6 +6706,8 @@ function _portV3ExpandChart(type, id) {
     if (ts.months.length) cfg = _pv3SliceCfg(_pv3PerfChartConfig(ts, th, true), nRange);
   } else if (donut) {
     cfg = _pv3DonutConfig('exp', donut.L, donut.V, donut.C, donut.T, th, true);
+  } else if (trRows) {
+    if (trRows.length) cfg = _pv3TrChartConfig(trRows, th, true);
   } else if (aprRows) {
     if (aprRows.length) cfg = _pv3CagrChartConfig(aprRows, th, true);
   } else if (type === 'divyear') {
@@ -9247,6 +9357,7 @@ function renderPortfolioV3HTML() {
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Return on Cost (over time)</span><button onclick="_portV3ExpandChart('cumret')" class="pv3-xbtn" aria-label="Enlarge return chart">⛶</button></div><div style="height:200px"><canvas id="pv3-cumret"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Drawdown</span><button onclick="_portV3ExpandChart('drawdown')" class="pv3-xbtn" aria-label="Enlarge drawdown chart">⛶</button></div><div style="height:200px"><canvas id="pv3-drawdown"></canvas></div></div>
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" class="pv3-xbtn" aria-label="Enlarge CAGR chart">⛶</button></div><div id="pv3-apr-mode" style="margin-bottom:6px">${_pv3CagrModeHTML(false)}</div><div style="height:170px;position:relative"><canvas id="pv3-apr"></canvas></div><div class="pv3-cnote" id="pv3-apr-note">${_pv3CagrNote(false)}</div></div>
+    <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Total Return by Asset (since first buy)</span><button onclick="_portV3ExpandChart('tr')" class="pv3-xbtn" aria-label="Enlarge total return chart">⛶</button></div><div id="pv3-tr-mode" style="margin-bottom:6px">${_pv3TrModeHTML(false)}</div><div style="height:170px;position:relative"><canvas id="pv3-tr"></canvas></div><div class="pv3-cnote" id="pv3-tr-note"></div></div>
   </div>`;
   P.income += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px">
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" class="pv3-xbtn" aria-label="Enlarge dividend chart">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
