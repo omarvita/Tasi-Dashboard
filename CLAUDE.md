@@ -171,6 +171,18 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   `_pv3AssetBtLine` when verdict tone 'none'; [x] ERP relabel (v20261205c); [x] (v20261206a) liquidity note `_liqInfo`/`_liqShort`/`_liqTxt`
   (`_LIQ_THIN_SAR` 2 m = avgVolume3M × price; 71 stocks today): stock header chip + Strategy card rows (info only).
 
+### B7 OWNER 2026-12-06: more Buffett criteria (video youtu.be/cS2C91pUUtQ — not reachable from the sandbox; YouTube blocked)
+Current scoreBuffett: ROE, net margin, D/E + debt capacity (ND/EBITDA, interest cover), P/E, P/B, dividend/capital return, FCF, current
+ratio, revenue growth. Book rules (Mary Buffett & David Clark) still MISSING and computable from the snapshot fields (gross_profit 203/246,
+operating_income 231, interest_expense 216, ebitda 203, capex 231, ordinary_shares_number 246, long_term_debt 168, ~5 annual years):
+gross margin ≥ 40% and STABLE; interest expense < 15% of operating income; depreciation (≈ EBITDA − operating income) < 10% of gross
+profit; capex < 25% (good < 50%) of net earnings; earnings consistency (no loss years, rising most years); long-term debt ≤ 4× net
+earnings; share count falling (buybacks; bonus issues excluded via `_shareFactorTimeline`). Not available: SG&A, R&D, retained earnings,
+treasury stock. PLAN (after B4 merges): add as Buffett checks with modest points, test in the lab (Buffett component IC 3m & 12m must not
+fall in either half; card rules not worse in both halves) → adopt, else show as an info-only "book checklist" in the Buffett breakdown.
+Ask the owner to paste the video's criteria list (or a screenshot) to cover anything beyond the book.
+- [ ] implement + lab test + decide
+
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
