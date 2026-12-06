@@ -161,6 +161,47 @@ export function mergeInto(yArr, saArr, cap) {
   return { rows, added: added.filter(d => kept.has(d)), filled };
 }
 
+// Figures taken from StockAnalysis for a statement that has NO Yahoo rows to verify against (only when the
+// verified comparisons of the run agreed broadly — fetch_statements.mjs `trust`).
+export const CORE = { is: ['revenue', 'net_income', 'eps'], bs: ['total_assets', 'total_liabilities', 'total_equity', 'cash_and_equivalents'], cf: ['operating_activities', 'investing_activities', 'financing_activities'] };
+
+// One stock-period of the supplement. VERIFICATION uses ONLY this run's Yahoo download (`yahoo` =
+// yahooFresh[t][period], rows straight from Yahoo's timeseries) — never the stored rows: those can hold values the
+// supplement itself added on earlier runs, which then "verified" StockAnalysis against itself (strict 0 % match) and
+// unlocked the extra-fields path (9634.SR: no Yahoo statements at all, yet gross profit / operating income / interest
+// were added on a later run). The MERGE goes into the stored rows (`stored` = statements[t][period]; Yahoo values and
+// everything already stored are never overwritten — mergeInto only adds periods and fills nulls). A statement with no
+// Yahoo rows THIS run goes to `deferred` (core figures only, if the run's verification agreed broadly).
+// → { period: {is,bs,cf} (new arrays where changed), added: [dates], filled, changed, deferred: [{kind, fd}],
+//     checks: [{kind, field, key, how, why, n}] } — checks are Yahoo-vs-StockAnalysis comparisons only.
+export function supplementPeriod(stored, yahoo, pages, cap) {
+  const period = { is: stored?.is ?? null, bs: stored?.bs ?? null, cf: stored?.cf ?? null };
+  const res = { period, added: [], filled: 0, changed: false, deferred: [], checks: [] };
+  for (const kind of ['is', 'bs', 'cf']) {
+    const fd = pages?.[kind]; if (!fd) continue;
+    const yRef = yahoo?.[kind];
+    if (!yRef?.length) { res.deferred.push({ kind, fd }); continue; }
+    const chosen = chooseKeys(fd, yRef, kind);
+    for (const [field, v] of Object.entries(chosen)) res.checks.push({ kind, field, key: v.key ?? null, how: v.how ?? null, why: v.why ?? null, n: v.n ?? 0 });
+    if (!Object.values(chosen).some(v => v.key)) continue;
+    const base = period[kind]?.length ? period[kind] : yRef;
+    const m = mergeInto(base, rowsFromChosen(fd, chosen, kind), cap);
+    period[kind] = m.rows;
+    res.added.push(...m.added); res.filled += m.filled;
+    if (m.added.length || m.filled) res.changed = true;
+  }
+  return res;
+}
+// A deferred statement (no Yahoo rows this run): CORE figures of StockAnalysis's first present key per field, merged
+// into the stored rows (only adds periods / fills nulls — older stored periods are never dropped). → mergeInto result.
+export function applyDeferred(storedRows, kind, fd, cap) {
+  const chosen = chooseKeys(fd, null, kind, true);
+  for (const f of Object.keys(chosen)) if (!CORE[kind].includes(f)) chosen[f] = { key: null, why: 'unverified, not a core figure' };
+  const rows = rowsFromChosen(fd, chosen, kind);
+  if (!rows.length) return { rows: storedRows || null, added: [], filled: 0 };
+  return mergeInto(storedRows, rows, cap);
+}
+
 // Latest quarter whose results are due — mirrors the dashboard's latestExpectedQuarter()
 // (quarter end + 45-day grace).
 export function latestExpectedQuarter(now = Date.now()) {
