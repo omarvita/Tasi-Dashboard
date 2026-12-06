@@ -160,12 +160,12 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   top10 7.5% (19.5/−2.6) DD 25 · hold65 10.1% (20.9/1.0) · hold65t200 14.0% (24.7/4.9) DD 19.9 · hold65t200Main 15.5% (22.8/9.0) DD 19.9 ·
   top10t200Main 13.6% (22.9/5.6). vs B4 alone on the old history: H2 IDENTICAL, H1 lower + DD higher — the restored 2021-06…12 prices make
   12-1 momentum available from 2022-06 (was 2022-12) → different picks in the falling 2022 market. Before all of it (production): 14.6/16.0.
-### B5 Clarity
+### B5 Clarity — [x] ALL DONE (v20261205c … v20261206g)
 - [x] (v20261205d) one vocabulary: `getSig` → {label Strong Buy/Buy/Hold/Sell/—, key strong/buy/hold/sell/none}; `_sigIsBuy`; screener
   filter values strong/buy(65+)/hold/sell (saved views map old Buy/Hold/Watch); Combined legend 75/65/45; radar stock rows
   `_STOCK_ZONE_WORDS` (asset zones keep 75/60/40/25, 'accumulate' label → "Buy"); build_signals probe = getSig label upper-case.
 - [x] (v20261205d) radar: stocks (res.signal) need Combined ≥ 65 and no card "sell" to be best / next-SAR (`_pv3RadarRank` reads
-  `_pv3StrategyState`); headline profit-spike warning. [ ] next-SAR still not slot-aware (new stock positions first).
+  `_pv3StrategyState`); headline profit-spike warning. [x] (v20261206g) next-SAR: extra line when the card has free slots (new position in `strat.buys[0]` first).
 - [x] (v20261205e) `#score-settling` amber line while `_scheduleFairValues` is pending/running (`_scoreSettling`); verified 0 → 234 FVs then
   hidden. Changelog: end-of-body script splits `#ver-label` into `.ver-e` blocks (source format unchanged). ([x] backtest ask-first v20261205c)
 - [x] (v20261205f) `_pv3TodayHTML` (#pv3-today, top of Overview; `_pv3GoStrategy` → Radar tab + scroll) · Strategy card FIRST on the
