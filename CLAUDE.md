@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 47 + tests/common_equity.test.mjs 14; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1280,4 +1280,10 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   80 → 77, Main rank 4 → 8; 1030 77 (FV up — ROE on common equity), 1020 62; 3 Combined changed, Main top 25 unchanged; backtest untouched.
   Tests: common_equity 14 (vm, real functions); backtest.test sandbox gets `_AT1_RATE`, `_commonDeductionTTM`, `_quoteCommonEq`. Guide v4.0
   (weekly statements wording, SEC/bank equity paragraph). Owner decisions kept: no Nomu-transfer dates, no price backfill for the 45.
+  FOLLOW-UP (server-only, no V bump): the deploy run logged "248 in the dashboard's list + 44 discovered" — the B6 agent's `_btFilterStmts`
+  comment names "2288.SR", and `extractTickers()` greps EVERY code in the page → the discovery would have treated 2288 as page-listed and
+  dropped it from data/universe.json at the next daily check (stock gone from the dashboard). Fix: `updateUniverse(definedTickers())` —
+  the discovery's "already listed" set = the page's `{t:"dddd.SR"` definitions only (fetching still uses extractTickers ∪ universe).
+  universe test +1 (48). VERIFIED after the deploy: market data log "GDP: fetched 4.3 h ago — carried forward", "dividend pay dates: …
+  calendarEvents off", "Stock list: already checked today"; statements run OK; Tests green.
 

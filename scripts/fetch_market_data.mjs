@@ -688,9 +688,17 @@ async function updateUniverse(pageTickers) {
   }
 }
 
+// The stocks the page DEFINES itself ({t:"1010.SR",…} in STOCKS / MORE_TICKERS) — the discovery's "already listed" set.
+// NOT every code mentioned anywhere in the page: a code in a comment (e.g. a discovered stock named as an example) must
+// never count as listed, or the discovery would drop it from data/universe.json and the stock would vanish (2026-12-06).
+function definedTickers() {
+  const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
+  return [...new Set([...html.matchAll(/\{t:"(\d{4}\.SR)"/g)].map(m => m[1]))].sort();
+}
+
 // ── main ──
 const pageTickers = extractTickers();
-const universe = await updateUniverse(pageTickers);
+const universe = await updateUniverse(definedTickers());
 const tickers = [...new Set([...pageTickers, ...universeTickers(universe)])].sort();
 console.log(`Tickers: ${tickers.length} (${pageTickers.length} in the dashboard's list + ${tickers.length - pageTickers.length} discovered)`);
 
