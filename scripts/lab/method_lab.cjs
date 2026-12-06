@@ -1,12 +1,13 @@
 // METHOD LAB harness (B6/B7 review 2026-12-06; adapted from the 2026-12-03 scoring-review harness) — a dev tool, not
-// run by CI or any workflow. Serves a checkout (default: this repo; use a frozen copy when you edit the page meanwhile),
-// Serves a dashboard checkout, optionally patches scoring in-page (variant files), records the LIVE effect
+// run by CI or any workflow. Serves a checkout (default: this repo — use a frozen copy if you edit the page meanwhile),
+// optionally patches scoring in-page (variant files), records the LIVE effect
 // (rescore + live ranks → top-25 all / Main), runs the page's own point-in-time backtest (_btRun) and
 // summarises: component rank ICs by half (split 2024-06-30) for 3m/12m, Combined IC, and strategies
 // top10 / hold65 / hold65t200 / hold65t200Main / top10t200Main (+ unrounded-order and sector-cap options).
 //   node scripts/lab/method_lab.cjs --port 8880 [--root <checkout>] [--variant a.js,b.js] --out <scratch>/x.json
 // A variant file is plain page JS evaluated after the page settled (e.g. re-define scoreBuffett, or set
-// window.__extraFactors = { name: clone => number } for diagnostic factor ICs). Ports: give parallel runs distinct ones.
+// window.__extraFactors = { name: clone => number } for diagnostic factor ICs, or window.__post = (X, res) => any
+// for extra statistics on the lab's inputs X). Ports: give parallel runs distinct ones.
 const fs = require('fs'), http = require('http'), path = require('path');
 const { chromium } = require('playwright');
 const A = {}; for (let i = 2; i < process.argv.length; i += 2) A[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -114,7 +115,9 @@ window.__summ = function (res, keys) {
     const res = await _btRun({ env: 'exp', auditDates: AUDIT }, () => {});
     window._oppFactors = origF; window._btLabRun = origL;
     const keys = ['combined', 'fundamental', 'buffett', 'peg', 'dcfScore', 'momScore', 'piotroski'].concat(window.__extraFactors ? Object.keys(window.__extraFactors) : []);
-    return window.__summ(res, keys);
+    const S = window.__summ(res, keys);
+    if (typeof window.__post === 'function') { try { S.post = window.__post(window.__X, res); } catch (e) { S.post = { error: String(e && e.message || e) }; } }
+    return S;
   }, { AUDIT });
   out.live = live; out.pageErrors = errs.slice(0, 5); out.variant = A.variant || null;
   fs.writeFileSync(OUT, JSON.stringify(out));

@@ -10858,9 +10858,9 @@ function _buffettBook(d){
   const yrs = a => a.length ? (a.length === 1 ? `${a[0].y}` : `${a[a.length - 1].y}–${a[0].y}`) : '';
   const med = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const out = [];
-  const R = (key, label, pass, tone, val, det) => {
+  const R = (key, label, pass, tone, val, det, short) => {
     const t = tone || (pass === true ? 'good' : pass === false ? 'bad' : 'na'), P = _BOOK_POINTS[key];
-    out.push({ key, label, pass, tone: t, val, det, scored: !!P, pts: P ? (P[t] || 0) : 0 });
+    out.push({ key, label, pass, tone: t, val, short: short || val, det, scored: !!P, pts: P ? (P[t] || 0) : 0 });
   };
   // gm) gross margin — level and stability
   {
@@ -10923,8 +10923,8 @@ function _buffettBook(d){
       const loss = ni.filter(x => x.v <= 0).length;
       let up = 0; for (let i = 0; i + 1 < ni.length; i++) if (ni[i].v > ni[i + 1].v) up++;
       const ch = ni.length - 1, most = up > ch / 2;
-      if (loss) R('cons', L, false, 'bad', `${loss} loss year${loss > 1 ? 's' : ''} (${yrs(ni)})`, 'A loss year breaks the steady earnings the book looks for.');
-      else R('cons', L, most, most ? 'good' : 'neutral', `profit every year, up ${up} of ${ch} (${yrs(ni)})`, most ? 'Profitable every year and growing in most of them.' : 'Profitable every year, but not growing in most of them.');
+      if (loss) R('cons', L, false, 'bad', `${loss} loss year${loss > 1 ? 's' : ''} (${yrs(ni)})`, 'A loss year breaks the steady earnings the book looks for.', `${loss} loss yr${loss > 1 ? 's' : ''} of ${ni.length}`);
+      else R('cons', L, most, most ? 'good' : 'neutral', `profit every year, up ${up} of ${ch} (${yrs(ni)})`, most ? 'Profitable every year and growing in most of them.' : 'Profitable every year, but not growing in most of them.', `${ni.length}/${ni.length} profit, up ${up}/${ch}`);
     }
   }
   // ltd) long-term debt ≤ 4 × net earnings (latest year)
@@ -11652,7 +11652,7 @@ function scoreBuffett(d){
   {
     const bk = _buffettBook(d).find(x => x.key === 'cons');
     if (bk) {
-      add("Earnings Consistency (book)", bk.val, bk.pts,
+      add("Earnings Consistency (book)", bk.short, bk.pts,
         bk.tone === 'good' ? "Profit every year and rising in most — the book's steady-earnings sign of a durable advantage."
           : bk.tone === 'bad' ? "A loss year in the last 3–5 years — earnings are not consistent."
           : bk.tone === 'neutral' ? "Profitable every year, but net income did not rise in most years."
