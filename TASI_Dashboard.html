@@ -22508,7 +22508,12 @@ function _btSimulate(P, recOf, pret, pick, every, costPerSide, cashRet) {
 // gate that admits only one or two stocks it would pile everything into them.) The hold variants pass
 // buyRank = keepRank: a stock bought must be one the rule may keep — else it is a sell signal the month
 // after (without a gate the buys are always within the top kept + free anyway). Returns Map k → weight.
-function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buyRank) {
+// SECTOR CAP (optional, lab variants hold65t200Cap3 / hold65t200MainCap3 only — the 📋 Strategy card never passes it):
+// secOf(k) → the stock's sector, maxPerSector > 0 → at most that many positions per sector. Holdings the rule keeps are
+// never sold because of the cap; when filling a free slot, a stock whose sector already has maxPerSector positions (kept +
+// bought this month) is skipped and the next-ranked eligible stock is taken (same buyRank / entry gate); with none left
+// the slot waits in cash. A stock with no sector counts as its own sector.
+function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buyRank, secOf, maxPerSector) {
   const pos = new Map(); (ranked || []).forEach((r, i) => { if (!pos.has(r.k)) pos.set(r.k, i); });
   let keep = [];
   for (const [k, wk] of w || []) {
@@ -22517,11 +22522,15 @@ function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buy
   }
   if (keep.length > n) keep = keep.sort((a, b) => a[1] - b[1]).slice(0, n);
   const tgt = new Map();
-  for (const [k] of keep) tgt.set(k, 1 / n);
+  const cap = maxPerSector > 0 && typeof secOf === 'function', secCnt = new Map();
+  const secKey = k => { const s = secOf(k); return s ? 's:' + s : 'k:' + k; };
+  for (const [k] of keep) { tgt.set(k, 1 / n); if (cap) { const s = secKey(k); secCnt.set(s, (secCnt.get(s) || 0) + 1); } }
   const lim = buyRank > 0 ? Math.min(buyRank, (ranked || []).length) : (ranked || []).length;
   for (let i = 0; i < lim && tgt.size < n; i++) {
     const r = ranked[i];
-    if (!tgt.has(r.k) && (!entryOk || entryOk(r))) tgt.set(r.k, 1 / n);
+    if (tgt.has(r.k) || (entryOk && !entryOk(r))) continue;
+    if (cap) { const s = secKey(r.k); if ((secCnt.get(s) || 0) >= maxPerSector) continue; secCnt.set(s, (secCnt.get(s) || 0) + 1); }
+    tgt.set(r.k, 1 / n);
   }
   return tgt;
 }
@@ -22932,7 +22941,8 @@ async function _btRunInner(opts, onProgress) {
   let lab;
   try {
     lab = _btLabRun({ recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK,
-                      iso, tk, splitISO: weights ? weights.oosRange[0] : null, nIS: gs ? gs.nIS : null, bench3: bench.map(b => b[3]), minN: o.minIcStocks });
+                      iso, tk, splitISO: weights ? weights.oosRange[0] : null, nIS: gs ? gs.nIS : null, bench3: bench.map(b => b[3]), minN: o.minIcStocks,
+                      sectorK: k => (bases[k] && bases[k].d && bases[k].d.sector) || null });
     lab.checks = _btSelfChecks({ recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P, minN: o.minIcStocks, dcf: o.dcf, auditDates: o.auditDates });
   } catch (e) { lab = { error: String((e && e.message) || e) }; }
   // 9c) Market filters — should the market's condition decide WHEN to hold stocks? (res.marketOverlay)
@@ -23029,6 +23039,8 @@ function _btLabRun(X) {
   // same weights without it). The momentum column of comps is the engine's per-date percentile.
   const MW = _btLabMomW(curW);
   const tkOf = r => (tk ? tk[r.k] : r.k);   // the main ranking's tie-break (ticker) for weight variants
+  const secOf = typeof X.sectorK === 'function' ? X.sectorK : (() => null);   // stock index → sector (sector-cap variants)
+  const CAP_WHY = 'built on the 200-day trend rule, which was chosen after testing price signals on this same data (the sector cap itself was not)';
   const defs = [
     { id: 'top5',  group: 'size', short: 'Top-5', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
     { id: 'top10', group: 'size', short: 'Top-10 (baseline)', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
@@ -23064,6 +23076,13 @@ function _btLabRun(X) {
       pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, gateAt(rec)) },
     { id: 'hold65t200Main', group: 'trend', main: true, hindsight: true, why: TREND_WHY, short: 'Hold ≥ 65, above 200-day avg · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — Main Market only',
       pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25) },
+    // SECTOR CAP (B6 review 2026-12-06, permanent so the weekly run keeps re-checking it): the card rule above with at most
+    // 3 holdings per sector — kept holdings are never sold for the cap; a buy whose sector already has 3 positions is
+    // skipped for the next-ranked eligible stock (still rank ≤ 25 and above the 200-day average), else the slot waits in cash.
+    { id: 'hold65t200Cap3', group: 'sector', hindsight: true, why: CAP_WHY, short: 'Hold ≥ 65, above 200-day avg, ≤ 3 per sector', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — at most 3 stocks per sector',
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25, secOf, 3) },
+    { id: 'hold65t200MainCap3', group: 'sector', main: true, hindsight: true, why: CAP_WHY, short: 'Hold ≥ 65, above 200-day avg, ≤ 3 per sector · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — at most 3 stocks per sector — Main Market only',
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25, secOf, 3) },
   ];
   const run = d => {
     const sres = _btSimulate(P, i => (d.main ? mainOnly(recs[i]) : recs[i]), pret, d.pick, 1, costPerSide);
@@ -23080,8 +23099,8 @@ function _btLabRun(X) {
   };
   const V = defs.map(run);
   // Main-Market-only (no Nomu) versions of the two best variants by second-half CAGR (hindsight pick).
-  // The trend-rule variants are left out: their Main-Market versions are permanent members of defs.
-  const best2 = V.slice().filter(v => v.group !== 'trend' && v.h2 && v.h2.cagr != null).sort((a, b) => b.h2.cagr - a.h2.cagr).slice(0, 2);
+  // The trend-rule and sector-cap variants are left out: their Main-Market versions are permanent members of defs.
+  const best2 = V.slice().filter(v => v.group !== 'trend' && v.group !== 'sector' && v.h2 && v.h2.cagr != null).sort((a, b) => b.h2.cagr - a.h2.cagr).slice(0, 2);
   for (const b of best2) {
     const d = defs.find(x => x.id === b.id);
     V.push(run({ id: d.id + 'Main', group: 'main', main: true, hindsight: true, pick: d.pick,
@@ -23137,6 +23156,7 @@ function _btLabRun(X) {
       'Trend entry rule (200-day average): a stock is bought only while its month-end close is above the average of its last 200 closes (cleaned prices, known that day; stocks with fewer than 200 closes are not bought). Each position is one slot = 1/10 of the portfolio (reset to 1/10 every month); a slot with no qualifying stock waits in cash. The hold rules buy only among the top 25 (a stock bought must be one the rule may keep — what the 📋 Strategy card suggests); the Top-10 version takes the 10 best-ranked stocks in an uptrend wherever they rank. "Buy only" keeps the normal keep rule; "buy & keep" also sells a holding that falls below its average. ' +
         (t200From && t200From !== recs[0] ? `Before ${iso(t200From.day)} fewer than half of the stocks had 200 closes in the data (the price history is too short there), so those months follow the same rule without the trend check rather than sitting in cash by accident. ` : '') +
         'The filter was chosen after a study of 20 price signals on this same data — marked hindsight.',
+      'Sector cap (≤ 3 per sector): the hold rule above, but a sector may hold at most 3 of the 10 positions. Holdings the rule keeps are never sold because of the cap; when a slot is free, a stock whose sector already has 3 positions is skipped and the next-ranked stock that qualifies (top 25, above its 200-day average) is bought instead; if none is left the slot waits in cash. Sectors are the dashboard\'s own sector names. Not used by the 📋 Strategy card — shown for comparison.',
       'Momentum = total return from 12 months ago to 1 month ago; as a score component it is the stock\'s percentile among all stocks priced that month (0–100, the same rule as the live Combined score). Stocks listed less than a year have none: they count as the middle (neutral) in the blend and are left out of the momentum part of the Combined score (the other weights scale up), as on the live dashboard.',
       `Overfitting: ${V.length} variants were tried on ~${(years || 0).toFixed(1)} years (${P} months), so the best one is partly luck. Variants marked hindsight were suggested by this same data. Prefer ideas that make economic sense AND beat the baseline in both halves; a monthly-difference t below ~2 is within luck.`,
     ],
@@ -24190,6 +24210,7 @@ function _btLabHTML(res) {
   sayV('Sell only when a stock is no longer viable?', 'hold60', also(['hold65']));
   sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
   sayV('Buy only when the price is above its 200-day average?', 'hold65t200', also(['top10t200', 'hold65t200x', 'hold65t200Main']));
+  sayV('At most 3 stocks from one sector?', 'hold65t200Cap3', also(['hold65t200MainCap3', 'hold65t200', 'hold65t200Main']));
   if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
   else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (Classic weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
