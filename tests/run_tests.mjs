@@ -780,6 +780,73 @@ eq(scorePEG(15, null).score, 50, 'missing growth → neutral score 50');
   eq(scorePEG(20, 0.05, annIS.map(r => ({ fiscal_date: r.fiscal_date, eps: [1.21, 1.1, 1.0][annIS.indexOf(r)] })), 'Consumer').peg, 2.0, 'PEG falls back to EPS growth without net income');
 }
 
+// ════════ B4 (2026-12-05): statement-derived inputs — semi-annual style, newest balance sheet, negative / common equity ════════
+{
+  const { _semiStyle, _rowNIc, _rowEqC, _rowNonCommonEq, _rowMinority, _newestBS } = ctx;
+  // 9641-like standalone halves: Dec 2025 (31.3) + Jun 2025 (49.8) = FY2025 (81.1). The old test compared Dec with the
+  // FOLLOWING June (31.3 / 16.5 = 1.9 → "cumulative") and took the Dec row alone as the year (TTM NI 11.0 instead of 20.1).
+  const q9641 = [ { fiscal_date:'2026-06-30', revenue:16.5, net_income:9.1 }, { fiscal_date:'2025-12-31', revenue:31.3, net_income:11.0 },
+                  { fiscal_date:'2025-06-30', revenue:49.8, net_income:17.2 }, { fiscal_date:'2024-12-31', revenue:23.6, net_income:9.4 } ];
+  const a9641 = [ { fiscal_date:'2025-12-31', revenue:81.1, net_income:28.3 }, { fiscal_date:'2024-12-31', revenue:62.6, net_income:25.1 } ];
+  eq(_semiStyle(q9641, a9641), 'sep', 'half-year style vs the annual report: Dec + same-year Jun = FY → standalone');
+  const m9641 = deriveMetricsFromStatements({ is: a9641 }, { is: q9641 });
+  eq([m9641.ttmMethod, +m9641.ttmNI.toFixed(1), +m9641.ttmRev.toFixed(1)], ['2H Sum', 20.1, 47.8], '9641-like: TTM = H1 2026 + H2 2025 (20.1 M), not the Dec row alone');
+  // 4344-like: revenue off by 6 % (different basis in the annual report) but net income decides — standalone (current behaviour kept)
+  const q4344 = [ { fiscal_date:'2026-06-30', revenue:160.6, net_income:57.1 }, { fiscal_date:'2025-12-31', revenue:134.9, net_income:83.6 },
+                  { fiscal_date:'2025-06-30', revenue:94.6, net_income:-4.4 } ];
+  const a4344 = [ { fiscal_date:'2025-12-31', revenue:216.4, net_income:79.3 } ];
+  eq(_semiStyle(q4344, a4344), 'sep', '4344-like: Dec + Jun = FY within 6 % (revenue) → standalone');
+  eq(+deriveMetricsFromStatements({ is: a4344 }, { is: q4344 }).ttmNI.toFixed(1), 140.7, '4344-like: TTM NI = 57.1 + 83.6');
+  // 9640-like: revenue adds exactly, net income does not — revenue decides first
+  eq(_semiStyle([ { fiscal_date:'2026-06-30', revenue:213.3, net_income:40.8 }, { fiscal_date:'2025-12-31', revenue:271.1, net_income:111.7 },
+                  { fiscal_date:'2025-06-30', revenue:134.1, net_income:58.0 } ], [ { fiscal_date:'2025-12-31', revenue:405.2, net_income:129.9 } ]), 'sep',
+     '9640-like: revenue Dec + Jun = FY → standalone (the naive same-year ratio read it as cumulative)');
+  // cumulative cache: the Dec row IS the full year
+  const qCum = [ { fiscal_date:'2026-06-30', revenue:110, net_income:11 }, { fiscal_date:'2025-12-31', revenue:200, net_income:20 },
+                 { fiscal_date:'2025-06-30', revenue:95, net_income:9 } ];
+  eq(_semiStyle(qCum, [ { fiscal_date:'2025-12-31', revenue:200, net_income:20 } ]), 'cum', 'Dec row = FY of the annual report → cumulative');
+  eq(deriveMetricsFromStatements({ is: [ { fiscal_date:'2025-12-31', revenue:200, net_income:20 } ] }, { is: qCum }).ttmMethod, '2H FY', 'cumulative → 2H FY');
+  eq(_semiStyle(qCum, []), null, 'no annual report → no verdict (falls back to the size test)');
+  eq(_semiStyle(qCum, [ { fiscal_date:'2025-12-31', revenue:240, net_income:24 } ]), null, 'neither hypothesis within 10 % → no verdict');
+  // newest balance sheet: a quarterly one after the last annual report wins (1213: P/B 18.8 on last year's equity vs 2.05 after a raise)
+  const aBS = [ { fiscal_date:'2025-12-31', total_assets:1000, total_equity:50, long_term_debt:400 } ];
+  const qBS = [ { fiscal_date:'2026-09-30', total_assets:1200, total_equity:400, long_term_debt:100 } ];
+  const isA = [ { fiscal_date:'2025-12-31', revenue:500, net_income:40 } ];
+  const mB = deriveMetricsFromStatements({ is: isA, bs: aBS }, { bs: qBS });
+  eq([mB.eqC, mB.eqDate, mB.roe, mB.de, mB.assets], [400, '2026-09-30', 0.1, 25, 1.2e-6], 'ROE / D/E / equity / assets from the NEWER quarterly balance sheet');
+  eq(_newestBS({ bs: [ { fiscal_date:'2025-12-31', total_equity:1 } ] }, { bs: [ { fiscal_date:'2025-12-31', total_equity:2 } ] }).total_equity, 1, 'same date → the annual row wins the tie');
+  // negative equity: a red flag, not "missing" — no ROE, no D/E, no common equity
+  const mN = deriveMetricsFromStatements({ is: isA, bs: [ { fiscal_date:'2025-12-31', total_assets:900, total_equity:-120, long_term_debt:300 } ] }, null);
+  eq([mN.negEquity, mN.roe, mN.de, mN.eqC], [true, undefined, undefined, undefined], 'negative equity → negEquity, no ROE / D/E / equity');
+  // ordinary shareholders: common net income / common equity when present and plausible
+  eq(_rowNIc({ net_income:100, net_income_common:88 }), 88, 'common net income used (bank Tier-1 sukuk profit deducted)');
+  eq(_rowNIc({ net_income:100 }), 100, 'no common figure → net income (old behaviour)');
+  eq(_rowNIc({ net_income:100, net_income_common:5 }), 100, 'common figure > 80 % away from net income → data error, ignored');
+  eq(_rowNIc({ net_income:13.5, net_income_common:4.4 }), 4.4, 'SEC-like large deduction (67 %) accepted');
+  eq(_rowEqC({ total_equity:262, common_equity:94 }), 94, 'common equity (SEC-like mudaraba excluded)');
+  eq(_rowEqC({ total_equity:100, common_equity:150 }), 100, 'common equity above total → ignored');
+  eq(_rowNonCommonEq({ total_equity:262, common_equity:94 }), 168, 'non-common equity = total − common');
+  eq(_rowNonCommonEq({ total_equity:100 }), 0, 'no common equity figure → no non-common equity');
+  const mC = deriveMetricsFromStatements({ is: [ { fiscal_date:'2025-12-31', revenue:500, net_income:50, net_income_common:40 } ],
+                                          bs: [ { fiscal_date:'2025-12-31', total_assets:2000, total_equity:250, common_equity:200 } ] }, null);
+  eq([mC.ttmNI, mC.ttmNIc, mC.eqC, mC.roe, mC.npm], [50, 40, 200, 0.2, 0.1], 'ROE on common figures (40 / 200); net margin stays on net income');
+  // minority interests: explicit field, else assets − liabilities (net of minorities) − stockholders' equity
+  eq(_rowMinority({ minority_interest:30, total_assets:1000, total_liabilities:600, total_equity:370 }), 30, 'Yahoo MinorityInterest wins');
+  eq(_rowMinority({ total_assets:1000, total_liabilities:600, total_equity:370 }), 30, 'minority = assets − liabilities − equity');
+  eq(_rowMinority({ total_assets:1000, total_liabilities:600, total_equity:400 }), 0, 'balance sheet adds up → no minority');
+  eq(_rowMinority({ total_assets:1000, total_liabilities:100, total_equity:200 }), 0, 'implausible gap (70 % of assets) → not a minority interest');
+  eq(_rowMinority({ total_assets:1000, total_equity:400 }), null, 'liabilities missing → unknown');
+  // EPS-implied common earnings fallback: every quarter shows a deduction (banks' Tier-1 sukuk, SEC's mudaraba)
+  const qB = ['2026-09-30','2026-06-30','2026-03-31','2025-12-31'];
+  const bankQ = { is: qB.map(d => ({ fiscal_date:d, revenue:200, net_income:100, eps:0.9 })), bs: qB.map(d => ({ fiscal_date:d, total_equity:2000, ordinary_shares_number:100 })) };
+  const mQ = deriveMetricsFromStatements(null, bankQ);
+  eq([mQ.ttmNI, mQ.ttmNIc, mQ.nicSrc], [400, 360, 'eps × shares'], 'all 4 quarters EPS × shares < NI by 10 % → common TTM = Σ EPS × shares');
+  const oneBad = { is: bankQ.is.map((r, i) => i === 1 ? { ...r, eps: 0.0009 } : { ...r, eps: 1.0 }), bs: bankQ.bs };
+  eq(deriveMetricsFromStatements(null, oneBad).ttmNIc, 400, 'one quarter with a broken EPS (1000× small) is not a steady deduction → net income');
+  const withC = { is: bankQ.is.map(r => ({ ...r, net_income_common: 95 })), bs: bankQ.bs };
+  eq(deriveMetricsFromStatements(null, withC).ttmNIc, 380, 'Yahoo common net income present → it is used, not the EPS estimate');
+}
+
 // ════════ Piotroski F-score ════════
 const pioStock = (over = {}) => ({
   sector:'Industrial',
