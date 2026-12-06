@@ -55,6 +55,7 @@ for (const re of [/^const WEIGHT_KEYS += [^\n]+;$/m, /^const WEIGHT_LABELS = [^\
                   /^let _momLive = [^\n]+;$/m, /^let _momRescoreT = [^\n]+;$/m, /^let _liveRankLast = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 vm.runInContext(html.match(/^const _stmtMetricsMemo = new WeakMap\(\);$/m)[0], ctx);
 vm.runInContext(html.match(/^const _BOOK_POINTS = [^\n]+;$/m)[0], ctx);
+{ const m2 = html.match(/^const _BOOK_STEP_TXT = \{[\s\S]*?\n\};$/m); if (!m2) throw new Error('_BOOK_STEP_TXT not found'); vm.runInContext(m2[0], ctx); }
 vm.runInContext(html.match(/^const _AT1_RATE = [^\n]+;$/m)[0], ctx);
 const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',

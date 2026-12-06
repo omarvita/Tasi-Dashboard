@@ -176,13 +176,34 @@ const _displaySeries = G('_displaySeries'), _btCleanFor = G('_btCleanFor');
 }
 
 {
-  // SPIKE the cleaner leaves (−50 %, next day back to −10 % of the old level: not within its 5 %): described as a suspect spike
+  // SPIKE the cleaner leaves (+20 % = under twice the daily limit, next day back to −8 % of the old level: not within its 5 %):
+  // described as a suspect spike
   const ts = mkTs(), tp = truePath(), J = N - 40;
-  const raw = tp.map((v, i) => i < J ? v : i === J ? +(v * 0.5).toFixed(4) : +(v * 0.9).toFixed(4));
-  G('__ev')('6050.SR', { d: [], s: [] });
-  const d = { ticker: '6050.SR', isNomu: false, closes: raw, timestamps: ts, price: raw[N - 1] };
+  const raw = tp.map((v, i) => i < J ? v : i === J ? +(v * 1.2).toFixed(4) : +(v * 0.92).toFixed(4));
+  G('__ev')('6051.SR', { d: [], s: [] });
+  const d = { ticker: '6051.SR', isNomu: false, closes: raw, timestamps: ts, price: raw[N - 1] };
   const s = G('_priceRepairSummary')(d);
   eq([s.short, s.items.length, /near-reversal/.test(s.items[0])], ['1 suspect spike left in the price line (0% in total return)', 1, true], 'jump + near-reversal → one suspect spike, not two corporate actions');
+}
+
+{
+  // IMPOSSIBLE one-day jump (−69 %, more than twice the daily limit) that comes back within one day's limit (−5.8 %) =
+  // a bad tick (6050.SR 2026-09-20: 65.05 → 20.24 → 61.30): replaced, no longer a spike / corporate action
+  const ts = mkTs(), tp = truePath(), J = N - 40;
+  const raw = tp.map((v, i) => i < J ? v : i === J ? +(tp[J - 1] * 20.24 / 65.05).toFixed(4) : +(v * 61.3 / 65.05).toFixed(4));
+  G('__ev')('6050.SR', { d: [], s: [] });
+  const d = { ticker: '6050.SR', isNomu: false, closes: raw, timestamps: ts, price: raw[N - 1] };
+  const S = _displaySeries(d), s = G('_priceRepairSummary')(d);
+  eq([S.fixes.map(f => f.type), S.c[J] === raw[J - 1], S.c[J + 1] === raw[J + 1], S.raw[J] === raw[J]], [['bad-tick'], true, true, true], 'impossible jump + return within one day\'s limit → bad tick replaced by the previous close (raw untouched)');
+  eq([/1 bad price tick removed/.test(s.short), /suspect spike/.test(s.short)], [true, false], 'impossible jump: worded as a removed bad tick, not a suspect spike');
+  const G2 = G('_btCleanCloses');
+  const t4 = mkTs().slice(0, 4);
+  eq(G2([10, 10, 3.2, 9.2], t4, null, false).fixes.map(f => f.type), ['bad-tick'], '−68 % then back to −8 %: bad tick');
+  eq(G2([10, 10, 3.2, 8.5], t4, null, false).fixes.map(f => f.type), ['action', 'action'], '−68 % then back to −15 % (beyond one day\'s limit): two corporate-action steps, not repaired');
+  eq(G2([10, 10, 3.2, 3.2], t4, null, false).fixes.map(f => f.type), ['action'], '−68 % that stays (unlisted split / consolidation): kept as a step');
+  eq(G2([10, 10, 12.2, 10.8], t4, null, false).fixes.map(f => f.type), ['action', 'action'], '+22 % (under twice the limit) back to +8 %: still needs the 5 % rule');
+  eq(G2([5.69, 5.69, 7.36, 6.26], t4, null, false).fixes.map(f => f.type), ['action', 'action'], '+29 % (a real Nomu-era / IPO-day move is possible up to 30 %) back to +10 %: not repaired (2288.SR 2024-01)');
+  eq(G2([10, 10, 3.2, 9.2], t4, null, true).fixes.map(f => f.type), ['bad-tick'], 'NOMU: −68 % (beyond twice its 30 % limit) back to −8 %: bad tick');
 }
 
 {

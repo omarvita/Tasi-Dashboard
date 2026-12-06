@@ -136,6 +136,8 @@ function metricList(prefix) {
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
+    // Selling, general & administrative costs (2026-12-06, Buffett "SG&A < 30 % of gross profit"). Additive field `sga`.
+    `${prefix}SellingGeneralAndAdministration`,
     // Ordinary shareholders' share (2026-12-05): bank Tier-1 sukuk / perpetual instruments (e.g. SEC's government
     // mudaraba) sit inside NetIncome and StockholdersEquity; minority interests are consolidated into EBITDA / FCF.
     // Additive fields — the dashboard falls back to the totals when a row lacks them.
@@ -181,6 +183,7 @@ function parseTimeseries(data, period) {
     net_income_common: r.netIncomeCommonStockholders ?? null,
     eps: r.basicEPS ?? null,
     interest_expense: r.interestExpense ?? null,
+    sga: r.sellingGeneralAndAdministration ?? null,
   })) : null;
   const bs = rows.some(r => r.totalAssets != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, total_assets: r.totalAssets ?? null,
