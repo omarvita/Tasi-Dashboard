@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 31 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (82 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -112,22 +112,24 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [ ] (low) very old statements still scored without a flag; quote fundamentals carried silently when Yahoo cookie fails.
 - [ ] OWNER 2026-12-05: auto dividends dated on the PAYMENT day → market job stores pay dates (additive `divPay:{fetched,data:{tk:[[exSec,
   paySec]]}}` from v7 `dividendDate` / quoteSummary calendarEvents, accumulated); log counts (unknown whether Yahoo has them for .SR).
-### B3 Portfolio data safety (keep Drive schema; additive fields only)
-- [ ] Auto dividends run BEFORE the Drive merge (phone) → doubled with hand entries from another device (210 vs 109 SAR), pushed to
-  Drive; stale share counts. Run only after this session's merge; apply the [−15,+50] d duplicate window inside the merge (manual wins,
-  auto tombstoned); recompute auto amounts from the merged ledger; `_portV3SaveDiv` replaces a nearby auto entry.
-- [ ] Upload before merge (`_portV3GdSave` 4 s after any change) drops the other device's records from the Drive file → no upload until
-  `_portV3GdLoad` succeeded (or no file); save once after the merge if it changed anything.
-- [ ] Asset-detail row actions use the list POSITION → wrong record deleted (+ tombstoned everywhere) after a merge → pass ids; redraw an
-  open asset window after a merge.
-- [ ] Asset fields (name/target/ticker/ccy/unit/autoGold) follow the whole-file savedAt; cleared fields come back → per-field ts (additive).
-- [ ] JSON backup import undone by the other device → tombstone everything not in the file.
-- [ ] ★ watchlist / price-alert removals never stick across devices → removal tombstones (additive).
-- [ ] CSV same-day buy+sell in newest-first files → buys before sells within a date.
-- [ ] OWNER 2026-12-05: auto dividend entry created when its PAYMENT date ≤ today, dated on it (entitlement still day before ex-date);
-  unknown pay date → ex + own median lag else +21 d, `payEst:true` + note, moved when the real date arrives; existing ex-dated auto entries moved.
-- [ ] (low) alerts list `esc` inside onclick → `_jsArg`; `_appSyncPrefs` after Drive loads; `prefs.myAssets` unused (gold/BTC alerts
-  fire when not held); `sig.v` not checked.
+### B3 Portfolio data safety (keep Drive schema; additive fields only) — [x] ALL DONE v20261206c (agent, merged)
+- `_pv3GdMerged` gate: `_portV3GdSave` uploads only after this session's `_portV3GdLoad` (`_pv3GdLoadRun`, single-flight) merged the Drive
+  copy or found none; the load saves once when `_pv3SyncSig` differs; reset in the connect callback and `_pv3GdTokenLost`; `_portV3GdSaveNow`
+  (☁ Save) merges first, asks before overwriting an unreadable file; `_pv3AfterDriveMerge` → auto dividends, `_appSyncPrefs`, render,
+  `_pv3RedrawOpenAsset`.
+- Auto dividends: `_pv3AutoDivReady` (`!_pv3DriveInUse() || merged`), pure `_pv3AutoDivPass` — PAYMENT DAY: `_pv3PayDateFor` from snapshot
+  `divPay` (±1 d) / own median lag / +21 d (`payEst`, note "≈ estimated payment date"), moves keep id (new ts), never dated in the future,
+  shares the day before the ex-date; `_pv3AutoDivReconcile` (in `_pv3NormalizeAll` and the merge: hand entry within [−15, +50] d of
+  `_pv3AutoEx` wins → auto id to `delDivs`; amount follows the ledger via `sh`). Additive div fields `ex`, `sh`, `payEst`.
+- Asset fields: `_pv3SetField` → `fts` {field: ms} + null clears (only target and fund ticker are editable in the UI); merge per field by
+  newest edit; `createdAt` max. Import: `_pv3ImportReplace` tombstones everything not in the file. CSV: `_pv3CsvSeqs` + `_pv3CsvFixSameDay`.
+  Row actions by id (`_pv3RecIdx`, `_pv3RowLabel`, `data-rid`/`data-did`, modal `data-aid`). Prefs: `_prefsMerge`/`_prefsSig`, localStorage
+  `TASI_prefs_meta`, prefs file fields `watchAdd`/`watchDel`/`alertDel` + alert `ts`. Alerts: `wanted(e, mine, rules, myAssets)`, unknown
+  `sig.v` → `unsupported` + `lastCheck.error`; sw.js `tasi-app-v4`. Old-client check (merge code of 2f5ec89): 9/9.
+- Tests: ledger 131, app_alerts 37. e2e (scratchpad b3/): reviewer's case 210.36 → 108.58 SAR; slow Drive → first upload after the merge;
+  🗑 confirm names the record; 390 px no overflow; XSS none.
+- Known limits: later uploads in a session don't re-read Drive (both devices open at once → last upload wins until the next session
+  merges it back; each device keeps its copy); no Drive reconnect in a session → no auto dividends that session.
 ### B4 Score accuracy (changes scores → regenerate backtest + signals parity)
 - [ ] Live P/E = price ÷ Σ reported EPS → wrong after bonus issues (8010 12.4 vs 18.6; 4004, 4321; 4292 EPS 1000× small) → P/E = cap ÷
   TTM NI like the backtest; PEG growth also bonus-proof.
