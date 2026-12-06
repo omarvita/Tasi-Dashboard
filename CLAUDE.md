@@ -1239,6 +1239,10 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   triggered by the push covers them at once. Tests: tests/universe.test.mjs 47 (real fixtures tests/fixtures/tv_ksa_scan.json +
   sa_tadawul_list.html); data_crypto source check narrowed to snapshot writes. Signals builder with the list: 292 stocks, 45 unranked until
   statements, all 246 Combined reproduced. Guide v3.8 §17 #stock-list. Known: opening a discovered stock before its statements arrive scores
-  it from neutral defaults for that session (pre-existing MORE_TICKERS behaviour). VERIFY: market-data run log "Stock list: TradingView 388
-  stocks · StockAnalysis 383 stocks · 45 discovered…", statements run covers 292 tickers, backtest/signals afterwards OK.
+  it from neutral defaults for that session (pre-existing MORE_TICKERS behaviour).
+  VERIFIED (runs after the deploy): market data "Stock list: TradingView 388 stocks · StockAnalysis 383 stocks · 45 discovered in total · 0 new
+  this run · 99 Nomu listings not added", Tickers 292, quotes/closes 291 (8270 delisted); statements run 292 tickers; signals 11:35 UTC: 292
+  stocks, 291 scored + ranked, Main 272 — all 45 discovered scored; in the Main top 25: 4165 Al Majed for Oud #10 (75, Strong Buy), 1321 East
+  Pipes #13, 1324 Al Rashed #14. Tests CI failed once on a timing flake in the new CAGR equality tests (P and T read Date.now() ms apart) →
+  compared with a 1e-9 tolerance (test-only change, no V bump).
 
