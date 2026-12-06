@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261206h'; // bump this string on every deploy that matters
+  var V='20261206i'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -546,7 +546,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206h · Buffett: "profit every year, rising in most years" now counts in the Buffett score (it passed the backtest test); six more rules from the Buffett book are shown on the Buffett tab as an information-only 📘 Book checklist. Backtest lab: new "at most 3 stocks per sector" rows (not used by the Strategy card) · v20261206g · Radar: when the Strategy card has free slots, the "Next SAR" advice now says to open a new position (the card's best-ranked buy) before adding to a Saudi stock you already hold · v20261206f · Tidier numbers: portfolio totals with thousands separators, alert dates as YYYY-MM-DD, live-record holdings show the company name on a phone, and the statements tab says where its figures come from</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206i · Portfolio CAGR chart: new "+ Dividends" button shows each holding's yearly return with the dividends you received (same method as the price view, so the difference is the dividends); a holding page shows "CAGR + Dividends" too · v20261206h · Buffett: "profit every year, rising in most years" now counts in the Buffett score (it passed the backtest test); six more rules from the Buffett book are shown on the Buffett tab as an information-only 📘 Book checklist. Backtest lab: new "at most 3 stocks per sector" rows (not used by the Strategy card) · v20261206g · Radar: when the Strategy card has free slots, the "Next SAR" advice now says to open a new position (the card's best-ranked buy) before adding to a Saudi stock you already hold</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1825,12 +1825,12 @@ function _portV3CashflowsAndStats(asset) {
   }
   for (const u of dripUnmatched) { totalDivs += u.amt; dripIncome += u.amt; if (u.t >= yearAgo) ttmDivs += u.amt; }
   cfs.sort((a,b)=>a.t-b.t);
-  return { cfs, realized, fees, totalDivs, ttmDivs, dripIncome };
+  return { cfs, realized, fees, totalDivs, ttmDivs, dripIncome, reinvOf };
 }
 
-// Per-asset price CAGR: ((currentPrice / avgCostPerUnit) ^ (1/years)) - 1
-// Annualizes pure price appreciation since first purchase — not money-weighted
-function _portV3AssetCAGR(asset) {
+// Shared base of the two per-asset CAGRs: { ratio = current price ÷ average cost, years since the first
+// recorded transaction, sarPrice } — null when there is no price / cost / history or under 3 months.
+function _pv3CagrBase(asset) {
   const pi = _portV3Price(asset);
   const avg = (asset.holding?.avg || 0) * _pv3Fx(asset);
   const hist = (asset.history || []).slice().sort((a,b)=>(a.d||'').localeCompare(b.d||''));
@@ -1839,7 +1839,52 @@ function _portV3AssetCAGR(asset) {
   if (!first) return null;
   const years = (Date.now() - new Date(first).getTime()) / 31557600000;
   if (years < 90 / 365) return null; // need ≥ 3 months
-  return Math.pow(pi.sarPrice / avg, 1 / years) - 1;
+  return { ratio: pi.sarPrice / avg, years, sarPrice: pi.sarPrice };
+}
+
+// Per-asset price CAGR: ((currentPrice / avgCostPerUnit) ^ (1/years)) - 1
+// Annualizes pure price appreciation since first purchase — not money-weighted
+function _portV3AssetCAGR(asset) {
+  const b = _pv3CagrBase(asset);
+  return b ? Math.pow(b.ratio, 1 / b.years) - 1 : null;
+}
+
+// Dividends that belong to the units you STILL hold (owner 2026-12-06: "CAGR + dividends" — dividend payers
+// looked weak on price alone). Average-cost pool, the same accounting as the cost basis: every dividend's CASH
+// part joins the pool; a ♻ DRIP's reinvested part is already in the value as extra units, so it is kept as
+// `drip` (taken off the cost — not money from your pocket) instead of being counted twice; each sell removes
+// the same fraction of the pool as it removes of the units (and of the cost). A full sale empties it.
+// Same-day order: dividends first (they were earned by the units held before that day's trades). SAR.
+function _pv3DivPool(asset) {
+  const fx = _pv3Fx(asset);
+  const hist = (asset.history || []).filter(h => h && h.d).slice().sort((x, y) => x.d.localeCompare(y.d));
+  const ds = _portV3CashflowsAndStats(asset), reinvOf = ds.reinvOf || new Map();
+  const divs = (asset.dividends || []).filter(d => d && d.d).slice().sort((x, y) => x.d.localeCompare(y.d));
+  const isDrip = h => h.t === 'reinvest' || (!h.t && h.reinvest);
+  let div = 0, drip = 0, prevQty = 0, j = 0;
+  for (const h of hist) {
+    for (; j < divs.length && divs[j].d <= h.d; j++) div += Math.max(0, (divs[j].amount || 0) - (reinvOf.get(divs[j]) || 0));
+    const q = h.qty || 0, dq = q - prevQty;
+    if (dq < -1e-9 && prevQty > 1e-9) { const keep = Math.max(0, 1 + dq / prevQty); div *= keep; drip *= keep; }
+    if (isDrip(h)) { const amt = (+h.reinvestAmt > 0 ? +h.reinvestAmt : (+h.u || 0) * (+h.price || 0)) * fx; if (amt > 0) drip += amt; }
+    prevQty = q;
+  }
+  for (; j < divs.length; j++) div += Math.max(0, (divs[j].amount || 0) - (reinvOf.get(divs[j]) || 0));
+  if (!(prevQty > 1e-9)) { div = 0; drip = 0; }
+  return { div, drip };
+}
+
+// Per-asset CAGR WITH dividends — the SAME method as the price CAGR (current value against average cost, over the
+// years since the first purchase), plus the dividends of the units still held: ratio = price/avg × (value + pool
+// dividends) ÷ value × cost ÷ (cost − DRIP). No dividends and no DRIP → exactly the price CAGR.
+function _portV3AssetCAGRDiv(asset) {
+  const b = _pv3CagrBase(asset); if (!b) return null;
+  const qty = asset.holding?.qty || 0, cost = (asset.holding?.cost || 0) * _pv3Fx(asset), mv = b.sarPrice * qty;
+  if (!(qty > 0) || !(mv > 0) || !(cost > 0)) return null;
+  const p = _pv3DivPool(asset), own = cost - p.drip;
+  if (!(own > 0)) return null;
+  const r = b.ratio * ((mv + p.div) / mv) * (cost / own);
+  return r > 0 ? Math.pow(r, 1 / b.years) - 1 : null;
 }
 
 // Money-weighted IRR (XIRR), dividend- and fee-inclusive, since first purchase
@@ -2335,7 +2380,7 @@ function _portV3UpdateNav(assetId, price, date) {
 function _portV3ExportCSV() {
   if (!portfolioV3?.assets) return;
   const esc = v => { const s = String(v??''); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
-  const header = 'Asset,Name,Type,Qty,AvgCost,Price(SAR),MV(SAR),Cost(SAR),PnL(SAR),PnL%,CAGR%';
+  const header = 'Asset,Name,Type,Qty,AvgCost,Price(SAR),MV(SAR),Cost(SAR),PnL(SAR),PnL%,CAGR%,CAGR+Div%';
   const rows = [header];
   for (const [id, a] of Object.entries(portfolioV3.assets)) {
     const pi = _portV3Price(a);
@@ -2345,8 +2390,8 @@ function _portV3ExportCSV() {
     const mv = pi && qty > 0 ? pi.sarPrice * qty : (a.history?.[a.history.length-1]?.mv || 0) * fx;
     const pnl = mv - cost;
     const pnlPct = cost > 0 ? pnl/cost*100 : 0;
-    const cagr = _portV3AssetCAGR(a);
-    rows.push([id, a.name, a.type, qty, ((a.holding?.avg||0)*fx).toFixed(2), pi?(pi.sarPrice.toFixed(2)):'', mv.toFixed(0), cost.toFixed(0), pnl.toFixed(0), pnlPct.toFixed(1), cagr!=null?(cagr*100).toFixed(1):''].map(esc).join(','));
+    const cagr = _portV3AssetCAGR(a), cagrDiv = _portV3AssetCAGRDiv(a);
+    rows.push([id, a.name, a.type, qty, ((a.holding?.avg||0)*fx).toFixed(2), pi?(pi.sarPrice.toFixed(2)):'', mv.toFixed(0), cost.toFixed(0), pnl.toFixed(0), pnlPct.toFixed(1), cagr!=null?(cagr*100).toFixed(1):'', cagrDiv!=null?(cagrDiv*100).toFixed(1):''].map(esc).join(','));
   }
   const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -2532,12 +2577,13 @@ function _portV3ComputeRows() {
     const pnl = mv - cost;
     const pnlPct = cost > 0 ? pnl / cost * 100 : 0;
     const cagr = _portV3AssetCAGR(a);
+    const cagrDiv = _portV3AssetCAGRDiv(a);
     const ds = _portV3CashflowsAndStats(a);
     const totalReturn = pnl + ds.totalDivs + ds.realized - ds.fees;
     totalMV += mv; totalCost += cost;
     totalDivs += ds.totalDivs; totalTtmDivs += ds.ttmDivs; totalRealized += ds.realized; totalFees += ds.fees;
     if (pi?.dayChangePct != null && qty > 0) { totalDayChange += (pi.dayChangePct / 100) * mv; dayChangeable++; }
-    return { id, a, pi, qty, cost, mv, pnl, pnlPct, cagr, divs: ds.totalDivs, realized: ds.realized, fees: ds.fees, totalReturn };
+    return { id, a, pi, qty, cost, mv, pnl, pnlPct, cagr, cagrDiv, divs: ds.totalDivs, realized: ds.realized, fees: ds.fees, totalReturn };
   }).filter(r => r.mv > 0 || r.cost > 0).sort((a,b) => b.mv - a.mv);
   return { rows, totalMV, totalCost, totalDayChange, dayChangeable, totalDivs, totalTtmDivs, totalRealized, totalFees };
 }
@@ -5542,17 +5588,43 @@ const _pv3BarLabels = { id: 'pv3BarLabels', afterDatasetsDraw(chart, args, o) {
   });
   ctx.restore();
 } };
-// Annualised return per holding as horizontal bars. rows = _portV3ComputeRows().rows with cagr != null, sorted.
+// CAGR chart basis (owner 2026-12-06): price only (default) or + dividends — per device (localStorage
+// tasi_pv3_cagr_div '1'), not Drive. Both use the same method (_portV3AssetCAGR / _portV3AssetCAGRDiv), so the
+// gap between the two views is the dividends.
+function _pv3CagrDiv() { try { return localStorage.getItem('tasi_pv3_cagr_div') === '1'; } catch (e) { return false; } }
+function _pv3CagrKey() { return _pv3CagrDiv() ? 'cagrDiv' : 'cagr'; }
+function _pv3CagrRows(rows) { const k = _pv3CagrKey(); return (rows || []).filter(r => r[k] != null).sort((a, b) => b[k] - a[k]); }
+function _pv3CagrModeHTML(exp) {
+  const on = _pv3CagrDiv();
+  const b = (v, l, tip) => `<button type="button" class="${on === v ? 'on' : ''}" aria-pressed="${on === v}" title="${tip}" onclick="_pv3SetCagrDiv(${v ? 1 : 0}${exp ? ',1' : ''})">${l}</button>`;
+  return `<div class="pv3-rng" data-k="cagr" role="group" aria-label="CAGR basis"><span>Return</span>${b(false, 'Price only', 'Price change per year against your average cost')}${b(true, '+ Dividends', 'Price change plus the dividends you received, per year')}</div>`;
+}
+function _pv3CagrNote(exp, rows) {
+  const faded = 'Faded bars: held under a year — a short period scaled up to a year' + (exp ? '' : ', so the figure can look extreme') + '. Tap a bar to open that holding.';
+  if (!_pv3CagrDiv()) return 'Price change per year since your first purchase, against your average cost (dividends not included — tap <b>+ Dividends</b> to add them). ' + faded;
+  const none = Array.isArray(rows) && rows.length && !rows.some(r => r.cagr != null && r.cagrDiv != null && Math.abs(r.cagrDiv - r.cagr) > 1e-9);
+  return 'Price change <b>plus the dividends you received</b>, per year since your first purchase, against your own money in the holding — the same method as <i>Price only</i>, so the difference between the two views is the dividends. Reinvested (♻ DRIP) dividends count as dividends, not as new money; dividends earned on units you later sold left with them. '
+    + (none ? '<b>No dividends recorded yet</b> — add them in a holding (💰 Dividend) or switch on automatic dividends (⚙ Tools). ' : '') + faded;
+}
+function _pv3SetCagrDiv(on, exp) {
+  try { localStorage.setItem('tasi_pv3_cagr_div', on ? '1' : '0'); } catch (e) {}
+  _portV3DrawCharts();
+  if (exp && document.getElementById('portv3-expand-modal')) _portV3ExpandChart('apr');
+}
+// Annualised return per holding as horizontal bars. rows = _pv3CagrRows(_portV3ComputeRows().rows) (sorted on the chosen basis).
 function _pv3CagrChartConfig(rows, th, big) {
   const phone = window.innerWidth < 640, maxL = big ? (phone ? 20 : 40) : (phone ? 18 : 30);
   const yrs = rows.map(r => _pv3HeldYears(r.a)), short = i => yrs[i] != null && yrs[i] < 1;
-  const pct = rows.map(r => +(r.cagr * 100).toFixed(1));
-  const col = (r, i) => (r.cagr >= 0 ? 'rgba(76,175,80,' : 'rgba(224,82,96,') + (short(i) ? '0.4)' : '0.9)');
+  const withDiv = _pv3CagrDiv(), val = r => withDiv ? r.cagrDiv : r.cagr;
+  const pct = rows.map(r => +(val(r) * 100).toFixed(1));
+  const col = (r, i) => (val(r) >= 0 ? 'rgba(76,175,80,' : 'rgba(224,82,96,') + (short(i) ? '0.4)' : '0.9)');
+  const pf = v => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%/yr';
+  const xLo = Math.min(0, ...pct), xHi = Math.max(0, ...pct), xSpan = (xHi - xLo) || 10;
   const fs = big ? 11 : 10, lab = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
   // Held under a year: second label line "held 6 mo" (the bar is faded) — kept off the value text so it fits a phone.
   return { type: 'bar', plugins: [_pv3BarLabels],
     data: { labels: rows.map((r, i) => { const n = _pv3Trunc(_pv3ChartName(r.a, r.id), maxL); return short(i) ? [n, 'held ' + _pv3HeldTxt(yrs[i])] : n; }),
-      datasets: [{ data: pct, backgroundColor: rows.map(col), borderColor: rows.map(r => r.cagr >= 0 ? th.green : th.red),
+      datasets: [{ data: pct, backgroundColor: rows.map(col), borderColor: rows.map(r => val(r) >= 0 ? th.green : th.red),
         borderWidth: rows.map((r, i) => short(i) ? 1 : 0), borderRadius: 3, maxBarThickness: big ? 22 : 16 }] },
     options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, layout: { padding: { right: 4 } },
       onClick: (e, els) => { if (!els || !els.length) return; const r = rows[els[0].index]; if (!r) return;
@@ -5561,9 +5633,16 @@ function _pv3CagrChartConfig(rows, th, big) {
       plugins: { legend: { display: false },
         pv3BarLabels: { size: fs, color: th.tick, inColor: th.light ? '#111' : '#fff', fmt: lab },
         tooltip: { callbacks: { title: it => it.length ? _pv3ChartName(rows[it[0].dataIndex].a, rows[it[0].dataIndex].id) : '',
-          label: c => 'CAGR ' + (c.parsed.x >= 0 ? '+' : '') + c.parsed.x + '%/yr',
-          afterLabel: c => { const y = yrs[c.dataIndex]; return (y != null ? 'held ' + _pv3HeldTxt(y) + (y < 1 ? ' — a short period, annualised' : '') + '\n' : '') + 'price vs your average cost · tap to open'; } } } },
-      scales: { x: { grace: '28%', ticks: { color: th.tick, font: { size: big ? 11 : 9 }, maxTicksLimit: phone ? 5 : 8, callback: v => v + '%' },
+          label: c => (withDiv ? 'CAGR with dividends ' : 'CAGR (price) ') + (c.parsed.x >= 0 ? '+' : '') + c.parsed.x + '%/yr',
+          afterLabel: c => { const r = rows[c.dataIndex], y = yrs[c.dataIndex];
+            return (withDiv ? 'price only ' + pf(r.cagr) : 'with dividends ' + pf(r.cagrDiv)) + '\n'
+              + (r.divs > 0 ? 'dividends received ' + Math.round(r.divs).toLocaleString('en-US') + ' SAR\n' : '')
+              + (y != null ? 'held ' + _pv3HeldTxt(y) + (y < 1 ? ' — a short period, annualised' : '') + '\n' : '')
+              + (withDiv ? 'price + dividends vs your own money' : 'price vs your average cost') + ' · tap to open'; } } } },
+      // Room for the value labels on BOTH sides of the bars (a label that fits neither outside nor inside a short bar
+      // used to run into the names column): the scale reaches at least 35% of the data range past each end.
+      scales: { x: { suggestedMin: xLo < 0 ? xLo - 0.35 * xSpan : 0, suggestedMax: xHi > 0 ? xHi + 0.35 * xSpan : 0,
+                     ticks: { color: th.tick, font: { size: big ? 11 : 9 }, maxTicksLimit: phone ? 5 : 8, callback: v => Math.round(v * 10) / 10 + '%' },
                      grid: { color: c => c.tick && c.tick.value === 0 ? (th.light ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.35)') : th.grid } },
                 y: { ticks: { color: th.tick, font: { size: big ? 11 : 10 }, autoSkip: false }, grid: { display: false } } } } };
 }
@@ -5613,11 +5692,11 @@ function _pv3RangeChipsHTML(nPoints, expType) {
   const cur = _pv3Range(), opts = _PV3_RANGES.filter(x => !x[2] || x[2] < nPoints);
   if (opts.length < 2) return '';
   const eff = opts.some(o => o[0] === cur) ? cur : 'all';
-  return `<div class="pv3-rng" role="group" aria-label="Chart range"><span>Show</span>${opts.map(([k, l]) => `<button type="button" class="${k === eff ? 'on' : ''}" aria-pressed="${k === eff}" onclick="_pv3SetRange('${k}'${expType ? `,'${expType}'` : ''})">${l}</button>`).join('')}</div>`;
+  return `<div class="pv3-rng" data-k="range" role="group" aria-label="Chart range"><span>Show</span>${opts.map(([k, l]) => `<button type="button" class="${k === eff ? 'on' : ''}" aria-pressed="${k === eff}" onclick="_pv3SetRange('${k}'${expType ? `,'${expType}'` : ''})">${l}</button>`).join('')}</div>`;
 }
 function _pv3SetRange(r, expType) {
   try { localStorage.setItem('tasi_pv3_range', r); } catch (e) {}
-  document.querySelectorAll('.pv3-rng button').forEach(b => { const on = (b.getAttribute('onclick') || '').includes(`'${r}'`); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  document.querySelectorAll('.pv3-rng[data-k="range"] button').forEach(b => { const on = (b.getAttribute('onclick') || '').includes(`'${r}'`); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   _portV3DrawCharts();
   if (expType && document.getElementById('portv3-expand-modal')) _portV3ExpandChart(expType);
 }
@@ -5651,7 +5730,9 @@ function _portV3DrawCharts() {
 
   // 3 ── Annualized return (CAGR) by asset — one horizontal bar per holding, the box grows with the count ──
   const aprEl = document.getElementById('pv3-apr');
-  const aprRows = rows.filter(r => r.cagr != null).sort((a,b) => b.cagr - a.cagr);
+  const aprRows = _pv3CagrRows(rows);
+  const aprMode = document.getElementById('pv3-apr-mode'); if (aprMode) aprMode.innerHTML = _pv3CagrModeHTML(false);
+  const aprNote = document.getElementById('pv3-apr-note'); if (aprNote) aprNote.innerHTML = _pv3CagrNote(false, rows);
   if (aprEl && aprRows.length) {
     if (aprEl.parentElement) aprEl.parentElement.style.height = _pv3BarsHeight(aprRows.length, false) + 'px';
     _portV3Charts.apr = new Chart(aprEl, _pv3CagrChartConfig(aprRows, th, false));
@@ -5715,6 +5796,7 @@ function _portV3AssetDetail(id) {
   const mv = pi && qty > 0 ? pi.sarPrice * qty : (a.history?.[a.history.length-1]?.mv || 0) * fx;
   const pnl = mv - cost, pnlPct = cost > 0 ? pnl/cost*100 : 0;
   const cagr = _portV3AssetCAGR(a);
+  const cagrDiv = _portV3AssetCAGRDiv(a);
   const xirr = _portV3AssetXIRR(a, mv);
   const hist = (a.history || []).slice().sort((x,y)=>(x.d||'').localeCompare(y.d||''));
   const divs = a.dividends || [];
@@ -5796,6 +5878,7 @@ function _portV3AssetDetail(id) {
           ${realized!=0?stat('Realized P&amp;L', (realized>=0?'+':'')+fmt(realized)+' SAR', realized>=0?'var(--green)':'var(--red)', 'Profit/loss booked on units already sold'):''}
           ${feesPaid>0?stat('Fees Paid', fmt(feesPaid)+' SAR', 'var(--tx2)', 'Total brokerage fees recorded'):''}
           ${stat('Price CAGR', cagr!=null?(cagr*100).toFixed(1)+'%/yr':'—', cagrC, 'Annualized share-price return: (currentPrice / avgCost)^(1/years) − 1. Pure price appreciation since first purchase, ignoring dividends and timing of additional buys.')}
+          ${cagrDiv!=null&&cagr!=null&&Math.abs(cagrDiv-cagr)>1e-9?stat('CAGR + Dividends', (cagrDiv*100).toFixed(1)+'%/yr', cagrDiv>=0?'var(--green)':'var(--red)', 'Same method as Price CAGR plus the dividends of the units you still hold: (value + those dividends) ÷ your own money in the holding, per year since your first purchase. ♻ DRIP counts as dividends, not new money. The gap to Price CAGR is the dividends.'):''}
           ${xirr!=null?stat('Total CAGR', (xirr*100).toFixed(1)+'%/yr', xirr>=0?'var(--green)':'var(--red)', 'Money-weighted IRR (XIRR) including dividends and fees. Reflects actual cash-flow timing across all purchases, sales, and income.'):''}
           ${stat('Avg Cost', fx!==1?(a.holding?.avg||0).toFixed(2)+' '+(a.ccy||'USD'):avgSar.toFixed(2)+' SAR', '', fx!==1?'= '+avgSar.toFixed(2)+' SAR at '+fx+' (pegged)':'')}
           ${stat('Price', pi?(fx!==1&&pi.usdPrice?pi.usdPrice.toFixed(2)+' '+(a.ccy||'USD'):pi.sarPrice.toFixed(2)+' SAR'):'—', '', fx!==1&&pi?.usdPrice?'= '+pi.sarPrice.toFixed(2)+' SAR at fx '+fx:'')}
@@ -6505,7 +6588,7 @@ function _portV3ExpandChart(type, id) {
   if (timeType) {
     ts = _portV3TimeSeries();
     if (ts.months.length) { ts.mv[ts.mv.length-1] = Math.round(C.totalMV); ts.cost[ts.cost.length-1] = Math.round(C.totalCost); }
-  } else if (type === 'apr') aprRows = C.rows.filter(r => r.cagr != null).sort((a,b) => b.cagr - a.cagr);
+  } else if (type === 'apr') aprRows = _pv3CagrRows(C.rows);
   else if (type === 'alloc') {
     const ar = C.rows.filter(r => r.mv > 0).sort((x, y) => y.mv - x.mv);
     donut = { L: ar.map(r => _pv3ChartName(r.a, r.id)), V: ar.map(r => Math.round(r.mv)), C: ar.map((_, i) => _PV3_PALETTE[i % _PV3_PALETTE.length]), T: C.totalMV };
@@ -6514,7 +6597,7 @@ function _portV3ExpandChart(type, id) {
   }
   const canvas = '<canvas id="pv3-expand-canvas"></canvas>';
   let body;
-  if (aprRows) body = `<div style="position:relative;height:${_pv3BarsHeight(aprRows.length, true)}px;min-height:calc(100% - 44px)">${canvas}</div><div class="pv3-cnote">Price change per year since your first purchase, against your average cost (dividends not included). Faded bars: held under a year — a short period scaled up to a year. Tap a bar to open that holding.</div>`;
+  if (aprRows) body = `<div style="margin-bottom:8px">${_pv3CagrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(aprRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote">${_pv3CagrNote(true)}</div>`;
   else if (donut) body = `<div class="pv3-donut big"><div class="pv3-donut-c">${canvas}</div><div class="pv3-leg" data-leg="exp">${_pv3LegendHTML('exp', donut.L, donut.V, donut.C, donut.T, true)}</div></div>`;
   else body = `<div style="display:flex;flex-direction:column;gap:8px;height:100%">${timeType && ts ? _pv3RangeChipsHTML(ts.months.length, type) : ''}<div style="position:relative;flex:1 1 auto;min-height:0">${canvas}</div></div>`;
   const html = `<div class="mo" id="portv3-expand-modal" onclick="if(event.target===this)this.remove()" style="z-index:1300">
@@ -9193,7 +9276,7 @@ function renderPortfolioV3HTML() {
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="mil">📈 Portfolio Performance</span><div style="display:flex;gap:3px;align-items:center">${bmBtn('tasi','TASI')}${bmBtn('spy','S&P500')}${bmBtn('none','Off')}<button onclick="_portV3ExpandChart('perf')" class="pv3-xbtn" style="margin-left:4px" aria-label="Enlarge performance chart">⛶</button></div></div><div style="height:220px"><canvas id="pv3-perf"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Return on Cost (over time)</span><button onclick="_portV3ExpandChart('cumret')" class="pv3-xbtn" aria-label="Enlarge return chart">⛶</button></div><div style="height:200px"><canvas id="pv3-cumret"></canvas></div></div>
     <div class="mi" style="padding:10px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📉 Drawdown</span><button onclick="_portV3ExpandChart('drawdown')" class="pv3-xbtn" aria-label="Enlarge drawdown chart">⛶</button></div><div style="height:200px"><canvas id="pv3-drawdown"></canvas></div></div>
-    <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" class="pv3-xbtn" aria-label="Enlarge CAGR chart">⛶</button></div><div style="height:170px;position:relative"><canvas id="pv3-apr"></canvas></div><div class="pv3-cnote">Price change per year since your first purchase, against your average cost (dividends not included). Faded bars: held under a year — a short period scaled up to a year, so the figure can look extreme. Tap a bar to open that holding.</div></div>
+    <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" class="pv3-xbtn" aria-label="Enlarge CAGR chart">⛶</button></div><div id="pv3-apr-mode" style="margin-bottom:6px">${_pv3CagrModeHTML(false)}</div><div style="height:170px;position:relative"><canvas id="pv3-apr"></canvas></div><div class="pv3-cnote" id="pv3-apr-note">${_pv3CagrNote(false)}</div></div>
   </div>`;
   P.income += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px">
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" class="pv3-xbtn" aria-label="Enlarge dividend chart">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
