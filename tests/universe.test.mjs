@@ -111,7 +111,7 @@ for (const [c, wrong] of [['4011', 'Dur Hospitality'], ['4031', 'Saudi Chemical 
 
 // the data job's "already listed" set = the page's stock DEFINITIONS, never any code mentioned in a comment
 const job = fs.readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8');
-ok(/await updateUniverse\(definedTickers\(\)\)/.test(job) && /function definedTickers\(\)[\s\S]{0,400}\\\{t:"/.test(job), 'data job: discovery compares with the page\'s stock definitions only (a code in a comment never counts as listed)');
+ok(/definedList = definedTickers\(\)/.test(job) && /await updateUniverse\(definedList\)/.test(job) && /function definedTickers\(\)[\s\S]{0,400}\\\{t:"/.test(job), 'data job: discovery compares with the page\'s stock definitions only (a code in a comment never counts as listed)');
 console.log(`universe tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
 export default { pass, fail };
