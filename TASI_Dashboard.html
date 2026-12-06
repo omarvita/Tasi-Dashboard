@@ -7317,6 +7317,9 @@ async function fetchYahooTimeseries(ticker, period) {
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
+    // Ordinary shareholders' share + minority interests (2026-12-05; mirrors scripts/fetch_statements.mjs, additive):
+    // _rowNIc / _rowEqC / _rowMinority fall back to the totals when absent.
+    `${prefix}NetIncomeCommonStockholders`, `${prefix}CommonStockEquity`, `${prefix}MinorityInterest`,
   ].join(',');
   const url = `https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(ticker)}?type=${metrics}&period1=1388534400&period2=1900000000`;
   try {
@@ -7361,6 +7364,7 @@ function parseYahooTimeseries(data, period) {
     ebitda: r.ebitda ?? ((r.operatingIncome != null && r.depreciationAndAmortization != null)
       ? r.operatingIncome + Math.abs(r.depreciationAndAmortization) : null),
     operating_income: r.operatingIncome ?? null, net_income: r.netIncome ?? null,
+    net_income_common: r.netIncomeCommonStockholders ?? null,
     eps: r.basicEPS ?? null,
     interest_expense: r.interestExpense ?? null,
   })) : null;
@@ -7368,6 +7372,8 @@ function parseYahooTimeseries(data, period) {
     fiscal_date: r.fiscal_date, total_assets: r.totalAssets ?? null,
     total_liabilities: r.totalLiabilitiesNetMinorityInterest ?? null,
     total_equity: r.stockholdersEquity ?? null,
+    common_equity: r.commonStockEquity ?? null,
+    minority_interest: r.minorityInterest ?? null,
     cash_and_equivalents: r.cashAndCashEquivalents ?? null,
     long_term_debt: r.longTermDebt ?? null,
     // CurrentDebt excludes leases (matches LongTermDebt, which also excludes them);
@@ -7411,6 +7417,7 @@ function parseYahooFinancials(summary, period) {
     ebitda:           r.ebitda?.raw       ?? null,
     operating_income: r.ebit?.raw         ?? null,
     net_income:       r.netIncome?.raw    ?? null,
+    net_income_common: r.netIncomeApplicableToCommonShares?.raw ?? null,
     eps:              r.basicEPS?.raw     ?? null,
   })) : null;
   const bs = bsArr.length ? bsArr.map(r => ({
@@ -7418,6 +7425,7 @@ function parseYahooFinancials(summary, period) {
     total_assets:         r.totalAssets?.raw              ?? null,
     total_liabilities:    r.totalLiab?.raw                ?? null,
     total_equity:         r.totalStockholderEquity?.raw   ?? null,
+    minority_interest:    r.minorityInterest?.raw         ?? null,
     cash_and_equivalents: r.cash?.raw                     ?? null,
     long_term_debt:       r.longTermDebt?.raw             ?? null,
     short_term_debt:      r.shortLongTermDebt?.raw ?? r.shortTermDebt?.raw ?? null,
@@ -7548,8 +7556,10 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // Method version of a cached DCF result (additive field dcfResult.ver). v2 (2026-12-02): cost of equity
 // uses the stock's own beta vs TASI for EVERY stock (was Yahoo's S&P-500 beta only for stocks that had been
 // opened) — results cached under an older method are recomputed, never reused. v3 (2026-12-04): that beta is
-// read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed).
-const DCF_VER = 3;
+// read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed). v4 (2026-12-05): bonus-proof
+// EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
+// equity deducted, newest balance sheet, no net-cash credit for banks/insurers.
+const DCF_VER = 4;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
@@ -10444,13 +10454,14 @@ function _cycleMetrics(d){
   const aIS = d.rawTwelveData?.annual?.is, aBS = d.rawTwelveData?.annual?.bs;
   if (!Array.isArray(aIS) || aIS.length < 2) return null;
   const eqByYear = {};
-  (aBS || []).forEach(r => { const y=(r.fiscal_date||r.date||'').slice(0,4); const eq=parseFloat(r.total_equity); if (y && eq>0) eqByYear[y]=eq; });
+  const eqCommon = {};   // years whose equity is the COMMON equity → ROE on common net income (same basis)
+  (aBS || []).forEach(r => { const y=(r.fiscal_date||r.date||'').slice(0,4); const eq=_rowEqC(r); if (y && eq>0) { eqByYear[y]=eq; if (_num(r.common_equity)!=null && eq===_num(r.common_equity)) eqCommon[y]=true; } });
   const roes=[], npms=[];
   for (const r of aIS.slice(0,5)) {
     const y=(r.fiscal_date||r.date||'').slice(0,4);
     const ni=parseFloat(r.net_income), rev=parseFloat(r.revenue), eq=eqByYear[y];
     if (isFinite(ni) && rev>0) npms.push(ni/rev);
-    if (isFinite(ni) && eq>0)  roes.push(ni/eq);
+    const nic=eqCommon[y] ? _rowNIc(r) : ni; if (nic!=null && isFinite(nic) && eq>0)  roes.push(nic/eq);   // ROE on ordinary shareholders (like the live ROE)
   }
   const med = arr => { if (!arr.length) return null; const s=[...arr].sort((a,b)=>a-b); const m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; };
   const roe = roes.length>=2 ? med(roes) : null, npm = npms.length>=2 ? med(npms) : null;
@@ -10656,7 +10667,7 @@ function _normalizedEarnings(d){
   if (!Array.isArray(aIS)) return null;
   const seen = new Set(), rows = [];
   for (const r of [...aIS].sort((a, b) => String(b?.fiscal_date || '').localeCompare(String(a?.fiscal_date || '')))) {
-    const y = String(r?.fiscal_date || '').slice(0, 4), ni = _num(r?.net_income);
+    const y = String(r?.fiscal_date || '').slice(0, 4), ni = _rowNIc(r);   // ordinary shareholders (_rowNIc)
     if (!/^\d{4}$/.test(y) || ni == null || seen.has(y)) continue;
     seen.add(y); rows.push({ y:+y, ni, eps:_num(r?.eps) });
     if (rows.length === 5) break;
@@ -10987,6 +10998,8 @@ function scoreFundamental(d){
   else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
   { const _pr = _peUnreliable(d, peS, _nrm); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
 
+  // Negative (or zero) common equity: no P/B — and never a "below book" bargain (it used to be scored on seed values).
+  if(pb==null && d.negEquity) add("P/B Ratio","neg. equity",0,"Negative book value — no P/B credit","Liabilities exceed assets on the latest balance sheet, so there is no positive book value to compare the price with. No P/B points are given; the leverage criterion scores the negative equity as its worst band.");
   if(pb!=null){
     if(pb<1)add("P/B Ratio",pb.toFixed(2),+16,"Trading below book value","You buy SAR 1 of net assets for less than SAR 1 — classic deep value. Strong asset protection on your downside. Check asset quality: cash and receivables are high quality, while property and equipment are less liquid. Rare on TASI and worth investigating carefully.");
     else if(pb<1.5)add("P/B Ratio",pb.toFixed(2),+10,"Modest premium to book value","Small premium over accounting net assets. Provides reasonable asset backing. Most appropriate for banks, real estate, and insurance companies where book value closely represents intrinsic value. Comfortable margin of safety on the downside.");
@@ -10998,7 +11011,9 @@ function scoreFundamental(d){
   // Cyclical sectors are scored on the through-cycle median ROE so a trough/peak year
   // doesn't misrate them; everyone else on the latest TTM ROE. isFinite guards a NaN ROE
   // from silently falling through to the most-negative band.
-  const roeEff = (_cyc && _cyc.roe!=null) ? _cyc.roe : roe;
+  // Negative equity: ROE is not meaningful (a loss on negative equity reads as a high positive ROE) → n/a, also through the cycle.
+  const roeEff = d.negEquity ? null : ((_cyc && _cyc.roe!=null) ? _cyc.roe : roe);
+  if(d.negEquity) add("ROE","n/a (neg. equity)",0,"No ROE — negative equity","Return on equity is not meaningful when equity is negative (a loss divided by negative equity would read as a high ROE). Not scored here; the leverage criterion scores the negative equity as its worst band.");
   if(Number.isFinite(roeEff)){
     const _rt = (_cyc && _cyc.roe!=null) ? ` (${_cyc.years}y avg)` : '';
     const _rc = (_cyc && _cyc.roe!=null) ? ` Scored on the ${_cyc.years}-year through-cycle average (${(roeEff*100).toFixed(1)}%), not the latest year, because ${d.sector} returns swing with the commodity cycle.` : '';
@@ -11027,7 +11042,10 @@ function scoreFundamental(d){
   // Debt capacity (net debt/EBITDA + interest cover) from statements; banks/insurers n/a.
   const _lev = (d.sector==='Banking'||d.sector==='Insurance') ? null : _leverageCapacity(_debtMetrics(d), d.sector);
   const _LEV_F = [0, 12, 7, 2, -8, -14];   // by capacity tier 1…5 — same scale as the D/E bands
-  if(de!=null){
+  if(d.negEquity){
+    // Negative equity = the worst leverage band, whatever the debt lines say (it used to read as "no data").
+    add("Leverage","neg. equity",-14,"Negative equity — liabilities exceed assets","The latest balance sheet shows negative (or zero) shareholders' equity: accumulated losses have wiped out the capital. That is the most extreme form of leverage — lenders and other creditors own more than the company's assets — so this criterion gets its worst band. Check for a recapitalisation plan, rights issue or going-concern note before buying.");
+  } else if(de!=null){
     // Regulated/capital-intensive sectors carry higher debt by design (contracted or
     // regulated revenue services it), so widen their band edges instead of penalising
     // them on the same scale as an asset-light business.
@@ -11155,7 +11173,8 @@ function scoreBuffett(d){
   const npmT=isReit?0.35:0.12,deT=(isReit?120:70)*(_DE_TOLERANCE[d.sector]||1),dyT=isReit?0.045:0.025,pbT=isReit?1.3:2.5;
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → latest TTM).
   const _cycB = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
-  const roeEff = (_cycB && _cycB.roe!=null) ? _cycB.roe : roe;
+  // Negative equity: no meaningful ROE (n/a, also through the cycle) — scored like missing ROE.
+  const roeEff = d.negEquity ? null : ((_cycB && _cycB.roe!=null) ? _cycB.roe : roe);
   const npmEff = (_cycB && _cycB.npm!=null) ? _cycB.npm : npm;
   const _rcB = (_cycB && _cycB.roe!=null) ? ` Through-cycle ${_cycB.years}-year median ROE used (${(roeEff*100).toFixed(1)}%) — Buffett judges cyclical businesses across the whole cycle, not at a single peak or trough.` : '';
   const _ncB = (_cycB && _cycB.npm!=null) ? ` Through-cycle ${_cycB.years}-year median margin used (${(npmEff*100).toFixed(1)}%).` : '';
@@ -11164,7 +11183,11 @@ function scoreBuffett(d){
 
   // ── ROE: most important criterion ── (isFinite guards a NaN from falling through to −22)
   crit.highROE=Number.isFinite(roeEff)&&roeEff>=roeT;
-  if(!Number.isFinite(roeEff)){
+  if(!Number.isFinite(roeEff) && d.negEquity){
+    add("ROE (Return on Equity)","n/a (neg. equity)",-5,"Negative equity — ROE not meaningful.",
+      "Shareholders' equity is negative on the latest balance sheet, so return on equity cannot be measured (a loss divided by negative equity would read as a high ROE). Scored like missing ROE; the debt criterion scores the negative equity as its worst band.",
+      "highROE");
+  } else if(!Number.isFinite(roeEff)){
     add("ROE (Return on Equity)","Missing",-5,"No ROE data — cannot assess capital efficiency.",
       "Buffett's Book Chapter 4: 'We look for companies with consistently high returns on equity.' Without ROE data we cannot determine if management is a skilled allocator of capital. Treat as significant data gap and investigate company filings directly.",null);
   } else if(roeEff>0.30){
@@ -11235,7 +11258,13 @@ function scoreBuffett(d){
   const _levB = (d.sector==='Banking'||d.sector==='Insurance') ? null : _leverageCapacity(_debtMetrics(d), d.sector);
   const _LEV_B = [0, 16, 10, 4, -10, -18];   // by capacity tier 1…5 — same scale as the D/E bands
   let _dB = null; const _dAdd = (label,raw,delta,why,detail,key) => { _dB = {label,raw,delta,why,detail,key}; };
-  if(de==null && _levB){
+  if(d.negEquity){
+    // Negative equity = the worst debt band (it used to read as "no D/E data" — or as the seed table's D/E).
+    add("Debt / Equity Ratio","neg. equity",-18,"Negative equity: liabilities exceed assets. Buffett would not invest.",
+      "Accumulated losses have wiped out the shareholders' capital — creditors own more than the company's assets. That is the extreme of financial weakness Buffett avoids: the business depends on lenders' patience or a recapitalisation (often a dilutive rights issue). Scored as the worst debt band.",
+      null);
+    crit.lowDebt = false;
+  } else if(de==null && _levB){
     const capD=_LEV_B[_levB.tier];
     add("Debt capacity","D/E n/a",capD,`Debt capacity — ${_levCapText(_levB)}`,"No debt-to-equity figure is available, so Buffett's debt test is judged on whether earnings comfortably carry the debt."+_levCapDetail(_levB,null,capD,d.sector),null);
     crit.lowDebt = capD>0;
@@ -11315,6 +11344,11 @@ function scoreBuffett(d){
 
   // ── P/B ──
   crit.belowBook=(pb!=null&&pb<pbT);
+  if(pb==null && d.negEquity){
+    add("P/B Ratio","neg. equity",0,"Negative book value — no P/B credit.",
+      "There is no positive book value to pay a discount or premium to. No P/B points; the debt criterion carries the penalty.",
+      null);
+  }
   if(pb!=null){
     if(pb<0.8){
       add("P/B Ratio",pb.toFixed(2),+12,"Below book: paying less than asset value. Classic Graham value.",
@@ -11526,7 +11560,11 @@ function scorePEG(pe,eg,annIS,sector){
   // used to fall silently back to single-year eg, bypassing the cyclical guard below.
   let cagrOk = false, turnaround = false;
   if (annIS?.length >= 3) {
-    const eps0 = parseFloat(annIS[0]?.eps), eps2 = parseFloat(annIS[2]?.eps);
+    // Growth of NET INCOME of ordinary shareholders (_rowNIc), not of reported EPS: EPS before a bonus issue is not
+    // restated in the data, so a bonus between the two years read as an earnings fall (2026-12-05 review). Rows
+    // without net income fall back to EPS.
+    const ni0 = _rowNIc(annIS[0]), ni2 = _rowNIc(annIS[2]), useNI = ni0 != null && ni2 != null;
+    const eps0 = useNI ? ni0 : parseFloat(annIS[0]?.eps), eps2 = useNI ? ni2 : parseFloat(annIS[2]?.eps);
     if (!isNaN(eps0) && !isNaN(eps2) && eps2 > 0 && eps0 > 0) {
       // 2-year CAGR (annIS[0] → annIS[2]). The exponent uses the ACTUAL span between the two
       // period-end dates: with a missing fiscal year annIS[2] is 3 years back, and dividing by
@@ -11544,8 +11582,8 @@ function scorePEG(pe,eg,annIS,sector){
   // (EPS two years ago ≤ 0) is neutral for every sector for the same reason.
   if (turnaround || (_PEG_CYCLICAL.has(sector) && !cagrOk)) {
     const why = turnaround
-      ? `EPS two years ago was ≤ 0 — growth off a loss base is not a usable PEG input (turnaround); scored neutral`
-      : `Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need 3 annual years with positive EPS for a 2-yr CAGR`;
+      ? `Earnings two years ago were ≤ 0 — growth off a loss base is not a usable PEG input (turnaround); scored neutral`
+      : `Cyclical sector (${sector||'?'}) — single-year earnings growth unreliable; need 3 annual years with positive earnings for a 2-yr CAGR`;
     return {score:50, peg:null, steps:[{label:"PEG Ratio",raw:"N/A",delta:0,why}]};
   }
   // Cap growth at 25% — Saudi banks/telecoms rarely sustain above this;
@@ -11611,6 +11649,80 @@ function _isQuarterlySeq(dates){
   return span >= 230 && span <= 320;
 }
 
+// ── Statement row helpers for ORDINARY shareholders (2026-12-05) ──
+// Yahoo's NetIncome / StockholdersEquity include what belongs to holders of bank Tier-1 sukuk and other perpetual
+// equity instruments (e.g. SEC's ~SAR 168 bn government mudaraba): NI ÷ (EPS × shares) read 1.06–1.18 for banks and
+// 3.24 for SEC. The statements job now also stores NetIncomeCommonStockholders (net_income_common), CommonStockEquity
+// (common_equity) and MinorityInterest (minority_interest) — additive fields; rows without them (older snapshots,
+// StockAnalysis-filled periods) fall back to the total figures, i.e. exactly the old behaviour.
+// Net income attributable to ordinary shareholders; a common figure > 80 % away from net income is a data error → ignored.
+function _rowNIc(r){
+  const ni = _num(r?.net_income), nc = _num(r?.net_income_common);
+  if (nc == null) return ni;
+  if (ni == null || ni === 0) return nc;
+  return Math.abs(nc - ni) <= 0.8 * Math.abs(ni) ? nc : ni;
+}
+// Equity of ordinary shareholders: common equity when present and plausible (≤ total, ≥ 20 % of it), else total equity.
+function _rowEqC(r){
+  const te = _num(r?.total_equity), ce = _num(r?.common_equity);
+  if (ce == null) return te;
+  if (te == null) return ce;
+  if (te > 0) return (ce <= te * 1.02 && ce >= te * 0.2) ? ce : te;
+  return ce <= te + Math.abs(te) * 0.02 ? ce : te;   // negative total equity: common can only be lower
+}
+// Non-common equity (Tier-1 sukuk, perpetual / preferred instruments) = total − common equity (≥ 0) — a claim ahead of
+// ordinary shareholders, counted with net debt in the fair-value models.
+function _rowNonCommonEq(r){
+  const te = _num(r?.total_equity), ce = _rowEqC(r);
+  return (te != null && ce != null && te - ce > 0) ? te - ce : 0;
+}
+// Minority (non-controlling) interests: Yahoo's MinorityInterest, else total assets − liabilities (Yahoo's line is net of
+// minorities) − stockholders' equity when that is a plausible positive amount (0.1 %–50 % of assets); 0 when the row says
+// none; null when the row cannot tell.
+function _rowMinority(r){
+  const mi = _num(r?.minority_interest);
+  if (mi != null) return mi > 0 ? mi : 0;
+  const ta = _num(r?.total_assets), tl = _num(r?.total_liabilities), te = _num(r?.total_equity);
+  if (!(ta > 0) || tl == null || te == null) return null;
+  const x = ta - tl - te;
+  return (x > ta * 0.001 && x < ta * 0.5) ? x : 0;
+}
+// Newest balance-sheet row — quarterly or annual, whichever ends later (a quarterly balance sheet published after the
+// last annual report wins; the annual row wins a tie, it is usually more complete) — for which ok(row) holds.
+function _newestBS(annual, quarterly, ok){
+  let best = null, bt = -Infinity;
+  for (const rows of [annual?.bs, quarterly?.bs]) {
+    if (!Array.isArray(rows)) continue;
+    for (const r of rows) { if (!r || (ok && !ok(r))) continue; const t = _rowTime(r); if (t != null && t > bt) { best = r; bt = t; } }
+  }
+  return best;
+}
+// Half-year filers: do the year-end rows of the half-year cache hold the FULL YEAR ('cum') or the standalone second half
+// ('sep')? Tested against the ANNUAL report of the same date: FY ≈ that row → 'cum'; FY ≈ that row + the first half of the
+// same fiscal year (150–210 days earlier) → 'sep'. Revenue first, then net income (a few REITs report revenue on a different
+// basis in the annual report). Decisive only when the better match is within 10 % of FY and the other at least twice and
+// 5 points further off; the newest such year-end row decides. null = no annual report to test against (caller falls back).
+// All 24 half-year filers of 2026-12-05 read 'sep' (H1 + H2 = FY), e.g. 9641 31.3 + 49.8 = 81.1 M SAR revenue FY2025.
+function _semiStyle(qIS, aIS){
+  if (!Array.isArray(qIS) || !Array.isArray(aIS) || !aIS.length) return null;
+  const ym = r => String(r?.fiscal_date ?? r?.date ?? '').slice(0, 7);
+  const ann = new Map(); for (const r of aIS) { const k = ym(r); if (k && !ann.has(k)) ann.set(k, r); }
+  const DAY = 864e5;
+  for (let i = 0; i < Math.min(qIS.length, 8); i++) {
+    const A = ann.get(ym(qIS[i])); if (!A) continue;
+    const tYE = _rowTime(qIS[i]); if (tYE == null) continue;
+    const h1 = qIS.slice(i + 1).find(r => { const t = _rowTime(r); return t != null && tYE - t >= 150 * DAY && tYE - t <= 210 * DAY; });
+    for (const f of ['revenue', 'net_income']) {
+      const fy = _num(A[f]), ye = _num(qIS[i][f]), h = h1 ? _num(h1[f]) : null;
+      if (fy == null || fy === 0 || ye == null) continue;
+      const eC = Math.abs(ye - fy) / Math.abs(fy), eS = h == null ? Infinity : Math.abs(ye + h - fy) / Math.abs(fy);
+      const lo = Math.min(eC, eS), hi = Math.max(eC, eS);
+      if (lo <= 0.10 && hi >= 2 * lo && hi - lo >= 0.05) return eC < eS ? 'cum' : 'sep';
+    }
+  }
+  return null;
+}
+
 function deriveMetricsFromStatements(annual, quarterly){
   const out = {};
   const aIS = annual?.is, aBS = annual?.bs, aCF = annual?.cf;
@@ -11627,7 +11739,7 @@ function deriveMetricsFromStatements(annual, quarterly){
   // sent them to the 4-quarter sums (TTM ×2 standalone / ×3 cumulative).
   const qIS4 = Array.isArray(qIS) && _isQuarterlySeq(qIS.map(r => r?.fiscal_date));
   const qCF4 = Array.isArray(qCF) && _isQuarterlySeq(qCF.map(r => r?.fiscal_date));
-  let semiAnnual = false, saSrcMonth = 0, isCumulStyle = false;
+  let semiAnnual = false, latestYE = false, isCumulStyle = false;
   if (Array.isArray(qIS) && qIS.length >= 2 && !qIS4) {
     const _mo = (a, b) => Math.abs(new Date(a) - new Date(b)) / (1000*60*60*24*30.44);
     const d0 = qIS[0]?.fiscal_date, d1 = qIS[1]?.fiscal_date, d2 = qIS[2]?.fiscal_date;
@@ -11640,82 +11752,133 @@ function deriveMetricsFromStatements(annual, quarterly){
       if (semiAnnual && d2) { const g12 = _mo(d1, d2); if (!(g12 >= 4.5 && g12 <= 7.5)) semiAnnual = false; }
     }
     if (semiAnnual) {
-      saSrcMonth = parseInt((qIS[0]?.fiscal_date || '').slice(5, 7)); // month of most-recent period
-      // Detect cumulative vs period reporting style using revenue:
-      //   Cumulative (IFRS standard for Saudi interim reports):
-      //     Jun row = H1 (6 months), Dec row = FY (12 months) → Dec ≈ 2× Jun
-      //   Period / standalone:
-      //     Jun row = H1 (6 months), Dec row = H2 (6 months) → Dec ≈ Jun
-      // The test must run for BOTH orderings — a standalone reporter whose LATEST row is
-      // December would otherwise have its H2-only row treated as a full year (TTM halved).
-      if ((saSrcMonth === 6 || saSrcMonth === 12) && qIS.length >= 2) {
+      // Fiscal year-end month(s) from the annual rows (December when there are none). The newest row either
+      // ends a fiscal year (H2 / FY) or is the first half (H1); any other month = quarterly rows with gaps.
+      const yeM = new Set((Array.isArray(aIS) ? aIS : []).map(r => String(r?.fiscal_date || '').slice(5, 7)).filter(m => /^\d\d$/.test(m)));
+      if (!yeM.size) yeM.add('12');
+      const m0 = String(qIS[0]?.fiscal_date || '').slice(5, 7);
+      const midM = new Set([...yeM].map(m => String(((+m + 5) % 12) + 1).padStart(2, '0')));
+      latestYE = yeM.has(m0);
+      if (!latestYE && !midM.has(m0)) semiAnnual = false;
+    }
+    if (semiAnnual) {
+      // Reporting style of the year-end rows in this half-year cache: the full year (cumulative, FY) or the
+      // standalone second half (H2)? Decided against the ANNUAL report of the same date (_semiStyle: FY ≈ that
+      // row → cumulative; FY ≈ that row + the same year's first half → standalone). Only without a matching
+      // annual report the old size test runs (year-end row ≈ 2× the half-year row → cumulative, ≈ 1× →
+      // standalone). That test alone compared December with the FOLLOWING June and misread growing / seasonal
+      // standalone filers (9641: TTM net income 11.0 M instead of 20.1 M, 2026-12-05 review).
+      const style = _semiStyle(qIS, aIS);
+      if (style) isCumulStyle = style === 'cum';
+      else {
         const r0 = _num(qIS[0].revenue), r1 = _num(qIS[1].revenue);
         if (r0 > 0 && r1 > 0) {
-          const ratio = saSrcMonth === 6 ? r1 / r0 : r0 / r1;   // always Dec ÷ Jun
-          if (ratio > 1.65) isCumulStyle = true;       // Dec clearly covers 12 months (FY)
-          else if (ratio < 1.30) isCumulStyle = false;  // Dec is standalone H2 — sum H1+H2
+          const ratio = latestYE ? r0 / r1 : r1 / r0;   // always year-end row ÷ half-year row
+          if (ratio > 1.65) isCumulStyle = true;       // year-end row clearly covers 12 months (FY)
+          else if (ratio < 1.30) isCumulStyle = false;  // year-end row is a standalone H2 — sum H1+H2
           else semiAnnual = false;                       // ambiguous — fall back to annual FY
-        } else if (saSrcMonth === 12) {
-          isCumulStyle = true;   // no revenue to test — keep the IFRS-standard assumption (Dec = FY)
+        } else if (latestYE) {
+          isCumulStyle = true;   // no revenue to test — keep the IFRS-standard assumption (year-end row = FY)
         }
       }
     }
   }
 
-  // Helper: extract a TTM-equivalent value for `field` from semi-annual rows.
-  //   Dec row most recent → it already covers 12 months (use directly).
-  //   Jun row most recent + Dec prior row:
-  //     cumulative style → prior Dec row is the FY (12 months); use it as proxy.
-  //     period style     → Jun + Dec = H1 + H2 = 12 months; sum them.
-  //   Jun row only → annualize (×2); labelled so the UI shows the approximation.
+  // Helper: extract a TTM-equivalent value from semi-annual rows (get = row → number).
+  //   Year-end row most recent → cumulative: it covers 12 months; standalone: H2 + prior H1.
+  //   First-half row most recent + prior year-end row:
+  //     cumulative style → prior year-end row is the FY (12 months); use it as proxy.
+  //     period style     → H1 + H2 = 12 months; sum them.
+  //   H1 row only → annualize (×2); labelled so the UI shows the approximation.
   const _saP0 = (qIS?.[0]?.fiscal_date || '').slice(0, 7), _saP1 = (qIS?.[1]?.fiscal_date || '').slice(0, 7);
   function saVal(rows, field) {
     if (!semiAnnual || !Array.isArray(rows) || !rows.length) return null;
+    const get = typeof field === 'function' ? field : (r => _num(r?.[field]));
     // Rows must be the same periods the style test ran on (qIS); else fall back to annual.
     if ((rows[0]?.fiscal_date || '').slice(0, 7) !== _saP0) return null;
-    const v0 = _num(rows[0]?.[field]);
+    const v0 = get(rows[0]);
     if (v0 == null) return null;
-    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? _num(rows[1]?.[field]) : null;
-    if (saSrcMonth === 12) {
-      if (isCumulStyle) return v0;                           // Dec = FY (12 months)
+    const v1 = (rows.length >= 2 && (rows[1]?.fiscal_date || '').slice(0, 7) === _saP1) ? get(rows[1]) : null;
+    if (latestYE) {
+      if (isCumulStyle) return v0;                           // year-end row = FY (12 months)
       return v1 != null ? v0 + v1 : v0 * 2;                  // standalone: H2 + prior H1 (or annualise)
     }
-    if (saSrcMonth === 6 && v1 != null) return isCumulStyle ? v1 : v0 + v1;
+    if (v1 != null) return isCumulStyle ? v1 : v0 + v1;
     return v0 * 2;                                           // H1 only → annualise
   }
 
   // ── TTM revenue & net income ──────────────────────────────────────────────
-  let ttmRev=null, ttmNI=null, ttmSource=null;
+  // ttmNIc = the same TTM for ORDINARY shareholders (_rowNIc: Yahoo's common net income when the row has it) —
+  // the earnings P/E, EPS and ROE are measured on.
+  let ttmRev=null, ttmNI=null, ttmNIc=null, ttmSource=null;
   if (qIS4){
-    const last4=qIS.slice(0,4); let rev=0,ni=0,revN=0,niN=0;
-    for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} }
+    const last4=qIS.slice(0,4); let rev=0,ni=0,nic=0,revN=0,niN=0,nicN=0;
+    for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income), c=_rowNIc(q); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} if(c!=null){nic+=c;nicN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
-    if(niN===4) ttmNI=ni;
+    if(niN===4) { ttmNI=ni; if (nicN===4) ttmNIc=nic; }
+    // Rows without Yahoo's common net income (snapshots before 2026-12-05, StockAnalysis periods): earnings to ordinary
+    // shareholders AS THE COMPANY REPORTS THEM = reported EPS × that quarter's period-end ordinary shares — used only when
+    // EVERY one of the 4 quarters shows net income above it by > 2 % (a steady deduction: bank Tier-1 sukuk profit, SEC's
+    // mudaraba). A bonus issue normally cannot fake it (EPS and the share count of the same quarter are both pre-bonus — it
+    // would take EPS restated in all four quarters with unrestated share counts; 1030 has ONE such quarter, 1/1.2, so its
+    // estimate leans a little low until Yahoo's common figure arrives); a one-off EPS error (e.g. one quarter 1000× too
+    // small) is not four quarters. On 2026-12-05 data: 8 banks + SEC (SEC common 4.4 bn vs net income 13.5 bn) — their
+    // P/E equals the old price ÷ ΣEPS reading.
+    if (niN===4 && !last4.some(q => _num(q?.net_income_common) != null)) {
+      const shBy = new Map((Array.isArray(quarterly?.bs) ? quarterly.bs : []).map(r => [String(r?.fiscal_date || '').slice(0, 7), _num(r?.ordinary_shares_number)]));
+      let sc = 0, all = true;
+      for (const q of last4) {
+        const e = _num(q.eps), n = _num(q.net_income), sh = shBy.get(String(q.fiscal_date || '').slice(0, 7));
+        if (e == null || n == null || !(sh > 0)) { all = false; break; }
+        const c = e * sh; if (!(n - c > 0.02 * Math.abs(n))) { all = false; break; }
+        sc += c;
+      }
+      if (all) { ttmNIc = sc; out.nicSrc = 'eps × shares'; }
+    }
   }
   if (ttmRev==null && semiAnnual) {
     const r = saVal(qIS,'revenue'), n = saVal(qIS,'net_income');
     if (r != null && r > 0) {
       ttmRev=r;
-      ttmSource = saSrcMonth===12 ? (isCumulStyle ? '2H FY' : '2H Sum')
-                : isCumulStyle   ? '2H FY'
-                : qIS.length>=2  ? '2H Sum'
-                :                  'H1 ×2';
+      ttmSource = latestYE     ? (isCumulStyle ? '2H FY' : '2H Sum')
+                : isCumulStyle ? '2H FY'
+                : qIS.length>=2? '2H Sum'
+                :                'H1 ×2';
     }
-    if (n != null) ttmNI=n;
+    if (n != null) { ttmNI=n; ttmNIc=saVal(qIS,_rowNIc); }
   }
   if (ttmRev==null && Array.isArray(aIS) && _num(aIS[0]?.revenue)>0) { ttmRev=_num(aIS[0].revenue); ttmSource='FY Latest'; }
-  if (ttmNI==null && Array.isArray(aIS) && _num(aIS[0]?.net_income)!=null) ttmNI=_num(aIS[0].net_income);
+  if (ttmNI==null && Array.isArray(aIS) && _num(aIS[0]?.net_income)!=null) { ttmNI=_num(aIS[0].net_income); ttmNIc=_rowNIc(aIS[0]); }
+  if (ttmNIc==null) ttmNIc=ttmNI;
   out.ttmMethod = ttmSource ?? (ttmRev!=null ? 'FY Latest' : null);
   if (ttmRev>0 && ttmNI!=null) out.npm = ttmNI/ttmRev;
 
-  // ── Balance sheet (latest period) ─────────────────────────────────────────
-  const eq=_num(aBS?.[0]?.total_equity), ta=_num(aBS?.[0]?.total_assets), ltd=_num(aBS?.[0]?.long_term_debt), std=_num(aBS?.[0]?.short_term_debt);
-  if (ta>0) out.assets = ta/1e9;
-  if (ttmNI!=null && eq>0) out.roe = ttmNI/eq;
+  // ── Balance sheet: the NEWEST one, quarterly or annual (_newestBS) ────────
+  // A quarterly balance sheet published after the last annual report wins (2026-12-05: a capital raise or a
+  // year of losses showed only a year later — 1213's P/B read 18.8 on last year's equity vs 2.05 on Q3's).
+  // ROE and P/B use the equity of ORDINARY shareholders (_rowEqC: Yahoo's common equity when present — bank
+  // Tier-1 sukuk / SEC's government mudaraba are not common equity). Negative (or zero) common equity is a red
+  // flag (negEquity): no ROE, no P/B, no D/E — the scores read it as the worst leverage band, never as data
+  // missing (missing let older fallback figures through).
+  const bsE = _newestBS(annual, quarterly, r => _num(r?.total_equity) != null);
+  const eqC = bsE ? _rowEqC(bsE) : null;
+  if (bsE) { out.eqDate = bsE.fiscal_date ?? bsE.date ?? null; if (eqC > 0) out.eqC = eqC; else out.negEquity = true; }
+  const taRow = _newestBS(annual, quarterly, r => _num(r?.total_assets) > 0);
+  if (taRow) out.assets = _num(taRow.total_assets)/1e9;
+  // Numerator on the same basis as the equity: common net income over COMMON equity only when the balance sheet
+  // carries Yahoo's common equity; otherwise total net income over total equity (a common-earnings estimate over an
+  // equity that still includes Tier-1 / mudaraba capital would understate ROE — SEC 1.7 % instead of ~5 %).
+  const _eqIsCommon = !!bsE && _num(bsE.common_equity) != null && eqC === _num(bsE.common_equity);
+  const _niForRoe = _eqIsCommon ? ttmNIc : ttmNI;
+  if (_niForRoe!=null && out.eqC>0) out.roe = _niForRoe/out.eqC;
   // D/E (%) from FINANCIAL debt: LT + ST when the data carries it — matches the DCF's
   // netDebt definition so the screener and fair-value model agree on leverage.
-  // (Still avoids total-liabilities, which overstates for banks via deposits.)
-  if (eq>0 && (ltd!=null || std!=null)) out.de = (((ltd||0)+(std||0))/eq)*100;
+  // (Still avoids total-liabilities, which overstates for banks via deposits.) Same row for debt and equity.
+  const deRow = _newestBS(annual, quarterly, r => _num(r?.total_equity) != null && (_num(r?.long_term_debt) != null || _num(r?.short_term_debt) != null));
+  if (deRow && !out.negEquity) {
+    const eq = _num(deRow.total_equity), ltd = _num(deRow.long_term_debt), std = _num(deRow.short_term_debt);
+    if (eq > 0) out.de = (((ltd||0)+(std||0))/eq)*100;
+  }
   // Current ratio from the most recent balance sheet (quarterly or annual) that reports
   // current assets AND current liabilities (fields added Dec 2026 — older data lacks them).
   const _crRow = [quarterly?.bs?.[0], aBS?.[0]]
@@ -11770,12 +11933,124 @@ function deriveMetricsFromStatements(annual, quarterly){
   }
   if (ttmEPS==null && Array.isArray(aIS) && _num(aIS[0]?.eps)!=null) ttmEPS=_num(aIS[0].eps);
 
-  out.eps=ttmEPS; out.ttmRev=ttmRev; out.ttmNI=ttmNI;
+  // Statement EPS (sum of REPORTED quarterly EPS) is kept only as a fallback for a stock without a market cap:
+  // reported EPS of quarters before a bonus issue is not restated, so price ÷ ΣEPS read 8010 at 12.4 instead of
+  // 18.6 after its 3:2 bonus (2026-12-05) — P/E and EPS come from market cap ÷ TTM common net income (_syncStmtMetrics).
+  out.eps=ttmEPS; out.ttmRev=ttmRev; out.ttmNI=ttmNI; out.ttmNIc=ttmNIc;
+  // Dividends paid in the latest fiscal year (cash-flow statement) — the yield fallback for stocks without dividend events.
+  out.divPaid=_num(aCF?.[0]?.dividends_paid);
   return out;
 }
 
-// Recompute every criteria score from the stock's current metrics.
+// ════════════════════════════════════════════════════════════════════
+// ONE DEFINITION of every statement-derived score input (2026-12-05 review) — used by the live table, the
+// stock page, the phone's 15-minute price tick, the server signals builder AND the backtest's point-in-time
+// clones. A stock WITH statements takes every input from them; a quote (snapshot / TradingView / Yahoo)
+// only supplies the price (+ the share count from the server snapshot), so the phone and the server rank on
+// the same numbers. Before, quote P/E / EPS / P/B / yield overwrote these on every price tick (96 of 247
+// Combined scores changed) and statement-less fields kept the hard-coded 2024-25 seed table.
+//   P/E   = market cap ÷ TTM net income of ordinary shareholders (bonus-issue proof: reported EPS of older
+//           quarters is not restated — price ÷ ΣEPS read 8010 at 12.4 instead of 18.6); EPS = price ÷ P/E
+//           (loss-makers: P/E none, EPS = TTM net income ÷ shares). Without a market cap: price ÷ ΣEPS.
+//   P/B   = market cap ÷ common equity of the NEWEST balance sheet (none for negative equity, ≥ 50× dropped).
+//   Yield = cash dividends with an ex-date in the last 365 days ÷ price (snapshot dividend events, split-day
+//           dividends repaired) — the backtest's definition; a stock with no dividend event at all uses the
+//           cash-flow statement (dividends paid in the latest fiscal year ÷ market cap). ≥ 25 % → none.
+//   ROE, net margin, D/E, current ratio, FCF, growth, assets: from the statements; what they cannot give is
+//           NONE (scored neutral), never a seed value. Banks/insurers: no D/E, no current ratio.
+// Market cap = shares × price (the server snapshot's share count, Yahoo's).
+// ════════════════════════════════════════════════════════════════════
+function _hasStmtData(d){ const r = d && d.rawTwelveData; return !!(r && (r.annual || r.quarterly)); }
+// deriveMetricsFromStatements memoized per statements object (arrays are replaced, never edited, when new rows merge in)
+const _stmtMetricsMemo = new WeakMap();
+function _stmtMetricsFor(d){
+  const raw = d.rawTwelveData, A = raw.annual, Q = raw.quarterly;
+  const parts = [A, Q, A && A.is, A && A.bs, A && A.cf, Q && Q.is, Q && Q.bs, Q && Q.cf];
+  const lens = parts.slice(2).map(x => Array.isArray(x) ? x.length : -1).join(',');
+  const hit = _stmtMetricsMemo.get(raw);
+  if (hit && hit.lens === lens && hit.parts.every((x, i) => x === parts[i])) return hit.m;
+  const m = deriveMetricsFromStatements(A, Q);
+  _stmtMetricsMemo.set(raw, { parts, lens, m });
+  return m;
+}
+// Dividends with an ex-date in (t − 365 d, t] ÷ price. undefined when the stock has no dividend event on or before t
+// (the caller then uses the statement yield) or no price; null when ≥ 25 % (special payout / data error).
+function _dyFromEvents(divs, tMs, price){
+  if (!Array.isArray(divs) || !(price > 0)) return undefined;
+  const ms = e => { const x = Number(e && e[0]); return x < 1e12 ? x * 1000 : x; };
+  if (!divs.some(e => Number(e && e[1]) > 0 && ms(e) <= tMs)) return undefined;
+  let s = 0;
+  for (const e of divs) { const t = ms(e), a = Number(e[1]); if (a > 0 && t > tMs - 365 * 864e5 && t <= tMs) s += a; }
+  const dy = s / price;
+  return dy < 0.25 ? dy : null;
+}
+// The dividend events and the date the yield is measured at: a backtest clone carries its own (_btStockAt: the
+// split-day-repaired events of the run, the rebalance date); a live stock uses the repaired events of _btCleanFor and now.
+function _dyEventsFor(d){
+  if (d && d._bt) return d._dyCtx || null;
+  let divs = null;
+  try { const cl = _btCleanFor(d); if (cl && Array.isArray(cl.divs)) divs = cl.divs; } catch (e) {}
+  if (!divs && typeof _divsFor === 'function') divs = _divsFor(d.ticker);
+  return { divs: divs || [], tMs: Date.now() };
+}
+// Re-derive every statement-based input of d for its CURRENT price. Returns false (nothing touched) for a stock
+// without statements — those keep their quote / seed values as before.
+function _syncStmtMetrics(d){
+  if (!_hasStmtData(d)) return false;
+  const m = _stmtMetricsFor(d);
+  const fin = d.sector === 'Banking' || d.sector === 'Insurance';
+  for (const k of ['roe','npm','de','cr','fcf','rg','eg','assets']) d[k] = (fin && (k === 'de' || k === 'cr')) ? null : (m[k] ?? null);
+  d.negEquity = !!m.negEquity;
+  d.ttmRev = m.ttmRev > 0 ? m.ttmRev : null; d.rev = d.ttmRev != null ? d.ttmRev / 1e9 : null;
+  d.ttmNI = m.ttmNI ?? null; d.ni = d.ttmNI != null ? d.ttmNI / 1e9 : null;
+  d.ttmNIc = m.ttmNIc ?? null;
+  d.ttmMethod = m.ttmMethod ?? null;
+  const px = d.price > 0 ? d.price : null;
+  // Market cap = shares × price (shares: the snapshot's count, else implied by the last known cap)
+  const sh = d.sharesOutstanding > 0 ? d.sharesOutstanding : (d.mktCap > 0 && px ? d.mktCap / px : null);
+  if (sh > 0 && !(d.sharesOutstanding > 0)) d.sharesOutstanding = sh;
+  if (sh > 0 && px) d.mktCap = sh * px;
+  const cap = d.mktCap > 0 ? d.mktCap : null;
+  const niC = d.ttmNIc;
+  if (niC != null && cap && px) {
+    if (niC > 0) { d.pe = +(cap / niC).toFixed(2); d.eps = +(px / d.pe).toFixed(4); }
+    else { d.pe = null; d.eps = +(niC / (cap / px)).toFixed(4); }
+    d.livepeLoaded = true;
+  } else if (m.eps != null) {   // no market cap — statement EPS
+    d.eps = +m.eps.toFixed(4);
+    d.pe = (m.eps > 0 && px) ? +(px / m.eps).toFixed(2) : null;
+    d.livepeLoaded = true;
+  } else { d.pe = null; d.eps = null; }
+  // P/B on common equity of the newest balance sheet
+  if (m.negEquity || !(m.eqC > 0) || !cap) d.pb = null;
+  else { const pb = +(cap / m.eqC).toFixed(2); d.pb = (pb > 0 && pb < 50) ? pb : null; }
+  // Dividend yield: events (backtest definition) else the cash-flow statement
+  const ev = _dyEventsFor(d);
+  let dy = ev ? _dyFromEvents(ev.divs, ev.tMs, px) : undefined;
+  if (dy === undefined) {
+    const dp = m.divPaid;
+    if (dp == null) dy = null;
+    else if (dp === 0) dy = 0;
+    else if (cap) { const x = Math.abs(dp) / cap; dy = x < 0.25 ? x : null; }
+    else dy = null;
+  }
+  d.dy = dy;
+  if (d.roe!=null || d.npm!=null || d.fcf!=null || d.eps!=null) d.noHardcodedData = false;
+  return true;
+}
+// After a quote: keep the market cap in step with the price. trustShares (the server snapshot) takes the quote's share
+// count (cap ÷ price — Yahoo's count, follows bonus issues); other live quotes only move the price.
+function _quoteCap(d, mc, trustShares){
+  if (!(d.price > 0)) return;
+  if (mc > 0 && (trustShares || !(d.sharesOutstanding > 0))) { d.sharesOutstanding = mc / d.price; d.mktCap = mc; }
+  else if (d.sharesOutstanding > 0) d.mktCap = d.sharesOutstanding * d.price;
+  else if (mc > 0) d.mktCap = mc;
+}
+
+// Recompute every criteria score from the stock's current metrics (statement inputs re-derived first —
+// whatever path changed the price or wrote quote values, the scores always read the ONE definition above).
 function recomputeAllScores(d){
+  try { _syncStmtMetrics(d); } catch (e) {}
   const noHardcoded = d.noHardcodedData && !d.priceLoaded;
   const fRes = scoreFundamental(d);
   const bRes = scoreBuffett(d);
@@ -11786,95 +12061,22 @@ function recomputeAllScores(d){
   d.combined = noHardcoded ? null : calcCombined(d);
 }
 
-// Apply statement-derived metrics (primary) and recompute all scores.
-// Keeps quoteSummary values as fallback for metrics statements don't cover
-// (current ratio, beta, 52W ranges). Persists to the Drive cache for reload.
+// Apply statement-derived metrics (the ONE definition, _syncStmtMetrics) and recompute all scores.
+// Persists to the Drive cache for reload.
 function applyDerivedMetrics(d){
-  const ann = d.rawTwelveData?.annual, qtr = d.rawTwelveData?.quarterly;
-  if (!ann && !qtr) return false;
-  const m = deriveMetricsFromStatements(ann, qtr);
-  const skipDE = (d.sector==='Banking' || d.sector==='Insurance'); // banks aren't assessed on D/E
-  let changed=false;
-  for (const k of ['roe','npm','de','cr','fcf','rg','eg','assets']){
-    if ((k==='de' || k==='cr') && skipDE) continue;   // nor on a current ratio (no current/non-current split)
-    if (m[k]!=null){ d[k]=m[k]; changed=true; }
-  }
-  if (m.ttmRev>0){ d.ttmRev=m.ttmRev; d.rev=m.ttmRev/1e9; }
-  if (m.ttmNI!=null){ d.ttmNI=m.ttmNI; d.ni=m.ttmNI/1e9; }
-  if (m.ttmMethod) d.ttmMethod = m.ttmMethod;
-
-  // EPS & P/E from statements — TTM EPS (statement basicEPS) or TTM NI / shares.
-  // P/E = live price / TTM EPS, matching Yahoo. Drives the main-table P/E and PEG.
-  // shares: prefer explicit count, fall back to mktCap÷price so PE always computes when mktCap known
-  const shares = d.sharesOutstanding
-    || _gdCache[d.ticker]?.fundamentals?.sharesOutstanding
-    || (d.mktCap > 0 && d.price > 0 ? Math.round(d.mktCap / d.price) : 0);
-  let eps = (m.eps!=null && m.eps>0) ? m.eps : null;
-  if (eps==null && m.ttmNI>0 && shares>0) eps = m.ttmNI/shares;
-  if (eps>0){
-    d.eps = +eps.toFixed(4);
-    if (d.price>0){ d.pe = +(d.price/eps).toFixed(2); d.livepeLoaded=true; changed=true; }
-  } else if ((m.eps!=null && m.eps<=0 && !(m.ttmNI>0)) || (m.eps==null && m.ttmNI!=null && m.ttmNI<=0)) {
-    // Loss-maker (TTM EPS / net income ≤ 0): P/E is undefined. Clear any older positive P/E
-    // (seed, stale quote) so the screener doesn't score a loss-maker as "cheap".
-    if (m.eps!=null) d.eps = +m.eps.toFixed(4);
-    if (d.pe!=null) { d.pe = null; changed=true; }
-    d.livepeLoaded = true;
-  }
-
-  // Cross-derive mktCap ↔ sharesOutstanding — whichever is missing.
-  // Yahoo v7/quote often omits marketCap for Saudi stocks; this fills the gap.
-  const knownShares = shares || (d.eps > 0 && m.ttmNI > 0 ? Math.round(m.ttmNI / d.eps) : 0);
-  if (!d.mktCap && d.price > 0 && knownShares > 0) {
-    d.mktCap = Math.round(d.price * knownShares); changed = true;
-  }
-  if (!d.sharesOutstanding && d.mktCap > 0 && d.price > 0) {
-    d.sharesOutstanding = Math.round(d.mktCap / d.price); changed = true;
-  }
-  const effMktCap = d.mktCap;
-
-  // P/B from balance sheet equity — Market Cap ÷ Total Book Equity.
-  // More reliable than quoteSummary P/B which uses float-adjusted or estimated shares.
-  const eq = _num(ann?.bs?.[0]?.total_equity);
-  if (eq > 0 && effMktCap > 0) {
-    const pb = +(effMktCap / eq).toFixed(2);
-    if (pb > 0 && pb < 50) { d.pb = pb; changed = true; }
-  } else if (eq > 0 && d.price > 0 && knownShares > 0) {
-    const pb = +(d.price / (eq / knownShares)).toFixed(2);
-    if (pb > 0 && pb < 50) { d.pb = pb; changed = true; }
-  }
-
-  // Dividend Yield from CF dividends_paid — absolute dividends ÷ Market Cap.
-  // dividends_paid is a cash outflow (negative in most sources), so we use abs().
-  // Only applied if dividends were actually paid (non-zero).
-  const divPaid = _num(ann?.cf?.[0]?.dividends_paid);
-  if (divPaid != null && Math.abs(divPaid) > 0 && effMktCap > 0) {
-    const dy = Math.abs(divPaid) / effMktCap;
-    if (dy >= 0 && dy < 0.25) { d.dy = dy; changed = true; }
-  } else if (divPaid === 0 || (divPaid != null && Math.abs(divPaid) === 0)) {
-    // Company explicitly paid zero dividends this year
-    d.dy = 0; changed = true;
-  }
-
-  if (changed){
-    // Once real fundamentals are derived from statements, the stock is no longer
-    // "unscored". Clear the flag BEFORE recomputing so the Buffett/Fundamental/
-    // Combined scores display instead of null — keeping the numeric score consistent
-    // with the now-populated criteria (fixes the "null/100" Buffett score).
-    if (d.roe!=null || d.npm!=null || d.fcf!=null || d.eps!=null) d.noHardcodedData = false;
-    recomputeAllScores(d); // recomputes PEG from statement-derived P/E + growth
-    // Backtest clones (point-in-time) must never reach the Drive fundamentals cache.
-    if (!_btRunning) _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker]||{}, {
-      fundamentals: Object.assign((_gdCache[d.ticker]?.fundamentals||{}), {
-        pe:d.pe, eps:d.eps, pb:d.pb, dy:d.dy,
-        roe:d.roe, npm:d.npm, de:d.de, cr:d.cr, fcf:d.fcf, rg:d.rg, eg:d.eg, assets:d.assets,
-        ttmRev:d.ttmRev, ttmNI:d.ttmNI,
-        mktCap:d.mktCap, sharesOutstanding:d.sharesOutstanding,
-      }),
-      fundUpdated: Date.now(), fundVersion: (typeof GD_FUND_VER!=='undefined'?GD_FUND_VER:1),
-    });
-  }
-  return changed;
+  if (!_hasStmtData(d)) return false;
+  recomputeAllScores(d); // _syncStmtMetrics + every score (PEG from the statement P/E + growth)
+  // Backtest clones (point-in-time) must never reach the Drive fundamentals cache.
+  if (!_btRunning) _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker]||{}, {
+    fundamentals: Object.assign((_gdCache[d.ticker]?.fundamentals||{}), {
+      pe:d.pe, eps:d.eps, pb:d.pb, dy:d.dy,
+      roe:d.roe, npm:d.npm, de:d.de, cr:d.cr, fcf:d.fcf, rg:d.rg, eg:d.eg, assets:d.assets,
+      ttmRev:d.ttmRev, ttmNI:d.ttmNI,
+      mktCap:d.mktCap, sharesOutstanding:d.sharesOutstanding,
+    }),
+    fundUpdated: Date.now(), fundVersion: (typeof GD_FUND_VER!=='undefined'?GD_FUND_VER:1),
+  });
+  return true;
 }
 
 // Fetch the FULL fundamental set (financialData module) for one stock and apply it
@@ -11911,9 +12113,10 @@ async function _fetchAndApplyFundamentals(d, fetchStmts = true){
     if (ttmRev > 0) { tgt.ttmRev = ttmRev; tgt.rev = ttmRev/1e9; }
     if (ttmNI != null) { tgt.ttmNI = ttmNI; tgt.ni = ttmNI/1e9; }
     if (ttmRev > 0 && ttmNI != null) tgt.npm = ttmNI / ttmRev; // consistent net margin
-    let shares = dk?.sharesOutstanding?.raw || tgt.sharesOutstanding;
-    if (shares > 0) tgt.sharesOutstanding = shares;
-    if (sd?.marketCap?.raw > 0) tgt.mktCap = sd.marketCap.raw;
+    // Share count / cap only when none is known yet — the server snapshot's count is the one every device uses.
+    let shares = tgt.sharesOutstanding || dk?.sharesOutstanding?.raw;
+    if (shares > 0 && !(tgt.sharesOutstanding > 0)) tgt.sharesOutstanding = shares;
+    if (sd?.marketCap?.raw > 0 && !(tgt.mktCap > 0)) tgt.mktCap = sd.marketCap.raw;
     // EPS → P/E from live price (matches Yahoo + modal)
     let eps = dk?.trailingEps?.raw;
     let qSum = null; // 4-quarter EPS sum (null unless 4 consecutive quarters are available)
@@ -12639,7 +12842,7 @@ async function autoDiscoverSaudiStocks() {
         // (screener works for ~30-40% of Saudi stocks where Yahoo has reliable data)
         if (!added && q.trailingPE > 0) {
           const existingIdx = allData.findIndex(d => d.ticker === q.symbol);
-          if (existingIdx >= 0 && !allData[existingIdx].livepeLoaded) {
+          if (existingIdx >= 0 && !allData[existingIdx].livepeLoaded && !_hasStmtData(allData[existingIdx])) {   // statements → _syncStmtMetrics
             const scPE = +q.trailingPE.toFixed(2);
             const scPB = q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : allData[existingIdx].pb;
             // Mutate in-place — replacing the object orphans references held across awaits
@@ -15591,6 +15794,9 @@ async function buildDCF(d, _opts={}) {
     deRatio = _deOverride; deSource = 'override';
   } else if (_finCo) {
     deRatio = 0; deSource = 'n/a — equity basis (deposits ≠ debt)';
+  } else if (d.negEquity) {
+    // Negative equity (no D/E figure: the statements flag it, _syncStmtMetrics) → maximum leverage.
+    deRatio = 3.0; deSource = 'negative equity — capped';
   } else if (d.de != null && Number.isFinite(d.de)) {
     // Negative D/E only arises from negative equity → treat as maximum leverage.
     deRatio = d.de >= 0 ? d.de / 100 : 3.0;
@@ -15669,7 +15875,7 @@ async function buildDCF(d, _opts={}) {
 
   // ── FCF COMPUTATION (all upfront) ──
   let fcfProj=[], pvFCFs=[], sumPvFCF=0, termVal=0, pvTerm=0;
-  let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0';
+  let enterpriseValue=0, netDebt=0, netDebtNote='assumed 0', minorityInt=0, nonCommonEq=0;
   let equityValue=0, shareCount=null, intrinsicPS=null, upside=null;
   let dcfEquityRaw=null; // EV − net debt before the ≤0 floor (for the exclusion warning)
   // 3-stage growth fade: run at full rate Y1-2, then fade toward terminal by Y5.
@@ -15680,14 +15886,23 @@ async function buildDCF(d, _opts={}) {
   // even when the FCF-DCF is not run (no FCF data / persistent cash burner) — previously a
   // stock without a DCF also lost its net debt (EV/EBITDA then ignored all debt).
   {
-    const bsRow = annualData?.bs?.[0];
+    // The NEWEST balance sheet (quarterly or annual, _newestBS) — the one the screener's D/E / P/B / ROE read — with a debt line.
+    const qtrData = d.rawTwelveData?.quarterly || null;
+    const hasDebt = r => _num(r?.long_term_debt) != null || _num(r?.short_term_debt) != null;
+    const bsRow = _newestBS(annualData, qtrData, hasDebt);
     const ltDebt = bsRow?.long_term_debt   != null ? parseFloat(bsRow.long_term_debt)   : NaN;
     // Banks/insurers: keep the long-term-borrowings-only definition — any short-term
     // funding line is deposit/interbank-like and must not be counted as financial debt.
     const stDebt = (!_finCo && bsRow?.short_term_debt != null) ? parseFloat(bsRow.short_term_debt) : NaN;
     const cashBS = bsRow?.cash_and_equivalents != null ? parseFloat(bsRow.cash_and_equivalents) : NaN;
-    const eqBS   = bsRow?.total_equity != null ? parseFloat(bsRow.total_equity) : NaN;
-    if (!isNaN(ltDebt) || !isNaN(stDebt)) {
+    const eqRow0 = _newestBS(annualData, qtrData, r => _num(r?.total_equity) != null);
+    const eqBS   = eqRow0 ? _rowEqC(eqRow0) : NaN;
+    if (_finCo) {
+      // Banks/insurers: equity basis. Their "cash" is largely customers' deposits / policyholders' float and their
+      // borrowings are funding, so neither moves the value of the shares (the old net-cash credit read 1140 at
+      // 53 SAR vs a 21 SAR price). Only claims ahead of ordinary shareholders are deducted (below).
+      netDebt = 0; netDebtNote = 'equity basis (bank/insurer: no net-cash credit)';
+    } else if (!isNaN(ltDebt) || !isNaN(stDebt)) {
       // Prefer explicit balance-sheet debt lines (most accurate)
       const totalDebt = (isNaN(ltDebt) ? 0 : ltDebt) + (isNaN(stDebt) ? 0 : stDebt);
       const cash = !isNaN(cashBS) ? cashBS : totalDebt * 0.15;
@@ -15703,6 +15918,18 @@ async function buildDCF(d, _opts={}) {
         netDebt = totalDebt - cash;
         netDebtNote = `est. debt = D/E ${d.de.toFixed(0)}% × equity ${(eqBook/1e9).toFixed(1)}B = ${(totalDebt/1e9).toFixed(1)}B − cash ${(cash/1e9).toFixed(1)}B`;
       }
+    }
+    // Claims ahead of ordinary shareholders, at book value, from the newest balance sheet that can tell: minority
+    // (non-controlling) interests — the FCF and EBITDA are consolidated, part of them belongs to minority owners
+    // (2190 ≈ 12 SAR/share, SABIC ≈ 9) — and non-common equity (bank Tier-1 sukuk, perpetual instruments such as
+    // SEC's government mudaraba; known once the statements carry common equity). EV = cap + net debt + both.
+    const eqRow = _newestBS(annualData, qtrData, r => _num(r?.total_equity) != null && _num(r?.total_assets) > 0) || eqRow0;
+    minorityInt = eqRow ? (_rowMinority(eqRow) || 0) : 0;
+    nonCommonEq = eqRow ? _rowNonCommonEq(eqRow) : 0;
+    if (minorityInt > 0 || nonCommonEq > 0) {
+      netDebt += minorityInt + nonCommonEq;
+      netDebtNote += (minorityInt > 0 ? ` + minority interests ${(minorityInt/1e9).toFixed(2)}B` : '')
+                   + (nonCommonEq > 0 ? ` + non-common equity ${(nonCommonEq/1e9).toFixed(2)}B` : '');
     }
   }
   shareCount = d.sharesOutstanding
@@ -15755,11 +15982,19 @@ async function buildDCF(d, _opts={}) {
       // Gordon growth prices NEXT year's dividend: P = D1 ÷ (ke − g), D1 = D0 × (1 + g).
       // (Using the trailing D0 understated the DDM value by the factor 1 + g.)
       // Spread floor 2% — same protection the FCF-DCF terminal value uses
-      const d1 = dps * (1 + gSustain);
+      // Banks: the dividend CONSISTENT with growth g. A bank that grows at g only needs to retain g ÷ ROE of its
+      // earnings, so it can pay out EPS × (1 − g/ROE); with g capped at 4% but the actual (lower) payout kept, the
+      // earnings retained above that growth added no value — contradicting the justified P/B next to it
+      // ((ROE − g) ÷ (ke − g), the same model in book terms). D0 = max(actual DPS, growth-consistent DPS).
+      // (2026-12-05 review: 1120 read 23.1 SAR on its 2.4% yield.) REITs keep their mandated ≥ 90% payout.
+      const dpsG = (isBanking && d.roe > gSustain && d.eps > 0) ? d.eps * (1 - gSustain / d.roe) : null;
+      const d0 = dpsG != null ? Math.max(dps, dpsG) : dps;
+      const d1 = d0 * (1 + gSustain);
       ddmPS = d1 / Math.max(ke - gSustain, 0.02);
       ddmUpside = (ddmPS - d.price) / d.price;
-      ddmG = gSustain; ddmD0 = dps; ddmD1 = d1; ddmPayout = payoutRatio;
-      ddmNotes = `D0 ≈ ${dps.toFixed(3)} SAR → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payoutRatio*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
+      const payEff = (isBanking && d.eps > 0) ? d0 / d.eps : payoutRatio;
+      ddmG = gSustain; ddmD0 = d0; ddmD1 = d1; ddmPayout = payEff;
+      ddmNotes = `D0 ≈ ${d0.toFixed(3)} SAR${d0 > dps ? ` (growth-consistent: EPS ${d.eps.toFixed(2)} × (1 − g/ROE ${(d.roe*100).toFixed(1)}%); paid ${dps.toFixed(3)})` : ''} → D1 = D0×(1+g) ≈ ${d1.toFixed(3)} · payout ${isReitDCF?'90%':((payEff*100).toFixed(0)+'%')} · g = ${(gSustain*100).toFixed(2)}% · ke = ${(ke*100).toFixed(1)}%`;
     }
   }
 
@@ -15839,7 +16074,9 @@ async function buildDCF(d, _opts={}) {
   };
   const sectorPBMid = SECTOR_PB_MID[d.sector] || null;
   const bvpsFromRatio = d.pb && d.price && d.pb > 0 ? d.price / d.pb : null;
-  const totalEquityStmt = annualData?.bs?.[0]?.total_equity ? parseFloat(annualData.bs[0].total_equity) : null;
+  // Book value = common equity of the NEWEST balance sheet (quarterly or annual) — the screener's P/B basis.
+  const _pbRow = _newestBS(annualData, d.rawTwelveData?.quarterly || null, r => _num(r?.total_equity) != null);
+  const totalEquityStmt = _pbRow ? _rowEqC(_pbRow) : null;
   const bvpsFromStmt = (totalEquityStmt && shareCount) ? totalEquityStmt / shareCount : null;
   const bookValuePS = bvpsFromStmt || bvpsFromRatio;
   // For banks use the Gordon-Growth justified P/B = (ROE − g) ÷ (ke − g), with the SAME g as
@@ -16239,7 +16476,7 @@ async function buildDCF(d, _opts={}) {
   <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px">Dividend Discount Model — Bank Fair Value</div>
   <div class="mgrid4">
     <div class="mi"><div class="mil" ${T('dy')}>Dividend Yield</div><div class="miv">${(d.dy*100).toFixed(2)}%</div></div>
-    <div class="mi"><div class="mil" ${T('dps')}>DPS (est.)</div><div class="miv">${dps.toFixed(3)} SAR</div></div>
+    <div class="mi"><div class="mil" ${T('dps')}>DPS used (≥ growth-consistent)</div><div class="miv">${dps.toFixed(3)} SAR</div></div>
     <div class="mi"><div class="mil" ${T('payout')}>Payout Ratio</div><div class="miv">${(payoutRatio*100).toFixed(0)}%</div></div>
     <div class="mi"><div class="mil" ${T('roe')}>ROE</div><div class="miv">${(roe*100).toFixed(1)}%</div></div>
     <div class="mi"><div class="mil" ${T('sust_g')}>Sustainable Growth (g)</div><div class="miv">${(gSustain*100).toFixed(2)}%</div></div>
@@ -17368,15 +17605,20 @@ async function loadRepoSnapshot() {
         d._priceTs = snap.generated;
         d.dataSource = 'gh-snapshot';
         d.dataDate = snapDate;
-        if (q.pe > 0)  { d.pe = q.pe; d.livepeLoaded = true; }
-        if (q.eps > 0) d.eps = q.eps;
-        if (q.pb > 0)  d.pb = q.pb;
-        if (q.mc > 0)  d.mktCap = q.mc;
+        // Market cap → the share count (Yahoo's, follows bonus issues); the price moves the cap from here on.
+        _quoteCap(d, q.mc, true);
+        // The quote's P/E / EPS / P/B / yield only for a stock WITHOUT statements — with statements every score input
+        // comes from _syncStmtMetrics (one definition; the server builder and the phone read the same numbers).
+        if (!_hasStmtData(d)) {
+          if (q.pe > 0)  { d.pe = q.pe; d.livepeLoaded = true; }
+          if (q.eps > 0) d.eps = q.eps;
+          if (q.pb > 0)  d.pb = q.pb;
+          if (q.dy != null) d.dy = q.dy; // already a fraction — normalized in the Action script
+        }
         if (q.v  != null) d.volume = q.v;
         if (q.av != null) d.avgVolume3M = q.av;
         if (q.h52 > 0) d.w52high = q.h52;
         if (q.l52 > 0) d.w52low  = q.l52;
-        if (q.dy != null) d.dy = q.dy; // already a fraction — normalized in the Action script
         applied++;
       }
       // Closes: take the snapshot's history when it beats what we have
@@ -17431,6 +17673,7 @@ async function loadRepoSnapshot() {
       // factors of the market-cap history (splits) change, not just the stocks whose closes moved.
       const nT = _retechAll();
       _mktValHistCache = null;
+      try { _scheduleRescoreAll(); } catch(e) {}   // the dividend yield (a score input) reads these events
       console.log(`[Snapshot] Dividend/split events for ${Object.keys(_corpEv).length} stocks (fetched ${_corpEvAsOf ? new Date(_corpEvAsOf).toISOString().slice(0,10) : '?'}) — ${nT} technical scores on total return`);
       if (!applied) { doFilter(); updateMetrics(); }
     }
@@ -17571,18 +17814,23 @@ async function _fetchTVQuotes() {
     d._priceTs = Date.now();
     d.dataSource = 'tradingview';
     d.dataDate = new Date().toISOString().slice(0, 10);
-    if (pe > 0)  { d.pe = +pe.toFixed(2); d.livepeLoaded = true; }
-    if (eps > 0) d.eps = +eps.toFixed(4);
-    if (pb > 0)  d.pb = +pb.toFixed(2);
-    if (mktCap > 0) d.mktCap = mktCap;
+    // Price only (the share count stays the server snapshot's); TradingView's P/E / EPS / P/B / yield only for a stock
+    // without statements — with statements _syncStmtMetrics re-derives them for the new price (recomputeAllScores below).
+    _quoteCap(d, mktCap, false);
+    if (!_hasStmtData(d)) {
+      if (pe > 0)  { d.pe = +pe.toFixed(2); d.livepeLoaded = true; }
+      if (eps > 0) d.eps = +eps.toFixed(4);
+      if (pb > 0)  d.pb = +pb.toFixed(2);
+      if (dyPct != null && dyPct >= 0) d.dy = +(dyPct / 100).toFixed(4); // TV yield is percent
+    }
     if (volume != null) d.volume = volume;
-    if (dyPct != null && dyPct >= 0) d.dy = +(dyPct / 100).toFixed(4); // TV yield is percent
     if ((d.closes || []).length > 5) {
       const tRes = _techFor(d.ticker, d.closes, d.timestamps);
       d.technical = tRes.score; d.techSteps = tRes.steps;
       d.rsi = tRes.rsi; d.sma20 = tRes.sma20; d.sma50 = tRes.sma50; d.momentum = tRes.momentum;
     }
-    try { d.combined = calcCombined(d); } catch(e) {}
+    if (d.dcfPS > 0) d.dcfUpside = (d.dcfPS - d.price) / d.price;   // fair value per share is price-independent
+    try { recomputeAllScores(d); } catch(e) { try { d.combined = calcCombined(d); } catch(e2) {} }
     _gdCache[d.ticker] = Object.assign(_gdCache[d.ticker] || {}, {
       priceData: Object.assign(_gdCache[d.ticker]?.priceData || {},
         { price: d.price, change: d.change,
@@ -17666,12 +17914,8 @@ async function refreshAll(forceRefresh=false){
       // Compute sector medians and fetch TASI index even from cache
       computeSectorMedianPE();
       allData.forEach(d => {
-        if(d.pe != null) {
-          const fRes = scoreFundamental(d);
-          d.fundamental = d.noHardcodedData && !d.priceLoaded ? null : fRes.score;
-          d.fundSteps = fRes.steps;
-          d.combined = (d.noHardcodedData && !d.priceLoaded) ? null : calcCombined(d);
-        }
+        // statement inputs re-derived first (cached objects may carry quote values), then every score
+        if(d.pe != null || _hasStmtData(d)) { try { recomputeAllScores(d); } catch(e) {} }
       });
       allData.forEach(_deriveSharesMktCap); // fill mktCap/shares from cached pe+ni+price
       if(window._fd){const _m=new Map(allData.map(d=>[d.ticker,d]));window._fd=window._fd.map(d=>_m.get(d.ticker)||d);}
@@ -17685,14 +17929,7 @@ async function refreshAll(forceRefresh=false){
           computeSectorMedianPE();
           updateMarketPEStats();
           allData.forEach(d => {
-            if (d.pe != null || d.priceLoaded) {
-              const noHard = d.noHardcodedData && !d.priceLoaded;
-              const fRes = scoreFundamental(d);
-              const bRes = scoreBuffett(d);
-              d.fundamental = noHard ? null : fRes.score; d.fundSteps = fRes.steps;
-              d.buffett = noHard ? null : bRes.buffett; d.criteria = bRes.criteria; d.buffSteps = bRes.steps;
-              d.combined = noHard ? null : calcCombined(d);
-            }
+            if (d.pe != null || d.priceLoaded) { try { recomputeAllScores(d); } catch(e) {} }
           });
           if(window._fd){const _m=new Map(allData.map(d=>[d.ticker,d]));window._fd=window._fd.map(d=>_m.get(d.ticker)||d);}
           doFilter(); updateMetrics();
@@ -17906,11 +18143,14 @@ async function refreshAll(forceRefresh=false){
           avgVolume3M: q.averageDailyVolume3Month  ?? _obj.avgVolume3M,
           w52high:     q.fiftyTwoWeekHigh          ?? _obj.w52high,
           w52low:      q.fiftyTwoWeekLow           ?? _obj.w52low,
-          mktCap:      q.marketCap                ?? _obj.mktCap,
           technical: tRes.score, techSteps: tRes.steps,
           rsi: tRes.rsi, sma20: tRes.sma20, sma50: tRes.sma50, momentum: tRes.momentum,
           combined,
         });
+        // Price only for a stock with statements: cap = snapshot share count × price, every score input re-derived
+        // from the statements (the quote's P/E / P/B / EPS written above are replaced — one definition).
+        _quoteCap(_obj, q.marketCap, false);
+        if (_hasStmtData(_obj)) { try { recomputeAllScores(_obj); } catch(e) {} }
         // Quick P/E-relative fair value — shows in main table without needing full DCF
         if (!allData[idx].dcfPS && livePE > 0 && price > 0) {
           const _SFVPE = {'Banking':11,'Insurance':13,'Energy':18,'Petrochemicals':14,'Chemicals':13,'Materials':13,'Building Materials':14,'Real Estate':17,'REITs':16,'Telecom':20,'Technology':22,'Healthcare':22,'Consumer':18,'Utilities':16,'Transportation':14,'Industrial':16};
@@ -17996,7 +18236,6 @@ async function refreshAll(forceRefresh=false){
           Object.assign(_obj2, { price, change, pe: livePE, pb: q.priceToBook > 0 ? +q.priceToBook.toFixed(2) : _obj2.pb,
             eps: _qpe2.eps ?? _obj2.eps,
             livepeLoaded, priceLoaded: true, _livePrice: true, _priceTs: Date.now(), dataSource: 'yahoo-quote-retry',
-            mktCap: q.marketCap ?? _obj2.mktCap,
             volume: q.regularMarketVolume ?? _obj2.volume,
             avgVolume3M: q.averageDailyVolume3Month ?? _obj2.avgVolume3M,
             w52high: q.fiftyTwoWeekHigh ?? _obj2.w52high,
@@ -18005,6 +18244,8 @@ async function refreshAll(forceRefresh=false){
             rsi: tRes.rsi, sma20: tRes.sma20, sma50: tRes.sma50, momentum: tRes.momentum,
             combined: _combined2,
           });
+          _quoteCap(_obj2, q.marketCap, false);   // price only — see the first pass
+          if (_hasStmtData(_obj2)) { try { recomputeAllScores(_obj2); } catch(e) {} }
           _gdCache[q.symbol] = Object.assign(_gdCache[q.symbol] || {}, {
             priceData: Object.assign(_gdCache[q.symbol]?.priceData || {}, { price, change, closes: existingCloses.slice(-2520), timestamps: (allData[idx].timestamps||[]).slice(-2520) }),
             priceUpdated: Date.now(),
@@ -21319,7 +21560,7 @@ function _btCleanFor(d) {
   const splits = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
   const cl = _btCleanCloses(c, d.timestamps, splits, d.isNomu);
   const dv = _btFixSplitDivs(typeof _divsFor === 'function' ? _divsFor(d.ticker) : [], splits, cl.c, d.timestamps);
-  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), tr: _btTRSeries(cl.c, d.timestamps, dv.divs, cl.steps) };
+  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), divs: dv.divs, tr: _btTRSeries(cl.c, d.timestamps, dv.divs, cl.steps) };
   _btCleanMemo.set(c, res);
   return res;
 }
@@ -21625,17 +21866,12 @@ function _btStockAt(d, tMs, ctx) {
   // before t, else the statement-based yield. (Deciding on "has any event", including events AFTER
   // t, was look-ahead: a stock whose first Yahoo dividend came later was scored "no dividend" on
   // earlier dates — found by the strategy lab's look-ahead self-check, 26 of 661 stock-dates.)
-  const hasEv = divs.some(e => Number(e[1]) > 0 && _btMs(Number(e[0])) <= tMs);
+  // P/E, EPS, P/B, yield and every other statement input come from _syncStmtMetrics — the SAME definition the live
+  // table uses (market cap ÷ TTM common net income; yield from these events with ex-date ≤ t, measured at t).
+  Object.defineProperty(h, '_dyCtx', { value: { divs, tMs }, enumerable: false });
   const prev = _btRunning; _btRunning = true;
   try {
     applyDerivedMetrics(h);
-    if (h.ttmNI > 0 && h.mktCap > 0) { h.pe = +(h.mktCap / h.ttmNI).toFixed(2); h.eps = +(price / h.pe).toFixed(4); }
-    if (hasEv) {
-      let s = 0;
-      for (const e of divs) { const ms = _btMs(Number(e[0])), a = Number(e[1]); if (a > 0 && ms > tMs - 365 * _BT_DAY && ms <= tMs) s += a; }
-      const dy = price > 0 ? s / price : null;
-      h.dy = dy != null && dy < 0.25 ? dy : null;   // ≥ 25% = special payout / data error (same cap as live)
-    }
     const trc = _btTRSeries(closes, timestamps, divs, ctx.steps);
     const tRes = scoreTechnicalWithSteps(trc);
     h.technical = tRes.score; h.techSteps = tRes.steps; h.rsi = tRes.rsi; h.sma20 = tRes.sma20; h.sma50 = tRes.sma50; h.momentum = tRes.momentum;
@@ -21689,8 +21925,8 @@ function _btScoreDate(bases, tMs, opts) {
 }
 
 // ── Own-history valuation (factor valPctile) ────────────────────────────────────────────────
-// Valuation reading at tMs: P/E = cap(t) ÷ TTM net income(t); banks/insurers P/B = cap(t) ÷ latest
-// published annual equity — the same point-in-time definitions as the clone's P/E and P/B. null
+// Valuation reading at tMs: P/E = cap(t) ÷ TTM common net income(t); banks/insurers P/B = cap(t) ÷ common
+// equity of the newest published balance sheet — the same point-in-time definitions as the clone's P/E and P/B. null
 // when not tradable, loss-making or no data. ctx: { sfTl, cache: Map } (cache per stock, keyed by
 // the published-row counts, so the statements are re-derived only when a new report lands).
 function _btValueAt(d, tMs, ctx) {
@@ -21704,8 +21940,11 @@ function _btValueAt(d, tMs, ctx) {
   const key = ['annual', 'quarterly'].map(k => ['is', 'bs', 'cf'].map(s => ((stm[k] && stm[k][s]) || []).length).join('.')).join('|');
   let e = ctx.cache ? ctx.cache.get(key) : undefined;
   if (e === undefined) {
-    if (d.sector === 'Banking' || d.sector === 'Insurance') { const eq = _num(stm.annual && stm.annual.bs && stm.annual.bs[0] && stm.annual.bs[0].total_equity); e = eq > 0 ? eq : null; }
-    else { const m = deriveMetricsFromStatements(stm.annual, stm.quarterly); e = m.ttmNI > 0 ? m.ttmNI : null; }
+    // Same definitions as the score inputs (_syncStmtMetrics): common equity of the newest published balance sheet,
+    // TTM net income of ordinary shareholders.
+    const m = deriveMetricsFromStatements(stm.annual, stm.quarterly);
+    if (d.sector === 'Banking' || d.sector === 'Insurance') e = m.eqC > 0 ? m.eqC : null;
+    else e = m.ttmNIc > 0 ? m.ttmNIc : null;
     if (ctx.cache) ctx.cache.set(key, e);
   }
   return e > 0 ? cap / e : null;
