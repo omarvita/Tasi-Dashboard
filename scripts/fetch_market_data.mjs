@@ -697,10 +697,12 @@ function definedTickers() {
 }
 
 // ── main ──
-const pageTickers = extractTickers();
-const universe = await updateUniverse(definedTickers());
+const pageTickers = extractTickers(), definedList = definedTickers();
+const universe = await updateUniverse(definedList);
 const tickers = [...new Set([...pageTickers, ...universeTickers(universe)])].sort();
-console.log(`Tickers: ${tickers.length} (${pageTickers.length} in the dashboard's list + ${tickers.length - pageTickers.length} discovered)`);
+const nDiscovered = universeTickers(universe).filter(t => !definedList.includes(t)).length;
+console.log(`Tickers: ${tickers.length} (${definedList.length} in the dashboard's list + ${nDiscovered} discovered` +
+  (tickers.length > definedList.length + nDiscovered ? ` + ${tickers.length - definedList.length - nDiscovered} other codes named in the page` : '') + ')');
 
 // Previous snapshot — fundamentals fallback if this run's crumb flow breaks, and the base every history is merged
 // into. Plain JSON or, once data encryption is switched on, an encrypted envelope (DATA_KEY). Missing → null (first
