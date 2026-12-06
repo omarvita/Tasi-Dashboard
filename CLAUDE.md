@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (140 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1207,4 +1207,12 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Ledger tests +9 (140). Guide v3.6. OWNER Q "new Main Market IPOs added automatically?" → NO: the universe = the hard-coded `STOCKS` list in
   TASI_Dashboard.html (247; the data job's `extractTickers()` greps \d{4}.SR from the page) — a new listing must be added by hand (offered:
   automatic discovery job; needs a listing source reachable from GitHub runners — sandbox can reach none).
+- 2026-12-06 (v20261206j, DEPLOYED): owner (Sukuk screenshot: Price CAGR 0.0 / CAGR + Dividends 4.0 / Total CAGR 15.1): "I want the yearly
+  total return; reinvested or not doesn't matter" → chose: chart second view = TOTAL (money-weighted) and Price CAGR on the SAME method.
+  REPLACED v20261206i's `_pv3CagrBase` / `_pv3DivPool` / `_portV3AssetCAGRDiv` (since-first-buy formula understated positions built later).
+  Now `_portV3AssetCAGR(asset, mv?)` = `_portV3AssetPriceXIRR` = XIRR of `_portV3CashflowsAndStats` cfs WITHOUT dividend flows (cfs carry
+  `div: true`) + `dripBuys` (every reinvest as a −amt buy); `_portV3AssetXIRR` unchanged (= Total CAGR); `_pv3AssetMV(a)` = rows' mv rule.
+  No dividends ⇒ Price ≡ Total exactly; fees in both. Rows `cagr` (price) / `cagrTot`; chart default TOTAL (localStorage `tasi_pv3_cagr_mode`
+  'total'|'price'; old `tasi_pv3_cagr_div` ignored), buttons "Total return | Price only"; holding page Price CAGR + Total CAGR (no "CAGR +
+  Dividends"); CSV CAGR% (price, new method) + TotalCAGR%. Single-lot holdings without dividends read as before. Ledger tests 139. Guide v3.7.
 
