@@ -9,7 +9,7 @@ const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', 
 const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi',
-  '_pv3CagrBase','_portV3AssetCAGR','_pv3DivPool','_portV3AssetCAGRDiv'];
+  '_pv3AssetMV','_portV3AssetPriceXIRR','_portV3AssetCAGR','_portV3AssetXIRR'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
 global.portfolioV3 = null;
 global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
@@ -452,41 +452,38 @@ delete global.allData; delete global.tasiIndex;
   const file = JSON.parse(JSON.stringify({ savedAt: 1, watchlist: m2.watchlist, alerts: m2.alerts, watchAdd: m2.watchAdd, watchDel: m2.watchDel, alertDel: m2.alertDel }));
   ok(Array.isArray(file.watchlist) && Object.values(file.alerts).every(a => a.target > 0 && (a.dir === 'below' || a.dir === 'above')), 'file stays readable by old clients (watchlist array, alerts {target, dir} + extra ts)');
 }
-// CAGR + dividends (owner 2026-12-06): same method as the price CAGR, plus the dividends of the units still held
+// Per-holding CAGR (owner 2026-12-06): Total = money-weighted incl. dividends; Price = the SAME flows without dividends
 {
   const iso = days => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   global._portV3Price = a => a && a.__px ? { sarPrice: a.__px } : null;
   const mk = (rows, divs, px, ccy) => { const a = { type: 'tasi', ccy: ccy || 'SAR', __px: px, history: rows, dividends: divs || [] }; _pv3Rebuild(a); return a; };
-  const close = (x, y, e) => x != null && y != null && Math.abs(x - y) < (e || 1e-9);
-  const yrs = a => (Date.now() - new Date(a.history.map(h => h.d).sort()[0]).getTime()) / 31557600000;
-  // 1) no dividends → identical to the price CAGR
+  const close = (x, y, e) => x != null && y != null && Math.abs(x - y) < (e || 1e-6);
+  const P = a => _portV3AssetCAGR(a), T = a => _portV3AssetXIRR(a, _pv3AssetMV(a));
+  // 1) no dividends → price CAGR = total CAGR exactly (two lots: money-weighted)
   const n0 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 'b2', d: iso(400), t: 'buy', u: 50, price: 14 }], [], 13);
-  ok(_portV3AssetCAGR(n0) != null && _portV3AssetCAGRDiv(n0) === _portV3AssetCAGR(n0), 'CAGR+div: no dividends → exactly the price CAGR (' + _portV3AssetCAGR(n0) + ')');
-  // 2) flat price, 100 SAR cash dividends on 1000 SAR → (1.1)^(1/yrs) − 1; price CAGR 0
-  const d1 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }], [{ id: 'v1', d: iso(500), amount: 50 }, { id: 'v2', d: iso(130), amount: 50 }], 10);
-  ok(close(_portV3AssetCAGR(d1), 0) && close(_portV3AssetCAGRDiv(d1), Math.pow(1.1, 1 / yrs(d1)) - 1, 1e-9), 'CAGR+div: flat price + 10% dividends → ' + (_portV3AssetCAGRDiv(d1) * 100).toFixed(2) + '%/yr, price 0');
-  // 3) DRIP matched to its dividend: dividend 50 bought 5 units @ 10 → own money 1000, value 1050 → 1.05 (not 1100/1050)
+  ok(P(n0) != null && P(n0) === T(n0), 'CAGR: no dividends → Price CAGR = Total CAGR (' + (P(n0) * 100).toFixed(2) + '%)');
+  // 2) one lot, flat price, 10% of cost paid as dividends at the very end ≈ total 1.1 over the period, price 0
+  const d1 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }], [{ id: 'v', d: iso(0), amount: 100 }], 10);
+  const yrs1 = 730 / 365.25;
+  ok(close(P(d1), 0, 1e-6) && close(T(d1), Math.pow(1.1, 1 / yrs1) - 1, 2e-3), 'CAGR: flat price + dividends → Price 0, Total ' + (T(d1) * 100).toFixed(2) + '%/yr');
+  // 3) the owner's case: small first buy, most money added much later → the late money only counts from its date
+  const late = mk([{ id: 'b', d: iso(940), t: 'buy', u: 1, price: 1000 }, { id: 'b2', d: iso(270), t: 'buy', u: 22, price: 1000 }],
+    [{ id: 'v1', d: iso(180), amount: 1500 }, { id: 'v2', d: iso(90), amount: 1500 }], 1000);
+  ok(P(late) != null && Math.abs(P(late)) < 1e-6 && T(late) > 0.15, 'CAGR: late lots — Price 0, Total ' + (T(late) * 100).toFixed(1) + '%/yr (the old since-first-buy formula read ~5%)');
+  // 4) DRIP: dividend 50 reinvested into 5 units @ 10, flat price → Price 0 (the units were "bought"), Total > 0
   const d2 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 'r', d: iso(360), t: 'reinvest', u: 5, price: 10, reinvestAmt: 50 }], [{ id: 'v', d: iso(365), amount: 50 }], 10);
-  ok(close(_portV3AssetCAGRDiv(d2), Math.pow(1.05, 1 / yrs(d2)) - 1, 1e-9) && close(_pv3DivPool(d2).drip, 50) && close(_pv3DivPool(d2).div, 0), 'CAGR+div: DRIP counted once (value 1050 on own money 1000 → 1.05)');
-  // 3b) unmatched DRIP (no dividend entry) → same 1.05
+  ok(close(P(d2), 0, 1e-6) && T(d2) > 0.02, 'CAGR: DRIP — Price 0, Total ' + (T(d2) * 100).toFixed(2) + '%/yr');
   const d2b = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 'r', d: iso(360), t: 'reinvest', u: 5, price: 10, reinvestAmt: 50 }], [], 10);
-  ok(close(_portV3AssetCAGRDiv(d2b), Math.pow(1.05, 1 / yrs(d2b)) - 1, 1e-9), 'CAGR+div: DRIP without a dividend entry still counts as dividend (1.05)');
-  // 4) half sold after a 100 SAR dividend → half of it stays with the remaining units: (500 + 50) / 500 = 1.1
-  const d3 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 's', d: iso(365), t: 'sell', u: 50, price: 10 }], [{ id: 'v', d: iso(500), amount: 100 }], 10);
-  ok(close(_pv3DivPool(d3).div, 50) && close(_portV3AssetCAGRDiv(d3), Math.pow(1.1, 1 / yrs(d3)) - 1, 1e-9), 'CAGR+div: a sell takes its share of the dividends (pool 100 → 50, ratio 1.1)');
-  // 4b) dividend on the same day as the sell is earned before it
-  const d3b = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 's', d: iso(365), t: 'sell', u: 50, price: 10 }], [{ id: 'v', d: iso(365), amount: 100 }], 10);
-  ok(close(_pv3DivPool(d3b).div, 50), 'CAGR+div: same-day dividend counted before the sell (pool 50)');
-  // 5) fully sold then bought again → old dividends left with the old units
-  const d4 = mk([{ id: 'b', d: iso(900), t: 'buy', u: 100, price: 10 }, { id: 's', d: iso(500), t: 'sell', u: 100, price: 12 }, { id: 'b2', d: iso(300), t: 'buy', u: 100, price: 11 }], [{ id: 'v', d: iso(600), amount: 100 }], 12);
-  ok(_pv3DivPool(d4).div === 0 && _portV3AssetCAGRDiv(d4) === _portV3AssetCAGR(d4), 'CAGR+div: full sale empties the pool (rebought units get none of the old dividends)');
-  // 6) USD asset: cost in USD × 3.75, dividends already SAR: 10 × 100 USD = 3750 SAR, 375 SAR dividends, flat → 1.1
-  const d5 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 10, price: 100 }], [{ id: 'v', d: iso(200), amount: 375 }], 375, 'USD');
-  ok(close(_portV3AssetCAGRDiv(d5), Math.pow(1.1, 1 / yrs(d5)) - 1, 1e-9), 'CAGR+div: USD holding — cost scaled by fx, dividends in SAR (1.1)');
-  // 7) under 3 months / no price → null like the price CAGR
-  const d6 = mk([{ id: 'b', d: iso(40), t: 'buy', u: 10, price: 10 }], [{ id: 'v', d: iso(10), amount: 5 }], 10);
-  const d7 = mk([{ id: 'b', d: iso(400), t: 'buy', u: 10, price: 10 }], [{ id: 'v', d: iso(10), amount: 5 }], 0);
-  ok(_portV3AssetCAGRDiv(d6) === null && _portV3AssetCAGRDiv(d7) === null, 'CAGR+div: null under 3 months or without a price');
+  ok(close(P(d2b), 0, 1e-6) && close(T(d2b), T(d2), 1e-9), 'CAGR: DRIP without a dividend entry → same Price 0 / same Total');
+  // 5) fees count in both (the gap stays the dividends): flat price, fee 20 → both slightly negative and equal
+  const f = mk([{ id: 'b', d: iso(500), t: 'buy', u: 100, price: 10, fee: 20 }], [], 10);
+  ok(P(f) < 0 && P(f) === T(f), 'CAGR: fees count in both views (' + (P(f) * 100).toFixed(2) + '%)');
+  // 6) partial sale at a gain: realized proceeds counted on their date in both views; dividends still the only gap
+  const s = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 's', d: iso(365), t: 'sell', u: 50, price: 12 }], [{ id: 'v', d: iso(500), amount: 60 }], 12);
+  ok(P(s) > 0.08 && T(s) > P(s), 'CAGR: partial sale — Price ' + (P(s) * 100).toFixed(1) + '%, Total ' + (T(s) * 100).toFixed(1) + '%');
+  // 7) under 3 months or nothing held → null in both
+  const s1 = mk([{ id: 'b', d: iso(40), t: 'buy', u: 10, price: 10 }], [{ id: 'v', d: iso(10), amount: 5 }], 10);
+  ok(P(s1) === null && T(s1) === null, 'CAGR: null under 3 months');
   delete global._portV3Price;
 }
 console.log(`\n${pass} passed, ${fail} failed`);
