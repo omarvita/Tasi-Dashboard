@@ -13,7 +13,7 @@
 // Node ≥ 20, built-ins only.
 import { pbkdf2Sync, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 export const ENC_VERSION = 1;
 export const KDF_ITER = 310000;                    // OWASP 2023 recommendation for PBKDF2-HMAC-SHA256
@@ -21,8 +21,9 @@ const ITER_MIN = 10000, ITER_MAX = 5000000;        // sanity bounds for envelope
 const TAG_LEN = 16;
 
 // Errors carry a stable `code` so callers can tell "locked" (must stop — never overwrite data it could not read)
-// from an ordinary missing/corrupt file: DATA_LOCKED (envelope, no passphrase), DATA_BAD_KEY (wrong passphrase or
-// tampered file), DATA_BAD_ENVELOPE (not a version this code understands).
+// from a missing file: DATA_LOCKED (envelope, no passphrase), DATA_BAD_KEY (wrong passphrase or tampered file),
+// DATA_BAD_ENVELOPE (not a version this code understands), DATA_UNREADABLE (a previous snapshot that EXISTS but is
+// not a JSON object — readPrevSnapshot).
 export class DataCryptoError extends Error {
   constructor(code, message) { super(message); this.name = 'DataCryptoError'; this.code = code; }
 }
@@ -79,11 +80,19 @@ export function readDataJSON(path, passphrase = process.env.DATA_KEY) {
   return isEnvelope(obj) ? decryptEnvelope(obj, passphrase) : obj;
 }
 
-// Previous-snapshot helper for the data jobs: null when the file is missing or unreadable (exactly the old
-// `try { JSON.parse(readFileSync(...)) } catch {}`), but an encrypted file it cannot open stops the job.
+// Previous-snapshot helper for the data jobs: null ONLY when the file does not exist (first run). A file that
+// exists but cannot be read / parsed / is not a JSON object THROWS (DATA_UNREADABLE), exactly like an encrypted
+// file it cannot open — treating it as "no previous snapshot" would silently drop everything the jobs carry forward
+// (TASI / gold / BTC / close histories, statements, StockAnalysis history) and still "succeed". Recovery: restore the
+// file from git history (or delete it to start over on purpose).
 export function readPrevSnapshot(path, passphrase = process.env.DATA_KEY) {
-  try { return readDataJSON(path, passphrase); }
-  catch (e) { if (e instanceof DataCryptoError) throw e; return null; }
+  if (!existsSync(path)) return null;
+  let obj;
+  try { obj = JSON.parse(readFileSync(path, 'utf8')); }
+  catch (e) { throw new DataCryptoError('DATA_UNREADABLE', `${path} exists but is not readable JSON (${String(e && e.message || e).slice(0, 120)}) — refusing to treat it as "no previous snapshot"`); }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj))
+    throw new DataCryptoError('DATA_UNREADABLE', `${path} exists but is not a JSON object — refusing to treat it as "no previous snapshot"`);
+  return isEnvelope(obj) ? decryptEnvelope(obj, passphrase) : obj;
 }
 
 // Encryption is ON only when DATA_ENCRYPT === '1' AND a non-empty DATA_KEY exist (two-key switch).

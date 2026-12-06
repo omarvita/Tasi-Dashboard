@@ -112,6 +112,44 @@ const Y = (rows) => rows.map(([d, f]) => ({ fiscal_date: d, ...f }));
   eq(capped.added, [], 'merge: period beyond the cap is not reported as added');
 }
 
+// ── StockAnalysis is verified against THIS RUN's Yahoo download only, never against stored rows ──
+{
+  const { supplementPeriod, applyDeferred, CORE } = await import('../scripts/lib/sa_supplement.mjs');
+  const ds = ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-09-30'];
+  const fd = { datekey: ds, revenue: [500, 400, 300, 200, 100], netinccmn: [50, 40, 30, 20, 10], epsBasic: [1, 0.8, 0.6, 0.4, 0.2], gp: [250, 200, 150, 100, 50], opinc: [60, 50, 40, 30, 20], interestExpense: [-5, -4, -3, -2, -1] };
+  // 9634.SR case: NO Yahoo statements; the stored rows are what the supplement itself added on an earlier run (core
+  // figures only). Before: they were taken as "Yahoo rows" → StockAnalysis matched itself exactly → gross profit,
+  // operating income and interest unlocked via the same-definition path.
+  const storedSA = { is: ds.slice(1).map((d, i) => ({ fiscal_date: d, revenue: fd.revenue[i + 1], net_income: fd.netinccmn[i + 1], eps: fd.epsBasic[i + 1], gross_profit: null, operating_income: null, interest_expense: null })), bs: null, cf: null };
+  const old = chooseKeys(fd, storedSA.is, 'is');
+  eq([old.gross_profit.key, old.gross_profit.how, old.revenue.how], ['gp', 'no-overlap', 'strict'], 'the bug: stored StockAnalysis rows as the reference verify themselves (strict) and unlock gross profit');
+  const r = supplementPeriod(storedSA, null, { is: fd, bs: null, cf: null }, 120);
+  eq([r.checks.length, r.deferred.map(d => d.kind), r.changed, r.period.is], [0, ['is'], false, storedSA.is], 'no Yahoo download this run → no comparison at all (SA-vs-SA kept out of the statistics), statement deferred, stored rows untouched');
+  const m = applyDeferred(storedSA.is, 'is', fd, 120);
+  eq([m.added, m.rows[0].fiscal_date, m.rows[0].revenue, m.rows[0].gross_profit, m.rows[0].operating_income, m.rows[1].gross_profit], [['2026-09-30'], '2026-09-30', 500, null, null, null], 'deferred: only CORE figures added (new quarter), gross profit / operating income NOT unlocked');
+  eq([m.rows.length, m.rows[4].fiscal_date], [5, '2025-09-30'], 'deferred: merged into the stored rows (older stored periods kept)');
+  const keepOld = applyDeferred([...storedSA.is, { fiscal_date: '2024-06-30', revenue: 7, net_income: 1, eps: 0.1 }], 'is', fd, 120);
+  eq(keepOld.rows.some(x => x.fiscal_date === '2024-06-30'), true, 'deferred: a stored period StockAnalysis no longer shows is kept (before: replaced)');
+  eq(CORE.is, ['revenue', 'net_income', 'eps'], 'CORE figures of an unverified income statement');
+
+  // Yahoo download present: only Yahoo's rows count — a stored StockAnalysis period with a WRONG value does not enter
+  const yahoo = { is: Y([['2026-06-30', { revenue: 400, net_income: 40, eps: 0.8, gross_profit: null, operating_income: 50, interest_expense: 4 }], ['2026-03-31', { revenue: 300, net_income: 30, eps: 0.6, gross_profit: null, operating_income: 40, interest_expense: 3 }]]) };
+  const stored = { is: [{ fiscal_date: '2026-09-30', revenue: 999, net_income: 99, eps: 9, gross_profit: null, operating_income: null, interest_expense: null }, ...yahoo.is.map(x => ({ ...x })),
+    { fiscal_date: '2025-12-31', revenue: 200, net_income: 20, eps: 0.4, gross_profit: 100, operating_income: 30, interest_expense: 2 }] };
+  const r2 = supplementPeriod(stored, yahoo, { is: fd }, 120);
+  const rev = r2.checks.find(c => c.field === 'revenue'), gp = r2.checks.find(c => c.field === 'gross_profit');
+  eq([rev.key, rev.n, rev.how], ['revenue', 2, 'strict'], 'with Yahoo: verified on the 2 Yahoo periods only (the stored 999 StockAnalysis-era value is not a reference)');
+  eq([gp.key, gp.how], ['gp', 'no-overlap'], 'with Yahoo: same-definition field Yahoo never reports taken because CORE verified against Yahoo');
+  eq([r2.period.is[0].revenue, r2.period.is[0].gross_profit, r2.period.is.find(x => x.fiscal_date === '2025-12-31').gross_profit], [999, 250, 100], 'merge into the STORED rows: stored values never overwritten, nulls filled');
+  eq(r2.period.is.find(x => x.fiscal_date === '2025-09-30').revenue, 100, 'merge: period only StockAnalysis has added');
+  eq([yahoo.is[0].gross_profit, stored.is[0].gross_profit], [null, null], 'inputs not mutated (yahooFresh stays Yahoo\'s download)');
+  // the job's wiring
+  const job = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'fetch_statements.mjs'), 'utf8');
+  eq([/supplementPeriod\(statements\[t\]\?\.\[period\], yahooFresh\[t\]\?\.\[period\]/.test(job), /mergeStatementEntry\(JSON\.parse\(JSON\.stringify\(fresh\)\)/.test(job),
+      /yahooStatus\[t\]\?\.\[period\] === 'fail'/.test(job), /applyDeferred\(statements\[t\]\?\.\[period\]\?\.\[kind\]/.test(job), /chooseKeys\(/.test(job)],
+     [true, true, true, true, false], 'fetch_statements: Yahoo-only reference, yahooFresh kept pure, failed Yahoo request → skipped, deferred merged, no direct chooseKeys');
+}
+
 // ── due quarter / fiscal year (same rules as the dashboard) ──
 {
   const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'TASI_Dashboard.html'), 'utf8');
