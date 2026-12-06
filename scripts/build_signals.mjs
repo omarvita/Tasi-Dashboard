@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { SIGNALS_SCHEMA, WEIGHT_KEYS, COMP_KEYS, TOP_N, signalOf, combinedFrom, buildEvents, formatSignals } from './lib/signals_diff.mjs';
-import { stepWithLog, formatPaper, summary as paperSummary, TRACKS as PAPER_TRACKS } from './lib/paper.mjs';
+import { stepWithLog, formatPaper, summary as paperSummary, TRACKS as PAPER_TRACKS, isIntradayBuild } from './lib/paper.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SIG_PORT || 8793);
@@ -168,16 +168,19 @@ function extractInPage() {
   const px = {};
   for (const d of allData) if (d && d.ticker) px[d.ticker] = d.price > 0 && Number.isFinite(d.price) ? d.price : null;
   const ev = {}, evData = (snap && snap.events && snap.events.data) || {};
+  const pcl = {}, recentSec = Date.now() / 1000 - 400 * 86400;   // raw closes for the dividend plausibility guard
   for (const [tk, e] of Object.entries(evData)) {
     if (!e) continue;
     const d = allData.find(x => x && x.ticker === tk);
     let dv = Array.isArray(e.d) ? e.d : [];
     try { if (d && typeof _btFixSplitDivs === 'function') dv = _btFixSplitDivs(dv, e.s || [], d.closes || [], d.timestamps || []).divs; } catch (err) {}
     ev[tk] = { d: dv, s: Array.isArray(e.s) ? e.s : [] };
+    const sc = snap && snap.closes && snap.closes[tk];
+    if (dv.some(x => Number(x[0]) > recentSec) && sc && Array.isArray(sc.c) && Array.isArray(sc.t) && sc.c.length === sc.t.length) pcl[tk] = { c: sc.c.slice(-320), t: sc.t.slice(-320) };
   }
   const tc = snap && snap.tasi && snap.tasi.price > 0 ? snap.tasi.price
     : (typeof tasiIndex !== 'undefined' && tasiIndex.closes && tasiIndex.closes.length ? tasiIndex.closes[tasiIndex.closes.length - 1] : null);
-  const paper = { date: pDate, px, events: ev, tasi: tc, maxDate: snap && snap.generated ? riy(snap.generated) : null };
+  const paper = { date: pDate, px, events: ev, tasi: tc, closes: pcl, generated: snap && snap.generated || null, maxDate: snap && snap.generated ? riy(snap.generated) : null };
   return {
     pass1, pass2, stale, stocks, assets, dial, zoneProbe, paper,
     // (WEIGHT_KEYS here is the PAGE's constant — this function is serialised and run in the page)
@@ -350,11 +353,17 @@ function buildPaper(x, out) {
   const nPx = rows.filter(r => r.px > 0).length;
   if (nPx < 200) throw new Error(`only ${nPx} stocks with a price`);
   const prev = readPaperPrev();
-  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, weights: out.weights, expect: prev && prev.expect && prev.expect.main && prev.expect.all ? null : readExpect() };
+  // An INTRADAY snapshot (prices of the current Riyadh trading day, generated before 15:30 Riyadh) only marks to market —
+  // the monthly rebalance waits for the first post-close build (the backtest trades at closes).
+  const intraday = isIntradayBuild(P.date, P.generated);
+  if (intraday) log(`  paper: intraday snapshot (generated ${new Date(P.generated).toISOString()}, prices of ${P.date}) — no rebalance on this build`);
+  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, intraday, weights: out.weights,
+    expect: prev && prev.expect && prev.expect.main && prev.expect.all ? null : readExpect() };
   if (process.env.PAPER_DUMP) writeFileSync(resolve(process.env.PAPER_DUMP), JSON.stringify(today));   // local tests: the step's input
   const { state, log: plog, changed } = stepWithLog(prev, today);
   for (const l of plog) log('  paper: ' + l);
   if (!changed) { log(`  live record unchanged (${PAPER_OUT})`); return; }
+  if (!state) return;
   const txt = formatPaper(state);
   JSON.parse(txt);   // layout sanity
   writeFileSync(PAPER_OUT, txt);
