@@ -913,7 +913,7 @@
       <p>A key design principle: wherever possible, metrics are evaluated <em>relative to sector peers</em> rather than using fixed absolute thresholds. A P/E of 12× is "cheap" for a bank but "expensive" for a utility trading at 8×. Sector-relative scoring captures this nuance automatically.</p>
 
       <h3>1. Sector-Relative P/E</h3>
-      <p>The dashboard computes the <strong>median P/E ratio</strong> of every stock in the same TASI sector, using TTM earnings. Each stock's P/E is then expressed as a percentage of that sector median.</p>
+      <p>The dashboard computes the <strong>median P/E ratio</strong> of every stock in the same TASI sector, using TTM earnings. Each stock's P/E is then expressed as a percentage of that sector median. P/E = market cap ÷ last-twelve-month net income to ordinary shareholders, so bonus issues cannot distort it (<a href="#pe-definition">how P/E, P/B and yield are worked out</a>).</p>
       <p>A <strong>negative or missing P/E</strong> (a loss-making company, or no earnings data) scores <strong>neutral</strong> — it is neither treated as "cheap" nor penalised twice (losses are already penalised through ROE and margin). Missing data in general (unknown FCF, unknown dividend yield, unknown D/E) is scored neutral rather than assumed bad, and banks/insurers are not scored on D/E or free cash flow, which for them reflect deposit and loan flows.</p>
 
       <table class="score-table">
@@ -1137,8 +1137,8 @@
       <h3>Growth rate methodology</h3>
 
       <ul>
-        <li><strong>Primary method (preferred):</strong> 2-year EPS CAGR from annual statements, when at least 3 years of annual EPS data are available. This smooths out single-year anomalies.
-          <div class="formula">2-year CAGR = (EPS₀ / EPS₋₂)^(1/2) − 1</div>
+        <li><strong>Primary method (preferred):</strong> 2-year earnings CAGR from annual statements, when at least 3 years of annual data are available. This smooths out single-year anomalies. Since December 2026 it is measured on <strong>net income to ordinary shareholders</strong> rather than reported EPS: EPS before a bonus issue is not restated in the data, so a bonus between the two years used to read as an earnings fall (rows without net income still use EPS).
+          <div class="formula">2-year CAGR = (Net income₀ / Net income₋₂)^(1/2) − 1</div>
         </li>
         <li><strong>Fallback:</strong> Single-year YoY EPS growth when fewer than 3 annual rows are available (e.g., recent IPOs).</li>
         <li><strong>Growth cap:</strong> Growth is capped at 25% before dividing into the P/E. Without this cap, a company with 80% EPS growth (often a one-time recovery) would produce a PEG of 0.12 at a P/E of 10 — misleadingly low. The cap prevents one-off spikes from distorting the score.</li>
@@ -1297,8 +1297,9 @@
 
       <h3>Method 3: EV/EBITDA</h3>
       <div class="formula">
-        Equity Value = (Target EV/EBITDA Multiple × EBITDA) − Net Debt
+        Equity Value = (Target EV/EBITDA Multiple × EBITDA) − Net Debt − Minority Interests − Non-common Equity
       </div>
+      <p><strong>Claims ahead of ordinary shareholders</strong> (December 2026): EBITDA and free cash flow are consolidated, so part of them belongs to the minority owners of subsidiaries — their book value is deducted in this method and in the DCF (SISCO 2190 ≈ SAR 12 a share). Perpetual / Tier-1 instruments (non-common equity) are deducted the same way once the statements carry common equity. The figures come from the newest balance sheet.</p>
       <p>Enterprise Value to EBITDA is capital-structure neutral — it values the whole business (equity + debt) before interest, taxes, depreciation, and amortisation. Particularly useful for capital-intensive industries like Petrochemicals and Utilities where depreciation charges are large. The target multiple is set by sector based on current TASI norms and Damodaran emerging-market multiples.</p>
 
       <h3>Method 4: Price-to-Book (P/B)</h3>
@@ -1311,7 +1312,13 @@
       <div class="formula">
         Gordon Growth DDM: Value = DPS₁ ÷ (ke − g)
       </div>
-      <p>For dividend-paying stocks, the DDM estimates intrinsic value as the present value of an infinite stream of dividends growing at rate <em>g</em>. The dashboard uses a modified DDM for banks (two-stage model accounting for regulatory capital constraints and payout ratio limits under SAMA guidelines). For dividend-paying non-financials, the Gordon Growth Model is applied with the company's historical 3-year average dividend growth rate.</p>
+      <p>For dividend-paying stocks, the DDM estimates intrinsic value as the present value of an infinite stream of dividends growing at rate <em>g</em>. It is used for <strong>banks</strong> (half of their composite) and <strong>REITs</strong> (which must pay out ≥ 90%; growth ≤ 3.5%).</p>
+      <p><strong>Banks:</strong> g = ROE × (1 − payout), capped at 4% a year. A bank growing at g only needs to keep g ÷ ROE of its earnings, so the dividend the model uses is the one <em>consistent with that growth</em>:</p>
+      <div class="formula">
+        DPS₁ = max(actual DPS, EPS × (1 − g ÷ ROE)) × (1 + g)
+      </div>
+      <p>Before December 2026 the model kept the bank's actual (often low) payout while capping growth at 4%, so the earnings retained above that growth added no value at all — contradicting the justified P/B method next to it, which is the same model in book-value terms (Al Rajhi 1120: DDM ≈ 23 → ≈ 52 SAR). The DDM card shows the dividend used and, when it is the growth-consistent one, what was actually paid.</p>
+      <p><strong>Banks and insurers in the cash-flow DCF</strong> are valued on an equity basis: their cash is largely customers' deposits / policyholders' money, so it is no longer added as "net cash" (Bank AlBilad's DCF read 53 SAR against a 21 SAR price that way).</p>
 
       <h3>Method blending by sector</h3>
 
@@ -1370,24 +1377,32 @@
       <h3>Semi-annual reporting (common Saudi practice)</h3>
       <p>Many Saudi companies — particularly mid-caps in Real Estate, Food, and Consumer sectors — report on a <strong>semi-annual basis</strong> rather than quarterly. Additionally, some companies report cumulative figures (H1 = Jan–Jun, and the annual report includes the full year), while others report period-specific figures (H1 = Jan–Jun, H2 = Jul–Dec separately).</p>
 
-      <p>A company is treated as a semi-annual reporter when its recent statement rows are about 6 months apart — decided by the <strong>spacing</strong> of the rows, not how many rows exist (previously, once four half-year rows had accumulated they were wrongly summed as "four quarters", doubling or tripling REIT and insurer earnings). The dashboard then detects which style the company uses by examining revenue ratios between consecutive periods:</p>
+      <p>A company is treated as a semi-annual reporter when its recent statement rows are about 6 months apart — decided by the <strong>spacing</strong> of the rows, not how many rows exist (previously, once four half-year rows had accumulated they were wrongly summed as "four quarters", doubling or tripling REIT and insurer earnings). The dashboard then decides which style the company uses by checking the year-end half-year row against the <strong>annual report for the same date</strong>:</p>
 
       <ul>
-        <li>If the H2 figure is roughly half the annual figure, the company uses <strong>period-style</strong> reporting — sum H1 + H2 for the annual total.</li>
-        <li>If the annual figure equals the H2 figure (cumulative), the company uses <strong>cumulative-style</strong> reporting — use the annual figure directly, or decompose H2 = Annual − H1.</li>
+        <li>If the year-end row + the first half of the same year ≈ the annual figure, the company uses <strong>period-style</strong> reporting — last twelve months = H1 + H2.</li>
+        <li>If the year-end row itself ≈ the annual figure, it is <strong>cumulative-style</strong> — the year-end row already covers 12 months.</li>
+        <li>Revenue is checked first, then net income (a few REITs report revenue on a different basis in the annual report). Only when there is no annual report to compare with does the older size test run (year-end row ≈ 2× the half-year row → cumulative).</li>
       </ul>
+      <p>Until December 2026 the style was guessed by comparing December with the <em>following</em> June, which misread fast-growing or seasonal companies that report each half separately (e.g. Hawyia 9641: last-twelve-month profit read SAR 11.0 M instead of 20.1 M, P/E 21.8 instead of 11.9). All 24 half-year reporters were checked: every one reports halves separately (H1 + H2 = the year).</p>
 
       <h3>Annual fallback</h3>
       <p>When quarterly or semi-annual data is unavailable — for newly listed companies, very small companies, or where data feeds are temporarily missing — the dashboard falls back to the most recent annual statement. This is flagged visually so you know the TTM data is less current than usual.</p>
 
-      <h3>TTM EPS methodology</h3>
-      <p>TTM EPS should ideally be the sum of 4 quarterly EPS figures from the income statement. However, many Saudi companies do not report per-share EPS in their quarterly disclosures. When the EPS field is missing:</p>
-
+      <h3 id="pe-definition">P/E, EPS, P/B and dividend yield — one definition everywhere</h3>
       <div class="formula">
-        EPS (derived) = Quarterly Net Income ÷ Implied Shares Outstanding
+        P/E = Market Cap ÷ TTM Net Income to ordinary shareholders &nbsp;·&nbsp; EPS = Price ÷ P/E<br>
+        P/B = Market Cap ÷ Common Equity (newest balance sheet) &nbsp;·&nbsp; Dividend Yield = dividends with an ex-date in the last 12 months ÷ Price
       </div>
-
-      <p>Implied shares are derived from any period where both EPS and Net Income are available simultaneously: <code>Shares = Net Income ÷ EPS</code>. This derived share count is then used to compute EPS for periods where only Net Income is reported. The method is flagged in the Data Panel when a derived EPS is used.</p>
+      <p>These are worked out from the financial statements and today's price — the same way on your phone, on the server that builds the alerts feed, and in the backtest for every past date. A price quote (server snapshot, TradingView or Yahoo) only supplies the <strong>price</strong> (and, from the server snapshot, the share count); its own P/E, EPS, P/B and yield are no longer used for any stock that has statements. Before December 2026 every 15-minute price refresh on the phone overwrote them with the quote's figures, so the phone and the server ranked stocks on different numbers.</p>
+      <ul>
+        <li><strong>Why market cap ÷ earnings and not price ÷ the sum of reported EPS:</strong> reported EPS of quarters before a bonus issue is not restated, so after a 3-for-2 bonus the old sum overstates EPS by half (Tawuniya 8010 read P/E 12.4 instead of 18.6). Market cap and net income are both unaffected by bonus shares. Without a market cap the sum of reported EPS is still used.</li>
+        <li><strong>Ordinary shareholders:</strong> banks' Tier-1 sukuk and SEC's government mudaraba are not ordinary shares — their profit share is taken out of net income and their capital out of equity when the statements carry Yahoo's common figures (fetched daily from December 2026). Until then, when every one of the last four quarters shows net income above reported EPS × shares (8 banks and SEC), that EPS-based figure is used — the earnings the company itself reports per ordinary share.</li>
+        <li><strong>Newest balance sheet:</strong> equity, debt and assets come from the most recent balance sheet, quarterly or annual (a capital raise or a year of losses used to show only a year later).</li>
+        <li><strong>Dividend yield</strong> uses the dividend payments themselves (ex-dates in the last 12 months). A stock with no dividend record at all uses the cash-flow statement (dividends paid in the latest year ÷ market cap). 25% or more is treated as a special payout / data error and left out.</li>
+        <li><strong>Negative equity</strong> (losses have wiped out the capital) is a red flag, not missing data: no P/B and no ROE credit, and the leverage criterion gets its worst band (Fundamental −14, Buffett −18).</li>
+        <li><strong>Nothing from the old built-in table:</strong> a figure the statements cannot give (e.g. a current ratio for insurers, earnings growth with one year of data) is left empty and scored neutral — the dashboard no longer falls back to the hard-coded 2024–25 estimates.</li>
+      </ul>
     </section>
 
     <!-- ════════════════════════════════════════════ -->
