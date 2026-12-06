@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 51 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 67 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 100 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -97,21 +97,30 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [x] (v20261205b) no automatic `_portV3RefreshLinkedFunds` on panel open; ⚙ Tools "⟳ Linked fund prices" on request (returns bool);
   proxy notes on the fund-link form and "Fill All Dividends". Guide asset table + linking section.
 - [ ] Old fund codes in git history: rewrite NOT done (force-push of main; clones/caches keep copies) — owner informed.
-### B2 Price-history pipeline (scripts/fetch_market_data.mjs, workflows, paper)
-- [ ] CRITICAL: stock closes REPLACED each run (range=5y), never merged → 15 Nov 2026 lost for all stocks; history start drifts forward
-  ~1 day/day. Merge with previous snapshot by trading day (fresh wins), rescale old-only days by the overlap ratio when Yahoo applied a
-  split, refuse a last-close regression; one-off restore of lost days/early history from git history snapshots.
-- [ ] Night runs drop the latest close → signals events flip (40/64 reversed < 36 h), paper/backtest built on a short series (fixed by ↑).
-- [ ] Failure issues: `if: failure() || cancelled()` (timeouts), issue via `gh api` REST + retry (GraphQL fails), 3 push attempts in
-  market/statements/backtest; backtest workflow_run only on success + main.
-- [ ] StockAnalysis rows verified against THEMSELVES on later runs (stored SA rows treated as Yahoo) → compare only Yahoo-sourced values.
-- [ ] Quote dividend yield unchecked (one stock 35.9% with no dividends) → not used for scoring after B4; flag implausible values.
-- [ ] paper.mjs credits any dividend (one event = 63% of price) → same > 50% guard as the page; record corrections.
-- [ ] Unreadable plain previous market snapshot = "none" → index history would shrink to 1 point → throw like the encrypted case.
-- [ ] Paper rebalance can trade on an intraday snapshot → rebalance only on a post-close build.
-- [ ] (low) very old statements still scored without a flag; quote fundamentals carried silently when Yahoo cookie fails.
-- [ ] OWNER 2026-12-05: auto dividends dated on the PAYMENT day → market job stores pay dates (additive `divPay:{fetched,data:{tk:[[exSec,
-  paySec]]}}` from v7 `dividendDate` / quoteSummary calendarEvents, accumulated); log counts (unknown whether Yahoo has them for .SR).
+### B2 Price-history pipeline — [x] ALL DONE v20261206d (agent, merged; restore run on main)
+- `scripts/lib/closes_merge.mjs`: `mergeCloseSeries(prev, fresh, {innerOk, maxYears})`, `mergeClosesMap` (`glitchDays(freshMap)`: an
+  interior day missing from fresh is kept only if ≥ 25% of spanning series lack it = a market-wide Yahoo gap; single-stock placeholder
+  bars Yahoo removed are NOT kept), `mergeExternalSeries`, `describeMerge`, `fillFromOlderSnapshot` / `newRestoreAcc(cur)` / `closesSpan`.
+  Leading/trailing days always kept (last close day can't move back — throws if it would); split rescale by the overlap ratio, disagreeing
+  days dropped + logged. Job: `freshCloses` = this run only (derived quotes / delisting clock); `closes` = merged; `STOCK_HIST_YEARS` 30.
+  NEVER switch back to replacing closes.
+- `scripts/restore_closes_from_git.mjs` (one-off; current file wins; newest revision first; needs a FULL clone — `git fetch --unshallow`):
+  RUN 2026-12-06 on main: 403 revisions → +21,027 days on 240 stocks, first close 2021-12-05 → 2021-06-17, restored 2026-05-28 ×223,
+  2026-09-23 ×12, 2026-11-15 ×233; 538 days rescaled (splits), 257 dropped (2360.SR overlap disagreed).
+- `scripts/lib/dividends.mjs`: `guardQuoteDy` (DY_MAX 0.2, 3× 13-month events, floor 1% → 3091.SR 35.9% nulled); `collectDivPay` /
+  `pairPayDate` / `mergeDivPay` / `parseCalendarEvents` → ADDITIVE snapshot `divPay:{fetched, stats{stocks,pairs,v7,ce,ceReq,ceFail},
+  data:{tk:[[exSec,paySec]]}}` (v7 `dividendDate`/`exDividendDate`, then quoteSummary calendarEvents ≤ 60/run, 8 failures stop; pay ∈
+  [ex, ex+120 d]). VERIFY first real run log "dividend pay dates: N stocks (v7 x, calendarEvents y), pairs total z".
+- `data_crypto.readPrevSnapshot`: only a missing file → null; unparsable / non-object → throws `DATA_UNREADABLE` (both data jobs).
+- `sa_supplement.supplementPeriod` / `applyDeferred` / `CORE`: verify against this run's `yahooFresh` only; no-Yahoo statements get core
+  figures merged (older periods kept); `fetch_statements` `yahooStatus` ok / empty / fail (fail → stock skipped this run).
+- `paper.mjs`: `divPlausible` (= page rule, `DIV_MAX_FRAC` 0.5; parity 600 cases), dividends wait for a close ≥ ex-date, amounts on the
+  ex-date share basis, `'corr'` rows for changed amounts; `isIntradayBuild` (`CLOSE_MIN_RIYADH` 15:30) + `today.intraday`/`today.closes`
+  from build_signals → no trade / no init on an intraday build.
+- Workflows: issue step `failure() || cancelled()` via `gh api` REST (3 tries); 3 push tries with rebase abort (market/statements/backtest);
+  backtest `workflow_run` success + main; market-data also triggers on closes_merge/dividends libs.
+- Tests: supplement 63, data_crypto 69, paper 120, closes_merge 49, dividends 29. OPEN: data-checks' StockAnalysis line choice still reads
+  stored rows (picks the line only); Live tab text "next rebalance … after the close".
 ### B3 Portfolio data safety (keep Drive schema; additive fields only) — [x] ALL DONE v20261206c (agent, merged)
 - `_pv3GdMerged` gate: `_portV3GdSave` uploads only after this session's `_portV3GdLoad` (`_pv3GdLoadRun`, single-flight) merged the Drive
   copy or found none; the load saves once when `_pv3SyncSig` differs; reset in the connect callback and `_pv3GdTokenLost`; `_portV3GdSaveNow`
