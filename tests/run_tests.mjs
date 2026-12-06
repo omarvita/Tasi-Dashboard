@@ -1248,6 +1248,8 @@ await import('./market_valuation.test.mjs');
 await import('./gdp.test.mjs');
 // stock / ETF daily closes merged by trading day with the previous snapshot (never lose a day; split rescale)
 await import('./closes_merge.test.mjs');
+// market job: quote dividend-yield guard + dividend PAYMENT dates (divPay)
+await import('./dividends.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

@@ -16,6 +16,7 @@
 //   gdp:    { "2025": SAR, … }                                    // World Bank annual nominal GDP (actuals)
 //   gdpQ:   { src, series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched, q: { "2026-Q1": SAR, … } }   // IMF QNEA quarterly GDP
 //   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
+//   divPay: { fetched, stats, data: { "1120.SR": [[exSec, paySec], …] } }   // dividend PAYMENT dates (scripts/lib/dividends.mjs)
 // }
 
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -23,6 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
+import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -71,6 +73,9 @@ const r2 = x => x == null ? null : Math.round(x * 100) / 100;
 const r4 = x => x == null ? null : Math.round(x * 10000) / 10000;
 
 // ── 3. Bulk quotes via v7 (rich fields). Falls back to spark-derived prices. ──
+// Dividend dates seen in the v7 replies (dividendDate = latest / next PAYMENT date, exDividendDate), per symbol —
+// kept out of the quote objects (their shape stays as is); used for the additive `divPay` block.
+const quoteDivDates = {};
 async function fetchQuotes(tickers, auth) {
   const out = {};
   if (!auth) return out;
@@ -83,6 +88,7 @@ async function fetchQuotes(tickers, auth) {
         headers);
       for (const q of j?.quoteResponse?.result || []) {
         if (!q.symbol || q.regularMarketPrice == null) continue;
+        if (q.dividendDate != null || q.exDividendDate != null) quoteDivDates[q.symbol] = { pay: q.dividendDate ?? null, ex: q.exDividendDate ?? null };
         // dividendYield comes back in PERCENT — normalize to a fraction here so the
         // dashboard can apply it without unit guessing.
         let dy = q.trailingAnnualDividendYield ?? (q.dividendYield != null ? q.dividendYield / 100 : null);
@@ -997,8 +1003,33 @@ let events = prevSnap?.events || null;
 try { events = await fetchEvents(tickers, prevSnap?.events); }
 catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
 
+// Quote dividend-yield guard: Yahoo's trailing yield was stored unchecked (one stock 35.9 % with no dividend in 11 years of
+// events). Null it when > 20 %, or > 3× the yield of the last 13 months of event dividends (min 1 %). Never fatal.
+try {
+  const g = guardQuoteDy(quotes, events, Date.now() / 1000);
+  if (g.nulled.length) console.warn(`Dividend yield: ${g.nulled.length} of ${g.checked} quote values nulled as implausible (> 20 %, or > 3× the last 13 months of dividends): ` +
+    g.nulled.slice(0, 15).map(x => `${x.tk} ${(x.dy * 100).toFixed(1)}%${x.implied != null ? ` vs ${(x.implied * 100).toFixed(1)}%` : ''}`).join(', ') + (g.nulled.length > 15 ? ' …' : ''));
+  else console.log(`Dividend yield: ${g.checked} quote values checked, none implausible`);
+} catch (e) { console.warn(`Dividend yield guard: ${e.message}`); }
+
+// Dividend PAYMENT dates (additive `divPay`, accumulated; scripts/lib/dividends.mjs): v7 dividendDate, then quoteSummary
+// calendarEvents (same crumb) for stocks with a recent / upcoming ex-date and no v7 date (≤ 60 requests). Never fatal.
+let divPay = prevSnap?.divPay || null;
+try {
+  const qd = {}; for (const t of tickers) if (quoteDivDates[t]) qd[t] = quoteDivDates[t];
+  const getCE = auth ? (tk => fetchJSON(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(tk)}?modules=calendarEvents&crumb=${encodeURIComponent(auth.crumb)}`,
+    { ...UA, Cookie: auth.cookie }, 1, 10000)) : null;
+  const r = await collectDivPay({ tickers, quoteDiv: qd, events, prev: prevSnap?.divPay, get: getCE, nowSec: Date.now() / 1000,
+    quotesOk: !!auth && Object.values(quotes).some(q => q.pe != null || q.mc != null) });
+  divPay = r.block;
+  console.log(`dividend pay dates: ${r.block.stats.stocks} stocks (v7 ${r.stats.v7}, calendarEvents ${r.stats.ce}), pairs total ${r.block.stats.pairs}` +
+    ` · ${r.added} new, ${r.changed} revised · v7 replies with a date: ${Object.keys(qd).length}` +
+    (getCE ? ` · calendarEvents ${r.stats.ceReq} answered / ${r.stats.ceFail} failed of ${r.stats.ceTried} tried (${r.stats.ceCands} candidates)` : ' · calendarEvents skipped (no crumb)') +
+    (r.stats.dropped ? ` · ${r.stats.dropped} dates outside ex … ex+120 d dropped` : ''));
+} catch (e) { console.warn(`dividend pay dates: ${e.message} — previous block carried forward`); }
+
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}) };
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
