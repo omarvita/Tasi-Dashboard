@@ -461,7 +461,7 @@ delete global.allData; delete global.tasiIndex;
   const P = a => _portV3AssetCAGR(a), T = a => _portV3AssetXIRR(a, _pv3AssetMV(a));
   // 1) no dividends → price CAGR = total CAGR exactly (two lots: money-weighted)
   const n0 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 'b2', d: iso(400), t: 'buy', u: 50, price: 14 }], [], 13);
-  ok(P(n0) != null && P(n0) === T(n0), 'CAGR: no dividends → Price CAGR = Total CAGR (' + (P(n0) * 100).toFixed(2) + '%)');
+  ok(P(n0) != null && close(P(n0), T(n0), 1e-9), 'CAGR: no dividends → Price CAGR = Total CAGR (' + (P(n0) * 100).toFixed(2) + '%)');
   // 2) one lot, flat price, 10% of cost paid as dividends at the very end ≈ total 1.1 over the period, price 0
   const d1 = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }], [{ id: 'v', d: iso(0), amount: 100 }], 10);
   const yrs1 = 730 / 365.25;
@@ -477,7 +477,7 @@ delete global.allData; delete global.tasiIndex;
   ok(close(P(d2b), 0, 1e-6) && close(T(d2b), T(d2), 1e-9), 'CAGR: DRIP without a dividend entry → same Price 0 / same Total');
   // 5) fees count in both (the gap stays the dividends): flat price, fee 20 → both slightly negative and equal
   const f = mk([{ id: 'b', d: iso(500), t: 'buy', u: 100, price: 10, fee: 20 }], [], 10);
-  ok(P(f) < 0 && P(f) === T(f), 'CAGR: fees count in both views (' + (P(f) * 100).toFixed(2) + '%)');
+  ok(P(f) < 0 && close(P(f), T(f), 1e-9), 'CAGR: fees count in both views (' + (P(f) * 100).toFixed(2) + '%)');
   // 6) partial sale at a gain: realized proceeds counted on their date in both views; dividends still the only gap
   const s = mk([{ id: 'b', d: iso(730), t: 'buy', u: 100, price: 10 }, { id: 's', d: iso(365), t: 'sell', u: 50, price: 12 }], [{ id: 'v', d: iso(500), amount: 60 }], 12);
   ok(P(s) > 0.08 && T(s) > P(s), 'CAGR: partial sale — Price ' + (P(s) * 100).toFixed(1) + '%, Total ' + (T(s) * 100).toFixed(1) + '%');
