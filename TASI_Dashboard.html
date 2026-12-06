@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261206m'; // bump this string on every deploy that matters
+  var V='20261206n'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -546,7 +546,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206m · SEC and the banks: P/B, ROE and fair value now use only ordinary shareholders' equity when two sources confirm it (SEC fair value 49.9 → 25.1 SAR). Live record shows today's backtest next to its start figure. Statements now refresh weekly (Sunday); repeated useless downloads cut · v20261206l · Backtest fix: half-year figures that data providers split into two identical quarters are now counted only once the half-year was published (no peeking ahead). Weights re-tested on the full 290-stock list — no better mix found, weights unchanged · v20261206k · New stocks join by themselves: the server checks the full Tadawul list every run and adds Main Market listings the dashboard is missing (first check: 45 added, e.g. Riyadh Cables, Rasan, Derayah); 17 wrong names/sectors corrected (e.g. 9653 KDL had been scored as a bank); TradingView live prices work again</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261206n · Buffett score: "depreciation under 10% of gross profit" now counts (re-tested on the full stock list); the checklist adds two rules from the video you shared (liabilities vs equity, overheads vs gross profit — information only). A one-day price glitch no Saudi stock can make (6050 on 20 Sep: 65 → 20 → 61) is now removed · v20261206m · SEC and the banks: P/B, ROE and fair value now use only ordinary shareholders' equity when two sources confirm it (SEC fair value 49.9 → 25.1 SAR). Live record shows today's backtest next to its start figure. Statements now refresh weekly (Sunday); repeated useless downloads cut · v20261206l · Backtest fix: half-year figures that data providers split into two identical quarters are now counted only once the half-year was published (no peeking ahead). Weights re-tested on the full 290-stock list — no better mix found, weights unchanged</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -7372,6 +7372,8 @@ async function fetchYahooTimeseries(ticker, period) {
     `${prefix}OperatingCashFlow`, `${prefix}InvestingCashFlow`, `${prefix}FinancingCashFlow`,
     `${prefix}CapitalExpenditure`, `${prefix}FreeCashFlow`, `${prefix}CashDividendsPaid`,
     `${prefix}DepreciationAndAmortization`, `${prefix}InterestExpense`,
+    // Selling, general & administrative costs (2026-12-06, Buffett "SG&A < 30 % of gross profit"; additive field `sga`).
+    `${prefix}SellingGeneralAndAdministration`,
     // Ordinary shareholders' share + minority interests (2026-12-05; mirrors scripts/fetch_statements.mjs, additive):
     // _rowNIc / _rowEqC / _rowMinority fall back to the totals when absent.
     `${prefix}NetIncomeCommonStockholders`, `${prefix}CommonStockEquity`, `${prefix}MinorityInterest`,
@@ -7422,6 +7424,7 @@ function parseYahooTimeseries(data, period) {
     net_income_common: r.netIncomeCommonStockholders ?? null,
     eps: r.basicEPS ?? null,
     interest_expense: r.interestExpense ?? null,
+    sga: r.sellingGeneralAndAdministration ?? null,
   })) : null;
   const bs = rows.some(r => r.totalAssets != null) ? rows.map(r => ({
     fiscal_date: r.fiscal_date, total_assets: r.totalAssets ?? null,
@@ -10888,16 +10891,27 @@ function _piotroski(d){
 //   capex   capital spending ≤ 25 % of net earnings (good) / ≤ 50 % (acceptable), summed over the years with both
 //   cons    earnings consistency: no loss year AND net income up in most years (≥ 3 years)
 //   ltd     long-term debt ≤ 4 × net earnings (latest year)
+//   liab    total liabilities < 0.8 × shareholders' equity (latest year) — rule from a backtest video the owner shared (2026-12-06)
+//   sga     selling, general & administrative costs < 30 % of gross profit (30–80 % middle, > 80 % weak) — same video; the
+//           Yahoo field `sga` is fetched from 2026-12-06 on (n/a until the statements job has it)
 //   shares  share count falling (buybacks), oldest → newest year (≥ 2 years apart). Bonus issues / splits are NOT dilution:
 //           the older count is put on the newer basis with the listed split events (unless the counts were already restated
 //           — same test as _shareFactorTimeline), and an unexplained rise with no new equity beyond retained profit is a bonus
 //           issue → n/a, not a fail (same test as the Piotroski dilution check).
-// Banks / insurers: n/a where the rule is meaningless for them (gm, int, dep, capex, ltd); REITs: capex n/a.
-// SCORED: only the rules in _BOOK_POINTS (method lab 2026-12-06, each rule alone with the default weights, split 2024-06-30:
-// only earnings consistency raised the Buffett component's 3- AND 12-month rank IC in BOTH halves without making the
-// Strategy-card rules worse in both; gm missed by 0.0001 (12m, first half), int / dep / capex / ltd / shares lowered it).
+// Banks / insurers: n/a where the rule is meaningless for them (gm, int, dep, capex, ltd, liab, sga); REITs: capex n/a.
+// SCORED: only the rules in _BOOK_POINTS (method lab, each rule alone at +5 / 0 / −3 with the default weights, split
+// 2024-06-30; kept only if the Buffett component's 3- AND 12-month rank IC rose in BOTH halves and the Strategy-card rules
+// were not worse in both). 2026-12-06 (247 stocks): only earnings consistency passed. Re-run the same day on the full list
+// (292 stocks, half-year statement fix, video rules added): depreciation passed too — IC 3m .0802·.1381 → .0828·.1385,
+// 12m .0372·.2521 → .0408·.2524, card 10.6 → 11.5 %, Main card 10.8 → 12.5 %; same verdict at +3/−2, +8/−5, +5/0 and 0/−3.
+// Failed: gm (12m H1), gm two years ≥ 40 % (H1), int, capex (H1), ltd / ltd ≤ 3× (H2, card worse), liab (H1), shares,
+// EPS-based consistency (= cons). sga untested until the statements job has the field.
 // The other rules are shown as an information-only checklist on the stock page (buildBuffett).
-const _BOOK_POINTS = { cons: { good: 5, neutral: 0, bad: -3, na: 0 } };
+const _BOOK_POINTS = { cons: { good: 5, neutral: 0, bad: -3, na: 0 }, dep: { good: 5, neutral: 0, bad: -3, na: 0 } };
+// Explanation shown under a scored book rule's step in the Buffett breakdown (cons has its own wording in scoreBuffett).
+const _BOOK_STEP_TXT = {
+  dep: "The book (Mary Buffett & David Clark) reads heavy depreciation as a business that must keep replacing expensive plant and equipment to stay in business — money that never reaches the owners. Depreciation is read as EBITDA − operating income in the latest year with gross profit: under 10% of gross profit +5 · 10% or more −3 · n/a 0 (banks and insurers, missing lines, or EBITDA below operating income). Added 2026-12-06: tested alone on the full stock list, it raised the Buffett score's link with later 3- and 12-month returns in both halves of the test period, at every point size tried.",
+};
 function _bookYears(d){
   const A = d?.rawTwelveData?.annual; if (!A || !Array.isArray(A.is)) return [];
   const yOf = r => { const y = String(r?.fiscal_date ?? r?.date ?? '').slice(0, 4); return /^\d{4}$/.test(y) ? +y : null; };
@@ -10994,6 +11008,32 @@ function _buffettBook(d){
       if (!(ltd > 0)) R('ltd', L, true, null, `no long-term debt (${r.y})`, 'Nothing to repay.');
       else if (!(ni > 0)) R('ltd', L, false, null, `debt, no earnings (${r.y})`, 'Long-term debt with no net earnings to repay it from.');
       else { const x = ltd / ni; R('ltd', L, x <= 4, null, `${x.toFixed(1)}× (${r.y})`, x <= 4 ? 'Could repay its long-term debt from about 4 years of earnings or less.' : 'Would need more than 4 years of earnings to repay its long-term debt.'); }
+    }
+  }
+  // liab) total liabilities < 0.8 × shareholders' equity (video rule "adjusted debt-to-equity"; the add-back of bought-back
+  //       shares is not possible — treasury stock is not in the data — and Saudi buybacks are small)
+  {
+    const L = 'Liabilities < 0.8 × equity';
+    const r = Y.find(x => n(x.bs?.total_liabilities) != null && n(x.bs?.total_equity) != null);
+    if (fin) R('liab', L, null, 'na', 'n/a', 'A bank\'s or insurer\'s liabilities are its customers\' deposits and policy reserves — the raw material of the business, not borrowing.');
+    else if (!r) R('liab', L, null, 'na', 'no data', 'Total liabilities or equity not reported.');
+    else {
+      const tl = n(r.bs.total_liabilities), te = n(r.bs.total_equity);
+      if (!(te > 0)) R('liab', L, false, null, `negative equity (${r.y})`, 'The liabilities are larger than all the assets.');
+      else { const x = tl / te; R('liab', L, x < 0.8, null, `${x.toFixed(2)}× (${r.y})`, x < 0.8 ? 'Funded mostly with the owners\' money: less than 0.8 SAR of liabilities (debt, suppliers, other obligations) per riyal of equity.' : 'More than 0.8 SAR of liabilities per riyal of equity: the business leans on other people\'s money.'); }
+    }
+  }
+  // sga) selling, general & administrative costs < 30 % of gross profit (video rule; 30–80 % middle, > 80 % weak)
+  {
+    const L = 'SG&A < 30% of gross profit';
+    const r = Y.find(x => n(x.is?.sga) != null && n(x.is?.gross_profit) != null);
+    if (fin) R('sga', L, null, 'na', 'n/a', 'Banks and insurers have no gross profit line.');
+    else if (!r) R('sga', L, null, 'na', 'no data', 'Selling, general & administrative costs not reported for these years.');
+    else {
+      const gp = n(r.is.gross_profit), sga = Math.abs(n(r.is.sga));
+      if (!(gp > 0)) R('sga', L, false, 'bad', `no gross profit (${r.y})`, 'Gross profit is zero or negative.');
+      else { const x = sga / gp; R('sga', L, x < 0.3, x < 0.3 ? 'good' : x <= 0.8 ? 'neutral' : 'bad', `${pc(x)} (${r.y})`,
+        x < 0.3 ? 'Overheads take a small slice of gross profit — the business does not need heavy selling or admin spending to earn it.' : x <= 0.8 ? 'Overheads take a middling share of gross profit.' : 'Overheads eat most of the gross profit — little is left for owners.'); }
     }
   }
   // shares) share count falling (buybacks) — bonus issues / splits excluded
@@ -11706,7 +11746,10 @@ function scoreBuffett(d){
   // Profit every year AND net income up in most of the last 3–5 fiscal years: +5; profit every year but not rising: 0;
   // any loss year: −3; fewer than 3 years: n/a (0).
   {
-    const bk = _buffettBook(d).find(x => x.key === 'cons');
+    const BK = _buffettBook(d);
+    for (const b of BK) if (b.scored && b.key !== 'cons')
+      add(b.label + " (book)", b.short, b.pts, b.det, _BOOK_STEP_TXT[b.key] || "Book checklist rule scored in the Buffett score.", null);
+    const bk = BK.find(x => x.key === 'cons');
     if (bk) {
       add("Earnings Consistency (book)", bk.short, bk.pts,
         bk.tone === 'good' ? "Profit every year and rising in most — the book's steady-earnings sign of a durable advantage."
@@ -16879,7 +16922,7 @@ function _bookChecklistHTML(d){
   const nOk = B.filter(r => r.pass === true).length, nAv = B.filter(r => r.pass != null).length;
   return `<div id="bf-book" style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:9px 11px;margin-top:10px">
     <div style="font-size:11px;color:var(--tx);margin-bottom:2px">📘 Book checklist <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">${nOk} of ${nAv} assessable rules met</span></div>
-    <div style="font-size:9px;color:var(--tx3);line-height:1.5;margin-bottom:4px">Seven more rules from Mary Buffett &amp; David Clark's book, computed from the last 3–5 annual reports. <strong style="color:var(--tx2)">Information only — not part of the score</strong>, except earnings consistency (marked "in score"): tested on the backtest (each rule alone, both halves of the test period), only that one made the Buffett score better at picking later winners; the others did not, so they are shown here to read, not scored. Bonus issues and splits do not count as new shares.</div>
+    <div style="font-size:9px;color:var(--tx3);line-height:1.5;margin-bottom:4px">Seven rules from Mary Buffett &amp; David Clark's book plus two from a backtest video (liabilities vs equity, overheads vs gross profit), computed from the last 3–5 annual reports. <strong style="color:var(--tx2)">Information only — not part of the score</strong>, except the rules marked "in score" (earnings consistency, depreciation): each rule was tested alone on the backtest, and only those made the Buffett score better at picking later winners in both halves of the test period. Bonus issues and splits do not count as new shares.</div>
     ${rows}
   </div>`;
 }
@@ -21861,11 +21904,17 @@ function _btCleanCloses(closes, timestamps, splits, isNomu) {
   const lx = i => (c[i] > 0 && c[i - 1] > 0) ? Math.log(c[i] / c[i - 1]) : 0;
   const big = i => Math.abs(lx(i)) > lim * sess(i);
   let changed = false;
-  // (1) bad ticks
+  // (1) bad ticks — a jump beyond the daily limit that comes back within 5 % of the earlier close inside 10 sessions.
+  // A jump no Tadawul stock can make in one session — beyond the widest limit (±30 %: Nomu, IPO days) and beyond twice
+  // its own — counts as a bad tick when the price comes back within ONE day's limit (6050.SR 2026-09-20: 65.05 → 20.24
+  // → 61.30 = −5.8 %, missed by the 5 % rule). A real ±30 % day of a stock that traded on Nomu before (2288.SR 2024-01-03
+  // +29 %) stays a corporate-action step as before (owner 2026-12-06: Nomu-era / IPO-day moves left as they are).
+  const imp = Math.max(2 * lim, Math.log(1.31));
   for (let i = 1; i < n; i++) {
     if (!big(i)) continue;
     let j = -1;
-    for (let k = i + 1; k < Math.min(n, i + 11); k++) if (c[k] > 0 && Math.abs(Math.log(c[k] / c[i - 1])) < 0.05 && big(k)) { j = k; break; }
+    const back = Math.abs(lx(i)) > imp * sess(i) ? lim : 0.05;
+    for (let k = i + 1; k < Math.min(n, i + 11); k++) if (c[k] > 0 && Math.abs(Math.log(c[k] / c[i - 1])) < back && big(k)) { j = k; break; }
     if (j < 0) continue;
     for (let k = i; k < j; k++) c[k] = c[i - 1];
     out.fixes.push({ type: 'bad-tick', from: day(i), to: day(j - 1) }); changed = true;

@@ -49,6 +49,7 @@ for (const re of [/const _DE_TOLERANCE = \{[\s\S]*?\};/, /const _CYCLICAL_SCORE 
 vm.runInContext('let sectorMedianPE = {}; let sectorMedianNormPE = {};', ctx);
 // Buffett book rules: the scored-rule points table (a const object)
 { const m = html.match(/^const _BOOK_POINTS = [^\n]+;$/m); if (!m) throw new Error('_BOOK_POINTS not found'); vm.runInContext(m[0], ctx); }
+{ const m2 = html.match(/^const _BOOK_STEP_TXT = \{[\s\S]*?\n\};$/m); if (!m2) throw new Error('_BOOK_STEP_TXT not found'); vm.runInContext(m2[0], ctx); }
 // Test hook: set the cyclical normalized-P/E sector medians (a `let` in the dashboard).
 vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', ctx);
 // _computeOverallScore depends on the _clamp01 helper (a const arrow) — eval it first.
@@ -898,15 +899,15 @@ const pioStock = (over = {}) => ({
   // A steady, conservatively financed business: 5 years, margins ~50%, profit rising every year, small capex, buybacks.
   const good = (over = {}) => ({ ticker: 'T1.SR', sector: over.sector || 'Consumer', isReit: over.isReit, rawTwelveData: { annual: {
     is: over.is || [2025, 2024, 2023, 2022, 2021].map((y, i) => yr(y, { revenue: 1000 - i * 50, gross_profit: 520 - i * 25, operating_income: 300 - i * 10,
-      ebitda: 320 - i * 10, interest_expense: -10, net_income: 200 - i * 20 })),
-    bs: over.bs || [2025, 2024, 2023, 2022, 2021].map((y, i) => yr(y, { long_term_debt: 300, ordinary_shares_number: 95 + i * 1.25, total_equity: 1000 - i * 50 })),
+      ebitda: 320 - i * 10, interest_expense: -10, net_income: 200 - i * 20, sga: 100 })),
+    bs: over.bs || [2025, 2024, 2023, 2022, 2021].map((y, i) => yr(y, { long_term_debt: 300, ordinary_shares_number: 95 + i * 1.25, total_equity: 1000 - i * 50, total_liabilities: 500 })),
     cf: over.cf || [2025, 2024, 2023, 2022, 2021].map(y => yr(y, { capital_expenditure: -30, dividends_paid: -100 })) } } });
   const rule = (d, k) => _buffettBook(d).find(x => x.key === k);
   const B = _buffettBook(good());
-  eq(B.map(x => x.key).join(','), 'gm,int,dep,capex,cons,ltd,shares', 'book: seven rules in a fixed order');
-  eq(B.map(x => x.tone).join(','), 'good,good,good,good,good,good,good', 'book: a steady business passes all seven');
+  eq(B.map(x => x.key).join(','), 'gm,int,dep,capex,cons,ltd,liab,sga,shares', 'book: seven book rules + two video rules in a fixed order');
+  eq(B.map(x => x.tone).join(','), 'good,good,good,good,good,good,good,good,good', 'book: a steady business passes all nine');
   eq(rule(good(), 'cons').val, 'profit every year, up 4 of 4 (2021–2025)', 'book cons: reading names the years');
-  eq(B.filter(x => x.scored).map(x => x.key).join(','), 'cons', 'book: only earnings consistency is scored');
+  eq(B.filter(x => x.scored).map(x => x.key).join(','), 'dep,cons', 'book: earnings consistency and depreciation are scored');
   eq([rule(good(), 'cons').pts, rule(good(), 'gm').pts], [5, 0], 'book: scored rule carries its points, info rules 0');
   // earnings consistency: loss year → bad −3; profit every year but falling → neutral 0; < 3 years → n/a
   const ni = vals => good({ is: vals.map((v, i) => yr(2025 - i, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: v })) });
@@ -924,7 +925,7 @@ const pioStock = (over = {}) => ({
   eq(scoreBuffett({ ...good(), pe: null }).buffett - scoreBuffett({ ...ni([100, 120, 130, 140, 150]), pe: null }).buffett >= 1, true, 'scoreBuffett: the +5 moves the 0–100 score');
   // banks / insurers / REITs: n/a where meaningless
   const bank = _buffettBook(good({ sector: 'Banking' }));
-  eq(bank.filter(x => x.pass == null).map(x => x.key).join(','), 'gm,int,dep,capex,ltd', 'book: banks n/a on gm / interest / depreciation / capex / long-term debt');
+  eq(bank.filter(x => x.pass == null).map(x => x.key).join(','), 'gm,int,dep,capex,ltd,liab,sga', 'book: banks n/a on gm / interest / depreciation / capex / long-term debt / liabilities / SG&A');
   eq(rule(good({ sector: 'Banking' }), 'cons').tone, 'good', 'book: banks still judged on earnings consistency');
   eq(rule(good({ sector: 'Insurance' }), 'gm').pass, null, 'book: insurers n/a on gross margin');
   eq(rule(good({ sector: 'REITs', isReit: true }), 'capex').pass, null, 'book: REIT capex n/a (buying property is the business)');
@@ -940,6 +941,17 @@ const pioStock = (over = {}) => ({
   eq(rule(one({ operating_income: -5, ebitda: 20 }), 'int').val, 'operating loss (2025)', 'book int: operating loss → fail with reason');
   eq(rule(one({ ebitda: 290 }), 'dep').tone, 'bad', 'book dep: (290−200)/500 = 18% → fail');
   eq(rule(one({ ebitda: 190 }), 'dep').pass, null, 'book dep: EBITDA below operating income → n/a (inconsistent lines)');
+  // depreciation is SCORED (2026-12-06): +5 under 10 % of gross profit, −3 at 10 % or more, 0 when n/a
+  const dstep = d => scoreBuffett(Object.assign({ pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null }, d)).steps.find(x => x.label === 'Depreciation < 10% of gross profit (book)')?.delta;
+  eq([dstep(good()), dstep(one({ ebitda: 290 })), dstep(one({ ebitda: 190 })), dstep(good({ sector: 'Banking' }))], [5, -3, 0, 0], 'scoreBuffett: depreciation step +5 / −3 / n/a 0 / bank 0');
+  // video rules (information only): liabilities < 0.8 × equity; SG&A < 30 % of gross profit (30–80 % middle, > 80 % weak)
+  const lb = (tl, te) => good({ bs: [yr(2025, { total_liabilities: tl, total_equity: te })] });
+  eq([rule(lb(500, 1000), 'liab').tone, rule(lb(900, 1000), 'liab').tone, rule(lb(900, -50), 'liab').tone, rule(good({ bs: [yr(2025, { total_equity: 1000 })] }), 'liab').pass],
+    ['good', 'bad', 'bad', null], 'video liab: 0.5× pass · 0.9× fail · negative equity fail · no liabilities n/a');
+  eq(rule(lb(500, 1000), 'liab').val, '0.50× (2025)', 'video liab: reading names the year');
+  const sg = v => good({ is: [2025, 2024, 2023].map((y, i) => yr(y, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, net_income: 150 - i, sga: i === 0 ? v : null })) });
+  eq([rule(sg(100), 'sga').tone, rule(sg(-200), 'sga').tone, rule(sg(450), 'sga').tone, rule(sg(null), 'sga').pass], ['good', 'neutral', 'bad', null], 'video sga: 20% good · 40% (sign ignored) middle · 90% weak · no figure n/a');
+  eq([rule(sg(100), 'liab').scored, rule(sg(100), 'sga').scored, rule(sg(100), 'sga').pts], [false, false, 0], 'video rules: information only (0 points)');
   const cx = c => good({ cf: [2025, 2024, 2023].map(y => yr(y, { capital_expenditure: c })), is: [2025, 2024, 2023].map(y => yr(y, { revenue: 1000, gross_profit: 500, operating_income: 300, ebitda: 320, interest_expense: -10, net_income: 100 })) });
   eq([rule(cx(-20), 'capex').tone, rule(cx(-40), 'capex').tone, rule(cx(-80), 'capex').tone], ['good', 'neutral', 'bad'], 'book capex: 20% good · 40% acceptable · 80% bad');
   const lt = (debt, niV) => good({ bs: [yr(2025, { long_term_debt: debt, ordinary_shares_number: 100, total_equity: 900 }), yr(2023, { ordinary_shares_number: 100, total_equity: 800 })],

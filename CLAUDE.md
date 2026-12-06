@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 473, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 478, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -220,7 +220,18 @@ Ask the owner to paste the video's criteria list (or a screenshot) to cover anyt
   (24.7/4.7) DD 19.9, Main 14.4% (22.8/7.0), Top-10 9.7% (19.9/1.0).
 - [ ] Paper record "new track/segment when default weights change" — SKIPPED (touches the live-record writer whose check failures block the
   signals job + schema); still only a `notes` entry.
-- [ ] Owner video criteria beyond the book: asked owner to paste the list (YouTube blocked).
+- [x] (v20261206n) OWNER VIDEO "I Tested Buffett's 8 Stock Rules" (owner pasted the list): gm ≥ 40 % 2+ yrs, EPS up ≥ 9/10 yrs + always
+  profitable, net margin > 20 %, adj. D/E = total liabilities ÷ equity (+ buybacks added back) < 0.8, interest < 15 % of op. income, LT debt
+  ≤ 3–4 yrs of NI, capex < 25 % (50 %) of NI, SG&A < 30 % of gross profit (> 80 % worst). Mapping: net margin = existing scoreBuffett bands;
+  EPS rule ≈ `cons` (3–5 yrs only; EPS-based variant = identical IC); gm/int/ltd/capex = book rules. NEW in `_buffettBook` (info only):
+  `liab` (no treasury-stock add-back — not in data) and `sga` (new statement field `sga` = Yahoo SellingGeneralAndAdministration, page +
+  fetch_statements, additive; n/a until the statements job fetched it). scoreBuffett now adds a step for EVERY scored book rule
+  (`_BOOK_STEP_TXT` explanations; cons keeps its own wording + crit flag). LAB RE-TEST on the full 292-stock list (each alone +5/0/−3,
+  scratch scratchpad/bv/, method_lab ~30 s/run): base Buffett IC 3m .0802·.1381, 12m .0372·.2521, card 10.6 (21.4/1.5), Main 10.8 (19.9/3.1).
+  `dep` PASSED (.0828·.1385 / .0408·.2524; card 11.5, Main 12.5 (20.9/5.2), DD same) and at +3/−2, +8/−5, +5/0, 0/−3 → ADOPTED
+  (`_BOOK_POINTS.dep`). Failed: gm (12m H1 −.0001), gm2 (H1), liab (H1 .0721/.0251), int, capex (H1), ltd & ltd3 (H2, card worse), shares,
+  consEps (= cons). Today: 30 Combined ±1, 1321 Buy→Strong Buy, 8313 Hold→Buy, Main top 25 same set. OPEN: test `sga` once the statements
+  run has the field (variant `_BOOK_POINTS.sga = {good:5,neutral:0,bad:-3,na:0}`; adopt only on the same rule).
 - divPay FIRST REAL RUN (market data 2026-12-06 02:36): stocks 0 / pairs 0 / v7 0 / calendarEvents 36 requests 0 dates → Yahoo has NO dividend
   payment dates for .SR stocks; auto dividends use the estimate (own median lag, else ex + 21 d, `payEst`).
 
@@ -1183,7 +1194,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   fallback to NGDPD (US$ bn) × 3.75 peg (`GDPF_URL_USD`, `parseWeoNgdp(j, key, toSar)`; gdp tests 85). Server-only change (no V bump).
   VERIFIED (market-data run 2026-12-04 16:06 UTC): gdpF IMF WEO via NGDPD × 3.75 — 2024 4.70 / 2025 4.78 / 2026 5.04 / 2027 5.35 tn SAR …
   2031; gdpQ unchanged (last 2026-Q1). All workflows green, no failure issues, no open issues (end of 2026-12-04 session).
-  OPEN owner decisions: 6050.SR one-day spike (cleaner tolerance); data encryption activation; native Android app; monthly
+  OPEN owner decisions: data encryption activation; native Android app; monthly
   check-up / 6–12-month re-test reminder (offered, not chosen).
 - 2026-12-05 (v20261205a, DEPLOYED): owner screenshot (CAGR chart: rotated, overlapping labels; "make the figures more dynamic").
   Portfolio charts only, DISPLAY ONLY (no number computed differently): `_pv3CagrChartConfig` horizontal bars (indexAxis 'y', one row
@@ -1286,4 +1297,11 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   the discovery's "already listed" set = the page's `{t:"dddd.SR"` definitions only (fetching still uses extractTickers ∪ universe).
   universe test +1 (48). VERIFIED after the deploy: market data log "GDP: fetched 4.3 h ago — carried forward", "dividend pay dates: …
   calendarEvents off", "Stock list: already checked today"; statements run OK; Tests green.
+- 2026-12-06 (v20261206n, DEPLOYED): owner: video Buffett rules + 6050 spike + git history rewrite. (1) Buffett: see B7 "OWNER VIDEO" entry
+  (dep adopted, liab/sga info-only, sga field fetched from now on). (2) PRICE CLEANER `_btCleanCloses` bad-tick rule: a jump beyond
+  `imp = max(2 × lim, ln 1.31)` per session (impossible for ANY Tadawul stock incl. Nomu/IPO days) counts as a bad tick when the price comes
+  back within ONE day's limit (`lim`) inside 10 sessions; else the old 5 % rule. Fixes 6050.SR 2026-09-20 (65.05 → 20.24 → 61.30) and 7040.SR
+  2022-01-23..27 (24.6 → 10.33 ×2 → 22.82); nothing else. A first version (2 × lim only) also flattened 2288.SR's real Nomu-era +29 % day
+  (2024-01-03) → card Main 10.8 → 13.3 % from that one stock — rejected (owner: leave Nomu/IPO-era moves as they are). Backtest with the final
+  rule ≡ before (card 10.6 / Main 10.8, IC +0.0001). display_series tests 55.
 
