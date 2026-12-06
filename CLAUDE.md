@@ -160,7 +160,8 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
   confirm on resetScoreWeights / password removal / phone ⟳ Force Reload; Drive shows only Connect or Disconnect (`#gd-btn-connect/
   -disconnect`, `updateGDStatus`). Backtest with own weights only on request (`_btAuto.want`; no auto-run on open/weights change).
   Guide: tiles/gap, backtest run, Main-only paragraph (re-rank), "daily after statements", ~225 Main + ~20 Nomu.
-- [ ] small text on phones; [x] changelog readability; formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
+- [x] (v20261206b) small text on phones: ≤480 px CSS overrides inline 7–9 px inside #portfolio-modal/#portv3-asset-modal/#bt-modal (→ 10/10.5 px),
+  bt phone table rule 8.5 → 10 px; measured small-text items bt assets 1694 → 17, lab 412 → 37, holdings 74 → 1, 0 page overflow. [x] changelog readability; [ ] formatting nits; guide backtest NUMBERS (update after B4 regenerates results).
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
 - [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
   tie-break on the unrounded score.
