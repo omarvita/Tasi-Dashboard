@@ -365,5 +365,90 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
   eq(PAPER_SCHEMA, 1, 'schema v1');
 }
 
+// ════════ B2: dividend plausibility guard (= the page's _totalReturnCloses rule) + corrections ════════
+{
+  const { divPlausible, isIntradayBuild, DIV_MAX_FRAC } = await import('../scripts/lib/paper.mjs');
+  vm.runInContext(extractFunction('_totalReturnCloses'), ctx);
+  const sec = d => Date.parse(d + 'T07:00:00Z') / 1000;
+  // parity with the page on random series / ex-dates / amounts (page: the dividend counts ⇔ n === 1)
+  seed = 909;
+  let agree = 0, cmp = 0, nul = 0;
+  for (let k = 0; k < 600; k++) {
+    const t = [], c = []; let day = Date.UTC(2026, 0, 4) / 1000;
+    for (let i = 0; i < 40; i++) { day += (rnd() < 0.1 ? 20 : 1) * 86400; t.push(day + 7 * 3600); c.push(rnd() < 0.03 ? 0 : Math.round((5 + rnd() * 40) * 100) / 100); }
+    const ex = t[0] - 5 * 86400 + Math.floor(rnd() * 50) * 86400, amt = Math.round(rnd() * 30 * 100) / 100 + 0.01;
+    const mine = divPlausible({ c, t }, ex, amt);
+    if (mine === null) { nul++; continue; }
+    cmp++; if (mine === (ctx._totalReturnCloses(c, t, [[ex, amt]]).n === 1)) agree++;
+  }
+  eq([agree, cmp > 400, nul > 0], [cmp, true, true], `divPlausible ≡ the page's _totalReturnCloses rule on ${cmp} random cases (+ ${nul} not yet decidable)`);
+  eq(DIV_MAX_FRAC, 0.5, 'guard: a dividend above 50 % of the price is ignored');
+
+  seed = 61;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 16; });
+  const A0 = step(null, todayOf('2027-01-04', U));
+  const tkA = U[0].tk, tkB = U[1].tk, shA = A0.tracks.main.pos[tkA].sh;
+  const days = ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-10', '2027-01-11', '2027-01-12', '2027-01-13'];
+  const ser = (upTo, px = 16) => ({ c: days.filter(d => d <= upTo).map(() => px), t: days.filter(d => d <= upTo).map(sec) });
+  // A: 10 SAR on a 16 SAR stock (the 2250.SR case, 63 %) → ignored; B: 1 SAR → credited
+  const ev = { [tkA]: { d: [[sec('2027-01-10'), 10]], s: [] }, [tkB]: { d: [[sec('2027-01-10'), 1]], s: [] } };
+  const cl = upTo => ({ [tkA]: ser(upTo), [tkB]: ser(upTo) });
+  const r1 = stepWithLog(A0, todayOf('2027-01-10', U, { events: ev, closes: cl('2027-01-10') }));
+  eq(r1.state.tracks.main.divs.map(d => [d[1], d[3]]), [[tkB, 1]], 'implausible dividend (63 % of the price) ignored, a normal one credited');
+  ok(r1.log.some(l => /ignored — more than 50% of the price/.test(l)), 'the ignored dividend is logged');
+  const legacy = step(A0, todayOf('2027-01-10', U, { events: ev }));
+  eq(legacy.tracks.main.divs.length, 2, 'no closes passed (old callers) → credited unchecked, as before');
+  // waits while there is no close on/after the ex-date, credited once it exists
+  const r2 = stepWithLog(A0, todayOf('2027-01-10', U, { events: ev, closes: cl('2027-01-07') }));
+  eq([r2.state.tracks.main.divs.length, r2.log.some(l => /waits for a close/.test(l))], [0, true], 'no close on/after the ex-date yet → waits (logged)');
+  const r2b = step(r2.state, todayOf('2027-01-11', U, { events: ev, closes: cl('2027-01-11') }));
+  eq(r2b.tracks.main.divs.map(d => [d[1], d[5]]), [[tkB, '2027-01-11']], '… credited on the next build (dated when credited)');
+  // correction: the events list later shows another amount for the same ex-date → the difference is booked once
+  const evC = { [tkB]: { d: [[sec('2027-01-10'), 1.3]], s: [] } };
+  const shB = r1.state.tracks.main.divs[0][2];
+  const C1 = step(r1.state, todayOf('2027-01-12', U, { events: evC, closes: cl('2027-01-12') }));
+  const corr = C1.tracks.main.divs.filter(d => d[6] === 'corr');
+  eq(corr.map(d => [d[0], d[1], d[3], d[5]]), [['2027-01-10', tkB, 0.3, '2027-01-12']], 'changed amount 1 → 1.3: one correction row (+0.3 per share, dated when noticed)');
+  near(C1.tracks.main.cash - r1.state.tracks.main.cash, shB * 0.3, 0.001, 'correction cash = shares × difference');
+  const C2 = step(C1, todayOf('2027-01-13', U, { events: evC, closes: cl('2027-01-13') }));
+  eq(C2.tracks.main.divs.length, C1.tracks.main.divs.length, 'correction booked once (later builds with the same amount add nothing)');
+  const C3 = step(C2, todayOf('2027-01-13', U, { events: ev, closes: cl('2027-01-13') }));
+  eq(C3.tracks.main.divs.filter(d => d[1] === tkB).map(d => d[3]), [1, 0.3, -0.3], 'amount back to 1 → a negative correction');
+  eq(checkState(C3), [], 'records with correction rows pass checkState');
+  // a split AFTER the ex-date: Yahoo divides the old dividend by it → NOT a correction (ex-date share basis)
+  const evS = { [tkB]: { d: [[sec('2027-01-10'), 0.5]], s: [[sec('2027-01-12'), 2, 1]] } };
+  const S1 = step(r1.state, todayOf('2027-01-12', U, { events: evS, closes: cl('2027-01-12') }));
+  eq([S1.tracks.main.divs.filter(d => d[6] === 'corr').length, S1.tracks.main.splits.length], [0, 1], 'later 2-for-1 split halves Yahoo\'s amount (1 → 0.5): no correction, split applied');
+  const lateS = step(A0, todayOf('2027-01-13', U, { events: evS, closes: cl('2027-01-13') }));
+  eq(lateS.tracks.main.divs.filter(d => d[1] === tkB).map(d => d[3]), [1], 'dividend first seen after a later split: credited on the ex-date basis (0.5 × 2 = 1 per pre-split share)');
+  void shA;
+}
+
+// ════════ B2: no rebalance on an intraday build ════════
+{
+  const { isIntradayBuild } = await import('../scripts/lib/paper.mjs');
+  const at = (d, hhmm) => Date.parse(`${d}T${hhmm}:00+03:00`);
+  eq([isIntradayBuild('2027-02-01', at('2027-02-01', '12:17')), isIntradayBuild('2027-02-01', at('2027-02-01', '15:29')), isIntradayBuild('2027-02-01', at('2027-02-01', '15:30')),
+      isIntradayBuild('2027-01-31', at('2027-02-01', '12:17')), isIntradayBuild('2027-02-01', at('2027-02-02', '01:00')), isIntradayBuild('2027-02-01', null)],
+     [true, true, false, false, false, false], 'isIntradayBuild: same Riyadh day before 15:30 → intraday; after the close / older prices / no time → not');
+  seed = 71;
+  const U = universe(60);
+  U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 30; });
+  const n0 = stepWithLog(null, todayOf('2027-01-04', U, { intraday: true }));
+  eq([n0.state, n0.changed, /starts with the first post-close build/.test(n0.log.join(' '))], [null, false, true], 'no record is started on an intraday build');
+  const A0 = step(null, todayOf('2027-01-04', U));
+  const U2 = U.map(s => Object.assign({}, s)); U2[0].c = 30; U2[59].c = 99;
+  const I1 = stepWithLog(A0, todayOf('2027-02-01', U2, { intraday: true }));
+  eq([I1.state.tracks.main.lastRebal, I1.state.tracks.main.trades.length, I1.state.tracks.main.nav.map(p => p[0])], ['2027-01-04', A0.tracks.main.trades.length, ['2027-01-04', '2027-02-01']],
+     'intraday build in a new month: marks to market (NAV point), no trades');
+  ok(I1.log.some(l => /rebalance due, but this build is intraday/.test(l)), 'the skipped rebalance is logged');
+  const P1 = step(I1.state, todayOf('2027-02-01', U2));
+  eq([P1.tracks.main.lastRebal, P1.tracks.main.nav.length, P1.tracks.main.trades.some(t => t[0] === '2027-02-01')], ['2027-02-01', 2, true], 'first post-close build of the month rebalances (same day: NAV point replaced)');
+  // the committed live record still loads and steps with the new code
+  const real = JSON.parse(readFileSync(join(ROOT, 'data', 'paper.json'), 'utf8'));
+  eq(checkState(real), [], 'data/paper.json (existing record) passes checkState unchanged');
+}
+
 console.log(`paper (live track record) tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

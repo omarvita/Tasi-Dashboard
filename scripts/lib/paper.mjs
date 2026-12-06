@@ -18,15 +18,22 @@
 // Tracks: `main` (PRIMARY — the owner's focus) = Main Market only: Nomu rows dropped, ranks WITHIN the Main
 // Market (row.rm) — the lab's `hold65t200Main` and the card with "Main Market only"; `all` = every stock,
 // overall rank (row.r) — the lab's `hold65t200` and the card's default (comparison).
-// Rebalance once per calendar month: on the first build whose `date` is in a later month than the last
-// rebalance (that build's scores and prices). The very first build initialises both tracks with
+// Rebalance once per calendar month: on the first POST-CLOSE build whose `date` is in a later month than the
+// last rebalance (that build's scores and prices). An INTRADAY build (today.intraday: prices of the current Riyadh
+// trading day taken before the close — isIntradayBuild) only marks to market; the record does not START on one. The very first build initialises both tracks with
 // PAPER_RULE.startValue SAR and buys at once. Every build marks to market and writes one NAV point per
 // trading day (a rerun on the same date REPLACES that day's point and never trades again).
 // Costs: costPerSide × traded value on every buy and sell (the lab's 0.155 %); slot size is solved so that
 // cash after the fees is exactly enough (fixed point). Fractional shares (like the backtest's weights).
 // Dividends: cash = shares held at the close BEFORE the ex-date × amount, credited once per (ticker,
 // ex-date) — also late, when the event shows up after the ex-date (holdings are replayed from the trade
-// log). Splits (prices are raw): shares × num/den on the split date, once per (ticker, date) — shares held
+// log). Amounts are put back on the ex-date's share basis (Yahoo adjusts a dividend for LATER splits, the
+// shares held before the ex-date are pre-split). Same plausibility guard as the page's _totalReturnCloses:
+// a dividend > 50 % of the reference close (last close before the ex-date; if that is > 15 days earlier, the
+// first close on/after it + the amount) is IGNORED; with closes given but no close on/after the ex-date yet
+// it waits (credited later). A later events list with a DIFFERENT amount for an already-credited (ticker,
+// ex-date) books the difference once, dated when noticed (row tagged 'corr').
+// Splits (prices are raw): shares × num/den on the split date, once per (ticker, date) — shares held
 // before the split date only (late detection adds the missing shares). A held stock without a price today
 // (vanished, or suspended `dl`) keeps its last price, is flagged `stale` and is NOT traded at a rebalance
 // (it keeps its slot at its last value; the other slots share the rest).
@@ -52,7 +59,8 @@
 //       trades: [[date, tk, 'B'|'S', shares, price, value SAR, reason], …]   oldest first
 //               reason: 'buy' (new position) · 'reset' (kept, resized to 1/10) · 'rank' (rank > 25) · 'score'
 //               (Combined < 65) · 'rank+score' · 'gone' (no Combined / rank today) · 'over' (more than 10 viable)
-//       divs: [[exDate, tk, shares, amount per share, cash SAR, creditedOn], …]
+//       divs: [[exDate, tk, shares, amount per share, cash SAR, creditedOn(, 'corr')], …]   amount on the ex-date's
+//             share basis; a 'corr' row = a later change of that dividend's amount (amount / cash = the difference)
 //       splits: [[date, tk, num, den, sharesBefore, sharesAfter], …]
 //       fees: SAR paid in total, lastRebal: 'YYYY-MM-DD', rebals: number of rebalances (incl. the first buy)
 //     },
@@ -70,6 +78,9 @@
 //            dl? (suspended / no recent quote) }],
 //   events: { tk: { d: [[exSec, amount]], s: [[sec, num, den]] } }   (snapshot dividends / splits),
 //   tasi: latest TASI close | null,
+//   closes?: { tk: { c: [closes], t: [sec] } } (recent raw closes — the dividend plausibility guard; a ticker without
+//            a series is credited unchecked, as before),
+//   intraday?: true when the prices are from the current trading day before the close (no rebalance, no start),
 //   weights?: { fundamental, technical, buffett, peg, dcf, momentum } (default weights in use),
 //   expect?: { main: {...}, all: {...} } (backtest lab variants, see above) }
 
@@ -91,6 +102,35 @@ export function riyadhDate(t) {
   const ms = Number(t) < 1e12 ? Number(t) * 1000 : Number(t);
   return new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
 }
+// Tadawul closes at 15:00 Riyadh (closing auction to 15:10, trade-at-last to 15:20); a build whose snapshot was
+// generated before 15:30 Riyadh ON the trading day of its prices is INTRADAY (its prices are not closes yet).
+export const CLOSE_MIN_RIYADH = 15 * 60 + 30;
+export function isIntradayBuild(priceDate, generatedMs) {
+  if (!isDate(priceDate) || !(Number(generatedMs) > 0)) return false;
+  const r = new Date(Number(generatedMs) + 3 * 3600e3);
+  return r.toISOString().slice(0, 10) === priceDate && r.getUTCHours() * 60 + r.getUTCMinutes() < CLOSE_MIN_RIYADH;
+}
+
+// The page's dividend plausibility rule (_totalReturnCloses): P = last close before the ex-date (UTC days; Yahoo
+// stamps both at 07:00 UTC); if P ≤ 0 or more than 15 days before it, P = first close on/after the ex-date + amount.
+// The dividend counts only when 1 − amount / P ≥ 0.5. series { c, t } → true | false | null (no close before, or
+// none on/after the ex-date yet — the page skips it; here it waits).
+export const DIV_MAX_FRAC = 0.5;
+export function divPlausible(series, exSec, amt) {
+  const c = series && Array.isArray(series.c) ? series.c : null, t = series && Array.isArray(series.t) ? series.t : null;
+  if (!c || !t || c.length !== t.length || !c.length) return null;
+  const day = x => Math.floor((Number(x) < 1e12 ? Number(x) : Number(x) / 1000) / 86400);
+  const k = day(exSec);
+  let lo = 0; while (lo < t.length && day(t[lo]) < k) lo++;
+  const j = lo - 1;
+  if (j < 0 || lo >= t.length) return null;
+  let P = Number(c[j]);
+  if (!(P > 0) || k - day(t[j]) > 15) P = Number(c[lo]) > 0 ? Number(c[lo]) + amt : 0;
+  if (!(P > 0)) return null;
+  const f = 1 - amt / P;
+  return f >= 1 - DIV_MAX_FRAC && f < 1;
+}
+
 export function weightsKey(w) {
   if (!w || typeof w !== 'object') return null;
   return ['fundamental', 'technical', 'buffett', 'peg', 'dcf', 'momentum'].map(k => Math.round(Number(w[k]) || 0)).join('/');
@@ -174,6 +214,12 @@ function putPoint(arr, date, val) {
   if (last && last[0] === date) last[1] = val; else arr.push([date, val]);
 }
 
+// Every split of an events entry up to `upTo` (any date, incl. before the first trade) — the dividend basis.
+function allSplits(e, upTo) {
+  return (Array.isArray(e.s) ? e.s : []).map(s => [riyadhDate(s[0]), Number(s[1]), Number(s[2])])
+    .filter(s => s[0] <= upTo && s[1] > 0 && s[2] > 0 && Number.isFinite(s[1] / s[2]));
+}
+
 // Splits + dividends for one track (before marking / trading). log: string[]
 function corporateActions(T, today, log, id) {
   const ev = today.events || {};
@@ -198,17 +244,42 @@ function corporateActions(T, today, log, id) {
       }
       log.push(`${id}: split ${tk} ${num}:${den} on ${d} — ${before} → ${after} shares`);
     }
-    // dividends
+    // dividends — one amount per (ticker, ex-date): same-day entries summed (like the page)
+    const byDay = new Map();
     for (const x of Array.isArray(e.d) ? e.d : []) {
       const d = riyadhDate(x[0]), amt = Number(x[1]);
       if (!(amt > 0) || !Number.isFinite(amt) || d <= first || d > today.date) continue;
-      if (T.divs.some(v => v[1] === tk && v[0] === d)) continue;
+      const cur = byDay.get(d);
+      byDay.set(d, cur ? [cur[0], cur[1] + amt] : [Number(x[0]), amt]);
+    }
+    const series = today.closes && today.closes[tk];
+    for (const [d, [exSec, amtAdj]] of [...byDay].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+      // back to the ex-date's share basis: Yahoo divides a dividend by every LATER split
+      let f = 1;
+      for (const [sd, num, den] of allSplits(e, today.date)) if (sd > d) f *= num / den;
+      const amt = r6(amtAdj * f);
+      const ok = series ? divPlausible(series, exSec, amtAdj) : true;
+      const rows = T.divs.filter(v => v[1] === tk && v[0] === d);
       const sh = sharesBefore(T, tk, d);
-      if (!(sh > 0)) continue;
-      const cash = r4(sh * amt);
-      T.divs.push([d, tk, sh, amt, cash, today.date]);
+      if (!rows.length) {
+        if (!(sh > 0)) continue;
+        if (ok === null) { log.push(`${id}: dividend ${tk} ex ${d} ${amt} waits for a close on/after its ex-date (plausibility check)`); continue; }
+        if (!ok) { log.push(`${id}: ⚠ dividend ${tk} ex ${d} ${amtAdj} ignored — more than ${DIV_MAX_FRAC * 100}% of the price (the page ignores it too)`); continue; }
+        const cash = r4(sh * amt);
+        T.divs.push([d, tk, sh, amt, cash, today.date]);
+        T.cash = r4(T.cash + cash);
+        log.push(`${id}: dividend ${tk} ex ${d} ${amt} × ${sh} = ${cash} SAR`);
+        continue;
+      }
+      // already credited: a changed amount in a later events list → book the difference once (dated today)
+      const had = rows.reduce((s2, v) => s2 + Number(v[3]), 0);
+      if (Math.abs(amt - had) <= 1e-6 * Math.max(1, Math.abs(amt))) continue;
+      if (ok === false) { log.push(`${id}: ⚠ dividend ${tk} ex ${d} changed to ${amtAdj} — implausible (> ${DIV_MAX_FRAC * 100}% of the price), credited ${r6(had)} kept`); continue; }
+      const shc = sh > 0 ? sh : Number(rows[0][2]);
+      const diff = r6(amt - had), cash = r4(shc * diff);
+      T.divs.push([d, tk, shc, diff, cash, today.date, 'corr']);
       T.cash = r4(T.cash + cash);
-      log.push(`${id}: dividend ${tk} ex ${d} ${amt} × ${sh} = ${cash} SAR`);
+      log.push(`${id}: dividend ${tk} ex ${d} corrected ${r6(had)} → ${amt} per share: ${cash >= 0 ? '+' : ''}${cash} SAR`);
     }
   }
   T.divs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
@@ -313,6 +384,9 @@ export function stepWithLog(prev, today, opts) {
     const errs = checkState(prev);
     if (errs.length) throw new Error(`paper: stored record is broken (${errs.slice(0, 5).join('; ')})`);
     if (today.date < prev.updated) { log.push(`input date ${today.date} is older than the record (${prev.updated}) — unchanged`); return { state: prev, log, changed: false }; }
+  } else if (today.intraday) {
+    log.push(`intraday build (prices of ${today.date} before the close) — the record starts with the first post-close build`);
+    return { state: null, log, changed: false };
   }
   const wk = weightsKey(today.weights);
   const S = prev ? clone(prev) : {
@@ -339,7 +413,8 @@ export function stepWithLog(prev, today, opts) {
     corporateActions(T, today, log, id);
     markToMarket(T, px, today.date);
     const due = !T.lastRebal || today.date.slice(0, 7) > T.lastRebal.slice(0, 7);
-    if (due) {
+    if (due && today.intraday) log.push(`${id}: rebalance due, but this build is intraday (prices of ${today.date} before the close) — waits for the first post-close build`);
+    else if (due) {
       const ranked = rankedFor(today.rows, id);
       if (ranked.length < rule.keepRank) throw new Error(`paper: only ${ranked.length} ranked stocks for track ${id}`);
       rebalance(T, ranked, px, today.date, rule, log, id);
