@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; backtest.test.mjs now 387) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 47 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29; run_tests own count now 473, backtest.test.mjs now 419) and `node tests/portfolio_ledger.test.cjs` (131 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -181,12 +181,18 @@ Reviewer scratch (session-local, may be gone): scratchpad review/ (code), review
 - [x] (v20261206b) small text on phones: ≤480 px CSS overrides inline 7–9 px inside #portfolio-modal/#portv3-asset-modal/#bt-modal (→ 10/10.5 px),
   bt phone table rule 8.5 → 10 px; measured small-text items bt assets 1694 → 17, lab 412 → 37, holdings 74 → 1, 0 page overflow. [x] changelog readability; [x] (v20261206f) formatting nits (thousands separators on portfolio totals, `_appWhen` ISO dates in the alerts list, live-record names on phones, statements tab source label); [x] guide backtest numbers (v20261206e).
 ### B6 Method (lab-tested; only adopted if the both-halves rule holds)
-- [ ] Banks favoured by absolute margin/ROE bands (6 of Main top 25) → test sector-relative bands; drop the free +3 "D/E N/A (bank)";
-  tie-break on the unrounded score.
+- [x] (v20261206h, lab-tested, NOTHING adopted) Banks (6 of overall / 7 of Main top 25): dropping the free +3 "D/E N/A (bank)" → Fundamental
+  IC fell in 3 of 4 cells + card rule worse in both halves → rejected; sector-relative margin/ROE/P/B bands → H1 up, H2 down (Fund 3m
+  .129·.119 vs .096·.132) → rejected (would remove only 1 bank). Tie-break (report only): rank 25/26 share a rounded score on 39 of 57
+  month-ends; unrounded order changes the top-25 set on 32 (0.7 stocks/month) → card 13.5% (24.2/4.3) vs 13.9% → tie luck ≈ 1 pt/yr, so
+  rule differences of that size are noise. Harness `scripts/lab/method_lab.cjs` (dev tool, not CI).
 - [x] (v20261205h) Live tab: `_paperVsTasiTR` (TASI × (1+_pv3TasiYieldNow().y)^yrs; `tasiTR`, `excess`), card "TASI + dividends",
   realistic expectation text, stop rule `_PAPER_STOP` 12 m < −12 pts / 24 m < −10 pts on trailing windows (ready dates shown);
   tests/paper_view.test.mjs (7). [ ] new track when default weights change (paper.mjs; today only a `notes` entry).
-- [ ] Sector cap (max 3 per sector) as a lab variant. [x] (v20261206a) gold/BTC "No timing evidence — hold a steady share" line in
+- [x] (v20261206h) Sector cap: permanent lab rows `hold65t200Cap3` / `hold65t200MainCap3` (`_btHoldPickGate(…, secOf, maxPerSector)` via
+  `X.sectorK`; kept holdings never sold for the cap; a buy in a full sector skips to the next qualifying stock else cash; lab group 'sector'
+  excluded from best-2 picks): 14.6% (26.0/5.0) / Main 15.7% (26.0/7.0) vs 13.9 / 14.4, same DD → within luck (t 0.3 / 0.7); Strategy card
+  UNCHANGED — owner decision. [x] (v20261206a) gold/BTC "No timing evidence — hold a steady share" line in
   `_pv3AssetBtLine` when verdict tone 'none'; [x] ERP relabel (v20261205c); [x] (v20261206a) liquidity note `_liqInfo`/`_liqShort`/`_liqTxt`
   (`_LIQ_THIN_SAR` 2 m = avgVolume3M × price; 71 stocks today): stock header chip + Strategy card rows (info only).
 
@@ -200,7 +206,19 @@ earnings; share count falling (buybacks; bonus issues excluded via `_shareFactor
 treasury stock. PLAN (after B4 merges): add as Buffett checks with modest points, test in the lab (Buffett component IC 3m & 12m must not
 fall in either half; card rules not worse in both halves) → adopt, else show as an info-only "book checklist" in the Buffett breakdown.
 Ask the owner to paste the video's criteria list (or a screenshot) to cover anything beyond the book.
-- [~] (2026-12-06) agent running: B7 Buffett book rules + B6 bank bands/+3, tie-break (report only), sector-cap lab variants, paper new track.
+- [x] (v20261206h) `_BOOK_POINTS` / `_bookYears` / `_buffettBook(d)` (7 book rules, point-in-time, splits from `_corpEv`; banks/insurers n/a on
+  gm/int/dep/capex/ltd, REITs n/a on capex; an unlisted bonus issue → shares n/a). Each tested ALONE at +5/0/−3 (fixed before testing); Buffett
+  IC before 3m .0710·.1334, 12m .0020·.2335. ADOPTED only `cons` (profit every year + NI up in most of the last 3–5 FYs: +5 / profitable not
+  rising 0 / any loss −3 / < 3 yrs n/a) → step "Earnings Consistency (book)", `crit.consistentEarnings` (11 criteria): IC .0718·.1344 /
+  .0032·.2392, robust at +3/−2 and +8/−5; card rule 14.2 → 13.9% (24.7/4.7; H1 identical — needs 3 FYs, from spring 2024), Main 14.4 → 14.4,
+  Top-10 6.9 → 9.7. REJECTED: gross margin (12m H1 by 0.0001), interest cover, depreciation (card worse both halves), capex, LT debt, shares,
+  all seven together. Shown info-only in `_bookChecklistHTML` (#bf-book, Buffett tab). Today: 30 Combined ±~1, top 25 overall 4250 in / 2110
+  out (Main top 25 unchanged); 4020 Buy→Strong Buy, 4019 Hold→Buy, 4331 Sell→Hold, 8260 Hold→Sell. RE-TEST gm/int/dep/capex/ltd/shares when
+  5+ annual years exist. Tests: run_tests 473, backtest.test 419. Backtest regenerated on the merge (self-checks 0 diff): card 13.9%
+  (24.7/4.7) DD 19.9, Main 14.4% (22.8/7.0), Top-10 9.7% (19.9/1.0).
+- [ ] Paper record "new track/segment when default weights change" — SKIPPED (touches the live-record writer whose check failures block the
+  signals job + schema); still only a `notes` entry.
+- [ ] Owner video criteria beyond the book: asked owner to paste the list (YouTube blocked).
 - divPay FIRST REAL RUN (market data 2026-12-06 02:36): stocks 0 / pairs 0 / v7 0 / calendarEvents 36 requests 0 dates → Yahoo has NO dividend
   payment dates for .SR stocks; auto dividends use the estimate (own median lag, else ex + 21 d, `payEst`).
 
