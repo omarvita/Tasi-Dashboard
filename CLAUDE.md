@@ -1392,3 +1392,18 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   MACD hist, 1-m reversal, near 52w low) ≈ 0 or negative; the old Technical score IC3 .033/.012 (card 7.5 %); low volatility flips sign
   between halves (12 m −11.7 / +9.5 pts). No momentum at all: card Main 4.6 % (5.2/4.1). VERDICT: keep 12-1 momentum; OFFERED: permanent
   lab rows for "200-day trend in momentum's slot" and "momentum + 52-week-high" so the weekly backtest keeps scoring them.
+- 2026-12-07 FAIR-VALUE REVIEW (owner: "review the fair value calculations for any improvements"; read-only, NOTHING changed).
+  `scripts/lab/fv_review.js` (method_lab variant): re-installs buildDCF with a capture block before `if (noHtml) return ''` (every method's
+  value + alternative DCF/EV on the same WACC / net debt / shares; reproduction of the engine's FV component exact, 14,415 stock-months 0 diff)
+  and slots 25 alternatives into the Fair-value component. PRE-REGISTERED rule (same 5 points as the tech study). RESULT: none passes.
+  Base FV IC 3m .054/.074, 12m .059/.156; card Main 12.5 (20.9/5.2), card All 11.5 (24.3/0.8). Near-misses: EV/EBITDA on TTM EBITDA (evTTM)
+  card Main 13.6 (22.9/5.6), All 11.8, IC better except 12m H2 .15573 vs .15589 (fails by 0.0002); TTM FCF in the DCF (dcfTTM) IC better in
+  both halves both horizons (3m .066/.086, 12m .061/.164) but card Main 10.8 (19.1/3.7). Rejected: geometric / median / clipped / equal-weight
+  blends, no bank DCF, no P/E method, 3-yr avg FCF, Transport+Industrial FCF normalised, half growth, no growth, insurer justified P/B (3m
+  .042/.096 — H1 worse: 2023 insurer rally rewarded cheap-to-book), zero-equity DCF/EV kept in the blend, REIT DDM .75. Paired monthly card
+  differences of every near-miss |t| ≤ 1.2 (noise). Per method (diagnostic): DCF IC 3m .058/.082, P/E .034/.086, EV .024/.033, P/B .002/.045;
+  DDM on REITs 3m .29/.31, 12m .30/.67 (≈17 REITs); bank/insurer FV IC 12m .086/−.117. KNOWN FLAWS LEFT (no evidence to change): insurers
+  valued at a flat 1.5× book (loss-makers read +60…+155 %); bank/insurer FCF-DCF ("reference only", 5 % weight; 8150 6.1×, 1182 3.4×);
+  equity-≤-0 DCF/EV dropped from the blend (20 stocks); EV/EBITDA uses the last annual EBITDA; 1111 Saudi Tadawul Group (exchange) and 4084
+  Derayah (broker) carry sector "Banking" → bank P/E 11 / DDM / justified P/B (1111 FV −82 %) — the 5 finance lenders (1182 1183 4081 4082
+  4083) are fine as banks. OFFERED: a non-bank sector for 1111/4084.
