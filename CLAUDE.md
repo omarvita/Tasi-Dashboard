@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 48 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1407,3 +1407,17 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   equity-≤-0 DCF/EV dropped from the blend (20 stocks); EV/EBITDA uses the last annual EBITDA; 1111 Saudi Tadawul Group (exchange) and 4084
   Derayah (broker) carry sector "Banking" → bank P/E 11 / DDM / justified P/B (1111 FV −82 %) — the 5 finance lenders (1182 1183 4081 4082
   4083) are fine as banks. OFFERED: a non-bank sector for 1111/4084.
+- 2026-12-07 (v20261207b, DEPLOYED): owner: "okay but will it be systematic?" (re: giving 1111/4084 a non-bank sector). ONE RULE in
+  `scripts/lib/universe.mjs`: TradingView industry 'Investment Banks/Brokers' + 'Investment Managers' → NEW sector 'Financial Services'
+  (was Banking); `SECTORS` 17; `SECTOR_RULES` (Banking = Major/Regional Banks; Financial Services = brokers/managers; Insurance = 4 core
+  insurance industries) + `checkSectors({sectors, names, tv})` (also: a 'Banking' stock must be a bank or a lender — TV 'Finance/Rental/
+  Leasing' or a finance name, `LENDER_RE`; TV files 1182 Amlak under REITs); `discover` now RE-MAPS every existing discovered entry with
+  the current rule when TradingView answered (`report.resectored`, logged "⇄"); fetch_market_data `definedSectors()` + check of page ∪
+  universe on every list update → "Sector check: N stocks — … all carry the rule's sector" or one warning per disagreement (the job cannot
+  edit the page's list). Check on today's list: exactly 1111 + 4084 flagged → page 1111 s "Financial Services", data/universe.json 4084
+  "Financial Services"; lenders 1182 1183 4081 4082 4083 stay Banking. 'Financial Services' uses the generic defaults in the valuation
+  tables (P/E 15, beta 1.0, 'stable' blend, no EV/EBITDA multiple, no bank treatment); sector median needs ≥ 3 names → none. Effect: 4084
+  Combined 49 → 61 (rank 173 → 78), 1111 27 → 30, ten banks −1 (bank median P/E no longer lifted by the exchange); Main top 25 same set
+  (overall: 3020 in, 1180 out). Backtest (lab, old copy vs new): card Main 12.5 (20.9/5.3) → 13.2 (20.5/6.9), card All 11.5 → 12.2,
+  Top-10 6.0 → 5.6, Combined IC ±0.0006 — a classification fix, kept regardless (pre-registered). universe tests 57 (+9). Guide v4.7
+  (#sector-rule). The push triggers a market-data run → its log shows the sector-check line.

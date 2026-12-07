@@ -29,7 +29,7 @@ export const SA_LIST_URL = 'https://stockanalysis.com/list/saudi-stock-exchange/
 export const TV_COLS = ['name', 'description', 'type', 'subtype', 'sector', 'industry', 'market_cap_basic'];
 export const MIN_ROWS = 200;    // a full answer has ~380–410 rows; fewer = a broken / partial reply
 export const MAX_ADDS = 160;    // first run adds 45 (144 with Nomu on); far more = a broken input (e.g. the page's list unreadable → all 388)
-export const SECTORS = ['Banking', 'Insurance', 'Real Estate', 'REITs', 'Energy', 'Petrochemicals', 'Chemicals', 'Materials',
+export const SECTORS = ['Banking', 'Financial Services', 'Insurance', 'Real Estate', 'REITs', 'Energy', 'Petrochemicals', 'Chemicals', 'Materials',
   'Building Materials', 'Industrial', 'Utilities', 'Telecom', 'Technology', 'Healthcare', 'Transportation', 'Consumer'];
 
 export function tvScanBody() { return { columns: TV_COLS, range: [0, 3000], sort: { sortBy: 'name', sortOrder: 'asc' } }; }
@@ -37,8 +37,11 @@ export function tvScanBody() { return { columns: TV_COLS, range: [0, 3000], sort
 // TradingView industry → dashboard sector.
 export const TV_INDUSTRY = {
   // finance
-  'Major Banks': 'Banking', 'Regional Banks': 'Banking', 'Investment Banks/Brokers': 'Banking', 'Investment Managers': 'Banking',
-  'Finance/Rental/Leasing': 'Banking',              // car-rental names → Transportation (see mapSector)
+  'Major Banks': 'Banking', 'Regional Banks': 'Banking',
+  'Finance/Rental/Leasing': 'Banking',              // lenders (bank-like); car-rental names → Transportation (see mapSector)
+  // exchanges, brokers, asset managers: NOT banks — no deposits / loan book, so the bank valuation (equity basis, dividend model,
+  // justified P/B, bank P/E 11) does not fit; they are valued like ordinary companies (2026-12-07: 1111 Tadawul Group read −82 %)
+  'Investment Banks/Brokers': 'Financial Services', 'Investment Managers': 'Financial Services',
   'Financial Conglomerates': 'Consumer',            // Saudi holding / education groups
   'Multi-Line Insurance': 'Insurance', 'Property/Casualty Insurance': 'Insurance', 'Life/Health Insurance': 'Insurance',
   'Specialty Insurance': 'Insurance', 'Insurance Brokers/Services': 'Insurance', 'Managed Health Care': 'Insurance',
@@ -132,20 +135,51 @@ export function mapSector(row) {
   return { s, r: false };
 }
 
+// ── SECTOR CHECK (2026-12-07) ── the valuation-critical groups follow ONE rule for every stock, page-listed or discovered:
+// a stock in one of these TradingView industries must carry the group's sector, and a stock labelled 'Banking' must be a bank
+// or a lender (TradingView 'Finance/Rental/Leasing', or a finance company by name — TradingView files one Saudi mortgage
+// lender under REITs). The market-data job runs the check on every list update and logs each disagreement.
+export const SECTOR_RULES = [
+  { s: 'Banking', ind: ['Major Banks', 'Regional Banks'] },
+  { s: 'Financial Services', ind: ['Investment Banks/Brokers', 'Investment Managers'] },
+  { s: 'Insurance', ind: ['Multi-Line Insurance', 'Property/Casualty Insurance', 'Life/Health Insurance', 'Specialty Insurance'] },
+];
+const LENDER_RE = /financ|loan|lend|leas|mortgage|murabaha|morabaha/i;
+// sectors: { 'dddd.SR': sector }, names: { 'dddd.SR': name } (optional), tv: parseTradingView(...) rows.
+// → [{ tk, have, want, ind, name }] — `want` is the rule's sector ('a bank or lender' for a mislabelled 'Banking' stock).
+export function checkSectors({ sectors, names, tv }) {
+  const by = new Map((Array.isArray(tv) ? tv : []).map(r => [r.code, r]));
+  const out = [];
+  for (const tk of Object.keys(sectors || {}).sort()) {
+    const r = by.get(tk.slice(0, 4)); if (!r) continue;
+    const have = sectors[tk], ind = r.industry || '', name = (names && names[tk]) || r.name || '';
+    const rule = SECTOR_RULES.find(g => g.ind.includes(ind));
+    if (rule && have !== rule.s) out.push({ tk, have, want: rule.s, ind, name });
+    else if (!rule && have === 'Banking' && ind !== 'Finance/Rental/Leasing' && !LENDER_RE.test(name)) out.push({ tk, have, want: 'a bank or lender', ind, name });
+  }
+  return out;
+}
+
 // base: Set of 'dddd.SR' already in the page; prev: previous file or null; tv: parseTradingView(...) or null;
 // sa: parseStockAnalysisList(...) or null; today 'YYYY-MM-DD'; opts.nomu adds Nomu (9xxx) listings too.
-// → { uni, report: { added, gone, back, nomuSkipped, unconfirmed, notListed, tvOk, saOk, tooMany, changed } }
+// → { uni, report: { added, gone, back, nomuSkipped, unconfirmed, notListed, tvOk, saOk, tooMany, changed, resectored } }
 export function discover({ base, prev, tv, sa, today, nomu = false }) {
   const baseSet = base instanceof Set ? base : new Set(base || []);
   const prevStocks = (prev && prev.v === UNIVERSE_V && prev.stocks && typeof prev.stocks === 'object') ? prev.stocks : {};
   const tvStocks = Array.isArray(tv) ? tv.filter(isListedStock) : [];
   const tvOk = tvStocks.length >= MIN_ROWS, saOk = !!(sa && sa.size >= MIN_ROWS);
   const tvBy = new Map(tvStocks.map(r => [r.code, r]));
-  const stocks = {}, report = { added: [], gone: [], back: [], nomuSkipped: 0, unconfirmed: [], notListed: [], tvOk, saOk, tooMany: 0, changed: false };
+  const stocks = {}, report = { added: [], gone: [], back: [], nomuSkipped: 0, unconfirmed: [], notListed: [], tvOk, saOk, tooMany: 0, changed: false, resectored: [] };
   // keep every previous entry (never removed) unless the page lists it itself now
   for (const tk of Object.keys(prevStocks).sort()) {
     if (!/^\d{4}\.SR$/.test(tk) || baseSet.has(tk)) continue;
     const e = { ...prevStocks[tk] }, code = tk.slice(0, 4);
+    // the SAME sector rule for every discovered stock, every check — a rule change (or TradingView reclassifying a company)
+    // reaches the stocks already on the list, not only new listings
+    const tr = tvOk ? tvBy.get(code) : null;
+    if (tr) { const m = mapSector(tr);
+      if (m.s !== e.s || !!m.r !== !!e.r) { report.resectored.push({ tk, from: e.s, to: m.s }); e.s = m.s; if (m.r) e.r = true; else delete e.r; }
+      if (tr.industry && e.ind !== tr.industry) e.ind = tr.industry; }
     if (tvOk && saOk) {
       const listed = tvBy.has(code) || sa.has(code);
       if (!listed && !e.gone) { e.gone = today; report.gone.push(tk); }

@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
-import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL } from './lib/universe.mjs';
+import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -678,6 +678,16 @@ async function updateUniverse(pageTickers) {
     for (const tk of R.gone) console.warn(`  − ${tk} ${uni.stocks[tk]?.n || ''}: on neither list any more (kept; the delisting clock decides)`);
     for (const tk of R.back) console.log(`  ↺ ${tk} ${uni.stocks[tk]?.n || ''}: listed again`);
     if (R.notListed.length) console.warn(`Stock list: in the dashboard but on neither list: ${R.notListed.join(' ')}`);
+    for (const x of R.resectored) console.log(`  ⇄ ${x.tk} ${uni.stocks[x.tk]?.n || ''}: sector ${x.from} → ${x.to} (sector rule)`);
+    // ONE sector rule for banks / exchanges & brokers / insurers (universe.mjs SECTOR_RULES): every listed stock is checked;
+    // a page-listed stock that disagrees must be relabelled in the page's list (the job cannot edit the page).
+    if (R.tvOk) {
+      const { sectors, names } = definedSectors();
+      for (const [tk, e] of Object.entries(uni.stocks)) { sectors[tk] = e.s; names[tk] = e.n; }
+      const bad = checkSectors({ sectors, names, tv });
+      if (!bad.length) console.log(`Sector check: ${Object.keys(sectors).length} stocks — banks, exchanges/brokers and insurers all carry the rule's sector`);
+      else for (const x of bad) console.warn(`Sector check: ${x.tk} ${x.name} is "${x.have}" but TradingView files it under "${x.ind}" → should be ${x.want} (fix the dashboard's stock list)`);
+    }
     const txt = formatUniverse(uni);
     const cur = existsSync(UNIVERSE_PATH) ? readFileSync(UNIVERSE_PATH, 'utf8') : null;
     if (txt !== cur) { mkdirSync(dirname(UNIVERSE_PATH), { recursive: true }); writeFileSync(UNIVERSE_PATH, txt); }
@@ -694,6 +704,13 @@ async function updateUniverse(pageTickers) {
 function definedTickers() {
   const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
   return [...new Set([...html.matchAll(/\{t:"(\d{4}\.SR)"/g)].map(m => m[1]))].sort();
+}
+
+// Sector + name of every stock the page defines ({t:"1010.SR",n:"…",s:"Banking",…}) — for the sector check.
+function definedSectors() {
+  const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8'), sectors = {}, names = {};
+  for (const m of html.matchAll(/\{t:"(\d{4}\.SR)",n:"([^"]*)",s:"([^"]*)"/g)) { sectors[m[1]] = m[3]; names[m[1]] = m[2]; }
+  return { sectors, names };
 }
 
 // ── main ──

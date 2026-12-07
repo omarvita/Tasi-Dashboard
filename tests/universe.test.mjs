@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { parseTradingView, parseStockAnalysisList, discover, mapSector, isListedStock, formatUniverse, universeTickers, universeSectors,
-         SECTORS, TV_INDUSTRY, MAX_ADDS, MIN_ROWS } from '../scripts/lib/universe.mjs';
+         SECTORS, TV_INDUSTRY, MAX_ADDS, MIN_ROWS, checkSectors, SECTOR_RULES } from '../scripts/lib/universe.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..');
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL ' + m); } };
@@ -28,7 +28,7 @@ const evil = parseTradingView({ data: [{ s: 'TADAWUL:1234', d: ['1234', '<img sr
 ok(evil.length === 1 && !/[<>]/.test(evil[0].name), 'markup stripped from names; only TADAWUL:dddd rows');
 
 // sector mapping: every mapped sector is a dashboard sector; agreement with the page's own labels
-ok(Object.values(TV_INDUSTRY).every(s => SECTORS.includes(s)), 'every industry maps to one of the 16 dashboard sectors');
+ok(Object.values(TV_INDUSTRY).every(s => SECTORS.includes(s)), 'every industry maps to one of the 17 dashboard sectors');
 let same = 0, n = 0;
 for (const r of tv.filter(isListedStock)) { const s = pageSector.get(r.code); if (!s) continue; n++; if (mapSector(r).s === s) same++; }
 ok(n >= 240 && same / n >= 0.75, `mapping agrees with the page's own sector on ${same}/${n} shared stocks (≥ 75%)`);
@@ -39,6 +39,22 @@ ok(mapSector({ industry: 'Finance/Rental/Leasing', name: 'Theeb Rent a Car Compa
 ok(mapSector({ industry: 'Something New', sector: 'Finance', name: 'X' }).s === 'Consumer' && mapSector({ industry: 'Something New', sector: 'Health Services' }).s === 'Healthcare',
   'unknown industry → sector fallback (an unknown finance line is never treated as a bank)');
 
+// SECTOR RULE (2026-12-07): exchanges / brokers / asset managers are Financial Services, never Banking — for every stock
+ok(mapSector({ industry: 'Investment Banks/Brokers', name: 'Saudi Tadawul Group Holding' }).s === 'Financial Services' && mapSector({ industry: 'Investment Managers', name: 'Derayah Financial' }).s === 'Financial Services'
+  && mapSector({ industry: 'Major Banks', name: 'Riyad Bank' }).s === 'Banking' && mapSector({ industry: 'Regional Banks', name: 'Bank Albilad' }).s === 'Banking', 'rule: brokers / asset managers → Financial Services; banks → Banking');
+ok(SECTOR_RULES.every(g => SECTORS.includes(g.s) && g.ind.every(i => TV_INDUSTRY[i] === g.s)), 'rule groups agree with the industry map');
+{ const uniF = JSON.parse(fs.readFileSync(join(ROOT, 'data', 'universe.json'), 'utf8'));
+  const sectors = {}, names = {};
+  for (const m of html.matchAll(/\{t:"(\d{4}\.SR)",n:"([^"]*)",s:"([^"]*)"/g)) { sectors[m[1]] = m[3]; names[m[1]] = m[2]; }
+  for (const [tk, e] of Object.entries(uniF.stocks)) { sectors[tk] = e.s; names[tk] = e.n; }
+  const bad = checkSectors({ sectors, names, tv });
+  ok(Object.keys(sectors).length >= 290 && bad.length === 0, `sector check: every page + discovered stock carries the rule's sector (${bad.map(x => x.tk + ' ' + x.have).join(', ') || 'none off'})`);
+  ok(sectors['1111.SR'] === 'Financial Services' && sectors['4084.SR'] === 'Financial Services', 'Tadawul Group and Derayah are Financial Services');
+  ok(['1182.SR', '1183.SR', '4081.SR', '4082.SR', '4083.SR'].every(t => sectors[t] === 'Banking'), 'the five finance lenders stay Banking (bank-like valuation fits a lender)');
+  const doct = checkSectors({ sectors: { ...sectors, '1111.SR': 'Banking', '8010.SR': 'Consumer', '1010.SR': 'Financial Services', '4001.SR': 'Banking', '1182.SR': 'Banking' }, names, tv });
+  const tks = doct.map(x => x.tk + ':' + x.want).sort().join(' ');
+  ok(tks === '1010.SR:Banking 1111.SR:Financial Services 4001.SR:a bank or lender 8010.SR:Insurance', `check flags a broker as bank, a bank as broker, an insurer elsewhere, a retailer as bank — not a lender TradingView files under REITs (${tks})`); }
+
 // first run on the real lists
 const T = '2026-12-06';
 const r1 = discover({ base, prev: null, tv, sa, today: T });
@@ -48,7 +64,7 @@ ok(r1.report.nomuSkipped === 99, `99 Nomu listings counted, not added (${r1.repo
 ok(['4142.SR', '8313.SR', '1322.SR', '1321.SR', '4084.SR'].every(tk => add.includes(tk)), 'the largest missing listings are found (Riyadh Cables, Rasan, Al Masane, East Pipes, Derayah)');
 ok(!add.some(tk => base.has(tk)) && !add.some(tk => ['9405.SR', '4700.SR', '4702.SR'].includes(tk)), 'never a stock already listed, never an ETF / fund');
 const u1 = r1.uni;
-ok(u1.stocks['4142.SR'].s === 'Industrial' && u1.stocks['8313.SR'].s === 'Technology' && u1.stocks['4084.SR'].s === 'Banking' && u1.stocks['4110.SR'].s === 'Transportation'
+ok(u1.stocks['4142.SR'].s === 'Industrial' && u1.stocks['8313.SR'].s === 'Technology' && u1.stocks['4084.SR'].s === 'Financial Services' && u1.stocks['4110.SR'].s === 'Transportation'
   && u1.stocks['4163.SR'].s === 'Healthcare' && u1.stocks['3092.SR'].s === 'Building Materials', 'sectors of new stocks (cables, software, broker, trucking, pharmacies, cement)');
 ok(u1.stocks['4142.SR'].first === T && u1.updated === T && u1.checked === T && u1.counts.added === 45, 'dates and counts');
 ok(JSON.stringify(r1.report.notListed) === JSON.stringify(['8270.SR']), `page stocks on neither list: ${r1.report.notListed.join(' ')} (Buruj, delisted)`);
@@ -99,6 +115,15 @@ ok(r10.report.tooMany === MAX_ADDS + 5 && r10.report.added.length === 0 && Objec
 // unknown / other-version previous file → treated as empty, never crashes
 const r11 = discover({ base, prev: { v: 99, stocks: { 'x': 1 } }, tv, sa, today: T });
 ok(r11.report.added.length === 45, 'other-version previous file ignored');
+
+// an entry already on the list follows the CURRENT rule at the next check (rule changes reach old entries too)
+{ const prevX = { v: r1.uni.v, stocks: { '4084.SR': { n: 'Derayah Financial Company', s: 'Banking', ind: 'Investment Managers', first: '2026-12-06' } }, notListed: {} };
+  const rx = discover({ base, prev: prevX, tv, sa, today: '2026-12-07' });
+  ok(rx.uni.stocks['4084.SR'] && rx.uni.stocks['4084.SR'].s === 'Financial Services' && rx.report.resectored.length === 1 && rx.report.resectored[0].from === 'Banking',
+    'discover: an old entry is re-sectored by the current rule (and reported)');
+  const ry = discover({ base, prev: prevX, tv: null, sa, today: '2026-12-07' });
+  ok(ry.uni.stocks['4084.SR'].s === 'Banking' && ry.report.resectored.length === 0, 'discover: no TradingView answer → sectors left as they were'); }
+ok(/checkSectors\(\{ sectors, names, tv \}\)/.test(fs.readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8')), 'data job runs the sector check on every list update');
 
 // page: discovered rows are built like MORE_TICKERS rows; the old browser discovery steps aside
 ok(/function _universeReady\(\)/.test(html) && /await _universeReady\(\); \} catch \(e\) \{\}\s+\/\/ discovered stocks first, so they get this snapshot/.test(html), 'page: loadRepoSnapshot awaits the discovered list');
