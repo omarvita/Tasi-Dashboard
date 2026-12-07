@@ -1367,4 +1367,13 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   text updated to the server discovery), backtest (`.bt-small xn` captions ×26 — NOT the time-machine name line or table titles; `.bt-note
   xn/xn2` ×17; caveat list items `li.xn`; gold/BTC "Read with care" + "How close to TradingView" lists → `<details>`). Smoke 390 px: 30 `.xn` +
   10 `.xn2` on the portfolio, tap opens 15 → 91 px and closes, no stock modal opened, 0 page errors, no overflow. Guide v4.5 (§1 ⓘ callout).
-
+- 2026-12-07 (v20261207a, DEPLOYED): owner (Bahri quarterly cash-flow screenshots): "some period headers are two lines, some one — 1 line
+  where possible" + "font size here is too big". Shared DATA TABLES th → `white-space:nowrap` (a table whose headers must wrap gets class
+  `.thw` — only the portfolio holdings table, whose headers are 2-line by design); phone table sizes 10.5/9.5/9 → 9.5/8.5/8.5 px (all data
+  tables, still one design); statement tables `class="ft st"` (makeTable): `--t-px` 5 px desktop / 4 px phone, phone row-name column
+  min-width calc(14ch + edge + px) → names ≤ 14 chars on one line; "vs average stock" → "vs avg stock" (bt score-band table fit 360 px).
+  BUG FIXED: global `table{table-layout:fixed}` (screener rule, line ~97) applied to data tables on desktop → the quarterly statements
+  squeezed 21 columns into the modal (36 px each; before v20261206r cut off with "…", after r the numbers OVERLAPPED) — data tables now
+  `table-layout:auto` (desktop quarterly scrolls sideways with the pinned name column; annual fits). Audit (scratchpad tbl/audit3.cjs
+  reports wrapped headers; stprobe.cjs = one stock tab + widths): 360/390/1280 px — only the statements scroll (quarterly always; annual
+  16–23 px at 360, 0 at 390), no other table overflows, 0 page errors. Guide v4.6 (phone reading note under the QoQ paragraph).
