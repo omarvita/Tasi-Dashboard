@@ -1377,3 +1377,18 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   `table-layout:auto` (desktop quarterly scrolls sideways with the pinned name column; annual fits). Audit (scratchpad tbl/audit3.cjs
   reports wrapped headers; stprobe.cjs = one stock tab + widths): 360/390/1280 px — only the statements scroll (quarterly always; annual
   16–23 px at 360, 0 at 390), no other table overflows, 0 page errors. Guide v4.6 (phone reading note under the QoQ paragraph).
+- 2026-12-07 TECHNICAL-TOOL STUDY (owner: "test things other than momentum … convince me with numbers"; read-only, nothing changed).
+  `scripts/lab/tech_tools.js` (+ `tech_tools_robust.js`) = method_lab variants: 24 point-in-time price tools from `_oppSeries` (12-1 / 12 /
+  6-1 / 3-month momentum, 1-month reversal, momentum ÷ volatility, up-day share, smoothness, 52-week-high / -low proximity, price vs 50- /
+  200-day average, 50/200 spread, 200-day slope, MA count, MACD + histogram, RSI14 both directions, Bollinger %B both directions, low vol,
+  low downside vol, low max daily return) + the dashboard's Technical score + 7 blends, each IN MOMENTUM'S SLOT (25 %, same percentile
+  scaling among the date's ranked stocks; reproduced 12-1 ≡ engine exactly). PRE-REGISTERED rule (written before the run): Combined IC 3m
+  and 12m not lower in either half, card Main + card All CAGR not lower in either half, Main DD ≤ +2 pts. RESULT: 0 of 31 pass. Near-misses
+  (✓ on 4 of 5, all fail card Main H2): price vs 200-day average 14.6 % (30.7/1.5) vs momentum 12.5 % (20.9/5.2); 200-day slope 12.8
+  (27.4/0.9); momentum + 200-day 12.9 (25.7/2.2); momentum + 52-week-high blend 13.6 (20.1/8.0) DD 19.3 (fails H1 by 0.8). Paired monthly
+  differences vs momentum: |t| ≤ 1.8 for every near-miss on card Main / card All / Top-10 (none significant); momentum itself moves 9.5–12.5 %
+  with its slot weight 15/25/35 → 2-pt gaps are noise. Families: TREND tools (12-1, 6-1, 3m, 200-day, 52w-high, slope, 50/200) all work
+  (standalone best fifth +10…+17 pts over 12 m in H1, +1…+6 in H2; IC3 t 2.7–3.8); OSCILLATORS / contrarian (RSI either way, Bollinger,
+  MACD hist, 1-m reversal, near 52w low) ≈ 0 or negative; the old Technical score IC3 .033/.012 (card 7.5 %); low volatility flips sign
+  between halves (12 m −11.7 / +9.5 pts). No momentum at all: card Main 4.6 % (5.2/4.1). VERDICT: keep 12-1 momentum; OFFERED: permanent
+  lab rows for "200-day trend in momentum's slot" and "momentum + 52-week-high" so the weekly backtest keeps scoring them.
