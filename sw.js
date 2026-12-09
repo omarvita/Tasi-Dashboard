@@ -5,9 +5,9 @@
 // 2. Background alerts: Chrome's Periodic Background Sync wakes this worker (tag 'tasi-alerts', ~once a day — the
 //    browser decides) → app/alerts.mjs fetches data/signals.json, diffs it with what this phone saw last time, with
 //    the owner's own list / weights / rules from IndexedDB, and shows notifications. Nothing leaves the phone.
-import { runAlertCheck } from './app/alerts.mjs';
+import { runAlertCheck, kvSet } from './app/alerts.mjs';
 
-const CACHE = 'tasi-app-v4';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
+const CACHE = 'tasi-app-v5';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
@@ -67,7 +67,9 @@ self.addEventListener('fetch', e => {
 
 // Background check (Periodic Background Sync — installed app only; the browser sets the rhythm).
 self.addEventListener('periodicsync', e => {
-  if (e.tag === 'tasi-alerts') e.waitUntil(runAlertCheck({ base: BASE, notify: true, registration: self.registration }).catch(() => {}));
+  // A failed background run (offline, feed unreachable …) is recorded too, so ⚙ Settings can say why nothing arrived.
+  if (e.tag === 'tasi-alerts') e.waitUntil(runAlertCheck({ base: BASE, notify: true, registration: self.registration, source: 'bg' })
+    .catch(err => kvSet('lastBg', { t: new Date().toISOString(), n: 0, shown: 0, error: String((err && err.message) || err) }).catch(() => {})));
 });
 // "Check now" / "Test notification" from ⚙ Settings → 📲 App & alerts.
 self.addEventListener('message', e => {
