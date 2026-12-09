@@ -30,8 +30,10 @@ export async function getPrefs() { const s = (await kvGet('prefs')) || {}; retur
 export async function setPrefs(patch) { const p = await getPrefs(); const n = { ...p, ...patch, rules: { ...p.rules, ...((patch && patch.rules) || {}) } }; await kvSet('prefs', n); return n; }
 
 // One check: fetch the feed, diff against what this device saw last time, store, optionally notify.
-// base = the app's scope URL (ends with '/'). Returns { alerts, generated, first }.
-export async function runAlertCheck({ base, notify = false, registration = null } = {}) {
+// base = the app's scope URL (ends with '/'). source 'bg' = the phone's background wake-up (Periodic Background Sync):
+// that run is also recorded as 'lastBg' so ⚙ Settings can show whether — and when — Android last ran it.
+// Returns { alerts, generated, first }.
+export async function runAlertCheck({ base, notify = false, registration = null, source = null } = {}) {
   const prefs = await getPrefs();
   const res = await fetch(`${base}data/signals.json?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`signals feed HTTP ${res.status}`);
@@ -48,14 +50,17 @@ export async function runAlertCheck({ base, notify = false, registration = null 
   await kvSet('lastSnap', snap);
   const stamped = alerts.map(a => ({ ...a, t: now }));
   if (stamped.length) await kvSet('alertLog', [...stamped, ...((await kvGet('alertLog')) || [])].slice(0, 200));
-  await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify });
-  let notifyError = null;
+  let notifyError = null, shown = 0;
   if (notify && registration && prefs.enabled && stamped.length) {
     // A blocked / unsupported notification must never lose the alert: it is already in the alert log above.
     try {
-      for (const n of notificationPlan(stamped, base))
+      for (const n of notificationPlan(stamped, base)) {
         await registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: `${base}icons/icon-192.png`, badge: `${base}icons/icon-192.png`, data: { url: n.url } });
+        shown++;
+      }
     } catch (e) { notifyError = String((e && e.message) || e); }
   }
+  await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify, ...(notifyError ? { notifyError } : {}) });
+  if (source === 'bg') await kvSet('lastBg', { t: now, n: stamped.length, shown, ...(notifyError ? { notifyError } : {}), ...(!prefs.enabled ? { off: true } : {}) });
   return { alerts: stamped, generated: sig.generatedISO || null, first: !!first, notifyError };
 }

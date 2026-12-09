@@ -1421,3 +1421,21 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   (overall: 3020 in, 1180 out). Backtest (lab, old copy vs new): card Main 12.5 (20.9/5.3) → 13.2 (20.5/6.9), card All 11.5 → 12.2,
   Top-10 6.0 → 5.6, Combined IC ±0.0006 — a classification fix, kept regardless (pre-registered). universe tests 57 (+9). Guide v4.7
   (#sector-rule). The push triggers a market-data run → its log shows the sector-check line.
+- 2026-12-09 (v20261209a, DEPLOYED): owner: (1) "notifications not working now … when I open the app it says a number of notifications
+  happened" → the on-open check (notify:false, page) found alerts = the BACKGROUND check had not stored a snapshot since the last visit.
+  Diagnosis: the background path works — CDP `ServiceWorker.dispatchPeriodicSyncEvent` on the real sw.js (scratchpad notif/bg.cjs, old
+  signals.json from git as lastSnap) → check ran in 0.5 s, 3 alerts stored; so Android/Chrome is not firing Periodic Background Sync on
+  the phone (opaque to the app: battery restriction, engagement, lost registration, blocked permission). FIXES: `_appOnReady` re-registers
+  `periodicSync 'tasi-alerts'` on EVERY open when prefs.enabled + Notification 'granted' (self-heal); toast warns when alerts are on but
+  notifications are blocked; on-open alert toast says "the phone has not run the background check since …" when stalled. app/alerts.mjs
+  `runAlertCheck({…, source})`: source 'bg' → kv `lastBg` {t, n, shown, notifyError?, off?}; lastCheck carries `notifyError`; sw.js
+  periodicsync passes source 'bg' and records failures in lastBg (was `.catch(() => {})`); sw.js CACHE tasi-app-v5. `_appBgStalled(lastBg,
+  since)` (36 h; kv `bgWatchSince` = first open of this version, so no false warning right after the update). Settings → 📲 App & alerts:
+  "Last background check by the phone: … n new, k notifications shown / ⚠ notification not shown: <error> / ⚠ failed: <error>", periodic-
+  background-sync permission 'denied' note, amber `.xn2` checklist when stalled (Chrome battery Unrestricted, site Notifications +
+  Background sync allowed, open from the icon). (2) "200-day average is not part of the chart" → stock chart overlay "200-day avg"
+  (`chartShowSMA200`, default ON, CC.sma200 rose, solid 1.5 px) computed on the FULL display series before the range cut (1Y shows it from
+  the first day; equals `_trend200` sma: 2320 60.227 both); TIPS.sma200; `_chartBtnStyles()` (split from redrawChart) also runs when the
+  Chart tab opens → active overlay buttons coloured from the start. Guide v4.8 (#chart-200d, #alerts-troubleshoot). Tests unchanged (484 /
+  139 / app_alerts 37). OFFER if Android still never runs it: server Web Push "check now" ping after each data update (VAPID secret +
+  the phone's subscription as a repo secret; each push must show a notification).

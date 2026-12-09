@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261207b'; // bump this string on every deploy that matters
+  var V='20261209a'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -591,7 +591,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261207b · Saudi Tadawul Group (the exchange) and Derayah (a broker) are no longer valued as banks: one rule now sets every financial stock's sector from its industry (banks and lenders = Banking; exchanges, brokers, asset managers = Financial Services) and the daily stock-list check flags any stock that breaks it · v20261207a · Tables: column headers on one line everywhere (e.g. "2025 Q2" no longer splits), smaller table text on phones so the statements show 6 quarters instead of 5 and row names fit on one line; on a computer the quarterly statements no longer squeeze 20 quarters into the window (numbers overlapped) · v20261206s · Less text: explanations (chart notes, how things are calculated, sources, caveats) are now one small ⓘ line — tap it to read the rest, tap again to fold it. Actions (keep / sell / buy, fill in stages), scores and warnings stay fully visible</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261209a · Stock chart: the 200-day average (the line the buy rule uses) is drawn, on by default. Phone alerts: the background check re-arms itself each time you open the app, ⚙ Settings → 📲 App & alerts shows when the phone last ran it and why a notification did not appear, and the app warns when notifications are blocked · v20261207b · Saudi Tadawul Group (the exchange) and Derayah (a broker) are no longer valued as banks: one rule now sets every financial stock's sector from its industry (banks and lenders = Banking; exchanges, brokers, asset managers = Financial Services) and the daily stock-list check flags any stock that breaks it · v20261207a · Tables: column headers on one line everywhere (e.g. "2025 Q2" no longer splits), smaller table text on phones so the statements show 6 quarters instead of 5 and row names fit on one line; on a computer the quarterly statements no longer squeeze 20 quarters into the window (numbers overlapped)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -10414,6 +10414,7 @@ const TIPS = {
   capex_intensity:'CapEx as % of Revenue. High intensity (>10%) signals an asset-heavy business model. Compare CapEx to D&A — large excess indicates growth investment.',
   rsi:            'Relative Strength Index (14-day) — momentum oscillator. Above 70 = potentially overbought; below 30 = potentially oversold. Use with trend context. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score, so an ex-dividend drop does not read as selling.',
   sma20:          '20-day Simple Moving Average — short-term trend. Price above SMA-20 is a bullish signal; below is bearish. Reacts quickly to price changes. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
+  sma200:         '200-day average — the line the trend rule uses: the mean of the last 200 daily closes (≈ 10 months; repaired prices, the same series as the 📈/📉 chip in the header). Price above the line = uptrend; the 📋 Strategy card buys a top-ranked stock only once its price is back above it. Shown in the Price view; in the Total-return view the line is the same average of the dividend-adjusted line.',
   sma50:          '50-day Simple Moving Average — medium-term trend. Golden cross (SMA-20 crosses above SMA-50) is bullish; death cross is bearish. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
   momentum:       'Return over the last 21 trading sessions (~1 month) INCLUDING dividends: the drop on an ex-dividend day is added back, so a dividend is not counted as a loss. Equals the plain price change when no dividend went ex in the window.',
   perf_tr:        'Total return = price change plus dividends reinvested on their ex-dates (the same adjusted-close method Yahoo uses). The small line under each figure is the plain price change; the gap between them is the dividends. Each window ends at the latest close. Dividend data comes from the daily data snapshot (and the live Yahoo fetch when you open a stock). Prices are repaired for Yahoo glitches first (bad ticks, splits Yahoo did not apply; jumps from rights issues / capital changes count as 0% in total return) — the 🔧 note above the chart lists any repair.',
@@ -14617,7 +14618,7 @@ function toggleModalFS(){
   if(window._curTab==='chart'){
     const d=_modalStock();
     const body=document.getElementById('panel-content');
-    if(d&&body){body.innerHTML=buildChartPanel(d);drawChart(d);}
+    if(d&&body){body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
   }
 }
 
@@ -14730,7 +14731,7 @@ function switchTab(tab){
     else delete d._htmlCache[tab];
     body.innerHTML=html;
   }
-  else if(tab==="chart"){chartRangeIdx=3;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);}
+  else if(tab==="chart"){chartRangeIdx=3;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowSMA200=true;chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
   else if(tab==="dcf"){
     body.innerHTML=`<div class="tab-loading"><span class="spin"></span> Building fair value model…</div>`;
     buildDCF(d).then(html=>{
@@ -17101,7 +17102,7 @@ function _bookChecklistHTML(d){
 }
 
 // Chart state
-let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
+let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowSMA200=true,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
 let chartShowTR=false; // price chart: false = traded price (default), true = total return (dividends reinvested)
 
 // Period-return strip for the Chart tab: total return incl. dividends per window, with the
@@ -17310,6 +17311,7 @@ function buildChartPanel(d){
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Overlays:</span>
     <button id="ov-sma20" data-tip="${TIPS.sma20}" onclick="chartShowSMA20=!chartShowSMA20;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">SMA-20</button>
     <button id="ov-sma50" data-tip="${TIPS.sma50}" onclick="chartShowSMA50=!chartShowSMA50;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">SMA-50</button>
+    <button id="ov-sma200" data-tip="${TIPS.sma200}" onclick="chartShowSMA200=!chartShowSMA200;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">200-day avg</button>
     <button id="ov-bb"    data-tip="${TIPS.bollinger}" onclick="chartShowBollinger=!chartShowBollinger;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Bollinger</button>
     <button id="ov-rsi"   data-tip="${TIPS.rsi}" onclick="chartShowRSI=!chartShowRSI;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">RSI (14)</button>
     <button id="ov-vol"   data-tip="${TIPS.vol_ratio}" onclick="chartShowVolume=!chartShowVolume;if(chartShowVolume&&!(_modalStock()?.volumes?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Volume</button>
@@ -17514,6 +17516,7 @@ const CC = {
   price: '#e2e8f0',   // near-white — main price line
   sma20: '#fbbf24',   // amber      — SMA-20
   sma50: '#38bdf8',   // sky-blue   — SMA-50
+  sma200:'#fb7185',   // rose       — 200-day average (the trend rule's line)
   bb:    '#a78bfa',   // violet     — Bollinger Bands
   rsi:   '#4ade80',   // emerald    — RSI line
   vol:   '#6366f1',   // indigo     — Volume
@@ -17527,13 +17530,17 @@ const CC = {
 function redrawChart(){
   const d=_modalStock();if(!d)return;
   drawChart(d);
-  // Update button styles to match CC palette
+  _chartBtnStyles();
+}
+// Range / overlay buttons coloured by their state (also right after the Chart tab opens, so the lines shown are marked).
+function _chartBtnStyles(){
   RANGES.forEach((r,i)=>{
     const b=document.getElementById("rng-"+i);
     if(b){b.style.background=i===chartRangeIdx?"var(--acc)":"var(--bg3)";b.style.color=i===chartRangeIdx?"#000":"var(--tx3)";}
   });
   [["sma20",chartShowSMA20,CC.sma20],
    ["sma50",chartShowSMA50,CC.sma50],
+   ["sma200",chartShowSMA200,CC.sma200],
    ["bb",chartShowBollinger,CC.bb],
    ["rsi",chartShowRSI,CC.rsi],
    ["vol",chartShowVolume,CC.vol],
@@ -17580,13 +17587,21 @@ function drawChart(d){
   // Apply range filter — use calendar-time cutoff so the range is correct even when Yahoo
   // returns weekly/monthly bars for older history (count-based slice would undercount).
   // Volume/high/low arrays are sliced in lockstep so they stay aligned with the price labels.
+  // 200-day average: computed on the FULL series before the range cut (a 1-year view would otherwise lose its first
+  // 200 days), then cut with the price line. Price view = the series and window of the trend rule (_trend200: mean of
+  // the last 200 repaired closes); Total-return view = the same average of the dividend-adjusted line (like SMA-20/50).
+  let sma200=null;
+  if(chartShowSMA200&&closes.length>=200){
+    sma200=new Array(closes.length).fill(null); let run=0;
+    for(let i=0;i<closes.length;i++){ run+=closes[i]; if(i>=200) run-=closes[i-200]; if(i>=199) sma200[i]=run/200; }
+  }
   const _rng=RANGES[chartRangeIdx]||RANGES[6];
   if(_rng.calDays<99999 && timestamps.length>0){
     const cutoffSec=Math.floor(Date.now()/1000)-_rng.calDays*86400;
     const idx=timestamps.findIndex(t=>t>=cutoffSec);
-    if(idx>0){closes=closes.slice(idx);rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
+    if(idx>0){closes=closes.slice(idx);if(sma200)sma200=sma200.slice(idx);rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
   } else if(closes.length>_rng.days){
-    closes=closes.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
+    closes=closes.slice(-_rng.days);if(sma200)sma200=sma200.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
   }
   setTimeout(()=>{
     try{
@@ -17604,6 +17619,7 @@ function drawChart(d){
         const sma50arr=closes.map((_,i)=>{const l=Math.min(50,i+1);if(i<49)return null;return closes.slice(i-49,i+1).reduce((a,b)=>a+b,0)/50;});
         datasets.push({label:"SMA-50",data:sma50arr,borderColor:CC.sma50,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[6,3],tension:0.2});
       }
+      if(sma200&&sma200.some(v=>v!=null)) datasets.push({label:"200-day avg",data:sma200,borderColor:CC.sma200,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2});
       if(chartShowBollinger){
         const bb=computeBollinger(closes);
         datasets.push({label:"BB Upper",data:bb.map(b=>b.upper),borderColor:CC.bb+'99',backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[2,2],tension:0.2});
@@ -26107,14 +26123,33 @@ setInterval(function () { _appPriceTick(false); }, 60 * 1000);
 document.addEventListener('visibilitychange', function () { if (!document.hidden && _appMarketOpen() && Date.now() - _appPxLast >= 15 * 60e3) _appPriceTick(true); });
 
 // After the data is ready: register the worker, sync the list, check what changed since this phone last looked.
+// The background check looks stalled: no background run recorded for 36 h — counted from the first open of this app version
+// when no run was ever recorded (the record started with v20261209a), so a fresh update never shows a false warning.
+function _appBgStalled(lastBg, since) {
+  const H36 = 36 * 3600 * 1000, now = Date.now();
+  if (lastBg && lastBg.t) return now - Date.parse(lastBg.t) > H36;
+  return !!since && now - since > H36;
+}
 async function _appOnReady() {
   if (_appReadyDone) return; _appReadyDone = true;
   await _appRegister();
   try {
     const m = await _appMod();
-    await m.setPrefs(_appPrefsPatch());
+    const P = await m.setPrefs(_appPrefsPatch());
+    const lastBg = await m.kvGet('lastBg');   // read BEFORE this check (the background run's own record)
+    let bgSince = await m.kvGet('bgWatchSince'); if (!bgSince) { bgSince = Date.now(); await m.kvSet('bgWatchSince', bgSince); }
+    // Self-healing background check: with alerts on and notifications allowed, (re)register the phone's periodic wake-up on
+    // every open — a registration lost to a Chrome update, cleared site data or a re-install comes back by itself.
+    const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+    if (P.enabled && perm === 'granted') { try { if (_appReg && _appReg.periodicSync) await _appReg.periodicSync.register('tasi-alerts', { minInterval: 12 * 3600 * 1000 }); } catch (e) { console.warn('[App] periodic sync:', e); } }
     const r = await m.runAlertCheck({ base: _appBase(), notify: false });
-    if (r.alerts.length && typeof showToast === 'function') showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit — see ⚙ Settings → 📲 App & alerts', 6000);
+    if (typeof showToast === 'function') {
+      if (P.enabled && perm !== 'granted' && perm !== 'unsupported') showToast('🔕 Alerts are on, but notifications are blocked for this app on this phone — allow them in the phone\'s notification settings (⚙ Settings → 📲 App & alerts)', 9000);
+      else if (r.alerts.length) {
+        const bgOld = P.enabled && _appStandalone() && _appBgStalled(lastBg, bgSince);
+        showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit' + (bgOld ? ' — the phone has not run the background check ' + (lastBg ? 'since ' + _appWhen(lastBg.t, true) : 'yet') + ', so no notification came' : '') + ' — see ⚙ Settings → 📲 App & alerts', bgOld ? 9000 : 6000);
+      }
+    }
   } catch (e) { console.warn('[App] alert check:', e); }
   try { _appRenderSettings(); } catch (e) {}
   try { _pv3AutoDivFromEvents(); } catch (e) {}
@@ -26144,9 +26179,10 @@ function _appWhen(t, dateOnly) {
 }
 async function _appRenderSettings() {
   const el = document.getElementById('app-settings'); if (!el) return;
-  let P = null, last = null, log = [], tags = null;
-  try { const m = await _appMod(); P = await m.getPrefs(); last = await m.kvGet('lastCheck'); log = (await m.kvGet('alertLog')) || []; } catch (e) {}
+  let P = null, last = null, log = [], tags = null, lastBg = null, psPerm = null, bgSince = null;
+  try { const m = await _appMod(); P = await m.getPrefs(); last = await m.kvGet('lastCheck'); lastBg = await m.kvGet('lastBg'); bgSince = await m.kvGet('bgWatchSince'); log = (await m.kvGet('alertLog')) || []; } catch (e) {}
   try { if (_appReg && _appReg.periodicSync) tags = await _appReg.periodicSync.getTags(); } catch (e) {}
+  try { if (navigator.permissions) psPerm = (await navigator.permissions.query({ name: 'periodic-background-sync' })).state; } catch (e) {}
   const perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
   const bgSupported = !!(_appReg && 'periodicSync' in _appReg);
   const on = !!(P && P.enabled && perm === 'granted');
@@ -26167,6 +26203,10 @@ async function _appRenderSettings() {
      + 'Notifications: ' + (perm === 'granted' ? 'allowed' : perm === 'denied' ? 'blocked (allow them in the browser/app settings)' : perm === 'unsupported' ? 'not supported here' : 'not asked yet')
      + ' · Background check: ' + (!bgSupported ? 'not available in this browser — alerts are checked whenever you open the app' : (tags && tags.indexOf('tasi-alerts') >= 0 ? 'on (about once a day — Android decides the timing)' : (installed ? 'off' : 'needs the installed app')))
      + (last ? ' · Last check: ' + esc(_appWhen(last.t)) + (last.error ? ' — ⚠ ' + esc(last.error) : last.first ? ' (first check — alerts start from the next update)' : ' — ' + last.n + ' new') : '')
+     + (bgSupported ? '<br>Last background check by the phone: ' + (lastBg ? esc(_appWhen(lastBg.t)) + (lastBg.error ? ' — ⚠ failed: ' + esc(lastBg.error) : ' — ' + lastBg.n + ' new' + (lastBg.n ? (lastBg.notifyError ? ', ⚠ notification not shown: ' + esc(lastBg.notifyError) : lastBg.off ? ', not shown (alerts were off)' : ', ' + lastBg.shown + ' notification' + (lastBg.shown === 1 ? '' : 's') + ' shown') : '')) : 'none recorded yet' + (bgSince ? ' (recording since ' + esc(_appWhen(bgSince, true)) + ')' : ''))
+        + (psPerm === 'denied' ? ' · ⚠ the browser does not allow this app to run in the background (Chrome → Site settings → Background sync)' : '') : '')
+     + ((on && bgSupported && installed && _appBgStalled(lastBg, bgSince))
+        ? '<div class="xn2" style="margin:4px 0;color:var(--amb)">⚠ The phone has not woken the app for a background check in the last 36 hours, so alerts only appear when you open it. Android decides when (at most about twice a day) and skips it when Chrome\'s battery use is restricted: phone Settings → Apps → Chrome → Battery → <b>Unrestricted</b>; Chrome → Settings → Site settings → <b>Background sync</b> and <b>Notifications</b> allowed for this site; and open the app from its home-screen icon now and then (Android lowers the rhythm for apps that are rarely used). Opening the app re-arms the background check.</div>' : '')
      + '<br>Your list: ' + L.myTickers.length + ' stocks (holdings + ★ watchlist)' + (L.myAssets.gold ? ' + gold' : '') + (L.myAssets.btc ? ' + Bitcoin ETF' : '') + ' — kept on this device only.</div>';
   const R = (P && P.rules) || {};
   h += '<div style="margin:8px 0 4px;display:grid;gap:4px">' + _APP_RULES.map(function (r) {
