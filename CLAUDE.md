@@ -1439,3 +1439,21 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Chart tab opens → active overlay buttons coloured from the start. Guide v4.8 (#chart-200d, #alerts-troubleshoot). Tests unchanged (484 /
   139 / app_alerts 37). OFFER if Android still never runs it: server Web Push "check now" ping after each data update (VAPID secret +
   the phone's subscription as a repo secret; each push must show a notification).
+- 2026-12-13 SUPPORT / RESISTANCE STUDY (owner: "include different technical tools like support and resistance and their effect on
+  predicting the stocks"; read-only, NOTHING changed). `scripts/lab/sr_tools.js` (+ `sr_cloud_robust.js`): 13 point-in-time tools from
+  CLOSES only (no intraday high/low or volume history): swing highs/lows = extreme close ±10 sessions within 250 (confirmed), nearSupport,
+  headroom to resistance, reward/risk, overhead levels within 10 %, breakout20 (closed above the highest older swing high in the last 20
+  sessions), noBreakdown, supBounce (≤5 % above support and rising), notRejected, Donchian-120 position, Fibonacci 38–62 % pullback zone,
+  base breakout (60-day range ≤15 % then above it), close-based Ichimoku cloud (distance / above). PRE-REGISTERED rules A (standalone:
+  IC > 0 both halves 3m & 12m, t ≥ 2), B (50/50 with momentum: tech-study 5 points), C (extra buy filter on the card: card Main + All not
+  lower in either half, DD ≤ +2). RESULTS: A — only breakout20 passes (IC3 .049/.035 t 2.04, IC12 .077/.044; with-signal minus all +4.8/+3.4
+  pts over 3 m, +19.4/+5.7 over 12 m; 3–6 % of stocks carry it); "buy at support" fails (nearSupport IC3 −.059/.047, supBounce −.041/.017,
+  fibZone −.010/−.018, 12 m −5.8/−1.8 pts) = the earlier pullback finding again; donch120 t 1.9, ichiDist t 1.4 (both halves +). B — none
+  pass, every blend lowers the card (headroom t −2.7, fibZone −2.8, supBounce −2.4). C — "price above the Ichimoku cloud" (9/26/52, 26-day
+  shift) PASSES: card Main 13.2 % (21.4/6.2) DD 21.2 → 19.8 % (32.8/9.1) DD 11.3, invested 99 → 86 %; card All 12.9 (26.2/2.0) → 17.5
+  (33.0/4.9). Robust to periods (7/22/44 19.0 %, 12/30/60 19.4 %), years 2022–25 better / 2026 same, from the 200-day gate start (2022-04-28)
+  Main 12.2 → 20.0 (19.8/6.1 → 34.2/8.9); WEAK SPOTS: paired monthly t 1.35 Main / 0.86 All (not significant), 12 filters tried, cloud
+  without the 26-day shift 15.6 % fails Main H2, part of the gain = cash in a falling market. Cloud INSTEAD of the 200-day 16.6 % (25.4/9.0);
+  no trend rule at all 7.3 % (t −2.3 — the trend family is what matters). Today 4 of the 5 Main-top-25 stocks above their 200-day avg are
+  also above the cloud. OFFERED: optional card setting "200-day + cloud" (default unchanged) / weekly lab row; breakout chip (info);
+  S/R lines on the chart (info).
