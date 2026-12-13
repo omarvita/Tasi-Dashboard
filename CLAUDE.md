@@ -1457,3 +1457,31 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   no trend rule at all 7.3 % (t −2.3 — the trend family is what matters). Today 4 of the 5 Main-top-25 stocks above their 200-day avg are
   also above the cloud. OFFERED: optional card setting "200-day + cloud" (default unchanged) / weekly lab row; breakout chip (info);
   S/R lines on the chart (info).
+  ⚠ CORRECTION (2026-12-13, losing-trades study): `sr_tools.js` gave the cloud a reading only with ≥ 280 closes (guard shared with the
+  swing-level tools) → Mar–Jul 2022 had NO cloud readings and "no reading" failed the filter = forced cash in a falling market. With the
+  cloud's own data need (52 + 26 closes; readings for ≥ 94 % of stocks from the first month; `c78` in scripts/lab/losers_fixes.js): card
+  Main 13.2 → 17.7 % (27.9/9.1) DD 21.2 → 12.6, invested 92 %; card All 12.9 → 17.1 % (30.5/6.0); paired t 1.21 / 1.02 — STILL PASSES rule C.
+  Periods 7/22/44 17.8 / 15.8 and 12/30/60 15.7 / 15.2 pass; NO shift 13.8 (Main H2 5.1) and half shift (13) 15.2 (Main H2 4.0) FAIL → the
+  edge needs the standard 26-day shift. Years (Main): 2022 −16.8 → −8.4 %, 2023 63.1 → 62.9, 2024 29.0 → 36.8, 2025 5.2 → 8.6, 2026 −2.6 → −2.8.
+  From 2022-08-31 (both rules have readings): Main 15.7 → 19.6 %, All 15.4 → 18.8 %. Use these numbers, not the 19.8 / 17.5 above.
+- 2026-12-13 LOSING-TRADES STUDY (owner: "investigate the stocks the current strategy bought that did not succeed — why, and how to improve
+  the strategy"; also asked "will there be cloud visuals in the chart?" → answered: yes, a close-based cloud band would come with the card
+  setting). Read-only, NOTHING changed. `scripts/lab/losers.js` (replays the card month by month, Main + All; SPELLS = consecutive months held;
+  per spell: return, Main-Market equal-weight return, sector EW return, entry scores + point-in-time facts from the clone, TTM net income at the
+  sell decision vs at the buy, sell reason, returns 3/6 months after the sale) + `scripts/lab/losers_fixes.js` (candidate fixes; RULE pre-
+  registered in scratch lose/RULE.txt). CARD MAIN 2022-03 → 2026-11: 85 buys (median 5 months held); 46 beat the market by ≥ 5 pts, 18 within
+  ±5, 21 lagged by ≥ 5 (avg −15.9 % vs market −2.0 %, held 6 months); summed slot contributions winners +123 pts vs losers −29 pts; losers by
+  buy year 2022 8 · 2023 7 · 2024 4 · 2025 1 · 2026 1. Causes of the 21: 9 bought with Combined < 65 (2022–early 2023: the card buys any top-25
+  stock above its 200-day average — no score floor for buys — and few stocks scored ≥ 65 then; 27 of 30 buys in 2022 scored < 65); 4 earnings
+  fell ≥ 15 % while held (2120 after a +158 % y/y profit jump, 7030, 3092, 4180 one-off FY2021); 8 price fell while earnings held (de-rating:
+  4261, 2281, 2288, 4071, 4163, 4162, 4165, 4321). The same entry traits are as common among winners (score < 65: 12 winners; earnings fell:
+  7 winners). No entry feature separates losers in both halves (Spearman vs spell excess: all |t| < 2 in at least one half; 6-month run-up
+  / distance above the 200-day NEGATIVE in H2 (t −2.4) but positive in H1). Sold stocks kept beating the market (+1.4…+2.8 pts over 3 m,
+  +4.7…+8.0 over 6 m) — sales a little early, yet a looser keep rule loses (replacement buys do better). FIXES (each alone; pass = card Main AND
+  All CAGR not lower in either half, Main DD ≤ +2): F1 buys need Combined ≥ 65 11.0 % (16.5/6.2) fail (avoids 10 of 21 losers, loses 14 of 46
+  winners; 60 passes 15.5 %, 70 fails → unstable, a 2022-only effect); F2 hold only above the 200-day 13.9 % (30.8/0.3) fail; F3 trailing stop
+  15 % from the best month-end since the buy + 3-month cooldown 12.9 % (28.9/0.1) fail — 10/20/25 % and cooldown 1/6 all fail, 25 % t −3.4;
+  F4 momentum score ≥ 50 11.7 % fail (40/60 fail); F5 TTM NI not down ≥ 15 % y/y 13.2 % (21.6/6.1) fail (no effect at −10/−25 %); F6 keep
+  while rank ≤ 35 11.1 % fail (30 fails narrowly, 40 fails). F7 cloud entry (corrected, see above) PASSES — avoids 11 of 21 losers, loses 10
+  of 46 winners. VERDICT told to owner: most losers were not knowable at the buy; stops / trend exits / earnings exits cut winners too; the
+  only rule with evidence is the cloud entry filter (offer: optional card setting + weekly lab row + chart cloud band; default unchanged).
