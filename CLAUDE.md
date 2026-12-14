@@ -23,6 +23,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
   Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 98 + tests/app_alerts.test.mjs 57 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 165 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 12 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/webpush.test.mjs 114; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/ohlcv.test.mjs 137; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -36,6 +37,8 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   DCF/fair value `computeValuation`/`compositeFV` (~9900–10700); market valuation
   `_mpeCalc`, `_marketConditions`, `_buildMktValHistory`, `_capeSeriesFromRecon`,
   `_computeOverallScore` (~12950–14300).
+- DAILY OHLCV per stock: `scripts/lib/ohlcv.mjs` → `data/ohlcv/<CODE>.json` + `data/ohlcv/index.json` (market-data job, after the
+  snapshot; chart candles / Volume / Stochastic / ATR + liquidity `adv` only — NO score/backtest reads it) — see the 2026-12-14 OHLCV entry.
 - `scripts/fetch_market_data.mjs` → `data/market_snapshot.json` (Action `market-data.yml`, 3×/day; also GDP: `gdp` World Bank annual,
   `gdpQ` IMF QNEA quarterly, `gdpF` IMF WEO annual forecasts — see the 2026-12-04 QUARTERLY GDP entry).
 - `scripts/fetch_statements.mjs` → `data/statements_snapshot.json` (WEEKLY — Sunday 03:00 UTC since 2026-12-06; backtest.yml re-runs after it via workflow_run) — Yahoo,
@@ -1514,6 +1517,70 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   callout (study summaries, table, years, robustness, caveats, the 19.8 % correction), §10 `#chart-cloud`, §19 lab note, NEW §21
   `#playbook` "Strategy Playbook — how to run it" (rules, monthly routine, orders, alerts, trend-setting choice, expectations = second-half
   figures, tested-and-worse list, Live-record stop rule, rest of portfolio).
+- 2026-12-14 DAILY OHLCV HISTORY + CANDLES (agent branch, NOT deployed — no V bump/changelog; guide version line not bumped — coordinator).
+  Owner: store daily volume (then: full OHLCV) per stock so volume / high-low signals can be backtested later and the chart's Volume panel
+  works again; candlesticks; Drive copy; "if you download anything, save it so we do not need to fetch it every time".
+  SERVER `scripts/lib/ohlcv.mjs` (pure; ALL I/O injected; FULL schema + rules in its header): per stock `data/ohlcv/<CODE>.json` =
+  {schema:1, tk, updated, bf, n, t[sec], o[], h[], l[], c[], v[]} (`schema` not `v` — v = volumes; prices 2 dp, 3 below SAR 10; o/h/l/v may be
+  null; header line + ONE CALENDAR YEAR PER LINE per array → a daily top-up changes 7 lines; extensible: any array of length n is written the
+  same way) + `data/ohlcv/index.json` {v:1, updated, src, stats{stocks,days,backfilled,run{…}}, stocks{tk:{n,first,last,adv,bf,top,try?,fails?}}}
+  ONE STOCK PER LINE; adv = Σ close×volume ÷ n over the last 63 sessions (SAR). Rules: BACKFILL ONCE (range=5y; marker `bf` in the file AND
+  the index row; never re-backfilled — only when the stored history is gone; a reply < half the stock's snapshot close days in 5 y (≥ 20) is
+  NOT accepted); TOP-UP ≤ once per Riyadh day (`top`) and only when the stored last day < the stock's own latest COMPLETE close day (today
+  only from 15:30 Riyadh; intraday bars never stored), range by gap 1mo/3mo/6mo/1y/2y/5y; merge = union by Riyadh day, fresh wins, never
+  shrinks (asserted; cap 30 y); split basis: earliest ≤ 5 overlap days, ≥ 3 agree (closes 0.5 %, volumes 1 %) and |ratio−1| > 2 % → stored
+  days older than the window rescaled (prices and volumes separately); failed stock → `try`/`fails`, retried after 3 h; lost index rebuilt
+  from the files (no download); unreadable/locked file skipped, never overwritten; 300 ms pacing, query1→query2, 6 consecutive failures stop,
+  budget 5 min, ≤ 300 backfills/run. Job `updateOhlcvStep` in fetch_market_data.mjs runs AFTER the snapshot is written, never fatal, tickers =
+  page ∪ universe minus delisted, each file + index via readPrevSnapshot / writeDataJSON (new additive opts.format in data_crypto =
+  plain-only layout; encrypted writes ignore it), only changed files written; env OHLCV=0 / OHLCV_MAX_BACKFILL / OHLCV_BUDGET_S. Workflow:
+  `git add data/ohlcv`, push trigger scripts/lib/ohlcv.mjs. data/ohlcv/ is NOT committed on the branch — the first runner job creates it.
+  PAGE (DISPLAY ONLY; signals builder HEAD vs branch at the same time: 292/292 stocks, market, assets, counts identical): `_ohlcvLoad(tk)` =
+  memory → device copy (Cache Storage 'tasi-ohlcv-v1', headers X-Tasi-Fetched/ETag/LM) → server at most once a Riyadh day (`_ohlcvNeedRefresh`
+  pure: no copy → yes; fetched today → no; ≥ 7 days → yes; copy reaches the stock's last close day → no) with If-None-Match (304 = date moves)
+  → Drive copy when the server file is unreachable / missing / older. Loaded ONLY by drawChart (Chart tab), the Volume/Stoch buttons
+  (`_chartNeedOhlcv`) and the Drive copy-all button; `_chartPanelRefresh(tk)` rebuilds the Chart tab when it arrives. `_ohlcvAlign` (by Riyadh
+  day), `_chartVolumes` / `_chartHL` (own d.volumes/highs/lows win when aligned 1:1; file h/l put on the raw closes' basis, missing day → close)
+  feed the Volume panel, Stochastic panel+card, ATR tile, Volume card; "↓ Load OHLCV" only when no server file (`_ohlcvNone`). CANDLES: Style
+  Line | Candles (localStorage `tasi_chart_style`, default line); `_candlesFor(px, A)` scales o/h/l by repaired close ÷ file close (close =
+  the line); `_candleUnit(n, w)` daily while ≥ 2.5 px/day and ≤ 260 days, weekly while a week ≥ 2.5 px, else monthly; `_candleAgg` (Sun–Thu
+  weeks / months, drawn on the middle day); Chart.js floating bars (wick barThickness 1, body barPercentage 0.8×span, grouped:false, appended
+  LAST so cloud/Bollinger fill targets stay right, y beginAtZero:false, legend hides them, tooltip O/H/L/C); TR view → line + `#chart-style-note`.
+  FIX found by the smoke: a device-copy answer within 50 ms rebuilt the tab while the first draw's timers were pending → two Charts on one canvas
+  → no volume chart; drawChart now has `_drawGen` (stale timers skip). Liquidity: `_liqInfo` prefers `_ohlcvAdv(tk)` (index loaded lazily once,
+  device copy ≤ once a day; src 'adv' | 'quote'), text "avg daily traded value (3 months)". DRIVE: NEW file TASI_ohlcv_cache.json {v:1, savedAt,
+  index, stocks:{tk:file}} — `_ohlcvCacheMerge` (pure: newer `updated` per stock, tie → more days; newer index), `_ohlcvGdRead` (lazy, first chart;
+  failed/unreadable read keeps the gate CLOSED), `_ohlcvGdNote` + `_ohlcvGdSchedule` (≥ 60 s debounce, ≤ once an hour per device: localStorage
+  `tasi_ohlcv_gd_up`), `_ohlcvGdUpload` (merge-before-upload; nothing newer → no upload), ⚙ Tools "☁ Copy all stocks' price & volume history to
+  Drive" `_ohlcvGdCopyAll` (progress + size in `#ohlcv-gd-status`; unreadable Drive copy → confirm before replacing). No other Drive file touched.
+  SIZES: stock file ≈ 50 KB raw (5 y), ≈ 20 KB gzip over Pages; data/ohlcv/ ≈ 15 MB on the first commit, then ≈ 3 MB/yr of content (git deltas
+  of the daily 7-line changes are small); index ≈ 30 KB; Drive file for all stocks ≈ 15 MB (fixture: 211 KB / 4 stocks); device copy = 50 KB
+  per stock opened. ⚠ If DATA ENCRYPTION is switched on: every changed file is a new ~25 KB ciphertext → ≈ 7 MB/day ≈ 150 MB/month of repo
+  growth (consider leaving data/ohlcv plain or the deploy-pages artifact route). Runner time: first run ~292 backfills ≈ 2–3 min (events took
+  16 s for 291 chart calls at concurrency 4); then one top-up pass ≈ 2 min once per trading day.
+  TESTS: tests/ohlcv.test.mjs 137 (parse/merge/rescale/adv/plan/format, mocked e2e: backfill once, same-day no-op, top-up 1mo only, intraday
+  skip, Yahoo down → files byte-identical, retry after 3 h, lost index, deleted file restored, unreadable file untouched, streak stop, 404,
+  budget, short reply refused, new listing, weekly reply refused, split basis; real files plain + encrypted via data_crypto; job/workflow
+  source checks; page vm: refresh rule, align, volumes/highs-lows, candles scaled to the repaired line, unit + weekly/monthly aggregation,
+  Drive merge, loader with mocked Cache Storage (1 request, memory, device copy next session = 0 requests, 304, offline, 404 once/session,
+  encrypted + wrong key), liquidity adv; callers: loaded only from the chart / copy-all). SMOKE (scratchpad agentC/smoke.cjs, gdsmoke.cjs; copy
+  of the repo + fixture files, 390 px): 0 OHLCV requests at page start; opening a chart → its file (+ the small index via the header 💧 note);
+  candles 1M/3M/6M daily, 1Y/2Y weekly, 5Y/All monthly, no horizontal overflow; 2001.SR daily candle closes on the repaired line (0 off);
+  reload → 0 requests (device copy) and volume bars drawn; stock without a file → old "↓ Load OHLCV"; without data/ohlcv → as before; Drive
+  (mocked API): failed read → nothing uploaded; no file → POST create; nothing new → no upload; 0 page errors.
+  VERIFY AFTER DEPLOY (push of scripts/lib/ohlcv.mjs triggers a market-data run): log line "ohlcv: N stocks stored (…, data/ohlcv X MB) · this
+  run: ~291 backfilled, 0 topped up (… files changed …), z failed … · ~291 requests in ~120 s"; a second run the same day → "0 backfilled" and
+  no data/ohlcv change; the next trading day after 15:30 Riyadh → "~291 topped up (+1 day each)", ranges 1mo only. Then a chart on the phone:
+  Volume bars, Stochastic card, ATR, Candles switch.
+  STUDY NOTES (volume / high-low / cloud-on-highs-lows, for the coordinator's later study): read data/ohlcv/index.json (stocks with n > 0), then
+  each data/ohlcv/<CODE>.json (Node: readDataJSON from scripts/lib/data_crypto.mjs; in method_lab variants inside the page: fetch +
+  `_ohlcvParse`, or `_ohlcvLoad(tk, 0)` — device copy). POINT-IN-TIME: a bar is known at its day's close → a clone cut at t (`_btStockAt`,
+  `ticker`, `timestamps`) may use bars with Riyadh day ≤ day(t) (`_ohlcvAlign(S, clone.timestamps)` gives arrays aligned to the clone's own
+  closes; everything after t is simply not in the clone's timestamps). Bases: OHLC on Yahoo's split basis of the LAST download — put o/h/l
+  on the backtest's cleaned closes with k = cleaned close ÷ file close that day (as `_candlesFor` does) before comparing with closes; volumes
+  are split-adjusted to today's basis → use ratios within a window (vol ÷ its own 20/50-day average, up/down volume) or rebase across split
+  days (snapshot events.s). History starts ~2021-12 (5 y window) — volume signals from ~2022-02 (50-day averages). A high/low Ichimoku cloud =
+  same `_cloudOf` spans with (max high + min low)/2 instead of closes (keep the 26-day shift); the tested rule stays close-based until then.
 
 - 2026-12-14 GOLD / BITCOIN TECHNICAL-TIMING STUDY (owner: "can you test the cloud and everything we tested technically on gold and
   bitcoin?"; read-only, NOTHING in the dashboard changed). `scripts/lab/asset_tools.mjs` (`node scripts/lab/asset_tools.mjs [--asset gold|btc]

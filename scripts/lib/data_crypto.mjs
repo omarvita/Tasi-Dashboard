@@ -101,14 +101,17 @@ export function encryptionWanted(env = process.env) {
 }
 
 // Write a snapshot. Dormant (default): plain JSON.stringify(obj), byte-identical to the old writeFileSync call.
-// opts.encrypt / opts.passphrase override the environment (tests). Returns { encrypted, bytes }.
+// opts.encrypt / opts.passphrase override the environment (tests). opts.format(obj) → text replaces JSON.stringify for
+// PLAIN output only (a git-diff-friendly layout, e.g. data/vol/*.json one year per line; it must be valid JSON of obj);
+// an encrypted write ignores it (the envelope is one line). Returns { encrypted, bytes }.
 export function writeDataJSON(path, obj, opts = {}) {
   const env = opts.env || process.env;
   const encrypt = opts.encrypt != null ? !!opts.encrypt : encryptionWanted(env);
   const pass = opts.passphrase != null ? opts.passphrase : env.DATA_KEY;
   if (opts.encrypt == null && env.DATA_ENCRYPT === '1' && !encrypt && !opts.quiet)
     console.warn('⚠ DATA_ENCRYPT=1 but the DATA_KEY secret is empty — writing PLAIN JSON');
-  const text = encrypt ? JSON.stringify(encryptJSON(obj, pass, opts)) : JSON.stringify(obj);
+  const text = encrypt ? JSON.stringify(encryptJSON(obj, pass, opts))
+    : typeof opts.format === 'function' ? opts.format(obj) : JSON.stringify(obj);
   writeFileSync(path, text);
   return { encrypted: encrypt, bytes: Buffer.byteLength(text) };
 }
