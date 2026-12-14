@@ -1723,3 +1723,31 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   head-to-head never better in both halves (t −0.92…+0.50). VERDICT: keep the close-based cloud (the true high/low cloud is the same signal,
   ~95–98 % agreement, no edge); no volume or high/low signal deserves a card option or a score weight (vwapDist the only near-miss — re-test
   in 6–12 months); the 💧 thin-trading note stays information only (no premium for illiquid stocks in this sample).
+- 2026-12-14 (v20261214e, DEPLOYED): owner: "make sure all downloads and copies are automatic" + (screenshots) "the candles are not per day
+  when I click 1 year and there are no candles for TASI". (1) `_candleUnit(n, w)`: 'day' for every range ≤ 270 closes (1M…1Y), else week while
+  a week ≥ 2.5 px, else month; `_CANDLE_UNIT_TXT` → note "1 candle = 1 day" on the stock chart + TASI chart. (2) TASI CANDLES: no source has the
+  index's past daily OHLC (probe run from a runner, removed: Yahoo 429 / one close, Stooq / Investing / saudiexchange 403; TradingView scanner
+  `POST https://scanner.tradingview.com/ksa/scan` {symbols:{tickers:['TADAWUL:TASI']}, columns:[open,high,low,close,volume]} answers with
+  TODAY's bar only) → RECORDED from 2026-12-14: lib `tasiScanBody` / `tasiBarFromScan(j, tasi, now)` (bar dated at the snapshot's last TASI
+  timestamp; refused intraday (< 15:30 Riyadh), when TradingView's close ≠ the snapshot TASI close by > 0.5 %, or low/high do not contain
+  open/close) / `mergeTasiBar` (mergeOhlcv: same day → fresh wins, never shrinks) → `data/ohlcv/TASI.json` {schema:1, tk:'^TASI', src, …}
+  (same layout as the stock files; NOT in index.json; the stock planner never sees it — tickers drive it). Job `updateTasiOhlcStep(tasi)`
+  right after `updateOhlcvStep`, never fatal, log "TASI candle: …". Page: `_ohlcvCode('^TASI')` → 'TASI'; TASI modal `tasi-st-line` /
+  `tasi-st-candles` (`_tasiSetStyle`, shares `_chartStyle` / localStorage `tasi_chart_style` with the stock chart), `#tasi-style-note`
+  (days recorded since …; earlier days = line), legend hides _wick/Candles. TASI range buttons now CALENDAR days (they cut the last N
+  trading days: "1Y" = 365 closes ≈ 1.5 yrs, "1M" ≈ 6 weeks); 5Y button highlighted. (3) AUTOMATIC DRIVE COPIES `_gdAuto*` (Tools tab:
+  switch "☁ Automatic Google Drive copies" default ON, localStorage `tasi_gd_autocopy_off` / `tasi_gd_autocopy_last`; "Copy now";
+  `#gd-auto-status` last copy + next due / why waiting): pure `_gdAutoPlan({on, token, conn, last, now})` — weekly (`_GD_AUTO_EVERY_MS` 7 d)
+  per part, only when connection is not cellular / 2g and no Data Saver (desktop with no connection info → runs); `_gdAutoKick` after
+  `_pv3AfterDriveMerge` + 90 s after `_appOnReady` + connection change / visibility. Parts: `_ohlcvGdCopyAll({auto:true})` (291 files incl.
+  ^TASI → TASI_ohlcv_cache.json ≈ 11.7 MB; never replaces an unreadable copy without asking) and `_gdDataBackup` → NEW Drive file
+  `TASI_data_backup.json` {v:1, savedAt, note, files:{market_snapshot, statements_snapshot, signals, backtest, paper, universe}} ≈ 10.7 MB
+  (backup only — nothing reads it back). `_gdPutJSON(name, id, text)`: multipart ≤ 4.5 MB, else Google's resumable upload (POST/PATCH
+  ?uploadType=resumable + X-Upload-Content-Length → PUT to Location; no Location → multipart). Existing Drive files untouched. Still MANUAL
+  on purpose: linked fund prices (B1 privacy: fund codes would go to public proxies), ⚡ Fill All Dividends (history backfill; automatic
+  dividends run by themselves), the one-time server-push setup. Tests: tests/tasi_candles.test.mjs 25 (imported by run_tests; scanner bar
+  rules, merge, job wiring, `_gdAutoPlan`, `_candleUnit`, `_ohlcvCode`, markup); ohlcv test file-name check allows TASI.json; callers list
+  + drawTASIChart; Drive names + TASI_data_backup.json. Smoke 390 px (scratch tc/smoke.cjs, gdauto.cjs; hard-linked repo copy + a TASI.json
+  fixture): 2020.SR 1Y 246 daily candles; TASI 1Y 250 days, 30 daily candles with the fixture / note + line without it (1 request, no loop);
+  mocked Drive: both files via resumable upload, second call nothing sent, only the 2 new names touched; 0 page errors, no overflow. Guide v5.3
+  (#chart-candles daily ≤ 1Y, #tasi-candles, #ohlcv-drive automatic copies, §20 automatic table rows).
