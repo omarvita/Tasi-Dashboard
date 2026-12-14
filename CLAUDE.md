@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 443) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1485,3 +1485,32 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   while rank ≤ 35 11.1 % fail (30 fails narrowly, 40 fails). F7 cloud entry (corrected, see above) PASSES — avoids 11 of 21 losers, loses 10
   of 46 winners. VERDICT told to owner: most losers were not knowable at the buy; stops / trend exits / earnings exits cut winners too; the
   only rule with evidence is the cloud entry filter (offer: optional card setting + weekly lab row + chart cloud band; default unchanged).
+- 2026-12-14 (v20261214a, DEPLOYED): owner: "Sure" (cloud option + weekly lab row + chart cloud) + "summarize the best overall strategy and
+  how I can execute it". ONE cloud definition: `_cloudOf(c, px)` (after `_trend200Of`; consts `_CLOUD_T/_K/_B/_SHIFT` 9/26/52/26; close-based —
+  no highs/lows in the data; today's cloud from i = n − 1 − 26; mid(k) = (max + min of k closes ending at i)/2; spanA = (mid9 + mid26)/2, spanB =
+  mid52, top = max; above = price > top strict; null with < 79 closes or a non-positive close used) + live `_cloud(d)` (same series/price rule as
+  `_trend200`). Factor `aboveCloud` in `_OPP_KEYS` (label "Above the cloud (Ichimoku)"; look-ahead self-check covers it; IC 3m .045 tAdj 2.1).
+  `_btAboveCloud`. Lab rows `hold65t200c` / `hold65t200cMain` (group 'trend', CLOUD_WHY, `gateCloudAt` = 200-day gate AND cloud gate on dates
+  with ≥ 50 % cloud readings) + lab answer line + note. Backtest regenerated locally (self-checks 0 diff): hold65t200cMain 17.7 % (27.9/9.1) DD
+  12.6, inv 91.9 %, t vs top10 2.38; hold65t200c 17.1 % (30.5/6.0); hold65t200Main 13.2 (21.4/6.2) DD 21.2 = losers_fixes F7c exactly.
+  CARD: trend mode 'entryCloud' in `_STRAT_TREND_MODES` (order entry, entryCloud, entryExit, off; default still 'entry'); `_stratEntryOk(t, cfg)`;
+  `_stratEvaluate(…, trendOf, cloudOf)` attaches `.cloud` to the trend reading in cloud mode (cloudOf / row.cloud / `_cloud(row.d)`) — buys need
+  both, waiting rows say "…, but ☁ below the cloud (top ≈ X SAR)"; keep rule unchanged; `_stratLabel` entry wording also for entryCloud; sig
+  includes cloud state; evidence id hold65t200c (+Main), plain = hold65t200(Main) with `plainTxt` "without the cloud check (200-day only)";
+  4th radio, rule paragraph, honest note. RADAR: cloud mode → Buy-zone stock above 200 but not above the cloud gets `wait {cloud, pct, top}`
+  (headline + row + reason texts). STOCK PAGE `_trendRuleLine`: "📋 Buy rule (200-day + cloud): … but ☁ below the cloud". CHART: button
+  `ov-cloud` "☁ Cloud" (`chartShowCloud`, default = card mode entryCloud via `_chartCloudDefault`), `_cloudLines(closes)` (value made at m
+  plotted at m + 26 → length n + 26; a[n−1]/b[n−1] = `_cloudOf` spans; every past day = the rule's reading that day — tested), computed on the
+  full series before the range cut, main chart labels extended by `_chartFutureLabels` (Sun–Thu, holidays unknown; tooltip "≈ … (cloud
+  ahead)"), datasets "Cloud 9/26" + "Cloud 52" with fill {target '-1', above red, below green}; sub-charts unchanged. ALERTS unchanged:
+  app treats 'entryCloud' like 'entry' (trendUp alert = 200-day only; guide says check the card) — follow-up if wanted: `cl` field in
+  signals.json + waitNote for entryCloud (sw CACHE bump). Tests backtest.test 443 → 467 (hand-computed spans, strict top, 78-close null,
+  live/clone PIT, factor, chart lines = rule reading every day, card ≡ `_btHoldPickGate` with both gates on 40 random portfolios, cloudOf hook,
+  holdings never sold for the cloud, entry ignores cloud). Smoke 390 px (scratch lose/cloud_smoke*.cjs, made-up portfolio): card buys all above
+  both (1030 above 200 but below cloud → waiting/kept), evidence 17.7 % line, Compare "without the cloud check (200-day only) +13.2 %", radio
+  switch + prefs trendMode entryCloud, radar wait {cloud}, rule line, chart 250 + 26 labels, cloud today = `_cloud` spans, 0 errors, no overflow.
+  Today Main top 25: 7 above the 200-day, 6 also above the cloud (1030 not). GUIDE v4.9: §12 `#cloud-rule` + 4 trend choices + `#cloud-evidence`
+  callout (study summaries, table, years, robustness, caveats, the 19.8 % correction), §10 `#chart-cloud`, §19 lab note, NEW §21
+  `#playbook` "Strategy Playbook — how to run it" (rules, monthly routine, orders, alerts, trend-setting choice, expectations = second-half
+  figures, tested-and-worse list, Live-record stop rule, rest of portfolio).
+

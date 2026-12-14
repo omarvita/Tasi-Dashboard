@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261209a'; // bump this string on every deploy that matters
+  var V='20261214a'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -591,7 +591,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261209a · Stock chart: the 200-day average (the line the buy rule uses) is drawn, on by default. Phone alerts: the background check re-arms itself each time you open the app, ⚙ Settings → 📲 App & alerts shows when the phone last ran it and why a notification did not appear, and the app warns when notifications are blocked · v20261207b · Saudi Tadawul Group (the exchange) and Derayah (a broker) are no longer valued as banks: one rule now sets every financial stock's sector from its industry (banks and lenders = Banking; exchanges, brokers, asset managers = Financial Services) and the daily stock-list check flags any stock that breaks it · v20261207a · Tables: column headers on one line everywhere (e.g. "2025 Q2" no longer splits), smaller table text on phones so the statements show 6 quarters instead of 5 and row names fit on one line; on a computer the quarterly statements no longer squeeze 20 quarters into the window (numbers overlapped)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261214a · Strategy card: new optional buy rule “200-day + cloud” (⚙ Rule settings) — a new buy must also be above the Ichimoku cloud; it did better with smaller falls in the backtest, your default is unchanged. Stock chart: ☁ Cloud button draws the cloud (also 26 days ahead). The weekly backtest now scores the cloud rule too. Guide: new section 21 “Strategy Playbook” — the monthly routine step by step · v20261209a · Stock chart: the 200-day average (the line the buy rule uses) is drawn, on by default. Phone alerts: the background check re-arms itself each time you open the app, ⚙ Settings → 📲 App & alerts shows when the phone last ran it and why a notification did not appear, and the app warns when notifications are blocked · v20261207b · Saudi Tadawul Group (the exchange) and Derayah (a broker) are no longer valued as banks: one rule now sets every financial stock's sector from its industry (banks and lenders = Banking; exchanges, brokers, asset managers = Financial Services) and the daily stock-list check flags any stock that breaks it</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -4859,8 +4859,14 @@ function _pv3RadarItems() {
           if (typeof _stockOpportunity === 'function') {
             try { res = _stockOpportunity(d, window._btResults); } catch (e) { console.warn('[Radar] _stockOpportunity', a.ticker, e); res = null; }
             if (res && res.score != null && !_AT_ZONES[res.zone]) res = { ...res, zone: _atZone(res.score) };   // same zone scale everywhere
-            // "Wait — below its 200-day average" follows the 📋 Strategy card's trend setting (off → no wait)
-            if (res && res.wait) { let tm = 'entry'; try { tm = _stratCfg().trend; } catch (e) {} if (tm === 'off') res = { ...res, wait: null }; }
+            // "Wait — below its 200-day average" follows the 📋 Strategy card's trend setting (off → no wait; "200-day + cloud"
+            // → a Buy-zone stock above its average but not above the cloud waits too: { cloud: true, pct, top })
+            if (res) { let tm = 'entry'; try { tm = _stratCfg().trend; } catch (e) {}
+              if (tm === 'off' && res.wait) res = { ...res, wait: null };
+              else if (tm === 'entryCloud' && !res.wait && (res.zone === 'strong' || res.zone === 'accumulate') && res.trend && res.trend.above === true) {
+                let k = null; try { k = _cloud(d); } catch (e) { k = null; }
+                if (!k || k.above !== true) res = { ...res, wait: { cloud: true, pct: k ? k.pct : null, top: k ? k.top : null } };
+              } }
           }
           if (!res) {
             let timing = null;
@@ -4984,7 +4990,7 @@ function _pv3RadarHTML() {
       : `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches a Buy zone.`;
   }
   // Buy-zone stocks still below their 200-day average (trend entry rule — same reading as the Strategy card)
-  if (rk.waiting.length) head += `<br><span style="color:var(--amb)">⏳ Wait: <b>${rk.waiting.map(it => `${escapeHTML(nm(it))} <span style="font-weight:400">(${escapeHTML(zl(it.res).short || '')} ${it.res.score}, ${_stratPct(it.res.wait.pct)} vs its 200-day average)</span>`).join(', ')}</b></span><span class="xn" style="color:var(--tx3)">${rk.waiting.length === 1 ? 'It scores as a Buy but is' : 'They score as Buys but are'} still below the 200-day average; in the backtest good-value stocks bought while still falling did worse than ones bought after the price was back above it.</span>`;
+  if (rk.waiting.length) head += `<br><span style="color:var(--amb)">⏳ Wait: <b>${rk.waiting.map(it => `${escapeHTML(nm(it))} <span style="font-weight:400">(${escapeHTML(zl(it.res).short || '')} ${it.res.score}, ${it.res.wait.cloud ? (it.res.wait.pct != null ? _stratPct(it.res.wait.pct) + ' vs the cloud' : 'no cloud reading') : _stratPct(it.res.wait.pct) + ' vs its 200-day average'})</span>`).join(', ')}</b></span><span class="xn" style="color:var(--tx3)">${rk.waiting.length === 1 ? 'It scores as a Buy but is' : 'They score as Buys but are'} still below the 200-day average${rk.waiting.some(it => it.res.wait.cloud) ? ' or (your 📋 rule: 200-day + cloud) below the cloud' : ''}; in the backtest good-value stocks bought while still falling did worse than ones bought after the price was back above it.</span>`;
   // ── Market risk dial (_pv3MarketDial — shared with the 📋 Strategy card) ──
   try {
     const dl = _pv3MarketDial();
@@ -5027,7 +5033,9 @@ function _pv3RadarHTML() {
   };
 
   // "⏳ Wait — below its 200-day average (−x%)" under a stock whose zone would be Buy / Strong buy
-  const waitLine = res => res.wait ? `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — below its 200-day average (${_stratPct(res.wait.pct)})${res.wait.sma > 0 ? ` · a buy once it closes back above ≈ ${res.wait.sma.toFixed(2)} SAR` : ''}</div>` : '';
+  const waitLine = res => !res.wait ? '' : res.wait.cloud
+    ? `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — above its 200-day average but ${res.wait.top > 0 ? `below the cloud (${_stratPct(res.wait.pct)}) · a buy once it closes above ≈ ${res.wait.top.toFixed(2)} SAR` : 'no cloud reading yet'} (your 📋 rule: 200-day + cloud)</div>`
+    : `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — below its 200-day average (${_stratPct(res.wait.pct)})${res.wait.sma > 0 ? ` · a buy once it closes back above ≈ ${res.wait.sma.toFixed(2)} SAR` : ''}</div>`;
   // ── One expandable row per holding ──
   const rowsHtml = rk.ordered.map(it => {
     const res = it.res;
@@ -5052,7 +5060,7 @@ function _pv3RadarHTML() {
     const mt = mTag(res);
     const body = `<div style="padding:4px 2px 8px">
         ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
-        ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}${it.kind === 'stock' && res.trend && res.trend.above != null ? `<li ${TIPS.trend200 ? `data-tip="${TIPS.trend200}"` : ''}>${res.trend.above ? '📈' : '📉'} Price ${_stratPct(res.trend.pct)} vs its 200-day average (${res.trend.sma.toFixed(2)} SAR) — ${res.trend.above ? 'in an uptrend: OK to buy under the trend rule' : res.wait ? 'still below it: wait until the price is back above (trend entry rule)' : 'below it'}</li>` : ''}</ul>` : ''}
+        ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}${it.kind === 'stock' && res.trend && res.trend.above != null ? `<li ${TIPS.trend200 ? `data-tip="${TIPS.trend200}"` : ''}>${res.trend.above ? '📈' : '📉'} Price ${_stratPct(res.trend.pct)} vs its 200-day average (${res.trend.sma.toFixed(2)} SAR) — ${res.trend.above ? (res.wait && res.wait.cloud ? 'above it, but not above the cloud: your 📋 rule (200-day + cloud) waits' : 'in an uptrend: OK to buy under the trend rule') : res.wait ? 'still below it: wait until the price is back above (trend entry rule)' : 'below it'}</li>` : ''}</ul>` : ''}
         ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
         ${comp ? `<table class="dt" style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:44%"><col style="width:26%"><col style="width:30%"></colgroup>
           <thead><tr style="border-bottom:1px solid var(--b2)">${['Signal', 'Reading', 'Effect'].map((h, i) => `<th style="font-family:var(--mono);font-size:8px;color:var(--tx3);font-weight:400;padding:2px 4px;text-align:${i ? 'right' : 'left'}">${h}</th>`).join('')}</tr></thead>
@@ -5172,8 +5180,16 @@ function _pv3MarketDial() {
 const _STRAT_LS_KEY = 'tasi_strategy_cfg';
 // Trend rule of the card (owner 2026-12-03, after the quality-value timing study): 'entry' (default — new
 // buys only above the 200-day average; the keep rule is unchanged), 'entryExit' (also a sell signal when a
-// holding closes below its 200-day average), 'off' (no trend check — the rule as before).
-const _STRAT_TREND_MODES = ['entry', 'entryExit', 'off'];
+// holding closes below its 200-day average), 'off' (no trend check — the rule as before). 'entryCloud' (owner
+// 2026-12-14, optional): like 'entry', and a new buy must ALSO be above the close-based Ichimoku cloud (_cloud) — the
+// lab's hold65t200c / hold65t200cMain; the keep rule is unchanged.
+const _STRAT_TREND_MODES = ['entry', 'entryCloud', 'entryExit', 'off'];
+// The buy check of the trend modes on a trend reading t (_trend200, carrying .cloud in 'entryCloud' mode): above the
+// 200-day average, and in 'entryCloud' also above the cloud. No reading never passes.
+function _stratEntryOk(t, cfg) {
+  if (!t || t.above !== true) return false;
+  return cfg.trend !== 'entryCloud' || !!(t.cloud && t.cloud.above === true);
+}
 // Settings object → valid settings (defaults 25 / 65 / 10 / Main Market off / trend 'entry'). keepRank is
 // at least `slots` (a stock just bought must not be a sell signal straight away). Settings saved before the
 // trend rule existed (no `trend` key) get the default 'entry'.
@@ -5214,7 +5230,8 @@ function _stratStatus(rank, c, cfg, trend) {
 // Pure evaluator. ranked: live rank list best first [{ tk, c, rank, d?, trend? }]; holdings: open positions
 // [{ id, name, ticker, kind: 'stock'|'gold'|'etf'|'fund'|'crypto', mv? }]; cfg; lookup(tk) → the screener
 // stock or undefined (only used to explain "no score"); trendOf(row) → { above, pct, sma } (optional; else
-// row.trend, else _trend200(row.d)). → {
+// row.trend, else _trend200(row.d)); in 'entryCloud' mode the reading also gets .cloud = cloudOf(row) (optional;
+// else row.cloud, else _cloud(row.d)) unless trendOf already returned one. → {
 //   cfg, n (stocks ranked), stocks [held stocks with a rank: { …holding, rank, c, d, trend, viable, fails,
 //   status 'keep'|'sell', requal?, over? } by rank], keep, sell, noScore [{ …holding, why }], outside,
 //   kept (slots used by holdings), free (new buys to make), buys [ranked rows, + .trend], next [up to 3
@@ -5225,7 +5242,7 @@ function _stratStatus(rank, c, cfg, trend) {
 // must be one the rule may keep) AND be above their 200-day average — exactly the lab's _btHoldPickGate(…,
 // buyRank = keepRank) on the same ranking; a free slot without such a candidate stays in cash. 'off' = the
 // lab's _btHoldPick choice (best-ranked stocks not kept, whatever their trend).
-function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf) {
+function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf, cloudOf) {
   cfg = _stratCfgNorm(cfg);
   ranked = Array.isArray(ranked) ? ranked : [];
   const tmemo = new Map();
@@ -5234,7 +5251,12 @@ function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf) {
     if (tmemo.has(r.tk)) return tmemo.get(r.tk);
     let t = null;
     try { t = trendOf ? trendOf(r) : r.trend !== undefined ? r.trend : (r.d && typeof _trend200 === 'function' ? _trend200(r.d) : null); } catch (e) { t = null; }
-    t = t || null; tmemo.set(r.tk, t); return t;
+    t = t || null;
+    if (t && cfg.trend === 'entryCloud' && !('cloud' in t)) {
+      let c = null; try { c = cloudOf ? cloudOf(r) : r.cloud !== undefined ? r.cloud : (r.d && typeof _cloud === 'function' ? _cloud(r.d) : null); } catch (e) { c = null; }
+      t = Object.assign({}, t, { cloud: c || null });
+    }
+    tmemo.set(r.tk, t); return t;
   };
   const gate = cfg.trend !== 'off';
   // Main Market only: rank the Main-Market stocks among themselves (rank 1..N without Nomu) — exactly the
@@ -5286,7 +5308,7 @@ function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf) {
     if (gate) {
       if (!(r.rank <= cfg.keepRank)) break;
       const tr = trend(r);
-      if (!(tr && tr.above === true)) { if (!heldBy.has(r.tk) && waiting.length < 5) waiting.push(Object.assign({}, r, { trend: tr })); continue; }
+      if (!_stratEntryOk(tr, cfg)) { if (!heldBy.has(r.tk) && waiting.length < 5) waiting.push(Object.assign({}, r, { trend: tr })); continue; }
     }
     if (picks.length < nBuy) picks.push(r);
     else if (!heldBy.has(r.tk)) { next.push(gate ? Object.assign({}, r, { trend: trend(r) }) : r); if (next.length >= 3) break; }
@@ -5309,7 +5331,7 @@ function _stratLabel(s, cfg) {
   const below = s.trend && s.trend.above === false;
   if (s.status === 'keep') return s.requal
     ? `✅ Keep · rank #${s.rank} — ${(s.fails || []).map(f => f.txt).join(' & ') || 'beyond the limit'}, but still one of the best-ranked stocks for a free slot`
-    : `✅ Keep · rank #${s.rank}${below && cfg.trend === 'entry' ? ` — below its 200-day average (${_stratPct(s.trend.pct)}), but the trend rule only decides new buys` : ''}`;
+    : `✅ Keep · rank #${s.rank}${below && (cfg.trend === 'entry' || cfg.trend === 'entryCloud') ? ` — below its 200-day average (${_stratPct(s.trend.pct)}), but the trend rule only decides new buys` : ''}`;
   if (s.status === 'sell') {
     if (s.over) return `⚠ Sell signal — over ${cfg.slots} positions (rank #${s.rank} is viable, but ${cfg.slots} better-ranked holdings are kept)`;
     const f = s.fails || [];
@@ -5353,7 +5375,9 @@ function _pv3StratSig() {
   const heldTk = new Set(held.map(h => h.ticker));
   let s = `${JSON.stringify(cfg)}|${L.length}|${held.map(h => h.id + ':' + h.kind).join(',')}|`;
   const lim = Math.min(L.length, cfg.keepRank + cfg.slots + 5);
-  const tr = r => { if (cfg.trend === 'off') return ''; let t = null; try { t = _trend200(r.d); } catch (e) {} return t && t.above != null ? (t.above ? 'u' : 'd') + Math.round(t.pct * 100) : 'n'; };
+  const tr = r => { if (cfg.trend === 'off') return ''; let t = null, c = ''; try { t = _trend200(r.d); } catch (e) {}
+    if (cfg.trend === 'entryCloud') { try { const k = _cloud(r.d); c = k && k.above != null ? (k.above ? 'C' : 'c') : 'x'; } catch (e) {} }
+    return (t && t.above != null ? (t.above ? 'u' : 'd') + Math.round(t.pct * 100) : 'n') + c; };
   for (let i = 0; i < L.length; i++) if (i < lim || heldTk.has(L[i].tk)) s += L[i].tk + ':' + L[i].c + tr(L[i]) + ',';
   const bt = window._btResults ? (window._btResults.generated || 1) : 0;
   const mine = (typeof _btPick !== 'undefined' && _btPick.state && _btPick.state.mine) ? (_btPick.state.mine.generated || 1) : 0;
@@ -5362,8 +5386,9 @@ function _pv3StratSig() {
 }
 // Backtest evidence for the rule from the strategy lab, preferring results whose weights equal this
 // device's Settings (_btPick.state.mine). The lab line follows the trend mode: 'entry' → hold65t200 (+ its
-// Main-Market version), 'entryExit' → hold65t200x, 'off' → hold65 / hold60; plain = the same rule WITHOUT
-// the trend check (hold65) for comparison. → { res, mine (bool), v (variant), vMain, plain, base, tested
+// Main-Market version), 'entryCloud' → hold65t200c (+ Main), 'entryExit' → hold65t200x, 'off' → hold65 / hold60;
+// plain = the same rule WITHOUT the trend check (hold65) — in 'entryCloud' mode the rule without the cloud check
+// (hold65t200, its Main version when Main Market only) — for comparison (plainTxt says which). → { res, mine (bool), v (variant), vMain, plain, base, tested
 // (bool: thresholds + trend mode are a tested variant) } or null without lab results.
 function _pv3StratEvidence(cfg) {
   const P = (typeof _btPick !== 'undefined' && _btPick.state) || {};
@@ -5374,10 +5399,11 @@ function _pv3StratEvidence(cfg) {
   const base3 = cfg.keepRank === 25 && cfg.slots === 10;
   const trend = cfg.trend || 'entry';
   const tested = base3 && (trend === 'off' ? (cfg.keepScore === 65 || cfg.keepScore === 60) : cfg.keepScore === 65);
-  const id = trend === 'entry' ? 'hold65t200' : trend === 'entryExit' ? 'hold65t200x' : (tested && cfg.keepScore === 60 ? 'hold60' : 'hold65');
+  const id = trend === 'entry' ? 'hold65t200' : trend === 'entryCloud' ? 'hold65t200c' : trend === 'entryExit' ? 'hold65t200x' : (tested && cfg.keepScore === 60 ? 'hold60' : 'hold65');
   const my = typeof _btMyWKey === 'function' ? _btMyWKey() : null;
   return { res, mine: !!(P.mine && res === P.mine) || (!!my && typeof _btResWKey === 'function' && _btResWKey(res) === my),
-           v: byId(id), vMain: byId(id + 'Main'), plain: trend !== 'off' ? byId('hold65') : null, base: byId('top10'), tested, trend,
+           v: byId(id), vMain: byId(id + 'Main'), plain: trend === 'entryCloud' ? byId(cfg.mainOnly && byId('hold65t200Main') ? 'hold65t200Main' : 'hold65t200') : trend !== 'off' ? byId('hold65') : null,
+           plainTxt: trend === 'entryCloud' ? 'without the cloud check (200-day only)' : 'without the trend check', base: byId('top10'), tested, trend,
            trendFrom: res.lab.trendFrom || null, refs: res.lab.refs || {} };
 }
 // Inline setting change from the card (number inputs / Main Market toggle).
@@ -5413,6 +5439,10 @@ function _pv3StrategyHTML() {
   // the trend reading in words (the stock page chip / screener column use the same _trend200 numbers)
   const trTxt = t => !t || t.above == null ? 'no 200-day reading yet (under ~200 trading days of prices)'
     : t.above ? `📈 ${_stratPct(t.pct)} above its 200-day average` : `📉 ${_stratPct(t.pct)} below its 200-day average`;
+  // "200-day + cloud" mode: the cloud reading the buy check used (_cloud — the same cloud the stock chart draws)
+  const cloudMode = cfg.trend === 'entryCloud';
+  const clTxt = t => { const k = t && t.cloud; return !k || k.above == null ? '☁ no cloud reading yet' : k.above ? `☁ above the cloud (${_stratPct(k.pct)})` : `☁ below the cloud (top ≈ ${k.top.toFixed(2)} SAR, ${_stratPct(k.pct)})`; };
+  const upWord = cloudMode ? 'above both its 200-day average and the cloud' : 'in an uptrend';
   let dialHtml = '';
   try {
     const dl = _pv3MarketDial();
@@ -5438,23 +5468,26 @@ function _pv3StrategyHTML() {
     const m = mom(r.d), ms = r.d && typeof r.d.momScore === 'number' ? r.d.momScore : null;
     return row(nameCell(r.tk, r.d && r.d.name, nomu(r) ? ' <span style="font-size:8px;color:var(--amb)">Nomu · thin trading</span>' : ''),
       `${scoreCell(r.c, r.rank)}`,
-      `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${trendOn && r.trend ? ` · <span style="color:var(--green)">${escapeHTML(trTxt(r.trend))}</span>` : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${tag ? ' · ' + tag : ''}${spk(r.d)}`, 'var(--tx2)');
+      `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${trendOn && r.trend ? ` · <span style="color:var(--green)">${escapeHTML(trTxt(r.trend))}${cloudMode ? ' · ' + escapeHTML(clTxt(r.trend)) : ''}</span>` : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${tag ? ' · ' + tag : ''}${spk(r.d)}`, 'var(--tx2)');
   };
   // a top-ranked stock that is NOT in an uptrend: how far below, and the price that would turn it
   const waitRow = r => {
     const t = r.trend, back = t && t.sma > 0 ? ` — a buy once it closes back above ≈ ${t.sma.toFixed(2)} SAR` : '';
+    // cloud mode: above the 200-day average but not (yet) above the cloud → say so, with the price that would turn it
+    const cloudWait = cloudMode && t && t.above === true;
+    const k = t && t.cloud, cBack = k && k.top > 0 ? ` — a buy once it closes above ≈ ${k.top.toFixed(2)} SAR` : '';
     return row(nameCell(r.tk, r.d && r.d.name, nomu(r) ? ' <span style="font-size:8px;color:var(--tx3)">Nomu</span>' : ''), scoreCell(r.c, r.rank),
-      `⏳ Waiting · ${escapeHTML(trTxt(t))}${t && t.above === false ? escapeHTML(back) : ''}${spk(r.d)}`, 'var(--amb)');
+      `⏳ Waiting · ${escapeHTML(trTxt(t))}${t && t.above === false ? escapeHTML(back) : ''}${cloudWait ? ', but ' + escapeHTML(clTxt(t)) + (k && k.above === false ? escapeHTML(cBack) : '') : ''}${spk(r.d)}`, 'var(--amb)');
   };
   let buysHtml = '';
   if (S.free > 0) buysHtml = S.buys.map(r => buyRow(r)).join('');
   if (nCash > 0) {
-    buysHtml += `<div style="${TS};color:var(--amb);padding:5px 2px;overflow-wrap:anywhere">⏳ ${S.free > 0 ? `No other top-${cfg.keepRank} stock is in an uptrend — keep the rest in cash for now (${nCash} slot${nCash === 1 ? '' : 's'}).` : `No top-${cfg.keepRank} stock you don't own is in an uptrend — keep the ${nCash === 1 ? 'free slot' : nCash + ' free slots'} in cash for now.`} Buy when one of these is back above its 200-day average (good-value stocks bought while still falling did worse in the backtest):</div>`
+    buysHtml += `<div style="${TS};color:var(--amb);padding:5px 2px;overflow-wrap:anywhere">⏳ ${S.free > 0 ? `No other top-${cfg.keepRank} stock is ${upWord} — keep the rest in cash for now (${nCash} slot${nCash === 1 ? '' : 's'}).` : `No top-${cfg.keepRank} stock you don't own is ${upWord} — keep the ${nCash === 1 ? 'free slot' : nCash + ' free slots'} in cash for now.`} Buy when one of these is back ${cloudMode ? 'above both' : 'above its 200-day average'} (good-value stocks bought while still falling did worse in the backtest):</div>`
       + (S.waiting.length ? S.waiting.map(waitRow).join('') : `<div style="${TS};color:var(--tx3);padding:2px">No other stock in the top ${cfg.keepRank}.</div>`);
   } else if (S.free > 0 && trendOn && S.waiting.length) {
-    buysHtml += `<div style="${TS};color:var(--tx3);padding:5px 2px;overflow-wrap:anywhere">Skipped — better-ranked but not in an uptrend yet: ${S.waiting.map(r => `<span ${open(r.tk)}>#${r.rank} ${escapeHTML(String(r.tk).replace('.SR', ''))} ${r.trend && r.trend.pct != null ? _stratPct(r.trend.pct) : 'n/a'}</span>`).join(' · ')}.</div>`;
+    buysHtml += `<div style="${TS};color:var(--tx3);padding:5px 2px;overflow-wrap:anywhere">Skipped — better-ranked but not ${upWord} yet: ${S.waiting.map(r => `<span ${open(r.tk)}>#${r.rank} ${escapeHTML(String(r.tk).replace('.SR', ''))} ${cloudMode && r.trend && r.trend.above === true ? 'below the cloud' : r.trend && r.trend.pct != null ? _stratPct(r.trend.pct) : 'n/a'}</span>`).join(' · ')}.</div>`;
   }
-  if (S.free === 0 && nCash === 0) buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold${trendOn ? ' (top ' + cfg.keepRank + ', in an uptrend)' : ''}:</div>` + (S.next.length ? S.next.map(r => buyRow(r, 'next in line')).join('') : `<div style="${TS};color:var(--tx3);padding:2px">none right now.</div>`);
+  if (S.free === 0 && nCash === 0) buysHtml = `<div style="${TS};color:var(--tx3);padding:4px 2px">No free slot — every position is a viable holding. Next in line if one is sold${trendOn ? ' (top ' + cfg.keepRank + ', ' + upWord + ')' : ''}:</div>` + (S.next.length ? S.next.map(r => buyRow(r, 'next in line')).join('') : `<div style="${TS};color:var(--tx3);padding:2px">none right now.</div>`);
   const toggle = `<label style="display:inline-flex;align-items:center;gap:4px;${TS};color:var(--tx2);cursor:pointer;white-space:nowrap"><input type="checkbox" ${cfg.mainOnly ? 'checked' : ''} onchange="_pv3StratSet('mainOnly', this.checked)" style="accent-color:var(--acc)"> Main Market only <span style="color:var(--tx3)">(ranks within the Main Market)</span></label>`;
   // ── outside the strategy ──
   const outsideTxt = S.outside.length ? `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">Outside the stock strategy (kept on their own merits — see the radar): ${S.outside.map(o => escapeHTML(o.name) + (o.status === 'dup' ? ' (duplicate of another holding)' : o.why ? ' (' + escapeHTML(o.why) + ')' : '')).join(', ')}.</div>` : '';
@@ -5472,10 +5505,10 @@ function _pv3StrategyHTML() {
     evHtml = `<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2)">
       <div style="${TS};color:var(--tx2);font-weight:600">📊 Backtest of this rule <span style="font-weight:400;color:var(--tx3)">(${escapeHTML(String(per.start || '').slice(0, 7))} → ${escapeHTML(String(per.end || '').slice(0, 7))}, ${per.rebalances || '?'} month-ends, point-in-time data, costs included)</span></div>
       <div class="xn2" style="${TS};color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${E.tested ? '' : `<span style="color:var(--amb)">Your thresholds (${cfg.keepRank} / ${cfg.keepScore} / ${cfg.slots}) were not backtested${trendOn ? ' with the trend rule' : ''} — numbers below are for 25 / 65 / 10.</span> `}“${escapeHTML(v.label)}”: <b style="color:${v.cagr >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(v.cagr)}/yr</b> (1st half ${pct(v.h1.cagr)} · 2nd half ${pct(v.h2.cagr)}), worst fall ${dd(v.maxDD)}, ~${Math.round((v.turnover || 0) * 100)}% of the portfolio traded a month${typeof v.avgInvested === 'number' && v.avgInvested < 0.995 ? `, ~${Math.round((1 - v.avgInvested) * 100)}% in cash on average` : ''}.
-        Compare: ${pl && pl.h1 && pl.h2 ? `the same rule without the trend check ${pct(pl.cagr)}/yr (${pct(pl.h1.cagr)} · ${pct(pl.h2.cagr)}), worst fall ${dd(pl.maxDD)} · ` : ''}Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
+        Compare: ${pl && pl.h1 && pl.h2 ? `the same rule ${escapeHTML(E.plainTxt || 'without the trend check')} ${pct(pl.cagr)}/yr (${pct(pl.h1.cagr)} · ${pct(pl.h2.cagr)}), worst fall ${dd(pl.maxDD)} · ` : ''}Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
         ${cfg.mainOnly ? (mainLead ? `<br>The same rule including Nomu stocks: ${pct(E.v.cagr)}/yr (${pct(E.v.h1.cagr)} · ${pct(E.v.h2.cagr)}), worst fall ${dd(E.v.maxDD)} — ${E.vMain.cagr < E.v.cagr - 0.01 ? 'the Main-Market-only rule earned clearly less' : E.vMain.cagr > E.v.cagr + 0.01 ? 'the Main-Market-only rule earned more' : 'about the same as Main Market only'}.` : '<br>The Main-Market-only version of this rule is not in these results — the numbers above include Nomu stocks.') : ''}
         ${E.mine ? `<br><span style="color:var(--tx3)">Results for your weights ${escapeHTML(wk || '')}.</span>` : `<br><span style="color:var(--amb)">These results use the weights ${escapeHTML(wk || '?')}, not yours (${escapeHTML((typeof _btMyWKey === 'function' && _btMyWKey()) || '?')}) — open the Backtest to run it with yours.</span>`}</div>
-      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts — the 📈 Live record below does exactly that for the default rule. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
+      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''}${cloudMode ? ' The cloud check was chosen after testing 13 support/resistance tools and 7 rule fixes on this same data; its edge over the 200-day rule alone is not yet clearly more than luck — the weekly backtest keeps scoring both.' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts — the 📈 Live record below does exactly that for the default rule. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
     </div>`;
   } else if (E) {
     evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 The loaded backtest results have no line for this rule${trendOn ? ' (with the trend check)' : ''} yet — <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">open the Backtest</a>.</div>`;
@@ -5487,6 +5520,7 @@ function _pv3StrategyHTML() {
   const isDef = cfg.keepRank === 25 && cfg.keepScore === 65 && cfg.slots === 10 && cfg.trend === 'entry';
   const TREND_OPT = [
     ['entry', '📈 Buy only in an uptrend (recommended)', 'New buys only when the price is above its 200-day average. A stock you already own is kept by the rank / score rule, even if it dips below its average.'],
+    ['entryCloud', '📈☁ Buy only above the 200-day average AND above the cloud', 'Like the first choice, and a new buy must also close above the Ichimoku cloud (tap ☁ Cloud on the stock chart to see it). In the backtest it did better in both halves with smaller falls, and it waits in cash more often; the edge is not yet clearly more than luck — the box above shows the current numbers when this is selected.'],
     ['entryExit', '📈📉 Buy and keep only in an uptrend', 'Also a sell signal when a holding falls below its 200-day average. Backtest: smaller falls, but it sells more often and did worse in the second half.'],
     ['off', 'Off — ignore the trend', 'Buys the best-ranked stocks whatever their price trend (the rule before December 2026).'],
   ];
@@ -5507,7 +5541,7 @@ function _pv3StrategyHTML() {
       <span class="mil" style="margin:0;color:var(--blue)" ${T('hold_viable')}>📋 Strategy — Top-${cfg.slots}, hold while viable</span>
       <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">live rank of ${S.n} scored stocks</span>
     </div>
-    <div class="xn" style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.${cfg.trend === 'entry' ? ` <span ${T('trend200')}>📈 <b>Buy only in an uptrend</b>: a new buy must be in the top ${cfg.keepRank} AND above its 200-day average — otherwise that slot waits in cash.</span>` : cfg.trend === 'entryExit' ? ` <span ${T('trend200')}>📈📉 <b>Buy and keep only in an uptrend</b>: new buys must be in the top ${cfg.keepRank} and above their 200-day average, and a holding that falls below it gets a sell signal.</span>` : ' <span style="color:var(--tx3)">Trend check off.</span>'}</div>
+    <div class="xn" style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.${cfg.trend === 'entry' ? ` <span ${T('trend200')}>📈 <b>Buy only in an uptrend</b>: a new buy must be in the top ${cfg.keepRank} AND above its 200-day average — otherwise that slot waits in cash.</span>` : cfg.trend === 'entryExit' ? ` <span ${T('trend200')}>📈📉 <b>Buy and keep only in an uptrend</b>: new buys must be in the top ${cfg.keepRank} and above their 200-day average, and a holding that falls below it gets a sell signal.</span>` : cfg.trend === 'entryCloud' ? ` <span ${T('trend200')}>📈☁ <b>Buy only above the 200-day average and the cloud</b>: a new buy must be in the top ${cfg.keepRank}, above its 200-day average AND above the Ichimoku cloud — otherwise that slot waits in cash.</span>` : ' <span style="color:var(--tx3)">Trend check off.</span>'}</div>
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;margin-top:5px;overflow-wrap:anywhere">${head}</div>
     ${dialHtml}
     <div style="margin-top:6px"><div style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Your stocks</div>
@@ -10414,6 +10448,7 @@ const TIPS = {
   capex_intensity:'CapEx as % of Revenue. High intensity (>10%) signals an asset-heavy business model. Compare CapEx to D&A — large excess indicates growth investment.',
   rsi:            'Relative Strength Index (14-day) — momentum oscillator. Above 70 = potentially overbought; below 30 = potentially oversold. Use with trend context. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score, so an ex-dividend drop does not read as selling.',
   sma20:          '20-day Simple Moving Average — short-term trend. Price above SMA-20 is a bullish signal; below is bearish. Reacts quickly to price changes. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
+  cloud:          'Ichimoku cloud from daily CLOSING prices (settings 9 / 26 / 52, drawn 26 trading days ahead): the band between the average of the 9- and 26-day midpoints and the 52-day midpoint (midpoint = (highest + lowest close) ÷ 2). Green when the faster line is on top, red when the slower one is. Price above the cloud = the 📋 Strategy card\'s optional "200-day + cloud" buy check. Built from closes only (the data has no intraday highs/lows), so it differs a little from a high/low chart\'s cloud; the part ahead of today uses approximate future trading days (Sun–Thu, holidays not known).',
   sma200:         '200-day average — the line the trend rule uses: the mean of the last 200 daily closes (≈ 10 months; repaired prices, the same series as the 📈/📉 chip in the header). Price above the line = uptrend; the 📋 Strategy card buys a top-ranked stock only once its price is back above it. Shown in the Price view; in the Total-return view the line is the same average of the dividend-adjusted line.',
   sma50:          '50-day Simple Moving Average — medium-term trend. Golden cross (SMA-20 crosses above SMA-50) is bullish; death cross is bearish. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
   momentum:       'Return over the last 21 trading sessions (~1 month) INCLUDING dividends: the drop on an ex-dividend day is added back, so a dividend is not counted as a loss. Equals the plain price change when no dividend went ex in the window.',
@@ -10637,6 +10672,12 @@ function _trendRuleLine(d) {
   let mode = 'entry'; try { mode = _stratCfg().trend; } catch (e) {}
   const off = mode === 'off' ? ' <span style="color:var(--tx3)">(trend check is off in your 📋 Strategy settings)</span>' : '';
   if (!t || t.above == null) return `📋 Buy rule: no 200-day reading yet (under ~200 trading days of prices) — the Strategy card does not buy it until there is one.${off}`;
+  if (t.above && mode === 'entryCloud') {   // "200-day + cloud": the cloud decides too
+    let k = null; try { k = _cloud(d); } catch (e) { k = null; }
+    const up = `<span style="color:var(--green)">📈 price ${_stratPct(t.pct)} above its 200-day average (${t.sma.toFixed(2)} SAR)</span>`;
+    if (k && k.above === true) return `📋 Buy rule (200-day + cloud): ${up} <span style="color:var(--green)">and ☁ above the cloud (${_stratPct(k.pct)})</span> — the Strategy card may buy it when it ranks in the top 25.`;
+    return `📋 Buy rule (200-day + cloud): ${up}, but <span style="color:var(--amb)">☁ ${k && k.top > 0 ? `below the cloud (top ≈ ${k.top.toFixed(2)} SAR, ${_stratPct(k.pct)})` : 'no cloud reading yet'}</span> — the Strategy card waits until it closes above the cloud.`;
+  }
   return t.above
     ? `📋 Buy rule: <span style="color:var(--green)">📈 price ${_stratPct(t.pct)} above its 200-day average (${t.sma.toFixed(2)} SAR)</span> — in an uptrend, so the Strategy card may buy it when it ranks in the top 25.${off}`
     : `📋 Buy rule: <span style="color:var(--amb)">📉 price ${_stratPct(t.pct)} below its 200-day average (${t.sma.toFixed(2)} SAR)</span> — the Strategy card waits and buys only once it closes back above, even with a high score.${off}`;
@@ -14731,7 +14772,7 @@ function switchTab(tab){
     else delete d._htmlCache[tab];
     body.innerHTML=html;
   }
-  else if(tab==="chart"){chartRangeIdx=3;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowSMA200=true;chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
+  else if(tab==="chart"){chartRangeIdx=3;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowSMA200=true;chartShowCloud=_chartCloudDefault();chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
   else if(tab==="dcf"){
     body.innerHTML=`<div class="tab-loading"><span class="spin"></span> Building fair value model…</div>`;
     buildDCF(d).then(html=>{
@@ -17102,7 +17143,7 @@ function _bookChecklistHTML(d){
 }
 
 // Chart state
-let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowSMA200=true,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
+let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowSMA200=true,chartShowCloud=false,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
 let chartShowTR=false; // price chart: false = traded price (default), true = total return (dividends reinvested)
 
 // Period-return strip for the Chart tab: total return incl. dividends per window, with the
@@ -17312,6 +17353,7 @@ function buildChartPanel(d){
     <button id="ov-sma20" data-tip="${TIPS.sma20}" onclick="chartShowSMA20=!chartShowSMA20;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">SMA-20</button>
     <button id="ov-sma50" data-tip="${TIPS.sma50}" onclick="chartShowSMA50=!chartShowSMA50;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">SMA-50</button>
     <button id="ov-sma200" data-tip="${TIPS.sma200}" onclick="chartShowSMA200=!chartShowSMA200;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">200-day avg</button>
+    <button id="ov-cloud" data-tip="${TIPS.cloud}" onclick="chartShowCloud=!chartShowCloud;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">☁ Cloud</button>
     <button id="ov-bb"    data-tip="${TIPS.bollinger}" onclick="chartShowBollinger=!chartShowBollinger;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Bollinger</button>
     <button id="ov-rsi"   data-tip="${TIPS.rsi}" onclick="chartShowRSI=!chartShowRSI;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">RSI (14)</button>
     <button id="ov-vol"   data-tip="${TIPS.vol_ratio}" onclick="chartShowVolume=!chartShowVolume;if(chartShowVolume&&!(_modalStock()?.volumes?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Volume</button>
@@ -17517,6 +17559,7 @@ const CC = {
   sma20: '#fbbf24',   // amber      — SMA-20
   sma50: '#38bdf8',   // sky-blue   — SMA-50
   sma200:'#fb7185',   // rose       — 200-day average (the trend rule's line)
+  cloud:'#2dd4bf',    // teal       — Ichimoku cloud button (band: green / red)
   bb:    '#a78bfa',   // violet     — Bollinger Bands
   rsi:   '#4ade80',   // emerald    — RSI line
   vol:   '#6366f1',   // indigo     — Volume
@@ -17541,6 +17584,7 @@ function _chartBtnStyles(){
   [["sma20",chartShowSMA20,CC.sma20],
    ["sma50",chartShowSMA50,CC.sma50],
    ["sma200",chartShowSMA200,CC.sma200],
+   ["cloud",chartShowCloud,CC.cloud],
    ["bb",chartShowBollinger,CC.bb],
    ["rsi",chartShowRSI,CC.rsi],
    ["vol",chartShowVolume,CC.vol],
@@ -17554,6 +17598,25 @@ function _chartBtnStyles(){
     b.style.color=on?clr:"var(--tx3)";
     b.style.borderColor=on?clr:"var(--b2)";
   });
+}
+
+// The chart's ☁ Cloud button starts ON when the 📋 Strategy card uses "200-day + cloud" (the line its buy check reads).
+function _chartCloudDefault(){ try{ return _stratCfg().trend==='entryCloud'; }catch(e){ return false; } }
+// Ichimoku cloud lines of a close series for the chart (same rule as _cloudOf, which reads only today's point):
+// the value MADE at index m (closes ≤ m) is PLOTTED at m + 26 → { a, b } of length n + 26 (null where too short);
+// a[n − 1] / b[n − 1] = the cloud under today's price = _cloudOf(closes).spanA / spanB.
+function _cloudLines(closes){
+  const n=closes.length, S=_CLOUD_SHIFT, a=new Array(n+S).fill(null), b=new Array(n+S).fill(null);
+  const mid=(i,k)=>{ if(i-k+1<0) return null; let mx=-Infinity,mn=Infinity; for(let j=i-k+1;j<=i;j++){ const v=closes[j]; if(!(v>0)||!Number.isFinite(v)) return null; if(v>mx)mx=v; if(v<mn)mn=v; } return (mx+mn)/2; };
+  for(let m=0;m<n;m++){ const t=mid(m,_CLOUD_T), k=mid(m,_CLOUD_K), l=mid(m,_CLOUD_B); if(t!=null&&k!=null) a[m+S]=(t+k)/2; if(l!=null) b[m+S]=l; }
+  return { a, b };
+}
+// Approximate future trading-day labels after the last timestamp (Saudi week Sun–Thu; holidays unknown).
+function _chartFutureLabels(lastSec, count){
+  const out=[], M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  let t=lastSec*1000;
+  while(out.length<count){ t+=864e5; const r=new Date(t+3*36e5), wd=r.getUTCDay(); if(wd===5||wd===6) continue; out.push(r.getUTCDate()+' '+M[r.getUTCMonth()]+' '+String(r.getUTCFullYear()).slice(-2)); }
+  return out;
 }
 
 function fmtVol(v){if(!v)return'0';if(v>=1e9)return(v/1e9).toFixed(1)+'B';if(v>=1e6)return(v/1e6).toFixed(1)+'M';if(v>=1e3)return(v/1e3).toFixed(0)+'K';return v.toFixed(0);}
@@ -17595,13 +17658,20 @@ function drawChart(d){
     sma200=new Array(closes.length).fill(null); let run=0;
     for(let i=0;i<closes.length;i++){ run+=closes[i]; if(i>=200) run-=closes[i-200]; if(i>=199) sma200[i]=run/200; }
   }
+  // Ichimoku cloud (☁ Cloud button): also on the FULL series before the range cut; the 26 points made from the last
+  // closes lie AHEAD of today and are drawn on approximate future trading days.
+  let cloudA=null,cloudB=null,cloudFwdA=[],cloudFwdB=[];
+  if(chartShowCloud&&closes.length>_CLOUD_B){
+    const L=_cloudLines(closes), n=closes.length;
+    cloudA=L.a.slice(0,n); cloudB=L.b.slice(0,n); cloudFwdA=L.a.slice(n); cloudFwdB=L.b.slice(n);
+  }
   const _rng=RANGES[chartRangeIdx]||RANGES[6];
   if(_rng.calDays<99999 && timestamps.length>0){
     const cutoffSec=Math.floor(Date.now()/1000)-_rng.calDays*86400;
     const idx=timestamps.findIndex(t=>t>=cutoffSec);
-    if(idx>0){closes=closes.slice(idx);if(sma200)sma200=sma200.slice(idx);rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
+    if(idx>0){closes=closes.slice(idx);if(sma200)sma200=sma200.slice(idx);if(cloudA){cloudA=cloudA.slice(idx);cloudB=cloudB.slice(idx);}rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
   } else if(closes.length>_rng.days){
-    closes=closes.slice(-_rng.days);if(sma200)sma200=sma200.slice(-_rng.days);rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
+    closes=closes.slice(-_rng.days);if(sma200)sma200=sma200.slice(-_rng.days);if(cloudA){cloudA=cloudA.slice(-_rng.days);cloudB=cloudB.slice(-_rng.days);}rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
   }
   setTimeout(()=>{
     try{
@@ -17620,6 +17690,14 @@ function drawChart(d){
         datasets.push({label:"SMA-50",data:sma50arr,borderColor:CC.sma50,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[6,3],tension:0.2});
       }
       if(sma200&&sma200.some(v=>v!=null)) datasets.push({label:"200-day avg",data:sma200,borderColor:CC.sma200,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2});
+      // cloud band: fast line (9/26) then slow line (52) filled to it — green where the fast line is on top, red where the slow one is
+      let labelsMain=labels;
+      if(cloudA&&(cloudA.some(v=>v!=null)||cloudFwdA.some(v=>v!=null))){
+        if(cloudFwdA.length&&timestamps.length) labelsMain=labels.concat(_chartFutureLabels(timestamps[timestamps.length-1],cloudFwdA.length));
+        datasets.push({label:"Cloud 9/26",data:cloudA.concat(cloudFwdA),borderColor:"rgba(34,197,94,0.6)",backgroundColor:"transparent",pointRadius:0,borderWidth:0.8,tension:0.2});
+        datasets.push({label:"Cloud 52",data:cloudB.concat(cloudFwdB),borderColor:"rgba(239,68,68,0.6)",backgroundColor:"transparent",pointRadius:0,borderWidth:0.8,tension:0.2,
+          fill:{target:"-1",above:"rgba(239,68,68,0.13)",below:"rgba(34,197,94,0.13)"}});
+      }
       if(chartShowBollinger){
         const bb=computeBollinger(closes);
         datasets.push({label:"BB Upper",data:bb.map(b=>b.upper),borderColor:CC.bb+'99',backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[2,2],tension:0.2});
@@ -17627,7 +17705,9 @@ function drawChart(d){
       }
       const fontOpts={size:8,family:"'IBM Plex Mono'"};
       const tooltipStyle={backgroundColor:"rgba(24,28,34,0.97)",borderColor:"#2d3440",borderWidth:1,titleColor:"#e8eaed",bodyColor:"#8a9ab5",titleFont:{family:"'IBM Plex Mono'",size:10},bodyFont:{family:"'IBM Plex Mono'",size:10},callbacks:{title:items=>`Date: ${items[0].label}`,label:item=>`${item.dataset.label}: ${item.raw!=null?item.raw.toFixed(2)+" SAR":"—"}`}};
-      chartInst=new Chart(ctx,{type:"line",data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10}},tooltip:tooltipStyle},scales:{x:{ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
+      const nReal=labels.length;
+      const tooltipMain={...tooltipStyle,callbacks:{...tooltipStyle.callbacks,title:items=>items[0].dataIndex>=nReal?`≈ ${items[0].label} (cloud ahead)`:`Date: ${items[0].label}`}};
+      chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10}},tooltip:tooltipMain},scales:{x:{ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
 
       // RSI chart — show/hide panel and render
       const rsiPanel=document.getElementById("rsi-panel");
@@ -22050,9 +22130,9 @@ const _BT_VERSION = 1;
 const _BT_TASI_DIV = 0.035;
 const _BT_STALE_MS = 14 * 864e5;
 const _BT_BANDS = [[-Infinity, 45, '<45'], [45, 55, '45–55'], [55, 65, '55–65'], [65, 75, '65–75'], [75, Infinity, '≥75']];
-const _OPP_KEYS = ['combined', 'fundamental', 'technical', 'buffett', 'peg', 'fvUpside', 'valPctile', 'piotroski', 'drawdown52', 'mom12_1', 'lowVol', 'above200'];
+const _OPP_KEYS = ['combined', 'fundamental', 'technical', 'buffett', 'peg', 'fvUpside', 'valPctile', 'piotroski', 'drawdown52', 'mom12_1', 'lowVol', 'above200', 'aboveCloud'];
 const _OPP_DEFAULT_W = { combined: 0.35, fvUpside: 0.25, valPctile: 0.15, technical: 0.10, piotroski: 0.10, drawdown52: 0.05 };
-const _OPP_LABELS = { combined: 'Combined score', fundamental: 'Fundamental score', technical: 'Technical score', buffett: 'Buffett score', peg: 'PEG score', fvUpside: 'Fair-value upside', valPctile: 'Cheap vs own history', piotroski: 'Piotroski F-score', drawdown52: 'Pullback from 52-w high', mom12_1: '12-1 month momentum', lowVol: 'Low volatility', above200: 'Above 200-day average' };
+const _OPP_LABELS = { combined: 'Combined score', fundamental: 'Fundamental score', technical: 'Technical score', buffett: 'Buffett score', peg: 'PEG score', fvUpside: 'Fair-value upside', valPctile: 'Cheap vs own history', piotroski: 'Piotroski F-score', drawdown52: 'Pullback from 52-w high', mom12_1: '12-1 month momentum', lowVol: 'Low volatility', above200: 'Above 200-day average', aboveCloud: 'Above the cloud (Ichimoku)' };
 
 function _btMs(t) { return t < 1e12 ? t * 1000 : t; }
 // Index of the last ascending timestamp (sec or ms) ≤ tMs, or −1.
@@ -22679,10 +22759,40 @@ function _trend200Of(c, px) {
   const sma = s / 200, p = px > 0 && Number.isFinite(px) ? px : c[n - 1];
   return { above: p > sma, pct: p / sma - 1, sma };
 }
+// ── ICHIMOKU CLOUD (close-based) — the 📋 Strategy card's optional "200-day + cloud" buy check (owner 2026-12-14,
+// after the support/resistance and losing-trades studies: as an EXTRA buy filter on top of the 200-day rule it was
+// the only price tool that improved the card in both halves of the backtest — card Main 13.2 → 17.7 %/yr, worst fall
+// 21 → 13 % — but paired t 1.2, so it is an option, not the default). Standard settings 9 / 26 / 52 with the cloud
+// drawn 26 sessions ahead, computed from the same CLEANED daily closes as _trend200 (the data has no intraday highs /
+// lows, so it differs a little from a high/low chart's cloud). The cloud under today's price was made from the
+// closes of 26 sessions ago:  i = n − 1 − 26;  mid(k) = (highest + lowest of the k closes ending at i) / 2;
+//   spanA = (mid(9) + mid(26)) / 2,  spanB = mid(52),  top = max(spanA, spanB),  bottom = min(…);
+//   above = price > top (strictly) — "above the cloud"; price = live price, else the last close (a backtest
+// clone's price IS its close at t → point-in-time). → { above: true | false | null, pct (price ÷ top − 1), top,
+// bottom, spanA, spanB } — all null with fewer than 79 closes (52 + 26 + 1) or a non-positive close among those used.
+const _CLOUD_T = 9, _CLOUD_K = 26, _CLOUD_B = 52, _CLOUD_SHIFT = 26;
+function _cloudOf(c, px) {
+  const none = { above: null, pct: null, top: null, bottom: null, spanA: null, spanB: null };
+  const n = Array.isArray(c) ? c.length : 0;
+  if (n < _CLOUD_B + _CLOUD_SHIFT + 1) return none;
+  const i = n - 1 - _CLOUD_SHIFT;
+  const mid = k => { let mx = -Infinity, mn = Infinity; for (let j = i - k + 1; j <= i; j++) { const v = c[j]; if (!(v > 0) || !Number.isFinite(v)) return NaN; if (v > mx) mx = v; if (v < mn) mn = v; } return (mx + mn) / 2; };
+  const a = (mid(_CLOUD_T) + mid(_CLOUD_K)) / 2, b = mid(_CLOUD_B);
+  const p = px > 0 && Number.isFinite(px) ? px : c[n - 1];
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !(p > 0) || !Number.isFinite(p)) return none;
+  const top = Math.max(a, b);
+  return { above: p > top, pct: p / top - 1, top, bottom: Math.min(a, b), spanA: a, spanB: b };
+}
 function _trend200(d) {
   const S = _oppSeries(d);
   if (!S) return { above: null, pct: null, sma: null };
   return _trend200Of(S.c, d && d.price > 0 ? d.price : S.c[S.n - 1]);
+}
+// The cloud reading of one stock (live or backtest clone) — same series and price rule as _trend200.
+function _cloud(d) {
+  const S = _oppSeries(d);
+  if (!S) return _cloudOf(null);
+  return _cloudOf(S.c, d && d.price > 0 ? d.price : S.c[S.n - 1]);
 }
 // Momentum SCORES 0–100 for one cross-section of raw 12-1 momenta (any order; null = no momentum):
 // round(100 × mid-rank percentile) — (stocks below + ½ × stocks equal) ÷ stocks with momentum, so
@@ -22762,7 +22872,7 @@ function _momPresetWeights(w) {
 
 // ── Factor vector (shared with the Opportunity Radar) ──────────────────────────────────────
 // _oppFactors(h) → { combined, fundamental, technical, buffett, peg, fvUpside, valPctile, piotroski,
-// drawdown52, mom12_1, lowVol, above200 }, each a number or null (missing data). Higher = more attractive
+// drawdown52, mom12_1, lowVol, above200, aboveCloud }, each a number or null (missing data). Higher = more attractive
 // under the factor's own hypothesis; the backtest's rank-ICs say whether it actually was.
 //   combined/fundamental/technical/buffett/peg — the dashboard's 0–100 scores (peg = PEG score)
 //   fvUpside   composite fair value ÷ price − 1 (buildDCF primary method; the weak 'P/E Est.' → null)
@@ -22775,6 +22885,7 @@ function _momPresetWeights(w) {
 //   lowVol     −(annualized stdev of daily total returns over the last year, √252); needs ≥ 120 days
 //   above200   1 = price above the average of the last 200 cleaned closes, 0 = not, null = < 200 closes
 //              (_trend200Of — the trend entry rule of the Strategy card / radar / stock page)
+//   aboveCloud 1 = price above the top of the close-based Ichimoku cloud (_cloudOf), 0 = not, null = < 79 closes
 // Price series are cleaned of Yahoo glitches (_btCleanCloses): clones carry cleaned closes and
 // h.trCloses; a live stock uses _btCleanFor (memoized). Price = h.price (live quote) or last close.
 function _oppFactors(h) {
@@ -22799,6 +22910,8 @@ function _oppFactors(h) {
     f.mom12_1 = _mom12_1(ts, tr);
     const t2 = _trend200Of(c, px);   // the same reading as _trend200(h) (same series, same price)
     f.above200 = t2.above == null ? null : (t2.above ? 1 : 0);
+    const cl = _cloudOf(c, px);      // the same reading as _cloud(h)
+    f.aboveCloud = cl.above == null ? null : (cl.above ? 1 : 0);
     const i12 = _btIdxAt(ts, yrAgo);
     if (i12 >= 0) {
       const rets = [];
@@ -22991,6 +23104,8 @@ function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buy
 // The trend gate of those variants: the row's point-in-time factor above200 is exactly 1 (above its
 // 200-day average); 0 (below) and null (< 200 closes) do not pass.
 function _btAbove200(r) { return !!(r && r.f && r.f.above200 === 1); }
+// The cloud gate of the "200-day + cloud" variants: factor aboveCloud is exactly 1 (0 and null do not pass).
+function _btAboveCloud(r) { return !!(r && r.f && r.f.aboveCloud === 1); }
 // "Hold until no longer viable" (hysteresis). ranked: this date's rows, best first ({k, c});
 // w: Map k → current (drifted) weight. A holding is KEPT, at its current weight (no trimming back
 // to equal weight), while it is still viable: rank ≤ keepRank AND Combined ≥ keepScore. Every
@@ -23489,6 +23604,11 @@ function _btLabRun(X) {
   const t200Cov = new Map(recs.map(r => [r.j, r.ranked.length ? r.ranked.filter(x => x.f && x.f.above200 != null).length / r.ranked.length : 0]));
   const gateAt = rec => ((t200Cov.get(rec.j) || 0) >= 0.5 ? _btAbove200 : null);
   const t200From = recs.find(r => (t200Cov.get(r.j) || 0) >= 0.5);
+  // "200-day + cloud" (owner 2026-12-14): the 200-day gate above AND, on dates where ≥ half of the ranked stocks have
+  // a cloud reading (79 closes — nearly all from the first month), the price above the cloud (factor aboveCloud).
+  const cloudCov = new Map(recs.map(r => [r.j, r.ranked.length ? r.ranked.filter(x => x.f && x.f.aboveCloud != null).length / r.ranked.length : 0]));
+  const gateCloudAt = rec => { const g = gateAt(rec), cg = (cloudCov.get(rec.j) || 0) >= 0.5; return !g && !cg ? null : r => (!g || g(r)) && (!cg || _btAboveCloud(r)); };
+  const CLOUD_WHY = 'the cloud check was chosen after testing 13 support/resistance tools and 7 rule fixes on this same data (2026-12-13 studies)';
   // Momentum-weight idea (Settings preset, or — when the run's weights already use momentum — the
   // same weights without it). The momentum column of comps is the engine's per-date percentile.
   const MW = _btLabMomW(curW);
@@ -23530,6 +23650,12 @@ function _btLabRun(X) {
       pick: rec => _btHoldPickGate(rec.ranked, null, 10, 0, 0, gateAt(rec)) },
     { id: 'hold65t200Main', group: 'trend', main: true, hindsight: true, why: TREND_WHY, short: 'Hold ≥ 65, above 200-day avg · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — Main Market only',
       pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25) },
+    // "200-day + cloud" entry (the 📋 Strategy card's optional trend setting 'entryCloud'): new buys need the price above
+    // its 200-day average AND above the close-based Ichimoku cloud (9/26/52, drawn 26 sessions ahead); keep rule unchanged.
+    { id: 'hold65t200c', group: 'trend', hindsight: true, why: CLOUD_WHY, short: 'Hold ≥ 65, buy only above 200-day avg + cloud', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average AND above the cloud',
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateCloudAt(rec), null, 25) },
+    { id: 'hold65t200cMain', group: 'trend', main: true, hindsight: true, why: CLOUD_WHY, short: 'Hold ≥ 65, above 200-day avg + cloud · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average AND above the cloud — Main Market only',
+      pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateCloudAt(rec), null, 25) },
     // SECTOR CAP (B6 review 2026-12-06, permanent so the weekly run keeps re-checking it): the card rule above with at most
     // 3 holdings per sector — kept holdings are never sold for the cap; a buy whose sector already has 3 positions is
     // skipped for the next-ranked eligible stock (still rank ≤ 25 and above the 200-day average), else the slot waits in cash.
@@ -23610,6 +23736,7 @@ function _btLabRun(X) {
       'Trend entry rule (200-day average): a stock is bought only while its month-end close is above the average of its last 200 closes (cleaned prices, known that day; stocks with fewer than 200 closes are not bought). Each position is one slot = 1/10 of the portfolio (reset to 1/10 every month); a slot with no qualifying stock waits in cash. The hold rules buy only among the top 25 (a stock bought must be one the rule may keep — what the 📋 Strategy card suggests); the Top-10 version takes the 10 best-ranked stocks in an uptrend wherever they rank. "Buy only" keeps the normal keep rule; "buy & keep" also sells a holding that falls below its average. ' +
         (t200From && t200From !== recs[0] ? `Before ${iso(t200From.day)} fewer than half of the stocks had 200 closes in the data (the price history is too short there), so those months follow the same rule without the trend check rather than sitting in cash by accident. ` : '') +
         'The filter was chosen after a study of 20 price signals on this same data — marked hindsight.',
+      '200-day + cloud: the trend entry rule above, and a new buy must also close above the Ichimoku cloud — computed from daily closes (the data has no intraday highs/lows): settings 9 / 26 / 52, the cloud drawn 26 sessions ahead, so today\'s cloud comes from the prices of 26 sessions ago; "above" = above the cloud\'s top. Stocks with fewer than 79 closes have no cloud reading and are not bought (on dates where most stocks have one). Chosen after the 2026-12-13 support/resistance and losing-trades studies on this same data — marked hindsight; without the 26-session shift it did not pass.',
       'Sector cap (≤ 3 per sector): the hold rule above, but a sector may hold at most 3 of the 10 positions. Holdings the rule keeps are never sold because of the cap; when a slot is free, a stock whose sector already has 3 positions is skipped and the next-ranked stock that qualifies (top 25, above its 200-day average) is bought instead; if none is left the slot waits in cash. Sectors are the dashboard\'s own sector names. Not used by the 📋 Strategy card — shown for comparison.',
       'Momentum = total return from 12 months ago to 1 month ago; as a score component it is the stock\'s percentile among all stocks priced that month (0–100, the same rule as the live Combined score). Stocks listed less than a year have none: they count as the middle (neutral) in the blend and are left out of the momentum part of the Combined score (the other weights scale up), as on the live dashboard.',
       `Overfitting: ${V.length} variants were tried on ~${(years || 0).toFixed(1)} years (${P} months), so the best one is partly luck. Variants marked hindsight were suggested by this same data. Prefer ideas that make economic sense AND beat the baseline in both halves; a monthly-difference t below ~2 is within luck.`,
@@ -24662,6 +24789,7 @@ function _btLabHTML(res) {
   sayV('Sell only when a stock is no longer viable?', 'hold60', also(['hold65']));
   sayV('Fewer stocks?', 'top5'); sayV('More stocks?', 'top20');
   sayV('Buy only when the price is above its 200-day average?', 'hold65t200', also(['top10t200', 'hold65t200x', 'hold65t200Main']));
+  sayV('Buy only above the 200-day average AND above the cloud?', 'hold65t200cMain', also(['hold65t200Main', 'hold65t200c', 'hold65t200']));
   sayV('At most 3 stocks from one sector?', 'hold65t200Cap3', also(['hold65t200MainCap3', 'hold65t200', 'hold65t200Main']));
   if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
   else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (Classic weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
