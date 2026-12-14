@@ -35,7 +35,8 @@ jobs:
     # A failed data run committed nothing new — nothing to re-score.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # build ~3–5 min + the server push's wait for GitHub Pages (≤ 6 min)
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -83,6 +84,48 @@ jobs:
             done
             [ "$ok" = 1 ]
           fi
+
+      # SERVER PUSH: wake the owner's phone(s) so the installed app checks the new feed now (Android's own background
+      # check is unreliable). An EMPTY Web Push, VAPID-signed, to each device in the secret TASI_PUSH (made by the
+      # dashboard: ⚙ Settings → 📲 App & alerts → 🔔 Server push); scripts/send_push.mjs first waits until GitHub Pages
+      # serves the feed just committed. Only when this update added events. Never fails the job (no secret → "no push
+      # devices configured"); a GONE subscription (exit 3 → output gone=1) opens / updates one issue below.
+      - name: Wake phones (server push)
+        id: push
+        if: steps.build.outputs.signals == 'ok' && steps.build.outputs.events != '' && steps.build.outputs.events != '0'
+        continue-on-error: true
+        timeout-minutes: 9
+        env:
+          TASI_PUSH: ${{ secrets.TASI_PUSH }}
+          PUSH_REASON: ${{ steps.build.outputs.events }} new events
+          PUSH_WAIT_MAX_S: '360'
+        run: |
+          PUSH_WAIT_FOR="$(jq -r '.generatedISO // empty' data/signals.json)" node scripts/send_push.mjs
+
+      - name: Issue — phone push subscription expired
+        if: steps.push.outputs.gone == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GONE: ${{ steps.push.outputs.gone_names }}
+        run: |
+          TITLE="Phone push subscription expired — set it up again"
+          BODY="The server push to: ${GONE} was refused as expired / unsubscribed (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}, $(date -u +'%Y-%m-%d %H:%M UTC')). Happens after clearing the app's data, re-installing it, blocking its notifications or when the browser renews the push address. Fix: on that phone open the dashboard → ⚙ Settings → 📲 App & alerts → 🔔 Server push → Set up again → copy the text → GitHub → Settings → Secrets and variables → Actions → TASI_PUSH → Update secret (a second device: Combine first). Then Actions → Push test → Run workflow, and close this issue. Until then that phone gets alerts only when the app is opened."
+          # REST only (gh porcelain uses GraphQL). Dedup by title: comment on the open issue instead of a new one.
+          NUM=""
+          for i in 1 2 3; do
+            if NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" --jq "[.[] | select(.pull_request == null and .title == \"${TITLE}\")][0].number // empty"); then break; fi
+            NUM=""; sleep $((i * 10))
+          done
+          for i in 1 2 3; do
+            if [ -n "$NUM" ]; then
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUM}/comments" -f body="$BODY" > /dev/null && exit 0
+            else
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues" -f title="$TITLE" -f body="$BODY" > /dev/null && exit 0
+            fi
+            sleep $((i * 10))
+          done
+          echo "::warning::could not open or comment the push-subscription issue"
 
       - name: Fail if the build failed
         if: steps.build.outcome == 'failure'

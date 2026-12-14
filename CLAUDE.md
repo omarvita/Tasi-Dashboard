@@ -22,6 +22,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
   Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 98 + tests/app_alerts.test.mjs 57 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 165 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 12 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/webpush.test.mjs 114; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1584,3 +1585,51 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   check the Tests workflow too). Its log should show "cloud: … above / … under …", "paper: mainCloud: new track (…) from <date>" and
   "mainCloud: rebalance <date> — N positions", and data/paper.json gains "mainCloud" (main/all unchanged). Bump sw.js CACHE (app/alerts_core.mjs
   and signals_diff.mjs are cache-first) + V + changelog.
+- 2026-12-14 SERVER PUSH (agent branch, NOT deployed — no V bump / changelog / sw.js CACHE bump / guide version line; coordinator).
+  Owner approved: the SERVER wakes the phone after each data update (Periodic Background Sync never fires on his phone). DESIGN: payload-
+  LESS Web Push (no RFC 8291 encryption), VAPID RFC 8292 only: POST <endpoint>, empty body (fetch sends Content-Length 0), `Authorization:
+  vapid t=<ES256 JWT {aud: endpoint ORIGIN, exp: now + 12 h, sub: 'https://omarvita.github.io/Tasi-Dashboard/' — never an e-mail}>, k=<b64url
+  raw 65-byte public point>`, TTL 43200, Urgency normal (`PUSH_URGENCY=high` if pushes arrive late in Doze), Topic 'tasi-check' (a newer
+  wake-up replaces an undelivered one). FILES: `scripts/lib/webpush.mjs` (pure, node:crypto only; header documents protocol + secret):
+  b64u, `importVapidKeys` (page's WebCrypto raw pub + JWK d → KeyObjects; d must derive the pub via ECDH — mixed-up devices refused),
+  `audienceOf`, `vapidJwt` (dsaEncoding ieee-p1363), `buildPushRequest`, `classifyResponse` (2xx ok · 404/410 gone · 429/5xx retry · 401/403
+  auth · else refused), `retryAfterMs` (≤ 60 s), `parseSecret` (v1 {devices}, bare array or one device; per-device problems; dedupe by
+  endpoint; JSON errors never quote the text), `sendToDevice` (one retry on busy / network), `sendAll`, `scrub` (endpoint → host, keys / tokens /
+  any URL path / long base64url runs → …), `waitForFeed`, `pagesFeedUrl`. `scripts/send_push.mjs` CLI (`main({env, fetchImpl, log, mask,
+  output, sleep, now})`): no TASI_PUSH → "no push devices configured" exit 0 (PUSH_REQUIRE=1 → 1); PUSH_WAIT_FOR = generatedISO → waits
+  (≤ PUSH_WAIT_MAX_S) until GitHub Pages serves that feed, then pushes (a phone woken earlier would read the old file); exit 0 ok · 3 a
+  subscription gone · 1 other; $GITHUB_OUTPUT sent/failed/gone/gone_names; in Actions every key/endpoint → `::add-mask::` first; logs = device
+  names + push-service host only. SECRET `TASI_PUSH` = {v:1, devices:[{name, pub, priv, sub:{endpoint, keys:{p256dh, auth}}, added}]} — one
+  VAPID key pair PER DEVICE. WORKFLOWS: signals.yml step "Wake phones (server push)" (id push, continue-on-error, only when build output
+  `events` ≠ 0 — build_signals writes `events=<fresh events>` next to `signals=ok`) + "Issue — phone push subscription expired" (gone=1 →
+  one deduped issue "Phone push subscription expired — set it up again", REST like the failure issue); job timeout 10 → 20 min (Pages wait).
+  NEW `.github/workflows/push-test.yml` (workflow_dispatch only, PUSH_REQUIRE=1). tests.yml paths + app/**, sw.js. PHONE: sw.js 'push' →
+  `runPushCheck` (app/alerts.mjs: runAlertCheck source 'push' notify true → kv `lastPush` {t, n, shown, first?, error?, notifyError?, notice?,
+  noticeError?, off?, generated?}); no alert notification shown → ONE quiet notice from pure `pushStatusNotice` (alerts_core; silent, tag
+  `STATUS_TAG` 'tasi-status', kinds ok "✓ TASI checked hh:mm — Nothing new for your stocks." / first / off / notifyError / error "⚠ TASI check
+  failed hh:mm"), real alerts shown → old status notices closed; a crash in runPushCheck still records lastPush + shows the error notice.
+  'pushsubscriptionchange' → re-subscribe with the same key when the browser did not, kv `pushSubChanged`, notification. runAlertCheck now
+  also returns `shown`, `enabled` (additive). PAGE (⚙ Settings → 📲 App & alerts → `#push-sec` "🔔 Server push (reliable alerts)", rendered by
+  `_pushHTML(_pushState(m))` inside `_appRenderSettings`): `_pushSetup` (alerts/permission via `_appEnable(true)` → serviceWorker.ready →
+  unsubscribe old → `_pushNewKeys` (ECDSA P-256 extractable; raw pub + JWK d) → pushManager.subscribe({userVisibleOnly, applicationServerKey})
+  → localStorage `tasi_push_setup` {v, name (`_pushDeviceName` "Android Chrome YYYY-MM-DD"), pub, priv, sub, added, changed?}), secret text
+  `_pushSecretJSON([_pushDevice(s)])` in a readonly textarea + 📋 copy (`_pushCopy`), 4 steps with links derived from the Pages URL
+  (`_pushRepo`: settings/secrets/actions/new, actions/workflows/push-test.yml), "Second phone or browser?" box → `_pushCombine` (other text +
+  this device, dedupe by endpoint/key, unique names), Set up again / Remove (`_pushRemove` unsubscribes + clears) / ✓ Secret updated
+  (`_pushAck`). Status: set up since…, "Last server push received" (`_pushLastTxt`), warnings missing / renewed (browser changed the address
+  with the same key → stored sub updated, cleared by a later push or ✓) / other keys / notifications denied; `_appOnReady` toasts when the
+  address is gone/changed; "Turn off alerts" toast mentions that push stays set up; the 36-h background-check amber note is hidden once a
+  server push has been received. Keys + subscription never leave the device except via the owner's paste into the secret.
+  TESTS: tests/webpush.test.mjs 114 (imported by run_tests): base64url (page ≡ Node), page `_pushNewKeys` keys import in Node, mismatched
+  pair refused, JWT header/claims/aud/exp ≤ 12 h/sub, raw signature verified by node:crypto AND WebCrypto, headers, classification,
+  Retry-After, secret forms + problems, page combine → valid server secret, sends with injected fetch (201, 429→retry→ok, 503×2, network→ok,
+  410/404 gone, 403 auth, echoed endpoint/keys scrubbed), CLI (no secret, PUSH_REQUIRE, ok, gone → exit 3 + outputs, broken secret, one bad
+  entry, Pages wait), leak checks on every log line + output file, masks, pushStatusNotice kinds, sw/workflow wiring. Smoke (scratchpad
+  agentB/smoke.cjs, port 8961, 390 px): block renders, no overflow; setup → 65-byte key, secret text parses + imports server-side; CDP
+  `ServiceWorker.deliverPushMessage` to the real sw.js → lastPush recorded for nothing-new (notice ok), 5 alerts vs an older feed (notifyError),
+  feed 503 (error); remove clears. NOT verifiable here: real delivery (sandbox cannot reach fcm.googleapis.com; headless Chromium refuses a
+  real push subscription "permission denied" → subscribe stubbed in the smoke, and cannot display notifications → recorded as noticeError).
+  OWNER ONE-TIME SETUP (after deploy + sw CACHE bump): on the phone (installed app) ⚙ Settings → 📲 App & alerts → 🔔 Server push → Set up on
+  this phone → 📋 Copy secret text → github.com/omarvita/Tasi-Dashboard → Settings → Secrets and variables → Actions → New repository secret
+  TASI_PUSH = paste → Actions → Push test → Run workflow → phone shows "✓ TASI checked hh:mm". Second device: set up there, paste the first
+  device's text into "Second phone or browser?" → Combine → update the secret. Guide §20 `#server-push` + `#alerts-troubleshoot` updated.

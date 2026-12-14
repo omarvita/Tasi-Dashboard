@@ -342,7 +342,8 @@ try {
     for (const e of fresh.slice(0, 25)) log(`    ${e.type.padEnd(9)} ${e.msg}`);
     if (fresh.length > 25) log(`    … ${fresh.length - 25} more`);
     // the workflow commits signals.json even if the track record below fails (that failure still fails the job)
-    if (process.env.GITHUB_OUTPUT) { try { appendFileSync(process.env.GITHUB_OUTPUT, 'signals=ok\n'); } catch (e) {} }
+    // events = how many events this update added (the workflow wakes the phones by server push only when > 0)
+    if (process.env.GITHUB_OUTPUT) { try { appendFileSync(process.env.GITHUB_OUTPUT, `signals=ok\nevents=${fresh.length}\n`); } catch (e) {} }
     // ── LIVE TRACK RECORD (data/paper.json) — only after the signals passed every check above ──
     try { buildPaper(x, out); }
     catch (e) { console.error('✗ Live track record NOT updated (data/paper.json unchanged):', e && e.message || e); code = 1; }

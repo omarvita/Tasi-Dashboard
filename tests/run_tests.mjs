@@ -1449,6 +1449,8 @@ await import('./dividends.test.mjs');
 await import('./universe.test.mjs');
 // SEC / banks: live-only common equity from the quote book value, confirmed by the EPS-coupon reading
 await import('./common_equity.test.mjs');
+// server push (phone wake-up): VAPID JWT / keys / request, push-service answers, TASI_PUSH secret, CLI, quiet status notice
+await import('./webpush.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

@@ -5,7 +5,11 @@
 // 2. Background alerts: Chrome's Periodic Background Sync wakes this worker (tag 'tasi-alerts', ~once a day — the
 //    browser decides) → app/alerts.mjs fetches data/signals.json, diffs it with what this phone saw last time, with
 //    the owner's own list / weights / rules from IndexedDB, and shows notifications. Nothing leaves the phone.
-import { runAlertCheck, kvSet } from './app/alerts.mjs';
+// 3. Server push (reliable alerts): after each data update that added events, the server sends this phone an EMPTY push
+//    (scripts/send_push.mjs, secret TASI_PUSH made in ⚙ Settings → 📲 App & alerts → 🔔 Server push) → 'push' runs the
+//    same check (app/alerts.mjs runPushCheck) and shows the alerts, or ONE quiet "✓ TASI checked" notice (Chrome requires
+//    a visible notification for every push). The push carries no content; the check reads the public feed as above.
+import { runAlertCheck, runPushCheck, kvSet } from './app/alerts.mjs';
 
 const CACHE = 'tasi-app-v6';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
@@ -70,6 +74,32 @@ self.addEventListener('periodicsync', e => {
   // A failed background run (offline, feed unreachable …) is recorded too, so ⚙ Settings can say why nothing arrived.
   if (e.tag === 'tasi-alerts') e.waitUntil(runAlertCheck({ base: BASE, notify: true, registration: self.registration, source: 'bg' })
     .catch(err => kvSet('lastBg', { t: new Date().toISOString(), n: 0, shown: 0, error: String((err && err.message) || err) }).catch(() => {})));
+});
+// Server push → the alert check. Every push must end in a visible notification: if even the check's own error handling
+// fails (e.g. IndexedDB unavailable), record what we can and show the error as the status notice.
+self.addEventListener('push', e => {
+  e.waitUntil(runPushCheck({ base: BASE, registration: self.registration }).catch(err => {
+    const msg = String((err && err.message) || err).slice(0, 160);
+    return Promise.allSettled([
+      kvSet('lastPush', { t: new Date().toISOString(), n: 0, shown: 0, error: msg, notice: 'error' }),
+      self.registration.showNotification('⚠ TASI check failed', { body: msg + ' — open the app to check.', tag: 'tasi-status', silent: true,
+        icon: BASE + 'icons/icon-192.png', badge: BASE + 'icons/icon-192.png', data: { url: BASE + 'TASI_Dashboard.html?source=push#alerts' } })]);
+  }));
+});
+// The browser renewed / dropped this phone's push address (rare on Chrome). The server only knows the old one (secret
+// TASI_PUSH), so: re-subscribe with the SAME key when the browser did not (⚙ Settings then shows the new secret to paste),
+// record it, and tell the owner.
+self.addEventListener('pushsubscriptionchange', e => {
+  e.waitUntil((async () => {
+    let renewed = !!e.newSubscription, error = null;
+    try {
+      const o = e.oldSubscription && e.oldSubscription.options;
+      if (!renewed && o && o.applicationServerKey) { await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: o.applicationServerKey }); renewed = true; }
+    } catch (err) { error = String((err && err.message) || err); }
+    await kvSet('pushSubChanged', { t: new Date().toISOString(), renewed, ...(error ? { error } : {}) }).catch(() => {});
+    await self.registration.showNotification('TASI: server push needs updating', { body: 'This phone\'s push address changed — open ⚙ Settings → 📲 App & alerts → 🔔 Server push and update the TASI_PUSH secret on GitHub.',
+      tag: 'tasi-push-setup', icon: BASE + 'icons/icon-192.png', badge: BASE + 'icons/icon-192.png', data: { url: BASE + 'TASI_Dashboard.html?source=push#alerts' } }).catch(() => {});
+  })());
 });
 // "Check now" / "Test notification" from ⚙ Settings → 📲 App & alerts.
 self.addEventListener('message', e => {

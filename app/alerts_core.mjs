@@ -164,6 +164,27 @@ export function notificationPlan(alerts, baseUrl) {
   if (alerts.length > 5) lines.push(`… and ${alerts.length - 5} more`);
   return [{ title: `TASI: ${alerts.length} alerts`, body: lines.join('\n'), tag: 'tasi-summary', url: url(null) }];
 }
+// SERVER PUSH (sw.js 'push' → alerts.mjs runPushCheck): Chrome requires a visible notification for EVERY push, so when
+// the check showed no alert notification this ONE quiet notice is shown instead (silent; tag 'tasi-status' → each one
+// replaces the previous). r = the check's outcome { n, shown, first, error, notifyError, enabled }; at = Date of the check
+// (the phone's own clock and time zone); base = app scope URL. → { kind, title, body, tag, silent, url } or null when alert
+// notifications were shown (nothing else needed). kind: ok | first | off | notifyError | error.
+export const STATUS_TAG = 'tasi-status';
+export function pushStatusNotice(r, at, base) {
+  const R = r || {};
+  const n = fin(R.n) ? R.n : 0, shown = fin(R.shown) ? R.shown : 0;
+  if (!R.error && shown > 0) return null;
+  const d = at instanceof Date && isFinite(at) ? at : new Date();
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const url = `${base || ''}TASI_Dashboard.html?source=push#alerts`;
+  const mk = (kind, title, body) => ({ kind, title, body, tag: STATUS_TAG, silent: true, url });
+  const many = `${n} new alert${n === 1 ? '' : 's'}`;
+  if (R.error) return mk('error', `⚠ TASI check failed ${hm}`, `${String(R.error).slice(0, 160)} — open the app to check.`);
+  if (n > 0 && R.enabled === false) return mk('off', `TASI checked ${hm}`, `${many}, but alerts are off on this phone — ⚙ Settings → 📲 App & alerts.`);
+  if (n > 0) return mk('notifyError', `🔔 TASI: ${many}`, `They could not be shown one by one${R.notifyError ? ` (${String(R.notifyError).slice(0, 100)})` : ''} — open the app.`);
+  if (R.first) return mk('first', `✓ TASI checked ${hm}`, 'First check on this phone — alerts start with the next server update.');
+  return mk('ok', `✓ TASI checked ${hm}`, `Nothing new for your stocks${R.enabled === false ? ' (alerts are off on this phone)' : ''}.`);
+}
 function titleOf(a) {
   const t = { statement: '📄 New statement', signal: a.to === 'STRONG BUY' ? '🟢 Strong buy' : a.to === 'SELL' ? '🔴 Sell signal' : '📊 Signal change',
     rank: a.dir === 'out' ? '⚠ Left the top 25' : '⬆ Entered the top 25', fv: '💰 Fair-value gap', zone: '🪙 Radar zone',

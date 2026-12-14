@@ -1,7 +1,7 @@
 // Installable-app alerts — device glue: IndexedDB store, fetching the public feed, showing notifications.
 // Used by the service worker (sw.js: background check, "check now" message) and by the page (check on open,
 // ⚙ Settings → 📲 App & alerts). The owner's list / weights / rules / alert history stay in this browser only.
-import { computeAlerts, notificationPlan, DEFAULT_RULES } from './alerts_core.mjs';
+import { computeAlerts, notificationPlan, pushStatusNotice, STATUS_TAG, DEFAULT_RULES } from './alerts_core.mjs';
 
 const DB = 'tasi-app', STORE = 'kv';
 function idb() {
@@ -32,7 +32,7 @@ export async function setPrefs(patch) { const p = await getPrefs(); const n = { 
 // One check: fetch the feed, diff against what this device saw last time, store, optionally notify.
 // base = the app's scope URL (ends with '/'). source 'bg' = the phone's background wake-up (Periodic Background Sync):
 // that run is also recorded as 'lastBg' so ⚙ Settings can show whether — and when — Android last ran it.
-// Returns { alerts, generated, first }.
+// Returns { alerts, generated, first, notifyError, shown, enabled }.
 export async function runAlertCheck({ base, notify = false, registration = null, source = null } = {}) {
   const prefs = await getPrefs();
   const res = await fetch(`${base}data/signals.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -62,5 +62,36 @@ export async function runAlertCheck({ base, notify = false, registration = null,
   }
   await kvSet('lastCheck', { t: now, n: stamped.length, generated: sig.generatedISO || null, first: !!first, bg: !!notify, ...(notifyError ? { notifyError } : {}) });
   if (source === 'bg') await kvSet('lastBg', { t: now, n: stamped.length, shown, ...(notifyError ? { notifyError } : {}), ...(!prefs.enabled ? { off: true } : {}) });
-  return { alerts: stamped, generated: sig.generatedISO || null, first: !!first, notifyError };
+  return { alerts: stamped, generated: sig.generatedISO || null, first: !!first, notifyError, shown, enabled: !!prefs.enabled };
+}
+
+// SERVER PUSH (sw.js 'push'): the server wakes the phone with an EMPTY push after each data update that added events
+// (scripts/send_push.mjs, secret TASI_PUSH). Runs the same check as the background check; when no alert notification
+// was shown, shows ONE quiet status notice (Chrome requires a visible notification per push — alerts_core
+// pushStatusNotice), and records the run as 'lastPush' { t, n, shown, first?, error?, notifyError?, notice?,
+// noticeError?, off?, generated? } for ⚙ Settings. A failing check is recorded and announced, never swallowed.
+export async function runPushCheck({ base, registration }) {
+  let r = null, error = null;
+  try { r = await runAlertCheck({ base, notify: true, registration, source: 'push' }); }
+  catch (e) { error = String((e && e.message) || e); }
+  if (r && r.error) error = r.error;
+  let enabled = r ? r.enabled : null;
+  if (enabled == null) { try { enabled = !!(await getPrefs()).enabled; } catch (e) { enabled = null; } }
+  const at = new Date();
+  const out = { n: r ? r.alerts.length : 0, shown: r ? r.shown || 0 : 0, first: !!(r && r.first), error, notifyError: r ? r.notifyError : null, enabled };
+  const notice = pushStatusNotice(out, at, base);
+  let noticeError = null;
+  try {
+    if (notice) {
+      await registration.showNotification(notice.title, { body: notice.body, tag: notice.tag, silent: true, renotify: false,
+        icon: `${base}icons/icon-192.png`, badge: `${base}icons/icon-192.png`, data: { url: notice.url } });
+    } else if (registration.getNotifications) {   // real alerts shown → an older "✓ checked" notice is out of date
+      for (const n of await registration.getNotifications({ tag: STATUS_TAG })) n.close();
+    }
+  } catch (e) { noticeError = String((e && e.message) || e); }
+  const rec = { t: at.toISOString(), n: out.n, shown: out.shown, ...(out.first ? { first: true } : {}), ...(error ? { error } : {}),
+    ...(out.notifyError ? { notifyError: out.notifyError } : {}), ...(notice ? { notice: notice.kind } : {}), ...(noticeError ? { noticeError } : {}),
+    ...(enabled === false ? { off: true } : {}), ...(r && r.generated ? { generated: r.generated } : {}) };
+  await kvSet('lastPush', rec);
+  return rec;
 }
