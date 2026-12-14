@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { SIGNALS_SCHEMA, WEIGHT_KEYS, COMP_KEYS, TOP_N, signalOf, combinedFrom, buildEvents, formatSignals } from './lib/signals_diff.mjs';
-import { stepWithLog, formatPaper, summary as paperSummary, TRACKS as PAPER_TRACKS, isIntradayBuild } from './lib/paper.mjs';
+import { stepWithLog, formatPaper, summary as paperSummary, TRACKS as PAPER_TRACKS, TRACK_IDS as PAPER_TRACK_IDS, isIntradayBuild } from './lib/paper.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SIG_PORT || 8793);
@@ -70,8 +70,8 @@ function readPaperPrev() {
   try { return JSON.parse(txt); }
   catch (e) { throw new Error(`previous ${PAPER_OUT} is not valid JSON (${e.message}) — refusing to restart the live record`); }
 }
-// The backtest's expectation for each track (lab variants hold65t200Main / hold65t200 of data/backtest.json,
-// plain JSON). Recorded by the lib only once, when the record starts (or when first available).
+// The backtest's expectation for each track (lab variants hold65t200Main / hold65t200 / hold65t200cMain of
+// data/backtest.json, plain JSON). Recorded by the lib only once per track, when it starts (or when first available).
 function readExpect() {
   try {
     const b = JSON.parse(readFileSync(join(ROOT, 'data', 'backtest.json'), 'utf8'));
@@ -83,7 +83,7 @@ function readExpect() {
       return v && typeof v.cagr === 'number' ? { id, cagr: r4(v.cagr), h1: r4(v.h1 && v.h1.cagr), h2: r4(v.h2 && v.h2.cagr), maxDD: r4(v.maxDD),
         from: (b.period && b.period.start) || null, to: (b.period && b.period.end) || null, split: b.lab.split || null, asOf: b.generatedISO || null, weights: w } : null;
     };
-    return { main: one(PAPER_TRACKS.main.expectId), all: one(PAPER_TRACKS.all.expectId) };
+    return Object.fromEntries(PAPER_TRACK_IDS.map(id => [id, one(PAPER_TRACKS[id].expectId)]));
   } catch (e) { log(`⚠ backtest expectation unavailable (${e.message})`); return null; }
 }
 
@@ -132,6 +132,9 @@ function extractInPage() {
     // 200-day trend — the dashboard's own reading (Strategy card / radar / screener Trend column)
     let tr = null; try { tr = _trend200(d); } catch (e) {}
     if (tr && typeof tr.above === 'boolean' && Number.isFinite(tr.pct)) { o.tr = rnd(tr.pct * 100, 1); o.ab = tr.above; }
+    // Ichimoku cloud — the same reading as the Strategy card's optional "200-day + cloud" buy check (_cloud)
+    let cl = null; try { cl = _cloud(d); } catch (e) {}
+    if (cl && typeof cl.above === 'boolean' && Number.isFinite(cl.pct)) { o.ct = rnd(cl.pct * 100, 1); o.ac = cl.above; }
     stocks[d.ticker] = o;
   }
   // Gold / bitcoin: the radar's own models on the snapshot's long histories (scores are scale-free:
@@ -237,6 +240,14 @@ function validate(x, out) {
   const badTr = tks.filter(tk => (S[tk].ab !== undefined || S[tk].tr !== undefined) && (typeof S[tk].ab !== 'boolean' || !fin(S[tk].tr) || (S[tk].ab ? S[tk].tr < -0.05 : S[tk].tr > 0.05)));
   if (badTr.length) errs.push(`${badTr.length} inconsistent 200-day trend readings (e.g. ${badTr.slice(0, 3).map(tk => `${tk} ab ${S[tk].ab} tr ${S[tk].tr}`).join(', ')})`);
   if (nTr < 150) errs.push(`only ${nTr} stocks with a 200-day trend reading (_trend200 broken?)`);
+  // cloud: ac is strict price > cloud top, ct the same comparison in % rounded to 0.1 → ac true ⇒ ct ≥ 0, false ⇒ ct ≤ 0
+  const nCl = tks.filter(tk => typeof S[tk].ac === 'boolean').length;
+  const badCl = tks.filter(tk => (S[tk].ac !== undefined || S[tk].ct !== undefined) && (typeof S[tk].ac !== 'boolean' || !fin(S[tk].ct) || (S[tk].ac ? S[tk].ct < -0.05 : S[tk].ct > 0.05)));
+  if (badCl.length) errs.push(`${badCl.length} inconsistent cloud readings (e.g. ${badCl.slice(0, 3).map(tk => `${tk} ac ${S[tk].ac} ct ${S[tk].ct}`).join(', ')})`);
+  if (nCl < 150) errs.push(`only ${nCl} stocks with a cloud reading (_cloud broken?)`);
+  // every stock with a 200-day reading (≥ 200 closes) also has a cloud reading (needs 79)
+  const trNoCl = tks.filter(tk => typeof S[tk].ab === 'boolean' && typeof S[tk].ac !== 'boolean');
+  if (trNoCl.length) errs.push(`${trNoCl.length} stocks with a 200-day reading but no cloud reading (e.g. ${trNoCl.slice(0, 3).join(', ')})`);
   const nQ = tks.filter(tk => S[tk].q).length;
   if (nQ < 150) errs.push(`only ${nQ} stocks with quarterly statements`);
   if (!out.market.dial) warn.push('no market risk dial (breadth / TASI trend unavailable)');
@@ -324,6 +335,9 @@ try {
     log(`  signals: ${Object.entries(bySig).map(([k, v]) => `${k} ${v}`).join(' · ')} · top ${TOP_N} = rank ≤ ${TOP_N}`);
     const trK = S.filter(s => typeof s.ab === 'boolean'), topUp = S.filter(s => s.ab === true && s.r != null && s.r <= TOP_N).length;
     log(`  200-day trend: ${trK.filter(s => s.ab).length} above / ${trK.filter(s => !s.ab).length} below / ${S.length - trK.length} no reading · ${topUp} of the top ${TOP_N} above`);
+    const clK = S.filter(s => typeof s.ac === 'boolean'), topBoth = S.filter(s => s.ab === true && s.ac === true && s.r != null && s.r <= TOP_N).length;
+    const mainBoth = S.filter(s => s.ab === true && s.ac === true && !s.nomu && s.rm != null && s.rm <= TOP_N).length;
+    log(`  cloud: ${clK.filter(s => s.ac).length} above / ${clK.filter(s => !s.ac).length} under / ${S.length - clK.length} no reading · ${topBoth} of the top ${TOP_N} (Main top ${TOP_N}: ${mainBoth}) above the 200-day average AND the cloud`);
     log(`  events: ${fresh.length} new this update (${prev ? 'diff vs previous file' : 'first run'}), ${out.events.length} kept (30 days)`);
     for (const e of fresh.slice(0, 25)) log(`    ${e.type.padEnd(9)} ${e.msg}`);
     if (fresh.length > 25) log(`    … ${fresh.length - 25} more`);
@@ -349,7 +363,7 @@ function buildPaper(x, out) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(P.date || '')) throw new Error(`no trading day for the prices (${JSON.stringify(P.date)})`);
   if (P.maxDate && P.date > P.maxDate) throw new Error(`price date ${P.date} is after the snapshot (${P.maxDate})`);
   const rows = Object.entries(out.stocks).map(([tk, s]) => ({ tk, c: s.c, r: s.r, rm: s.rm, nomu: !!s.nomu, ab: typeof s.ab === 'boolean' ? s.ab : null,
-    px: P.px && typeof P.px[tk] === 'number' ? P.px[tk] : null, dl: !!s.dl }));
+    ac: typeof s.ac === 'boolean' ? s.ac : null, px: P.px && typeof P.px[tk] === 'number' ? P.px[tk] : null, dl: !!s.dl }));
   const nPx = rows.filter(r => r.px > 0).length;
   if (nPx < 200) throw new Error(`only ${nPx} stocks with a price`);
   const prev = readPaperPrev();
@@ -358,7 +372,7 @@ function buildPaper(x, out) {
   const intraday = isIntradayBuild(P.date, P.generated);
   if (intraday) log(`  paper: intraday snapshot (generated ${new Date(P.generated).toISOString()}, prices of ${P.date}) — no rebalance on this build`);
   const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, intraday, weights: out.weights,
-    expect: prev && prev.expect && prev.expect.main && prev.expect.all ? null : readExpect() };
+    expect: prev && prev.expect && PAPER_TRACK_IDS.every(id => prev.expect[id]) ? null : readExpect() };
   if (process.env.PAPER_DUMP) writeFileSync(resolve(process.env.PAPER_DUMP), JSON.stringify(today));   // local tests: the step's input
   const { state, log: plog, changed } = stepWithLog(prev, today);
   for (const l of plog) log('  paper: ' + l);
@@ -371,7 +385,7 @@ function buildPaper(x, out) {
   log(`✓ wrote ${PAPER_OUT} (${(txt.length / 1024).toFixed(1)} KB) · live record since ${state.start}, prices of ${state.updated}`);
   for (const id of Object.keys(sm)) {
     const m = sm[id], T = state.tracks[id];
-    log(`  ${id.padEnd(4)} ${m.value != null ? m.value.toFixed(0) : '—'} SAR (${pc(m.ret)}) vs TASI ${pc(m.tasiRet)} · ${m.positions} positions, ${m.cashSlots} cash slot(s) · last rebalance ${T.lastRebal} · dividends ${m.divs} · fees ${m.fees}`);
+    log(`  ${id.padEnd(4)} ${m.value != null ? m.value.toFixed(0) : '—'} SAR (${pc(m.ret)}) vs TASI ${pc(m.tasiRet)}${T.start ? ` since ${T.start}` : ''} · ${m.positions} positions, ${m.cashSlots} cash slot(s) · last rebalance ${T.lastRebal} · dividends ${m.divs} · fees ${m.fees}`);
     log(`       holds: ${Object.keys(T.pos).map(k => k.replace('.SR', '')).join(' ') || '—'}`);
   }
 }
@@ -379,6 +393,6 @@ function buildPaper(x, out) {
 // Stable key order per stock (the file reads the same way for every stock).
 function reorder(s) {
   const o = {};
-  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a', 'tr', 'ab']) if (s[k] !== undefined) o[k] = s[k];
+  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a', 'tr', 'ab', 'ct', 'ac']) if (s[k] !== undefined) o[k] = s[k];
   return o;
 }

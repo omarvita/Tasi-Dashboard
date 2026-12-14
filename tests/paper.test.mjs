@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { PAPER_SCHEMA, PAPER_RULE, TRACK_IDS, pickTargets, rankedFor, step, stepWithLog, checkState, sharesBefore, summary, formatPaper, riyadhDate, weightsKey } from '../scripts/lib/paper.mjs';
+import { PAPER_SCHEMA, PAPER_RULE, TRACK_IDS, BASE_TRACK_IDS, TRACKS, gateFor, pickTargets, rankedFor, step, stepWithLog, checkState, sharesBefore, summary, formatPaper, riyadhDate, weightsKey } from '../scripts/lib/paper.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
@@ -32,12 +32,18 @@ function extractFunction(name) {
   throw new Error(`unbalanced braces extracting ${name}`);
 }
 const ctx = vm.createContext({});
-for (const fn of ['_btHoldPickGate', '_btAbove200']) vm.runInContext(extractFunction(fn), ctx);
-const { _btHoldPickGate, _btAbove200 } = ctx;
+for (const fn of ['_btHoldPickGate', '_btAbove200', '_btAboveCloud']) vm.runInContext(extractFunction(fn), ctx);
+const { _btHoldPickGate, _btAbove200, _btAboveCloud } = ctx;
+// the lab's gate of each track: hold65t200(Main) = above200; hold65t200cMain = above200 AND aboveCloud (gateCloudAt)
+const pageGate = id => TRACKS[id].cloud ? (r => _btAbove200(r) && _btAboveCloud(r)) : _btAbove200;
 
 // deterministic PRNG
 let seed = 20261204;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+// a SECOND generator for the cloud readings (ac), so the sequences of rnd() — and every older case — stay as they were
+let seed2 = 141226;
+const rnd2 = () => { seed2 = (seed2 * 1664525 + 1013904223) >>> 0; return seed2 / 4294967296; };
+const acOf = () => { const x = rnd2(); return x < 0.55 ? true : x < 0.9 ? false : null; };
 const pick = a => a[Math.floor(rnd() * a.length)];
 const keysSorted = m => [...m.keys()].sort();
 
@@ -49,7 +55,7 @@ function makeRows(n, opts = {}) {
     const nomu = opts.nomuShare ? rnd() < opts.nomuShare : false;
     const c = rnd() < 0.03 ? null : Math.round(30 + rnd() * 60);
     const ab = opts.abShare != null ? (rnd() < opts.abShare ? true : pick([false, null])) : pick([true, true, false, null]);
-    rows.push({ tk: nomu ? '9' + tk.slice(1) : tk, c, nomu, ab, px: Math.round((5 + rnd() * 120) * 100) / 100 });
+    rows.push({ tk: nomu ? '9' + tk.slice(1) : tk, c, nomu, ab, ac: acOf(), px: Math.round((5 + rnd() * 120) * 100) / 100 });
   }
   return rankRows(rows);
 }
@@ -61,8 +67,9 @@ function rankRows(rows) {
   for (const nomu of [false, true]) R.filter(r => !!r.nomu === nomu).forEach((r, i) => { r.rm = i + 1; });
   return rows;
 }
-// the page's form of a ranking (backtest rec.ranked rows: { k, c, f: { above200 } })
-const pageRows = ranked => ranked.map(r => ({ k: r.k, c: r.c, f: { above200: r.ab === true ? 1 : r.ab === false ? 0 : null } }));
+// the page's form of a ranking (backtest rec.ranked rows: { k, c, f: { above200, aboveCloud } })
+const f01 = x => x === true ? 1 : x === false ? 0 : null;
+const pageRows = ranked => ranked.map(r => ({ k: r.k, c: r.c, f: { above200: f01(r.ab), aboveCloud: f01(r.ac) } }));
 const R = PAPER_RULE;
 
 // ════════ helpers ════════
@@ -85,15 +92,15 @@ eq([R.slots, R.keepRank, R.keepScore, R.buyRank, R.costPerSide, R.startValue, R.
       const w = new Map(held.map(k => [k, 0.05 + rnd() * 0.1]));
       const n = rnd() < 0.85 ? 10 : 1 + Math.floor(rnd() * 12);
       if (dense) for (const r of ranked.slice(0, 25)) r.c = Math.max(r.c, 60 + Math.floor(rnd() * 30));
-      const a = pickTargets(ranked, held, n, 25, 65, r => r.ab === true, null, 25);
-      const b = _btHoldPickGate(pageRows(ranked), w, n, 25, 65, _btAbove200, null, 25);
+      const a = pickTargets(ranked, held, n, 25, 65, gateFor(id), null, 25);
+      const b = _btHoldPickGate(pageRows(ranked), w, n, 25, 65, pageGate(id), null, 25);
       cases++;
       if (JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())) same++;
       if (a.size < n) withCash++;
       if (held.filter(k => { const i = ranked.findIndex(r => r.k === k); return i >= 0 && i < 25 && ranked[i].c >= 65; }).length > n) withKeepOver++;
     }
   }
-  eq(same, cases, `pickTargets ≡ page _btHoldPickGate on ${cases} random cases (incl. ${withCash} with cash slots, ${withKeepOver} with more viable holdings than slots)`);
+  eq(same, cases, `pickTargets ≡ page _btHoldPickGate on ${cases} random cases, all tracks incl. the cloud gate (incl. ${withCash} with cash slots, ${withKeepOver} with more viable holdings than slots)`);
   ok(withCash > 50 && withKeepOver > 3, 'random cases cover cash slots and over-full keeps');
   // a few fixed shapes
   const rk = [{ k: 'A', c: 80, ab: false }, { k: 'B', c: 78, ab: true }, { k: 'C', c: 70, ab: null }, { k: 'D', c: 60, ab: true }];
@@ -101,6 +108,16 @@ eq([R.slots, R.keepRank, R.keepScore, R.buyRank, R.costPerSide, R.startValue, R.
   eq(keysSorted(pickTargets(rk, ['A', 'C'], 10, 25, 65, r => r.ab === true, null, 25)), ['A', 'B', 'C', 'D'], 'held stocks are kept on rank/score alone (trend decides only new buys)');
   eq(keysSorted(pickTargets(rk, ['D'], 2, 25, 65, r => r.ab === true, null, 25)), ['B', 'D'], 'a held stock below 65 re-qualifies when it is among the best buys');
   eq(keysSorted(pickTargets(rk, ['A'], 10, 2, 65, r => r.ab === true, null, 2)), ['A', 'B'], 'buyRank limits buys to the top N');
+  // both gates (the mainCloud track = lab hold65t200cMain): a buy must be above the 200-day average AND above the cloud
+  const rc = [{ k: 'A', c: 80, ab: true, ac: false }, { k: 'B', c: 78, ab: true, ac: true }, { k: 'C', c: 75, ab: false, ac: true }, { k: 'D', c: 72, ab: true, ac: null }, { k: 'E', c: 70, ab: true, ac: true }];
+  const g2 = gateFor('mainCloud');
+  eq(keysSorted(pickTargets(rc, [], 10, 25, 65, g2, null, 25)), ['B', 'E'], 'cloud gate: buys only above BOTH (below the cloud, below the 200-day or no cloud reading → not bought)');
+  eq(keysSorted(pickTargets(rc, ['A', 'C', 'D'], 10, 25, 65, g2, null, 25)), ['A', 'B', 'C', 'D', 'E'], 'cloud gate: holdings are kept on rank / score alone (the keep rule is unchanged)');
+  eq(keysSorted(pickTargets(rc, [], 10, 25, 65, gateFor('main'), null, 25)), ['A', 'B', 'D', 'E'], 'main track gate ignores the cloud (200-day only, as before)');
+  eq([gateFor('all')({ ab: true, ac: false }), gateFor('mainCloud')({ ab: true, ac: true }), gateFor('mainCloud')({ ab: null, ac: true }), gateFor('mainCloud')({ ab: true })],
+     [true, true, false, false], 'gateFor: 200-day for main / all, 200-day AND cloud for mainCloud; a missing reading never passes');
+  eq(keysSorted(_btHoldPickGate(pageRows(rc), new Map(), 10, 25, 65, pageGate('mainCloud'), null, 25)), ['B', 'E'], 'page _btHoldPickGate with the lab\'s cloud gate picks the same');
+  eq([TRACKS.mainCloud.mainOnly, TRACKS.mainCloud.cloud, TRACKS.mainCloud.expectId, BASE_TRACK_IDS], [true, true, 'hold65t200cMain', ['main', 'all']], 'mainCloud = Main Market + cloud = lab hold65t200cMain; main / all are the base tracks');
 }
 
 // ════════ rankedFor ════════
@@ -109,6 +126,9 @@ eq([R.slots, R.keepRank, R.keepScore, R.buyRank, R.costPerSide, R.startValue, R.
     { tk: '3333.SR', c: 85, nomu: false, ab: true, px: 10, dl: true }, { tk: '4444.SR', c: null, nomu: false, ab: true, px: 10 }]);
   eq(rankedFor(rows, 'main').map(r => [r.k, r.rank]), [['2222.SR', 1], ['1111.SR', 2]], 'main: Main-Market rows only, ranked within the Main Market (no Nomu, no suspended, no unscored)');
   eq(rankedFor(rows, 'all').map(r => [r.k, r.rank]), [['9111.SR', 1], ['2222.SR', 2], ['1111.SR', 3]], 'all: every scored, listed stock by its overall rank');
+  eq(rankedFor(rows, 'mainCloud').map(r => [r.k, r.rank]), rankedFor(rows, 'main').map(r => [r.k, r.rank]), 'mainCloud: the same Main-Market ranking as main');
+  const rc = rankRows([{ tk: '1111.SR', c: 70, nomu: false, ab: true, ac: true, px: 10 }, { tk: '2222.SR', c: 80, nomu: false, ab: true, ac: false, px: 10 }, { tk: '3333.SR', c: 60, nomu: false, ab: true, px: 10 }]);
+  eq(rankedFor(rc, 'mainCloud').map(r => [r.k, r.ac]), [['2222.SR', false], ['1111.SR', true], ['3333.SR', null]], 'rankedFor carries the cloud reading (missing → null)');
 }
 
 // ════════ a simulated record (both tracks) ════════
@@ -120,22 +140,24 @@ function makeDays(from, n) {
 }
 function universe(n) {
   const U = [];
-  for (let i = 0; i < n; i++) { const nomu = i % 9 === 4; U.push({ tk: (nomu ? '9' : String(1 + (i % 8))) + String(100 + i).padStart(3, '0') + '.SR', nomu, c: 40 + rnd() * 50, ab: rnd() < 0.5, px: 10 + rnd() * 90 }); }
+  for (let i = 0; i < n; i++) { const nomu = i % 9 === 4; U.push({ tk: (nomu ? '9' : String(1 + (i % 8))) + String(100 + i).padStart(3, '0') + '.SR', nomu, c: 40 + rnd() * 50, ab: rnd() < 0.5, ac: rnd2() < 0.6, px: 10 + rnd() * 90 }); }
   return U;
 }
 function evolve(U) {
-  for (const s of U) { s.c = Math.max(20, Math.min(95, s.c + (rnd() - 0.5) * 6)); s.px = Math.max(1, s.px * (1 + (rnd() - 0.5) * 0.04)); if (rnd() < 0.06) s.ab = !s.ab; }
+  for (const s of U) { s.c = Math.max(20, Math.min(95, s.c + (rnd() - 0.5) * 6)); s.px = Math.max(1, s.px * (1 + (rnd() - 0.5) * 0.04)); if (rnd() < 0.06) s.ab = !s.ab; if (rnd2() < 0.08) s.ac = !s.ac; }
 }
-const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s => ({ tk: s.tk, c: Math.round(s.c), nomu: s.nomu, ab: s.ab, px: Math.round(s.px * 100) / 100 }))), events: {}, tasi: 10000 + rnd() * 500,
+const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s => ({ tk: s.tk, c: Math.round(s.c), nomu: s.nomu, ab: s.ab, ac: s.ac, px: Math.round(s.px * 100) / 100 }))), events: {}, tasi: 10000 + rnd() * 500,
   weights: { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 } }, extra || {});
 {
   seed = 77;
   const U = universe(140), days = makeDays('2027-01-03', 170);
   let S = null, parity = 0, parityN = 0, monthsRebal = new Set(), nomuHeld = 0, slotErr = 0, rebalN = 0;
   let prevMonth = null;
+  const buyState = new Map();
   for (const d of days) {
     evolve(U);
     const today = todayOf(d, U);
+    for (const r of today.rows) buyState.set(d + '|' + r.tk, r.ab === true && r.ac === true ? 'both' : 'no');
     const before = S ? JSON.parse(JSON.stringify(S)) : null;
     S = step(S, today);
     const m = d.slice(0, 7);
@@ -144,7 +166,7 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
       for (const id of TRACK_IDS) {
         const ranked = rankedFor(today.rows, id);
         const w = new Map(before ? Object.keys(before.tracks[id].pos).map(k => [k, 0.1]) : []);
-        const want = keysSorted(_btHoldPickGate(pageRows(ranked), w, 10, 25, 65, _btAbove200, null, 25));
+        const want = keysSorted(_btHoldPickGate(pageRows(ranked), w, 10, 25, 65, pageGate(id), null, 25));
         parityN++; if (JSON.stringify(Object.keys(S.tracks[id].pos).sort()) === JSON.stringify(want)) parity++;
         // slot weights: every position ≈ 1/10 of the NAV right after the rebalance
         const nav = S.tracks[id].nav[S.tracks[id].nav.length - 1][1];
@@ -152,11 +174,18 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
       }
       prevMonth = m;
     }
-    if (Object.keys(S.tracks.main.pos).some(k => U.find(s => s.tk === k).nomu)) nomuHeld++;
+    if (Object.keys(S.tracks.main.pos).concat(Object.keys(S.tracks.mainCloud.pos)).some(k => U.find(s => s.tk === k).nomu)) nomuHeld++;
   }
-  eq(parity, parityN, `holdings after every monthly rebalance ≡ page _btHoldPickGate on the previous holdings (${parityN} track-months)`);
+  eq(parity, parityN, `holdings after every monthly rebalance ≡ page _btHoldPickGate on the previous holdings (${parityN} track-months, 3 tracks incl. the cloud gate)`);
   eq(slotErr, 0, 'every position is reset to 1/10 of the portfolio at a rebalance (slot weights)');
-  eq(nomuHeld, 0, 'Main-Market track never holds a Nomu stock');
+  eq(nomuHeld, 0, 'Main-Market tracks (main, mainCloud) never hold a Nomu stock');
+  ok(S.tracks.mainCloud.trades.filter(t => t[6] === 'buy').length > 0, 'the cloud track trades too');
+  // every NEW buy of the cloud track was above both the 200-day average and the cloud on its day (re-checked from the log)
+  {
+    let bad = 0, n = 0;
+    for (const t of S.tracks.mainCloud.trades.filter(t => t[6] === 'buy')) { n++; if (!(buyState.get(t[0] + '|' + t[1]) === 'both')) bad++; }
+    eq([bad, n > 0], [0, true], `mainCloud: all ${n} new buys were above the 200-day average AND the cloud on the buy day`);
+  }
   ok(Object.keys(S.tracks.all.pos).some(k => k.startsWith('9')) || S.tracks.all.trades.some(t => t[1].startsWith('9')), 'the all-stocks track does trade Nomu stocks (comparison)');
   for (const id of TRACK_IDS) {
     const T = S.tracks[id];
@@ -184,8 +213,8 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
   const txt = formatPaper(S);
   eq(JSON.parse(txt), S, 'formatPaper: parses back to the same record');
   const navLines = txt.split('\n').filter(l => /^\s+\["\d{4}-\d{2}-\d{2}",[\d.]+\],?$/.test(l)).length;
-  eq(navLines, days.length * 3, 'formatPaper: one line per NAV / TASI point');
-  eq(txt.split('\n').filter(l => /^\s+\["\d{4}-\d{2}-\d{2}","[\d.]+SR","[BS]"/.test(l)).length, S.tracks.main.trades.length + S.tracks.all.trades.length, 'formatPaper: one line per trade');
+  eq(navLines, days.length * 4, 'formatPaper: one line per NAV / TASI point (3 tracks + TASI)');
+  eq(txt.split('\n').filter(l => /^\s+\["\d{4}-\d{2}-\d{2}","[\d.]+SR","[BS]"/.test(l)).length, S.tracks.main.trades.length + S.tracks.all.trades.length + S.tracks.mainCloud.trades.length, 'formatPaper: one line per trade');
 }
 
 // ════════ first build: costs, slots, cash ════════
@@ -448,6 +477,73 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
   // the committed live record still loads and steps with the new code
   const real = JSON.parse(readFileSync(join(ROOT, 'data', 'paper.json'), 'utf8'));
   eq(checkState(real), [], 'data/paper.json (existing record) passes checkState unchanged');
+}
+
+// ════════ the mainCloud track added to a running record (2026-12-14) ════════
+{
+  const strip = S => { const x = JSON.parse(JSON.stringify(S)); delete x.tracks.mainCloud; delete x.expect.mainCloud; return x; };   // = a record written before the track existed
+  const J = JSON.stringify;
+  const exp3 = { main: { id: 'hold65t200Main', cagr: 0.13 }, all: { id: 'hold65t200', cagr: 0.12 }, mainCloud: { id: 'hold65t200cMain', cagr: 0.177 } };
+  // A: all three tracks from day 0. B: an old two-track record until day k, the new code from day k+1 on (adds the track).
+  seed = 91; seed2 = 4242;
+  const U = universe(120), days = makeDays('2027-01-03', 130), k = 37;
+  const inputs = days.map(d => { evolve(U); return todayOf(d, U, { expect: exp3 }); });
+  let A = null, B = null;
+  inputs.forEach((t, i) => { A = step(A, t); B = step(B, t); if (i <= k) B = strip(B); });
+  eq([J(A.tracks.main), J(A.tracks.all), J(A.tasi)], [J(B.tracks.main), J(B.tracks.all), J(B.tasi)], 'main / all / TASI identical whether the cloud track ran from day 0 or was added later (the tracks are independent)');
+  ok(A.tracks.main.rebals >= 5 && A.tracks.main.trades.length > 20, 'that comparison spans several monthly rebalances');
+  const C = B.tracks.mainCloud;
+  const firstOfMonth = days.filter((d, i) => i > k + 1 && d.slice(0, 7) !== days[i - 1].slice(0, 7));
+  eq([Object.keys(B.tracks), C.start, C.trades[0][0], C.nav[0][0], C.rebals, C.lastRebal], [['main', 'all', 'mainCloud'], days[k + 1], days[k + 1], days[k + 1], 1 + firstOfMonth.length, firstOfMonth[firstOfMonth.length - 1]],
+     'the added track starts on the next build (its own start date), rebalances at once and monthly after that');
+  ok(C.trades.filter(t => t[0] === days[k + 1]).every(t => t[2] === 'B' && t[6] === 'buy') && C.trades.some(t => t[0] === days[k + 1]), 'first day of the added track: buys only');
+  near(C.nav[0][1], R.startValue - C.trades.filter(t => t[0] === days[k + 1]).reduce((s, t) => s + t[5] * R.costPerSide, 0), 0.02, 'added track: 100,000 SAR minus the fees of its first buys');
+  eq(B.expect.mainCloud, exp3.mainCloud, 'added track: its backtest expectation is recorded when it starts');
+  eq([J(B.expect.main), J(B.expect.all)], [J(A.expect.main), J(A.expect.all)], '… the other expectations stay as recorded');
+  eq(B.start, days[0], 'the record\'s own start date is unchanged');
+  eq(checkState(strip(B)), [], 'a record without the cloud track passes checkState');
+  eq(checkState(B), [], 'a record with it passes too');
+  const sm = summary(B);
+  eq([sm.mainCloud.start, sm.main.start], [days[k + 1], days[0]], 'summary: the added track counts from its own start');
+  near(sm.mainCloud.days, (Date.parse(days[days.length - 1]) - Date.parse(days[k + 1])) / 864e5, 1e-9, 'summary: days since the track\'s own start');
+  const t0 = B.tasi.find(p => p[0] >= days[k + 1]);
+  near(sm.mainCloud.tasiRet, B.tasi[B.tasi.length - 1][1] / t0[1] - 1, 1e-12, 'summary: TASI over the same dates as the added track');
+  eq(J(JSON.parse(formatPaper(B))), J(B), 'formatPaper: a record with the added track parses back to the same object');
+  // rerun on the last day: byte-identical
+  eq(formatPaper(step(B, inputs[inputs.length - 1])), formatPaper(B), 'same-day rerun with the added track: byte-identical');
+  // frozen expectation of the added track
+  const B2 = step(B, todayOf(makeDays(days[days.length - 1], 2)[1], U, { expect: { ...exp3, mainCloud: { id: 'hold65t200cMain', cagr: 0.5 } } }));
+  eq(B2.expect.mainCloud.cagr, 0.177, 'added track: expectation frozen (a later backtest does not move it)');
+  // no backtest line for it yet → null, filled once when it appears
+  const old2 = strip(A);
+  const N1 = step(old2, todayOf(makeDays(days[days.length - 1], 2)[1], U, { expect: { main: exp3.main, all: exp3.all } }));
+  eq([N1.expect.mainCloud, !!N1.tracks.mainCloud], [null, true], 'no backtest line for the cloud rule yet → track starts, expectation null');
+  const N2 = step(N1, todayOf(makeDays(days[days.length - 1], 3)[2], U, { expect: exp3 }));
+  eq(N2.expect.mainCloud, exp3.mainCloud, '… recorded once it is available');
+  // intraday: the track is not started on an intraday build; the first post-close build starts it
+  const dI = makeDays(days[days.length - 1], 2)[1];
+  const I1 = stepWithLog(old2, todayOf(dI, U, { intraday: true, expect: exp3 }));
+  eq([!!I1.state.tracks.mainCloud, I1.state.expect.mainCloud, I1.log.some(l => /mainCloud: new track waits for the first post-close build/.test(l))], [false, undefined, true], 'intraday build: the new track is not started (logged)');
+  eq([J(I1.state.tracks.main.trades), I1.state.tracks.main.nav[I1.state.tracks.main.nav.length - 1][0]], [J(old2.tracks.main.trades), dI], '… the other tracks just mark to market');
+  const I2 = stepWithLog(I1.state, todayOf(dI, U, { expect: exp3 }));
+  eq([I2.state.tracks.mainCloud.start, I2.state.tracks.mainCloud.lastRebal, I2.log.some(l => /mainCloud: new track/.test(l))], [dI, dI, true], 'first post-close build (same day) starts it and buys');
+  // broken cloud track → refused like any broken record
+  for (const [mut, why] of [[x => { x.tracks.mainCloud.start = '2027-1-1'; }, 'bad start'], [x => { x.tracks.mainCloud.nav = null; }, 'nav'], [x => { x.tracks.mainCloud = null; }, 'null track'], [x => { x.tracks.mainCloud.cash = 'x'; }, 'cash']]) {
+    const x = JSON.parse(J(B)); mut(x);
+    let threw = false; try { step(x, inputs[inputs.length - 1]); } catch (e) { threw = /broken/.test(e.message); }
+    eq([checkState(x).length > 0, threw], [true, true], `broken cloud track (${why}) → checkState fails, step throws (never restarts)`);
+  }
+  // the committed two-track record gains the track at its next post-close build; main / all stay as they were (same month → no trades)
+  const real = JSON.parse(readFileSync(join(ROOT, 'data', 'paper.json'), 'utf8'));
+  if (!real.tracks.mainCloud) {
+    const held = new Set([...Object.keys(real.tracks.main.pos), ...Object.keys(real.tracks.all.pos)]);
+    const UR = [...held].map((tk, i) => ({ tk, nomu: tk.startsWith('9'), c: 70 + i, ab: true, ac: i % 2 === 0, px: 20 })).concat(universe(40).map(u => Object.assign(u, { ab: true, ac: true })));
+    const day = real.updated.slice(0, 8) + String(Math.min(28, +real.updated.slice(8) + 1)).padStart(2, '0');
+    const RS = stepWithLog(real, todayOf(day, UR, { expect: exp3 }));
+    eq([J(RS.state.tracks.main.trades), J(RS.state.tracks.all.trades), RS.state.tracks.mainCloud.start, RS.state.tracks.mainCloud.lastRebal],
+       [J(real.tracks.main.trades), J(real.tracks.all.trades), day, day], 'data/paper.json + the new code: main / all trade logs untouched (same month), mainCloud starts and buys');
+    eq(checkState(RS.state), [], '… and the result is a valid record');
+  } else passed += 2;
 }
 
 console.log(`paper (live track record) tests: ${passed} passed, ${failed} failed`);

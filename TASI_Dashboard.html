@@ -24984,8 +24984,10 @@ function _btDrawCharts(res) {
 // average, 10 equal slots reset monthly, empty slots in cash, 0.155 % per buy/sell, dividends as cash) with
 // the DEFAULT weights, from its start date on: every rule the owner adopted was chosen on past data — this
 // is the forward, out-of-sample check. Track `main` (Main Market only, ranks within the Main Market — the
-// lab's hold65t200Main) is the owner's; `all` (every stock, overall rank — hold65t200) is a comparison.
-// The backtest expectation (that lab line's CAGR) is recorded once at the start and never moved.
+// lab's hold65t200Main) is the owner's; `all` (every stock, overall rank — hold65t200) is a comparison;
+// `mainCloud` (added 2026-12-14, carries its own `start`) = the Main-Market rule with the card's optional "200-day +
+// cloud" buy check (lab hold65t200cMain) — shown as a third track; the card line follows it in 'entryCloud' mode.
+// The backtest expectation (that lab line's CAGR) is recorded once per track at its start and never moved.
 // Shown in the 🧪 Backtest panel's 📈 Live tab (_paperLiveHTML / _paperDrawChart) and as one line on the
 // Strategy card (_paperCardLine). Public data only — no portfolio information. A missing file (before the
 // first server run) is normal.
@@ -24995,6 +24997,7 @@ Object.assign(TIPS, {
   paper_tasi: 'TASI since the record started, plus its dividends: the index itself excludes dividends, the paper portfolio includes them, so the index level is grown by the market\'s current dividend yield (cap-weighted, the same figure the portfolio benchmark uses). "Ahead / behind" = the rule\'s return minus this.',
   paper_exp: 'Expected path: the backtest of exactly this rule (strategy lab line) compounded from the start date. Recorded once when the live record started — later backtests do not move it. The backtest picked its thresholds on past data, so expect less.',
   paper_ann: 'Annualised return (CAGR) since the start. Shown only after 3 months — before that, a yearly figure blows tiny moves up into huge numbers.',
+  paper_cloud: 'The same Main-Market rule with the Strategy card\'s optional "200-day + cloud" setting: a new buy must also be above its Ichimoku cloud (keep rule unchanged; slots with no such stock wait in cash). This track was added later, so it has its own start date and covers a shorter period than the main record — compare it with TASI over its own dates, not with the main record\'s return since its earlier start.',
 });
 let _paperState = { loaded: false, loading: false, data: null, err: null, at: 0 };
 const _PAPER_RELOAD_MS = 10 * 60 * 1000;
@@ -25027,15 +25030,16 @@ const _paperDay = s => Date.parse(s + 'T00:00:00Z');
 // Headline numbers of one track (pure): value, return, days, annualised (≥ 91 days only), max drawdown,
 // TASI over the same dates, the expected value from the recorded backtest CAGR.
 function _paperStats(P, id) {
-  const T = P && P.tracks && P.tracks[id]; if (!T || !T.nav.length) return null;
+  const T = P && P.tracks && P.tracks[id]; if (!T || !Array.isArray(T.nav) || !T.nav.length) return null;
   const start = (P.rule && P.rule.startValue) || 100000, last = T.nav[T.nav.length - 1];
-  const days = (_paperDay(last[0]) - _paperDay(P.start)) / 864e5;
+  const day0 = _paperTrackStart(P, T);   // a track added later (mainCloud) counts from its own start
+  const days = (_paperDay(last[0]) - _paperDay(day0)) / 864e5;
   let peak = -Infinity, dd = 0; for (const [, v] of T.nav) { peak = Math.max(peak, v); dd = Math.max(dd, 1 - v / peak); }
-  const t0 = P.tasi.find(p => p[0] >= P.start), t1 = P.tasi[P.tasi.length - 1];
+  const t0 = P.tasi.find(p => p[0] >= day0), t1 = P.tasi[P.tasi.length - 1];
   const ex = P.expect && P.expect[id];
   const ret = last[1] / start - 1;
   const pos = Object.entries(T.pos || {});
-  return { value: last[1], date: last[0], ret, days, ann: days >= 91 ? Math.pow(last[1] / start, 365.25 / days) - 1 : null, maxDD: dd,
+  return { value: last[1], date: last[0], start: day0, ret, days, ann: days >= 91 ? Math.pow(last[1] / start, 365.25 / days) - 1 : null, maxDD: dd,
     tasiRet: t0 && t1 && t0[1] > 0 ? t1[1] / t0[1] - 1 : null, exp: ex && typeof ex.cagr === 'number' ? ex : null,
     expRet: ex && typeof ex.cagr === 'number' ? Math.pow(1 + ex.cagr, days / 365.25) - 1 : null,
     divs: (T.divs || []).reduce((s, d) => s + (+d[4] || 0), 0), fees: +T.fees || 0, nPos: pos.length,
@@ -25047,6 +25051,8 @@ function _paperStats(P, id) {
 // rule written down IN ADVANCE: review the rule if it trails TASI + dividends by more than 12 percentage points over the
 // last 12 months, or by more than 10 over the last 24 months. Checked only once that much history exists.
 const _PAPER_STOP = [{ months: 12, limit: -0.12 }, { months: 24, limit: -0.10 }];
+// Day 0 of a track: its own `start` (a track added to a running record) else the record's.
+function _paperTrackStart(P, T) { return T && /^\d{4}-\d{2}-\d{2}$/.test(T.start || '') ? T.start : P.start; }
 function _paperVsTasiTR(P, T, start) {
   let y = 0.035; try { const r = _pv3TasiYieldNow(); if (r && Number.isFinite(r.y)) y = r.y; } catch (e) {}
   const nav = T.nav || [], tasi = P.tasi || [];
@@ -25058,9 +25064,10 @@ function _paperVsTasiTR(P, T, start) {
     const tr = (t1[1] / t0[1]) * Math.pow(1 + y, yrs) - 1, rr = n1[1] / n0[1] - 1;
     return { rule: rr, tasiTR: tr, excess: rr - tr };
   };
-  const all = win(P.start);
-  const lastDay = nav.length ? nav[nav.length - 1][0] : P.start;
-  const startMs = _paperDay(P.start), lastMs = _paperDay(lastDay);
+  const day0 = _paperTrackStart(P, T);
+  const all = win(day0);
+  const lastDay = nav.length ? nav[nav.length - 1][0] : day0;
+  const startMs = _paperDay(day0), lastMs = _paperDay(lastDay);
   const stop = _PAPER_STOP.map(r => {
     const fromMs = lastMs - r.months * 30.4375 * 864e5;
     if (fromMs < startMs) return Object.assign({ ready: false, from: new Date(startMs + r.months * 30.4375 * 864e5).toISOString().slice(0, 10) }, r);
@@ -25081,14 +25088,17 @@ function _paperName(tk) {
   return d && d.name ? d.name : '';
 }
 const _PAPER_WHY = { buy: 'new position', reset: 'resized to 1/10', rank: 'out of the top 25', score: 'score below 65', 'rank+score': 'out of the top 25 & score below 65', gone: 'no score / rank', over: 'more than 10 viable' };
-// One line for the 📋 Strategy card (deep link to the Live tab). '' while nothing is loaded.
+// One line for the 📋 Strategy card (deep link to the Live tab). '' while nothing is loaded. With the card's
+// "200-day + cloud" setting ('entryCloud') the line follows that rule's own track (mainCloud), else the main one.
 function _paperCardLine(TS) {
   if (!_paperState.loaded) { if (!_paperState.loading) setTimeout(() => _paperLoad(), 0); return ''; }
+  let cloud = false; try { cloud = _stratCfg().trend === 'entryCloud'; } catch (e) {}
+  const id = cloud ? 'mainCloud' : 'main', what = cloud ? 'Main Market + cloud rule' : 'Main Market rule';
   const P = _paperState.data, link = `<a href="#" onclick="event.preventDefault();showBacktestPanel('live')" style="color:var(--acc)">Live tab</a>`;
-  if (!P) return `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">📈 Live record (Main Market rule): starts with the next server update — a paper portfolio that follows this rule forward, day by day (${link}).</div>`;
-  const s = _paperStats(P, 'main'); if (!s) return '';
+  if (!P || (cloud && !(P.tracks && P.tracks.mainCloud))) return `<div style="${TS};color:var(--tx3);margin-top:6px;overflow-wrap:anywhere">📈 Live record (${what}): starts with the next server update — a paper portfolio that follows this rule forward, day by day (${link}).</div>`;
+  const s = _paperStats(P, id); if (!s) return '';
   const col = x => x == null ? 'var(--tx3)' : x >= 0 ? 'var(--green)' : 'var(--red)';
-  return `<div style="${TS};color:var(--tx2);margin-top:6px;overflow-wrap:anywhere">📈 <b>Live record</b> (Main Market rule) since ${escapeHTML(P.start)}: <b style="color:${col(s.ret)}">${_atPct(s.ret, 1)}</b> vs TASI <span style="color:${col(s.tasiRet)}">${_atPct(s.tasiRet, 1)}</span>${s.days < 180 ? ' <span style="color:var(--tx3)">(too early to judge — mostly noise before 6–12 months)</span>' : ''} · ${link}</div>`;
+  return `<div style="${TS};color:var(--tx2);margin-top:6px;overflow-wrap:anywhere">📈 <b>Live record</b> (${what}) since ${escapeHTML(s.start)}: <b style="color:${col(s.ret)}">${_atPct(s.ret, 1)}</b> vs TASI <span style="color:${col(s.tasiRet)}">${_atPct(s.tasiRet, 1)}</span>${s.days < 180 ? ' <span style="color:var(--tx3)">(too early to judge — mostly noise before 6–12 months)</span>' : ''} · ${link}</div>`;
 }
 // The 📈 Live tab (wrapper id bt-live → re-rendered in place when the file loads).
 function _paperLiveHTML() {
@@ -25121,8 +25131,9 @@ function _paperLiveInner() {
       : 'The live record has not started yet. The server starts it with its next signals update (after every market-data run): a paper portfolio of 100,000 SAR that follows the 📋 Strategy card\'s default rule for the <b>Main Market</b> from that day on, with that day\'s scores and prices — the honest, forward test of rules chosen on past data. One point per trading day after that.';
     return head + `<div class="bt-note">${msg}</div>`;
   }
-  const s = _paperStats(P, 'main'), a = _paperStats(P, 'all');
+  const s = _paperStats(P, 'main'), a = _paperStats(P, 'all'), cl = _paperStats(P, 'mainCloud');
   if (!s) return head + '<div class="bt-note">The live record has no points yet.</div>';
+  let cloudMode = false; try { cloudMode = _stratCfg().trend === 'entryCloud'; } catch (e) {}
   const R = P.rule || {}, Tm = P.tracks.main;
   const pc = (x, dp) => _btP(x, dp == null ? 1 : dp);
   const sar = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(v).toLocaleString('en-US') : '—';
@@ -25142,10 +25153,11 @@ function _paperLiveInner() {
     <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)}) — recorded at the start` : 'no backtest line recorded'}${lx ? `<br>latest backtest: ${pc(lx.cagr)}/yr${lx.h2 != null ? ` (2nd half ${pc(lx.h2)})` : ''}` : ''}</div></div>
     <div class="bt-card"><div class="bt-cl">Worst fall</div><div class="bt-cv">${s.maxDD > 0 ? '−' + _btP(s.maxDD, 1, false) : '0%'}</div><div class="bt-cs">from a peak, daily values${ex && ex.maxDD != null ? ` · backtest −${_btP(ex.maxDD, 0, false)}` : ''}</div></div>
     <div class="bt-card"><div class="bt-cl">All stocks (comparison)</div><div class="bt-cv" style="color:${_btCol(a && a.ret)}">${a ? pc(a.ret) : '—'}</div><div class="bt-cs">same rule incl. Nomu · overall rank</div></div>
+    <div class="bt-card" ${T('paper_cloud')}><div class="bt-cl">Main + cloud (option)</div>${cl ? `<div class="bt-cv" style="color:${_btCol(cl.ret)}">${pc(cl.ret)}</div><div class="bt-cs">since ${escapeHTML(cl.start)} (started later) · TASI ${pc(cl.tasiRet)} over the same days</div>` : `<div class="bt-cv" style="font-size:13px;color:var(--tx3)">not started</div><div class="bt-cs">starts with the next server update</div>`}</div>
   </div>`;
   h += `<div class="bt-sec">Value since the start</div>
     <div style="position:relative;height:220px"><canvas id="bt-paper"></canvas></div>
-    <div class="bt-small xn">Return since ${escapeHTML(P.start)} in % (tap a point for SAR). Main Market rule (bold) vs the TASI index${ex ? `, the backtest's ${pc(ex.cagr)}/yr path (dashed; recorded ${escapeHTML(String(ex.asOf || P.start).slice(0, 10))}, data ${escapeHTML(ex.from || '?')} → ${escapeHTML(ex.to || '?')})` : ''} and the all-stocks version (thin). One point per trading day${M1 ? ' — the line grows from here' : ''}.</div>`;
+    <div class="bt-small xn">Return since ${escapeHTML(P.start)} in % (tap a point for SAR). Main Market rule (bold) vs the TASI index${ex ? `, the backtest's ${pc(ex.cagr)}/yr path (dashed; recorded ${escapeHTML(String(ex.asOf || P.start).slice(0, 10))}, data ${escapeHTML(ex.from || '?')} → ${escapeHTML(ex.to || '?')})` : ''} and the all-stocks version (thin)${cl ? `; the Main + cloud version (thin blue) started later, on ${escapeHTML(cl.start)}, so its line starts at about 0% there and shows its return since then` : ''}. One point per trading day${M1 ? ' — the line grows from here' : ''}.</div>`;
   // holdings
   const pos = Object.entries(Tm.pos || {}).map(([tk, p]) => ({ tk, p, v: p.sh * p.px })).sort((x, y) => y.v - x.v);
   const rows = pos.map(({ tk, p, v }) => {
@@ -25177,10 +25189,28 @@ function _paperLiveInner() {
     h += `<details style="margin-top:10px"><summary>All stocks incl. Nomu (comparison): ${pc(a.ret)}${a.ann != null ? `, ${pc(a.ann)}/yr` : ''} · ${a.nPos} positions${a.cashSlots ? `, ${a.cashSlots} slot(s) in cash` : ''}</summary>
       <div class="bt-note xn2">The same rule on every stock with the overall rank (Nomu included — thinly traded, so real fills would be harder). ${ea ? `Backtest ${pc(ea.cagr)}/yr (2nd half ${pc(ea.h2)}).` : ''} Holds: ${Object.keys(Ta.pos || {}).map(tk => escapeHTML(tk.replace('.SR', ''))).join(', ') || '—'} · ${(Ta.trades || []).length} trades · dividends ${sar(a.divs)} SAR · costs ${sar(a.fees)} SAR.</div></details>`;
   }
+  h += _paperCloudHTML(P, cl, cloudMode, pc, sar);
   h += `<div class="bt-small xn" style="margin-top:8px">Updated ${escapeHTML(P.updated || s.date)} by the server (data/paper.json, public — no portfolio of yours is involved). Paper trades at each day's snapshot price, fractional shares; real fills, slippage and taxes differ. Rules-based, no AI — not investment advice.</div>`;
   return h;
 }
-// NAV chart of the Live tab (Main rule, TASI rebased, backtest path, all-stocks). Retries until Chart.js is
+// The Main Market + cloud track (mainCloud — the card's optional "200-day + cloud" setting, lab hold65t200cMain): its own
+// start date, return vs TASI over its own days, frozen backtest expectation, holdings, trades. Open when the card uses it.
+function _paperCloudHTML(P, c, open, pc, sar) {
+  const Tc = P.tracks && P.tracks.mainCloud;
+  if (!Tc || !c) return `<details style="margin-top:10px"${open ? ' open' : ''}><summary>Main Market + cloud (the optional setting): not started yet</summary>
+    <div class="bt-note xn2">A third paper portfolio follows the Strategy card's optional <b>"200-day + cloud"</b> setting (a new buy must also be above its Ichimoku cloud). It starts with the next server update, with 100,000 SAR and that day's scores and prices — later than the main record, so it will cover a shorter period.</div></details>`;
+  const R = P.rule || {}, ec = c.exp;
+  const pos = Object.entries(Tc.pos || {}).map(([tk, p]) => ({ tk, p, v: p.sh * p.px })).sort((x, y) => y.v - x.v);
+  const rows = pos.map(({ tk, p, v }) => {
+    const g = p.cost > 0 ? v / p.cost - 1 : null, nm = _paperName(tk);
+    return `<tr><td><span onclick="openModalByTicker(${_jsArg(tk)})" style="cursor:pointer;color:var(--tx)">${escapeHTML(tk.replace('.SR', ''))}</span>${nm ? ` <span style="color:var(--tx3)" title="${escapeHTML(nm)}">${escapeHTML(_pv3Trunc(nm, 20))}</span>` : ''}${p.stale ? ' <span class="bt-chip" style="color:var(--amb);border-color:var(--amb)">⚠ no price</span>' : ''}</td><td>${(v / c.value * 100).toFixed(1)}%</td><td style="color:${_btCol(g)}">${pc(g)}</td><td>${escapeHTML(p.d0 || '—')}</td></tr>`;
+  }).join('');
+  return `<details style="margin-top:10px"${open ? ' open' : ''}><summary>Main Market + cloud (the optional setting): ${pc(c.ret)} since ${escapeHTML(c.start)}${c.ann != null ? `, ${pc(c.ann)}/yr` : ''} · ${c.nPos} positions${c.cashSlots ? `, ${c.cashSlots} slot(s) in cash` : ''}</summary>
+    <div class="bt-note xn2">The same Main-Market rule with the Strategy card's optional <b>"200-day + cloud"</b> setting: a new buy must be in the top ${R.buyRank || 25}, above its 200-day average <i>and</i> above its Ichimoku cloud; the keep rule is the same; a slot with no such stock waits in cash. This track was added on <b>${escapeHTML(c.start)}</b>, later than the main record (${escapeHTML(P.start)}), so it covers fewer days — compare it with TASI over its own days (${pc(c.tasiRet)}; + dividends ${c.tasiTR != null ? pc(c.tasiTR) : '—'}), not with the main record's return. ${ec ? `Backtest ${pc(ec.cagr)}/yr (2nd half ${pc(ec.h2)}${ec.maxDD != null ? `, worst fall −${_btP(ec.maxDD, 0, false)}` : ''}) — recorded when this track started.` : 'No backtest line was recorded for it yet.'}${c.days < 180 ? ' Too early to judge — mostly noise before 6–12 months.' : ''}</div>
+    ${rows ? `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Stock</th><th>Weight</th><th>Gain</th><th>Held since</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="bt-note">No stocks held — every slot is in cash.</div>'}
+    <div class="bt-small" style="margin-top:4px">${c.cashSlots ? `💵 ${c.cashSlots} slot${c.cashSlots === 1 ? '' : 's'} in cash (${sar(c.cash)} SAR). ` : `Cash ${sar(c.cash)} SAR. `}Last rebalance <b>${escapeHTML(Tc.lastRebal || '—')}</b> · ${(Tc.trades || []).length} trades · dividends ${sar(c.divs)} SAR · costs ${sar(c.fees)} SAR · worst fall ${c.maxDD > 0 ? '−' + _btP(c.maxDD, 1, false) : '0%'}.</div></details>`;
+}
+// NAV chart of the Live tab (Main rule, TASI rebased, backtest path, all-stocks, Main + cloud). Retries until Chart.js is
 // there; lives in _btCharts (destroyed / resized with the panel's other charts).
 function _paperDrawChart() {
   const cv = document.getElementById('bt-paper'), P = _paperState.data;
@@ -25190,10 +25220,10 @@ function _paperDrawChart() {
   if (_btCharts.paper) { try { _btCharts.paper.destroy(); } catch (e) {} delete _btCharts.paper; }
   const light = document.body.classList.contains('light');
   const tick = light ? '#555' : '#9aa', grid = light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
-  const M = P.tracks.main.nav, A = P.tracks.all ? P.tracks.all.nav : [], start = (P.rule && P.rule.startValue) || 100000;
+  const M = P.tracks.main.nav, A = P.tracks.all ? P.tracks.all.nav : [], CL = P.tracks.mainCloud && Array.isArray(P.tracks.mainCloud.nav) ? P.tracks.mainCloud.nav : [], start = (P.rule && P.rule.startValue) || 100000;
   const labels = M.map(p => p[0]);
   const tasiBy = new Map(P.tasi.map(p => [p[0], p[1]])), t0 = (P.tasi.find(p => p[0] >= P.start) || [])[1];
-  const allBy = new Map(A.map(p => [p[0], p[1]]));
+  const allBy = new Map(A.map(p => [p[0], p[1]])), clBy = new Map(CL.map(p => [p[0], p[1]]));
   const ex = P.expect && P.expect.main && typeof P.expect.main.cagr === 'number' ? P.expect.main.cagr : null;
   const ds = (label, data, color, extra) => Object.assign({ label, data, borderColor: color, backgroundColor: color, borderWidth: 1.6, pointRadius: labels.length < 3 ? 3 : 0, pointHitRadius: 6, tension: 0.1, spanGaps: true }, extra || {});
   // % since the start (lines of different kinds compare directly; the tooltip adds the SAR value)
@@ -25202,6 +25232,8 @@ function _paperDrawChart() {
   if (t0 > 0) sets.push(ds('TASI', labels.map(d => tasiBy.has(d) ? pc(start * tasiBy.get(d) / t0) : null), light ? '#64748b' : '#8a9ab5'));
   if (ex != null) sets.push(ds('Backtest path', labels.map(d => pc(start * Math.pow(1 + ex, (_paperDay(d) - _paperDay(P.start)) / 864e5 / 365.25))), '#a855f7', { borderDash: [5, 4], borderWidth: 1.4, pointRadius: 0 }));
   if (A.length) sets.push(ds('All stocks', labels.map(d => allBy.has(d) ? pc(allBy.get(d)) : null), '#f59e0b', { borderWidth: 1, pointRadius: 0 }));
+  // the cloud track started later: its own % since its start (null before it) — the caption says so
+  if (CL.length) sets.push(ds('Main + cloud', labels.map(d => clBy.has(d) ? pc(clBy.get(d)) : null), '#38bdf8', { borderWidth: 1.2, pointRadius: CL.length < 3 ? 3 : 0 }));
   _btCharts.paper = new Chart(cv, {
     type: 'line', data: { labels, datasets: sets },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
@@ -26297,7 +26329,9 @@ const _APP_RULES = [
   ['myTop25Out', 'Left the top 25 (sell hint) — my stocks'], ['myFv', 'Fair-value upside above +30% — my stocks'],
   ['anyStrongBuy', 'Any stock turned STRONG BUY'], ['anyTop25In', 'Any stock entered the top 25'],
   ['trendUp', '📈 A top-25 stock moved back above its 200-day average (a buy candidate under the uptrend rule)'],
-  ['myTrendDown', '📉 Fell below its 200-day average — my stocks'], ['assets', 'Gold / Bitcoin radar zone changed']];
+  ['myTrendDown', '📉 Fell below its 200-day average — my stocks'],
+  ['cloudUp', '☁ A top-25 stock above its 200-day average moved above its cloud (only with the Strategy card\'s "200-day + cloud" setting)'],
+  ['assets', 'Gold / Bitcoin radar zone changed']];
 // Dates in the alerts list in the dashboard's usual YYYY-MM-DD form (+ HH:MM for the last check), this device's clock.
 function _appWhen(t, dateOnly) {
   const d = new Date(t); if (!isFinite(d)) return '';
@@ -26338,7 +26372,9 @@ async function _appRenderSettings() {
      + '<br>Your list: ' + L.myTickers.length + ' stocks (holdings + ★ watchlist)' + (L.myAssets.gold ? ' + gold' : '') + (L.myAssets.btc ? ' + Bitcoin ETF' : '') + ' — kept on this device only.</div>';
   const R = (P && P.rules) || {};
   h += '<div style="margin:8px 0 4px;display:grid;gap:4px">' + _APP_RULES.map(function (r) {
-    return '<label style="font-size:10px;color:var(--tx2);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ' + (R[r[0]] ? 'checked ' : '') + 'onchange="_appRule(\'' + r[0] + '\',this.checked)"> ' + r[1] + '</label>';
+    // the cloud rule only fires with the Strategy card's "200-day + cloud" setting (prefs.trendMode, synced from the card)
+    const idle = r[0] === 'cloudUp' && !(P && P.trendMode === 'entryCloud') ? ' <span style="color:var(--tx3)">— not active now: your Strategy card uses ' + (P && P.trendMode === 'off' ? 'no trend check' : 'the 200-day rule only') + '</span>' : '';
+    return '<label style="font-size:10px;color:var(--tx2);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ' + (R[r[0]] ? 'checked ' : '') + 'onchange="_appRule(\'' + r[0] + '\',this.checked)"> <span>' + r[1] + idle + '</span></label>';
   }).join('') + '</div>';
   if (log.length) {
     h += '<div style="font-family:var(--mono);font-size:9px;color:var(--acc);margin-top:8px">RECENT ALERTS</div><div style="max-height:220px;overflow:auto">' + log.slice(0, 20).map(function (a) {

@@ -21,7 +21,7 @@ function extractFunction(name) {
 const ctx = vm.createContext({ _pv3TasiYieldNow: () => ({ y: 0.04 }) });
 vm.runInContext(html.match(/const _PAPER_STOP = [^\n]*/)[0].replace('const ', 'var '), ctx);
 vm.runInContext(html.match(/const _paperDay = [^\n]*/)[0].replace('const ', 'var '), ctx);
-for (const fn of ['_paperVsTasiTR', '_paperStats']) vm.runInContext(extractFunction(fn), ctx);
+for (const fn of ['_paperTrackStart', '_paperVsTasiTR', '_paperStats']) vm.runInContext(extractFunction(fn), ctx);
 const { _paperStats } = ctx;
 
 // daily points from start for `days` days; rule grows at `ra`/yr, TASI price at `ta`/yr
@@ -46,6 +46,17 @@ const rec = (n, ra, ta) => {
 {
   const s = _paperStats(rec(800, 0.06, 0.00), 'main');
   eq([s.stop[0].hit, s.stop[1].hit, s.stop[1].ready], [false, false, true], 'ahead of TASI + dividends → no stop over 12 or 24 months');
+}
+{
+  // a track added later (mainCloud, own `start`): days, TASI and the stop-rule windows count from ITS start
+  const P = rec(400, 0.05, 0.02), D = P.tracks.main.nav.map(p => p[0]), k = 100;
+  P.tracks.mainCloud = { start: D[k], nav: D.slice(k).map((d, i) => [d, 100000 * Math.pow(1.10, i / 365.25)]), pos: {}, divs: [], fees: 0, cash: 0 };
+  const c = _paperStats(P, 'mainCloud'), m = _paperStats(P, 'main');
+  eq([c.start, m.start, Math.round(c.days), Math.round(m.days)], [D[k], '2026-12-03', 400 - k, 400], 'later track: its own start date and day count (main unchanged)');
+  near(c.tasiRet, P.tasi[400][1] / P.tasi[k][1] - 1, 1e-12, 'later track: TASI over its own dates');
+  near(c.ret, Math.pow(1.10, (400 - k) / 365.25) - 1, 1e-9, 'later track: return since its own start');
+  eq([c.stop[0].ready, c.stop[0].from, m.stop[0].ready], [false, new Date(Date.parse(D[k] + 'T00:00:00Z') + 12 * 30.4375 * 864e5).toISOString().slice(0, 10), true], 'later track: the 12-month check waits for 12 months of ITS history');
+  eq(_paperStats({ ...P, tracks: { main: P.tracks.main } }, 'mainCloud'), null, 'record without the track → null (nothing shown)');
 }
 console.log(`paper view tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 98 + tests/app_alerts.test.mjs 57 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 165 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 12 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
   Both run in CI. Browser smoke: serve repo (python3 -m http.server), Playwright Chromium, route
   `**/chart.js@4.4.1/**` to a local Chart.js (CDN blocked in sandbox); give parallel agents distinct ports.
@@ -1503,7 +1503,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   plotted at m + 26 → length n + 26; a[n−1]/b[n−1] = `_cloudOf` spans; every past day = the rule's reading that day — tested), computed on the
   full series before the range cut, main chart labels extended by `_chartFutureLabels` (Sun–Thu, holidays unknown; tooltip "≈ … (cloud
   ahead)"), datasets "Cloud 9/26" + "Cloud 52" with fill {target '-1', above red, below green}; sub-charts unchanged. ALERTS unchanged:
-  app treats 'entryCloud' like 'entry' (trendUp alert = 200-day only; guide says check the card) — follow-up if wanted: `cl` field in
+  app treats 'entryCloud' like 'entry' (trendUp alert = 200-day only; guide says check the card) [→ DONE by the 2026-12-14 CLOUD IN ALERTS entry below] — follow-up if wanted: `cl` field in
   signals.json + waitNote for entryCloud (sw CACHE bump). Tests backtest.test 443 → 467 (hand-computed spans, strict top, 78-close null,
   live/clone PIT, factor, chart lines = rule reading every day, card ≡ `_btHoldPickGate` with both gates on 40 random portfolios, cloudOf hook,
   holdings never sold for the cloud, entry ignores cloud). Smoke 390 px (scratch lose/cloud_smoke*.cjs, made-up portfolio): card buys all above
@@ -1545,3 +1545,42 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   2026-10-22, 200-day since 2026-11-12). Recommendation: gold — no rule; keep "No timing evidence — hold a steady share". Bitcoin — OFFERED an
   info-only radar line (200-day + cloud state + this evidence), no score change; owner decision. Note: the page's `_btIdxAt` reads ms values
   < 1e12 (dates before 2001-09-09) as seconds — harmless in the dashboard (gold model decisions start 2008); the lab uses its own search.
+- 2026-12-14 (agent branch, NOT deployed — no V bump / changelog / sw.js CACHE bump / guide version line; coordinator merges) CLOUD IN
+  ALERTS + A LIVE RECORD FOR THE CLOUD RULE. (1) FEED: build_signals reads the page's own `_cloud(d)` → per stock `ct` (price vs cloud top %,
+  0.1) + `ac` (strict above; both omitted without a reading); validation: ≥ 150 readings, ac true ⇒ ct ≥ −0.05 / false ⇒ ≤ 0.05, every stock
+  with a 200-day reading must have a cloud reading; log line "cloud: x above / y under … N of the top 25 (Main top 25: M) above the 200-day
+  average AND the cloud". signals_diff: event `cloud` {dir, from, to, r} (ac flipped, both known; 'up' only rank ≤ 25 now AND ab === true;
+  'down' when top 25 now or before; price-based → also on a weights `reset`; emitted right after `trend`; dedupe group tk|cloud). Schema
+  header documents ct/ac/cloud. Every existing event unchanged (old tests untouched). (2) APP (app/alerts_core.mjs): TREND_MODES + 'entryCloud';
+  rule `cloudUp` (default on) — `wanted(e, mine, rules, assets, trendMode)` passes cloud 'up' only in 'entryCloud'; computeAlerts skips cloud
+  events in other modes, repeat guard per type (trend / cloud, TREND_REPEAT_DAYS 7); waitNote(e, s, mode): entryCloud + trend up + ac false →
+  "· ⏳ but still under the cloud (x%) — your rule waits" (wait), ac true → "· ☁ above the cloud too", and the same update's cloud-up alert for
+  that stock is dropped (one alert); BUY/STRONG BUY/top-25/fv → 200-day note when ab false (as before) else, in entryCloud, "⏳ under the cloud
+  (x%) — your "200-day + cloud" rule waits"; compactSignals keeps ct/ac; title "☁ Above the cloud"; sort cloud after trend. 'entry' /
+  'entryExit' / 'off' identical to before. Page: `_APP_RULES` cloudUp row + "— not active now: your Strategy card uses the 200-day rule only"
+  when prefs.trendMode ≠ entryCloud (`_appPrefsPatch` already sends trendMode). sw.js CACHE NOT bumped (coordinator: tasi-app-v6 at merge).
+  (3) LIVE RECORD (scripts/lib/paper.mjs): `TRACKS.mainCloud` {mainOnly, cloud: true, expectId 'hold65t200cMain'}, `TRACK_IDS` main/all/mainCloud,
+  `BASE_TRACK_IDS` main/all (must exist), `TRACK_ADDED`, `gateFor(id)` (ab === true [&& ac === true]), rankedFor rows carry ac, checkState skips
+  a missing later track but validates it when present (incl. `start` date); `newTrack` — a later track carries its own `start` (first field);
+  stepWithLog ADDS a missing track on the first post-close build (intraday → "new track waits …", not added), 100,000 SAR, buys at once,
+  `expect.mainCloud` null until available then frozen; summary per-track start. build_signals: rows get `ac`; readExpect covers every track;
+  expectation read while any track lacks one. Page: `_paperTrackStart`, `_paperStats` / `_paperVsTasiTR` count from the track's start (stop
+  windows too); Live tab card "Main + cloud (option)" (TIPS.paper_cloud), `_paperCloudHTML` details (open when the card uses entryCloud; not
+  started → explains), chart line "Main + cloud" (#38bdf8, % since its own start); `_paperCardLine` follows mainCloud when `_stratCfg().trend`
+  is 'entryCloud'. Guide §19 `#live-record-cloud`, §20 alert row + `#alerts-cloud`, playbook alerts line.
+  Tests: signals 83 → 98, app_alerts 37 → 57, paper 120 → 165 (cloud-gate parity: 1,200 random cases over 3 tracks + 170-day record ≡ page
+  `_btHoldPickGate` with `_btAbove200 && _btAboveCloud`; ac drawn from a SECOND PRNG so older cases are unchanged; independence: main/all/TASI
+  identical whether the cloud track ran from day 0 or was added on day 38; intraday add; frozen expectation; broken cloud track refused; the
+  committed 2-track data/paper.json gains the track with main/all trade logs untouched), paper_view 7 → 12. run_tests 484, ledger 139.
+  VERIFIED (scratch scratchpad/agentA): builder OLD (git HEAD copy) vs NEW on the same snapshots + a copy of the real data/paper.json →
+  main / all / tasi / rule / notes / start / updated / expect.main / expect.all byte-identical; mainCloud started 2026-12-13: 6 positions
+  (4030 2283 4020 2110 8280 1010), 4 cash slots, NAV 99,907 ≡ the page's own `_stratEvaluate(…, {mainOnly, trend:'entryCloud'})` buys;
+  expect.mainCloud 17.72% (H1 27.92 / H2 9.08, DD 12.63); second run byte-identical; corrupt copy → exit 1, file untouched. signals.json:
+  292/292 stocks identical in every old field, ct/ac on 289 (70 above / 219 under / 3 none), counts/market/assets/weights/events identical.
+  Old vs new lib over 400 simulated builds (dividends, splits, a vanished stock, intraday builds; track added on day 150 or from day 0): main/all
+  0 differences, formatPaper text of the old file ≡ new file minus mainCloud. Smoke 390 px (record with / without the track × card mode entry /
+  entryCloud): 0 page errors, page width 390, Live tab cards / details / 5 chart lines, card line switches track, app rule label + "not active".
+  DEPLOY: the push touches scripts/lib/paper.mjs, scripts/lib/signals_diff.mjs, scripts/build_signals.mjs → "Signals feed" runs (push trigger;
+  check the Tests workflow too). Its log should show "cloud: … above / … under …", "paper: mainCloud: new track (…) from <date>" and
+  "mainCloud: rebalance <date> — N positions", and data/paper.json gains "mainCloud" (main/all unchanged). Bump sw.js CACHE (app/alerts_core.mjs
+  and signals_diff.mjs are cache-first) + V + changelog.
