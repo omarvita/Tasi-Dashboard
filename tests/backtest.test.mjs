@@ -66,15 +66,15 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
-  '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btHoldPickGate', '_btAbove200', '_trend200Of', '_trend200', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
+  '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btHoldPickGate', '_btAbove200', '_btAboveCloud', '_trend200Of', '_trend200', '_cloudOf', '_cloud', '_cloudLines', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
   '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
   '_btMktExpandingScores', '_btMktRows',
   '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf',
-  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratPct', '_stratStatus', '_stratEvaluate', '_stratLabel'];
-for (const re of [/^const _STRAT_LS_KEY = [^\n]+;$/m, /^const _STRAT_TREND_MODES = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
+  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratPct', '_stratStatus', '_stratEntryOk', '_stratEvaluate', '_stratLabel'];
+for (const re of [/^const _STRAT_LS_KEY = [^\n]+;$/m, /^const _STRAT_TREND_MODES = [^\n]+;$/m, /^const _CLOUD_T = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const re of [/^const _betaCache = new Map\(\);$/m, /^const DCF_VER = \d+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
@@ -398,6 +398,37 @@ const DAY = 864e5;
   ok(Math.abs(T2({ ticker: 'GL.SR', closes: gl, timestamps: days, price: 0 }).sma - T(rep, 0).sma) < 1e-9, 'a ×3 bad tick inside the 200 days is repaired before averaging (cleaned closes, not the raw glitch)');
   eq(G('_OPP_LABELS').above200, 'Above 200-day average', 'factor table label');
   ok(G('_OPP_KEYS').includes('above200'), 'above200 is in _OPP_KEYS (factor IC table, look-ahead self-check)');
+}
+// ════════ ICHIMOKU CLOUD (close-based) — _cloudOf / _cloud / factor aboveCloud / chart lines (_cloudLines) ════════
+{
+  const C = G('_cloudOf'), C2 = G('_cloud');
+  const c = Array.from({ length: 79 }, (_, i) => 10 + i);   // 10 … 88
+  // today's cloud comes from i = 78 − 26 = 52: c[44..52] = 54…62 → mid9 58; c[27..52] = 37…62 → mid26 49.5; c[1..52] = 11…62 → mid52 36.5
+  const r = C(c, 0);
+  eq([r.spanA, r.spanB, r.top, r.bottom], [(58 + 49.5) / 2, 36.5, 53.75, 36.5], 'cloud from the closes 26 sessions back: A = (mid9 + mid26) ÷ 2, B = mid52, top/bottom');
+  eq([r.above, r.pct], [true, 88 / 53.75 - 1], 'no live price → the last close (88) vs the top (53.75)');
+  eq([C(c, 53.75).above, C(c, 40).above, C(c, 30).above], [false, false, false], 'at the top, inside or below the cloud → not above (strict >)');
+  eq(C(c.slice(1), 0), { above: null, pct: null, top: null, bottom: null, spanA: null, spanB: null }, '78 closes → no reading (needs 52 + 26 + 1)');
+  const bad = c.slice(); bad[30] = 0; eq(C(bad, 0).above, null, 'a non-positive close among those used → no reading');
+  const bad2 = c.slice(); bad2[0] = 0; eq(C(bad2, 0).above, true, '… one before the 52-close window does not matter');
+  const days = []; for (let s = D('2024-01-01T07:00:00Z') / 1000, i = 0; i < 140; i++) days.push(s + i * 86400);
+  const cl = days.map((_, i) => 50 + Math.sin(i / 9) * 4 + i * 0.05);
+  const live = { ticker: 'CLD.SR', closes: cl, timestamps: days, price: 0 };
+  eq(C2(live), C(cl, 0), 'live stock: the same cleaned closes as the 200-day trend, last close as the price');
+  eq(C2(Object.assign({}, live, { price: 20 })).above, false, 'the live price is used when there is one');
+  eq([G('_oppFactors')(live).aboveCloud, G('_oppFactors')(Object.assign({}, live, { price: 20 })).aboveCloud], [C(cl, 0).above ? 1 : 0, 0], 'factor aboveCloud = 1 / 0 by the same reading');
+  eq(G('_oppFactors')({ ticker: 'S.SR', closes: cl.slice(0, 60), timestamps: days.slice(0, 60), price: 70 }).aboveCloud, null, 'factor aboveCloud null with < 79 closes');
+  ok(G('_OPP_KEYS').includes('aboveCloud') && G('_OPP_LABELS').aboveCloud === 'Above the cloud (Ichimoku)', 'aboveCloud is in _OPP_KEYS (factor IC table, look-ahead self-check)');
+  const clone = { _bt: { tMs: days[99] * 1000 }, closes: cl.slice(0, 100), timestamps: days.slice(0, 100), price: cl[99] };
+  eq(C2(clone), C(cl.slice(0, 100), cl[99]), 'clone: closes ≤ t and the close at t → point-in-time reading');
+  eq([G('_btAboveCloud')({ f: { aboveCloud: 1 } }), G('_btAboveCloud')({ f: { aboveCloud: 0 } }), G('_btAboveCloud')({ f: { aboveCloud: null } }), G('_btAboveCloud')(null)], [true, false, false, false], 'lab gate passes only aboveCloud === 1');
+  // the stock chart's cloud lines: the point under today's price IS the cloud the buy check reads
+  const L = G('_cloudLines')(cl), n = cl.length, k = C(cl, 0);
+  eq([L.a.length, L.b.length], [n + 26, n + 26], 'chart lines run 26 sessions ahead of the last close');
+  ok(Math.abs(L.a[n - 1] - k.spanA) < 1e-12 && Math.abs(L.b[n - 1] - k.spanB) < 1e-12, 'chart cloud under today = _cloudOf spans');
+  let same = 0; for (let m = 79; m <= n; m++) { const q = C(cl.slice(0, m), 0); if (Math.abs(L.a[m - 1] - q.spanA) < 1e-12 && Math.abs(L.b[m - 1] - q.spanB) < 1e-12) same++; }
+  eq(same, n - 78, 'every past day of the chart cloud = the reading the rule had on that day (no look-ahead in the drawing)');
+  eq([L.a[50], L.a[51] != null, L.b[76], L.b[77] != null], [null, true, null, true], 'fast line once 26 closes exist, slow line once 52 exist (each plotted 26 ahead)');
 }
 
 // ════════ _btHoldPickGate — entry / exit gate on SLOT weights (unfilled slots stay in cash) ════════
@@ -1086,6 +1117,30 @@ const DAY = 864e5;
     }
   }
   eq([agreeE, agreeX], [40, 40], '40 random portfolios × both trend modes: the card\'s keep + buy list (and cash slots) always equals the lab\'s gated rule');
+  // "200-day + cloud" (entryCloud): new buys need BOTH readings — always the lab's hold65t200c gate on the same ranking
+  let agreeC = 0, cloudWaits = 0;
+  for (let t = 0; t < 40; t++) {
+    const u = tks.map(tk => ({ ticker: tk, combined: 40 + Math.floor(rnd2() * 45) }));
+    const R = G('_liveRankList')(u).map(r => { const cu = rnd2(); return Object.assign({}, r, { trend: { above: rnd2() < 0.6, pct: 0, sma: 1, cloud: { above: cu < 0.55 ? true : cu < 0.85 ? false : null, pct: -0.02, top: 2 } } }); });
+    const held = tks.filter(() => rnd2() < 0.25).map((tk, i) => H('c' + i, tk));
+    const E = ev(R, held, { trend: 'entryCloud' }, () => null);
+    const rows = R.map(r => ({ k: r.tk, c: r.c, f: { above200: r.trend.above ? 1 : 0, aboveCloud: r.trend.cloud.above == null ? null : (r.trend.cloud.above ? 1 : 0) } }));
+    const okF = x => G('_btAbove200')(x) && G('_btAboveCloud')(x);
+    const tgt = gatePick(rows, new Map(held.map(h => [h.ticker, 0.1])), 10, 25, 65, okF, null, 25);
+    if (JSON.stringify([...E.keep.map(s => s.ticker), ...E.buys.map(r => r.tk)].sort()) === JSON.stringify([...tgt.keys()].sort()) && E.cashSlots === 10 - tgt.size) agreeC++;
+    cloudWaits += E.waiting.filter(r => r.trend.above === true).length;
+  }
+  eq(agreeC, 40, '40 random portfolios, entryCloud: the card\'s keep + buy list (and cash slots) always equals the lab\'s "200-day + cloud" gate');
+  ok(cloudWaits > 0, '… stocks above the 200-day average but not above the cloud are on the waiting list');
+  // cloudOf hook (trend readings without .cloud): only stocks above BOTH are bought; holdings are never sold for the cloud
+  const ECl = ev(ranked3, [H('a', at(3))], { trend: 'entryCloud' }, () => null, null, r => ({ above: r.rank % 2 === 0, pct: 0, top: 1 }));
+  ok(ECl.buys.length > 0 && ECl.buys.every(r => r.trend.above === true && r.trend.cloud.above === true && r.rank % 2 === 0), 'entryCloud via cloudOf hook: every buy is above its 200-day average AND above the cloud');
+  eq(ECl.byId.get('a').status, 'keep', 'entryCloud: the cloud never forces a sale (keep rule unchanged)');
+  const EEntry = ev(ranked3, [], { trend: 'entry' }, () => null, null, () => ({ above: false }));
+  eq(EEntry.buys.map(r => r.rank), [1, 4, 7, 10, 13, 16, 19, 22, 25], 'entry mode ignores the cloud (cloudOf not consulted)');
+  eq([G('_stratEntryOk')({ above: true }, { trend: 'entry' }), G('_stratEntryOk')({ above: true }, { trend: 'entryCloud' }), G('_stratEntryOk')({ above: true, cloud: { above: true } }, { trend: 'entryCloud' }), G('_stratEntryOk')({ above: false, cloud: { above: true } }, { trend: 'entryCloud' })],
+    [true, false, true, false], '_stratEntryOk: entry needs the 200-day only; entryCloud needs both (no cloud reading → no buy)');
+  eq(G('_stratCfgNorm')({ trend: 'entryCloud' }).trend, 'entryCloud', 'entryCloud is a valid saved trend mode');
   // trendOf hook and the no-free-slot case
   const E6 = ev(ranked, [], null, () => null, r => ({ above: r.rank > 30, pct: r.rank > 30 ? 0.02 : -0.05, sma: 1 }));
   eq([E6.free, E6.cashSlots, E6.waiting.length], [0, 10, 5], 'trendOf hook: no top-25 stock in an uptrend → no buy, all 10 slots in cash, 5 waiting shown');
