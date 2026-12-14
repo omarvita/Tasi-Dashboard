@@ -1514,3 +1514,34 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   `#playbook` "Strategy Playbook — how to run it" (rules, monthly routine, orders, alerts, trend-setting choice, expectations = second-half
   figures, tested-and-worse list, Live-record stop rule, rest of portfolio).
 
+- 2026-12-14 GOLD / BITCOIN TECHNICAL-TIMING STUDY (owner: "can you test the cloud and everything we tested technically on gold and
+  bitcoin?"; read-only, NOTHING in the dashboard changed). `scripts/lab/asset_tools.mjs` (`node scripts/lab/asset_tools.mjs [--asset gold|btc]
+  [--no-radar] [--out x.json]`, ~12 s): page functions extracted into node:vm (as tests/rsi_forecast.test.mjs) — `_atNormSeries`/`_atDespike`,
+  `_rsiFSim` (signal at t's close → trade at t+1's close), `_rsiFStats`/`_rsiFMix`/`_rsiFRolling`/`_rsiFYears`, `_cloudOf` + `_trend200Of`
+  (default cloud / 200-day rules ≡ them on every day: 0 differ), RSI FF, radar models via `_amModelAt`; cross-checks print `_rsiForecastBacktest`
+  (gold 7.0 vs 10.6, BTC 56.6 vs 49.3) and `_assetModelBacktest` (gold −1.1 vs 8.2, BTC 19.0 vs 37.1). Other indicators brute-force checked
+  (scratch brute.mjs: golden, 12-1, turtle, 52w-high, MACD, S/R, Bollinger, 10-month — 0 differ). PRE-REGISTERED (header of the script):
+  17 rules (200-day, 10-month, golden cross, cloud, 200-day+cloud, 12-1/6-1/3-m momentum, MACD, RSI>50, RSI contrarian, Bollinger
+  contrarian, turtle 20/10 + 55/20, S/R breakout (exit on support break), S/R breakout20, 52-week-high proximity), 144 parameter sets per
+  asset; RETURN EDGE = default CAGR > hold in both halves AND ≥ 2/3 of sets too; RISK EDGE = Sharpe > hold in both halves AND ≥ 2/3 of sets
+  AND Sharpe > same-exposure mix; must hold at 0.05 % AND 0.25 % per side (cash 0 %). Common period = all sets have a signal.
+  GOLD 2002-04-03 → 2026-12-14 (split 2014-08-13, 5 falls ≥ 20 %): hold 10.7 % (12.6/8.8) DD 44 Sharpe 0.29. 0 of 17 pass; no rule beat hold
+  on Sharpe in both halves (1 golden-cross set at 0.05 % only). Best: golden cross 8.3 % (10.2/6.4) DD 36 Sh .18, 200-day 7.9 (9.2/6.7) DD 33,
+  6-1 mom 7.9 (8.2/7.6) DD 30, 12-1 mom 7.8, 10-month 7.7, RSI FF 7.4, S/R breakout 6.3 DD 22 (36 % in); cloud 5.2 (4.5/5.8), 200+cloud 4.3,
+  MACD 3.2, turtles 3.0/3.8, RSI contrarian 3.9, breakout20 1.0. Trend rules cut DD only by holding less: same-exposure mix ≈ equal (200-day
+  7.9 vs mix 7.8). Era check 2008-10 → (radar period): 0 pass; gold model ≥ 60 −0.9 % vs 8.2 %.
+  BITCOIN 2015-12-19 → 2026-12-14 (split 2021-06-16, 4 falls ≥ 50 %, worst −83 %): hold 52.4 % (123.5/3.9) DD 83 Sh 0.71. PASS 5 (all trend):
+  200-day+cloud 66.5 % (134.6/18.2) DD 45 Sh 1.37, 44 % in, 63 trades, 0.25 %: 62.7, sets 9|8 of 9 → RETURN EDGE (+risk); cloud 65.2
+  (139.8/13.8) DD 52 Sh 1.29, 72 trades, 0.25 %: 60.9, 3/3 → RETURN EDGE (+risk); 200-day 59.2 (132.9/8.8) DD 64 → RETURN EDGE (+risk);
+  10-month 64.0 (114.5/25.5) DD 73 → RISK EDGE; 3-month 55.0 (119.8/9.3) → RISK EDGE (0.25 %: 50.9 < hold). Fail: RSI>50 69.0 (151.5/13.6, 179
+  trades, 0.25 %: 58.3, 4 of 9 sets), 12-1 60.9 (H1 101.5 < hold), MACD 56.8 (H2 −0.2), turtle 20/10 51.7, golden 46.1 (H2 −4.0), turtle 55/20
+  45.3, S/R breakout 44.0, 6-1 41.5, 52w-high 39.9, breakout20 21.3, RSI contrarian 7.4, Bollinger contrarian 1.6. RSI FF (ref.) 58.2
+  (132.2/7.8) → none under THIS rule (Sharpe both halves 60|50 of 81 sets, need 54 at 0.25 %; the dashboard's own 'risk' verdict counts
+  full-period Sharpe). Era check 2019-04 → 2026-12 (split 2023-02): only cloud 51.5 % and 200+cloud 47.4 % vs hold 37.2 % still pass (200-day,
+  10-month, 3-month do not); BTC model ≥ 60 19.7 %. WEAK SPOTS: the edge = sitting out 2018 (−74 %), 2022 (−64 %), 2026 (−46 % so far);
+  lagged in most rising years (full years ahead: cloud 5/10, 200+cloud 3/10; 2017 +616 % vs +1,369 %); without its best year the edge turns
+  negative (cloud −0.8, 200+cloud −3.2 log-pts/yr) → rests on ≥ 2 bear markets in ~2.75 halving cycles; rolling 5-year windows ahead 60/72
+  (both). 34 rule tests: 5 passes are one correlated finding ("trend-following sidestepped BTC's bear markets"). Today all 5 = OUT (cloud since
+  2026-10-22, 200-day since 2026-11-12). Recommendation: gold — no rule; keep "No timing evidence — hold a steady share". Bitcoin — OFFERED an
+  info-only radar line (200-day + cloud state + this evidence), no score change; owner decision. Note: the page's `_btIdxAt` reads ms values
+  < 1e12 (dates before 2001-09-09) as seconds — harmless in the dashboard (gold model decisions start 2008); the lab uses its own search.
