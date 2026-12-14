@@ -29,7 +29,7 @@ import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
-import { updateOhlcv, describeOhlcv, formatOhlcvFile, formatOhlcvIndex, ohlcvFileName, BUDGET_MS as OHLCV_BUDGET_MS, MAX_BACKFILL as OHLCV_MAX_BACKFILL } from './lib/ohlcv.mjs';
+import { updateOhlcv, describeOhlcv, formatOhlcvFile, formatOhlcvIndex, ohlcvFileName, BUDGET_MS as OHLCV_BUDGET_MS, MAX_BACKFILL as OHLCV_MAX_BACKFILL, tasiScanBody, tasiBarFromScan, mergeTasiBar, TASI_OHLCV_FILE } from './lib/ohlcv.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -1169,3 +1169,20 @@ async function updateOhlcvStep(ohlcvTickers, closesMap) {
 }
 // Delisted / suspended tickers are not asked (Yahoo has nothing new for them); their stored files stay as they are.
 await updateOhlcvStep(tickers.filter(t => !delisted.includes(t)), closes);
+// TASI index daily bar from TradingView's scanner (no index history anywhere — the candles are recorded from 2026-12-14 on;
+// see tasiBarFromScan). Never fatal; a skipped day is only logged.
+async function updateTasiOhlcStep(tasiSnap) {
+  if (process.env.OHLCV === '0') return;
+  const path = join(ROOT, 'data', 'ohlcv', TASI_OHLCV_FILE);
+  try {
+    const prev = readPrevSnapshot(path);
+    const txt = await fetchText(TV_SCAN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(tasiScanBody()) });
+    let j = null; try { j = JSON.parse(txt); } catch (e) { j = null; }
+    const bar = tasiBarFromScan(j, tasiSnap, Date.now());
+    if (bar.why) { console.log(`TASI candle: not recorded this run — ${bar.why}`); return; }
+    const m = mergeTasiBar(prev, bar, Date.now());
+    if (m.changed) { mkdirSync(join(ROOT, 'data', 'ohlcv'), { recursive: true }); writeDataJSON(path, m.out, { format: formatOhlcvFile }); }
+    console.log(`TASI candle: ${new Date(bar.t[0] * 1000).toISOString().slice(0, 10)} O ${bar.o[0]} H ${bar.h[0]} L ${bar.l[0]} C ${bar.c[0]} · ${m.out.n} recorded day(s)${m.changed ? '' : ' (unchanged)'}`);
+  } catch (e) { console.warn(`TASI candle: ${e.message} — stored file kept`); }
+}
+await updateTasiOhlcStep(tasi);

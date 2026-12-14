@@ -241,6 +241,44 @@ export function makeOhlcvFile(tk, s, { bf = null, updated = Date.now() } = {}) {
 
 // Text of a stock file: header line, then each array (t first, then o h l c v, then any other array of length n) with one
 // calendar year (UTC year of t) per line. JSON.parse(formatOhlcvFile(o)) deep-equals o.
+// ── TASI INDEX daily bar (owner 2026-12-14: "there are no candles for TASI") ──────────────────────────────────────────
+// Yahoo serves no index history since 2026-09 (one close on every range) and Stooq / Investing / the Saudi Exchange answer 403
+// from GitHub runners (probe 2026-12-14). TradingView's scanner gives TODAY's open / high / low / close / volume for
+// TADAWUL:TASI — so the index's candles are RECORDED from now on, one bar per trading day, in data/ohlcv/TASI.json (same
+// layout as the stock files; the page reads it like a stock file under the code 'TASI'). No older index candles exist.
+export const TASI_OHLCV_FILE = 'TASI.json';
+export const TASI_TV_TICKER = 'TADAWUL:TASI';
+export const TASI_OHLCV_SRC = 'TradingView scanner (TADAWUL:TASI, daily bar recorded each trading day since 2026-12-14)';
+export const tasiScanBody = () => ({ symbols: { tickers: [TASI_TV_TICKER] }, columns: ['open', 'high', 'low', 'close', 'volume'] });
+// PURE: the scanner reply + the snapshot's TASI series → { t, o, h, l, c, v } (one bar) | { why }. The bar is dated to the
+// snapshot's LATEST TASI day (its last timestamp) and kept only when (1) that day is final (≥ 15:30 Riyadh, like the stock
+// bars — intraday values wait for the after-close run), (2) TradingView's close equals the snapshot's latest TASI close within
+// 0.5 % (a weekend / holiday run still shows the last session — it re-writes that same day; a mismatch is skipped, never
+// guessed), (3) low ≤ open, close ≤ high, all > 0.
+export function tasiBarFromScan(j, tasi, nowMs = Date.now()) {
+  const row = Array.isArray(j?.data) ? j.data.find(r => r && r.s === TASI_TV_TICKER) : null;
+  if (!row || !Array.isArray(row.d)) return { why: 'no TADAWUL:TASI row in the scanner reply' };
+  const [o, h, l, c, v] = row.d.map(Number);
+  if (![o, h, l, c].every(x => x > 0 && Number.isFinite(x))) return { why: 'scanner bar incomplete' };
+  if (!(l <= Math.min(o, c) && Math.max(o, c) <= h)) return { why: 'scanner bar inconsistent (low/high do not contain open/close)' };
+  const ts = Array.isArray(tasi?.timestamps) ? tasi.timestamps : [], cl = Array.isArray(tasi?.closes) ? tasi.closes : [];
+  const t = Number(ts[ts.length - 1]), last = Number(cl[cl.length - 1]);
+  if (!(t > 0) || !(last > 0)) return { why: 'no TASI close in the snapshot' };
+  if (riyadhDay(t) > riyadhClock(nowMs).cutoff) return { why: `intraday (${dayISO(riyadhDay(t))} is final from 15:30 Riyadh)` };
+  if (Math.abs(c / last - 1) > 0.005) return { why: `TradingView close ${c} ≠ snapshot TASI close ${last} for ${dayISO(riyadhDay(t))}` };
+  const r2 = x => Math.round(x * 100) / 100;
+  return { t: [secOf(t)], o: [r2(o)], h: [r2(h)], l: [r2(l)], c: [r2(c)], v: [v > 0 && Number.isFinite(v) ? Math.round(v) : null] };
+}
+// Stored TASI file + one fresh bar → the new file object (mergeOhlcv: union by Riyadh day, the same day → fresh wins, older days
+// never dropped) and whether it changed.
+export function mergeTasiBar(prev, bar, nowMs = Date.now()) {
+  const m = mergeOhlcv(prev && prev.t ? prev : null, bar, { nowMs });
+  const { info, ...arrays } = m;
+  const out = { schema: OHLCV_SCHEMA, tk: '^TASI', src: TASI_OHLCV_SRC, updated: nowMs, n: arrays.t.length, ...arrays };
+  const changed = !prev || !sameContent({ ...prev, updated: 0 }, { ...out, updated: 0 });
+  return { out: changed ? out : prev, changed, info };
+}
+
 export function formatOhlcvFile(o) {
   const t = Array.isArray(o.t) ? o.t : [], n = t.length;
   const arrKeys = Object.keys(o).filter(k => Array.isArray(o[k]));

@@ -6,7 +6,7 @@
 // top-up once a day / skip), file layout, job + workflow wiring, a mocked end-to-end run of updateOhlcv, real file I/O through
 // data_crypto (plain + encrypted), and the page's pure helpers + loader in a vm with a mocked Cache Storage.
 // Run: node tests/ohlcv.test.mjs — also imported by tests/run_tests.mjs. Sets a non-zero exit code on failure.
-import { readFileSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, existsSync, writeFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -327,7 +327,11 @@ const closesTo = iso => Object.fromEntries(TK.map(tk => [tk, { t: tradingDays('2
   eq(/snapshot = \{[^}]*ohlcv/.test(job), false, 'job: the market snapshot itself is unchanged (no OHLCV inside it)');
   const wf = readFileSync(join(ROOT, '.github', 'workflows', 'market-data.yml'), 'utf8');
   eq([/- 'scripts\/lib\/ohlcv\.mjs'/.test(wf), /if \[ -d data\/ohlcv \]; then git add data\/ohlcv; fi/.test(wf), /timeout-minutes: 15/.test(wf)], [true, true, true], 'workflow: lib in the push trigger, data/ohlcv committed, 15-min timeout (OHLCV budget 5 min)');
-  eq(existsSync(join(ROOT, 'data', 'ohlcv')), false, 'no data/ohlcv committed by hand — the first runner job creates it');
+  // data/ohlcv is created by the runner job (first run 2026-12-14). When it exists, it must be the job's own layout: an index plus
+  // one file per stock code (never a fixture or a single big file).
+  { const dir = join(ROOT, 'data', 'ohlcv');
+    if (existsSync(dir)) { const names = readdirSync(dir); eq([names.includes('index.json'), names.every(n => n === 'index.json' || n === 'TASI.json' || /^\d{4}\.json$/.test(n))], [true, true], 'data/ohlcv (written by the runner job): index.json + one <CODE>.json per stock (+ TASI.json, the index bars) only'); }
+    else eq(true, true, 'data/ohlcv not created yet — the first runner job creates it'); }
   eq(/data\/ohlcv/.test(readFileSync(join(ROOT, 'sw.js'), 'utf8')), false, 'service worker does not precache OHLCV files (fetched per stock, on demand)');
   // nothing that scores reads the new files
   for (const f of ['scripts/build_signals.mjs', 'scripts/run_backtest.mjs', 'scripts/lib/paper.mjs', 'scripts/lib/signals_diff.mjs'])
@@ -406,7 +410,7 @@ const closesTo = iso => Object.fromEntries(TK.map(tk => [tk, { t: tradingDays('2
   // period + aggregation
   const unit = R('_candleUnit');
   eq([unit(21, 350), unit(126, 350), unit(252, 350), unit(504, 350), unit(1260, 350), unit(252, 1100), unit(504, 1100), unit(1260, 1100)],
-     ['day', 'day', 'week', 'week', 'month', 'day', 'week', 'week'], 'candle period: daily up to ~140 days on a phone (2.5 px each), weekly for 1–2 years, monthly for 5 years; desktop daily for 1 year');
+     ['day', 'day', 'day', 'week', 'month', 'day', 'week', 'week'], 'candle period: one candle per DAY for every range up to 1 year (owner: 1Y must be daily), weekly for 2 years, monthly for 5 years on a phone (weekly on a wide screen)');
   const days = tradingDays('2026-11-01', '2026-11-30'), tsd = days.map(ts07);
   const cd = days.map((d, i) => ({ o: 10 + i, h: 12 + i, l: 9 + i, c: 11 + i }));
   const agg = R('_candleAgg');
@@ -471,11 +475,12 @@ const closesTo = iso => Object.fromEntries(TK.map(tk => [tk, { t: tradingDays('2
   liq({ ticker: '2222.SR' }); eq(fetchLog.length - nIx, 1, 'liquidity: the index is loaded once per session');
   // source rules
   const callers = name => [...new Set([...html.matchAll(new RegExp('(?<!function )' + name + '\\(', 'g'))].map(m => { const fn = [...html.slice(0, m.index).matchAll(/function (\w+)\(/g)].pop(); return fn ? fn[1] : '?'; }))].sort();
-  eq(callers('_ohlcvLoad'), ['_chartNeedOhlcv', '_ohlcvGdCopyAll', 'drawChart'], 'page: a stock file is loaded only by its chart (drawChart / Volume / Stoch) or the Drive copy-all button — never at page start');
+  eq(callers('_ohlcvLoad'), ['_chartNeedOhlcv', '_ohlcvGdCopyAll', 'drawChart', 'drawTASIChart'], 'page: a file is loaded only by its chart (stock chart / Volume / Stoch, the TASI chart) or the Drive copy — never at page start');
   eq(callers('_ohlcvIndexLoad'), ['_ohlcvAdv', '_ohlcvGdCopyAll'], 'page: the index is loaded only for the liquidity note or the Drive copy-all button');
   const block = html.slice(html.indexOf('// ═══ DAILY OHLCV HISTORY'), html.indexOf('function fmtVol('));
   eq([/gdSetStatement|TASI_prices_bulk|TASI_statements_bulk|TASI_portfolio|gdSave/.test(block), [...block.matchAll(/name%3D%27\$\{(\w+)\}%27/g)].map(m => m[1]), /caches\.open\(_OHLCV_CACHE\)/.test(block)],
-     [false, ['_OHLCV_GD_NAME'], true], 'page: OHLCV never goes into the existing Drive files — its own TASI_ohlcv_cache.json only; device copy in Cache Storage');
+     [false, ['_OHLCV_GD_NAME', '_GD_DATA_NAME'], true], 'page: OHLCV / data copies never go into the existing Drive files — their own TASI_ohlcv_cache.json / TASI_data_backup.json only; device copy in Cache Storage');
+  eq(/_GD_DATA_NAME='TASI_data_backup\.json'/.test(html), true, 'page: the public data copy has its own Drive file');
   eq(/const _OHLCV_GD_NAME='TASI_ohlcv_cache\.json'/.test(html) && /_ohlcvGd\.lastUp\+_OHLCV_GD_EVERY_MS/.test(html) && /_OHLCV_GD_EVERY_MS=36e5/.test(html), true, 'page: background Drive upload at most once an hour');
   eq(/await _ohlcvGdRead\(\);\s*if\(!_ohlcvGd\.read&&/.test(html), true, 'page: never uploads over a Drive copy this session has not read (merge-before-upload gate)');
   eq([/id="ov-vol"[^>]*onclick="_chartToggleVolume\(\)"/.test(html), /id="ov-stoch"[^>]*onclick="_chartToggleStoch\(\)"/.test(html), /let volumes=_chartVolumes\(d\);const _hl=_chartHL\(d\)/.test(html)],
