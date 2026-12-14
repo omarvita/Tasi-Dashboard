@@ -17,10 +17,17 @@
 //     rebalance (trimmed / topped up), exactly like the lab.
 // Tracks: `main` (PRIMARY — the owner's focus) = Main Market only: Nomu rows dropped, ranks WITHIN the Main
 // Market (row.rm) — the lab's `hold65t200Main` and the card with "Main Market only"; `all` = every stock,
-// overall rank (row.r) — the lab's `hold65t200` and the card's default (comparison).
+// overall rank (row.r) — the lab's `hold65t200` and the card's default (comparison); `mainCloud` (added
+// 2026-12-14) = `main` with the card's OPTIONAL "200-day + cloud" buy check (trend 'entryCloud'): a new buy must
+// ALSO be above its Ichimoku cloud (row.ac === true — the page's _cloud: close-based 9 / 26 / 52 cloud drawn 26
+// sessions ahead, strict price > cloud top; no reading never qualifies); keep rule unchanged — the lab's
+// `hold65t200cMain`. A track that did not exist when the record started is ADDED by the first post-close build
+// that knows it (TRACK_ADDED: 100,000 SAR on that build's date, buys at once, carries its own `start`); the
+// other tracks are not touched by that (their behaviour is the same with or without the extra track).
 // Rebalance once per calendar month: on the first POST-CLOSE build whose `date` is in a later month than the
 // last rebalance (that build's scores and prices). An INTRADAY build (today.intraday: prices of the current Riyadh
-// trading day taken before the close — isIntradayBuild) only marks to market; the record does not START on one. The very first build initialises both tracks with
+// trading day taken before the close — isIntradayBuild) only marks to market; the record (or a newly added track)
+// does not START on one. The very first build initialises every track with
 // PAPER_RULE.startValue SAR and buys at once. Every build marks to market and writes one NAV point per
 // trading day (a rerun on the same date REPLACES that day's point and never trades again).
 // Costs: costPerSide × traded value on every buy and sell (the lab's 0.155 %); slot size is solved so that
@@ -45,7 +52,7 @@
 // PUBLIC file: a paper portfolio of listed stocks run by fixed rules — no owner portfolio data.
 // {
 //   v: 1,
-//   start: 'YYYY-MM-DD',          trading day of the first build (day 0 of the record)
+//   start: 'YYYY-MM-DD',          trading day of the first build (day 0 of the record; of every track without its own start)
 //   updated: 'YYYY-MM-DD',        trading day of the latest build
 //   rule: { slots: 10, keepRank: 25, keepScore: 65, buyRank: 25, trend: 'entry', costPerSide: 0.00155,
 //           startValue: 100000, weights: 'f/t/b/p/fv/m' (the dashboard DEFAULT weights in use, % — '25/0/10/25/15/25') },
@@ -65,32 +72,46 @@
 //       fees: SAR paid in total, lastRebal: 'YYYY-MM-DD', rebals: number of rebalances (incl. the first buy)
 //     },
 //     all: { … }                  every stock (comparison)
+//     mainCloud?: { start: 'YYYY-MM-DD' (its own day 0 — it was added to a running record), … same fields }
+//                                 Main Market + the optional cloud buy check. OPTIONAL in a stored record (a record written
+//                                 before 2026-12-14 has no such track and is valid); added by the next post-close build.
 //   },
-//   tasi: [[date, TASI close], …]                          same dates as nav
-//   expect: { main: { id: 'hold65t200Main', cagr, h1, h2, maxDD, from, to, asOf } | null, all: { id: 'hold65t200', … } | null },
+//   tasi: [[date, TASI close], …]                          same dates as nav (a later-starting track uses the points from its start)
+//   expect: { main: { id: 'hold65t200Main', cagr, h1, h2, maxDD, from, to, asOf } | null, all: { id: 'hold65t200', … } | null,
+//             mainCloud?: { id: 'hold65t200cMain', … } | null },   each recorded once, when its track starts (or when first available)
 //   notes: [[date, text], …]      changes during the record (default weights changed, rule changed)
 // }
 //
 // ── step() input `today` ──────────────────────────────────────────────────────────────────────────────
 // { date: 'YYYY-MM-DD' trading day of the latest prices,
 //   rows: [{ tk, c (Combined, default weights | null), r (overall live rank | null), rm (rank within its own
-//            market | null), nomu (bool), ab (above 200-day: true | false | null), px (latest price | null),
-//            dl? (suspended / no recent quote) }],
+//            market | null), nomu (bool), ab (above 200-day: true | false | null), ac (above the cloud: true | false |
+//            null — only the mainCloud track reads it), px (latest price | null), dl? (suspended / no recent quote) }],
 //   events: { tk: { d: [[exSec, amount]], s: [[sec, num, den]] } }   (snapshot dividends / splits),
 //   tasi: latest TASI close | null,
 //   closes?: { tk: { c: [closes], t: [sec] } } (recent raw closes — the dividend plausibility guard; a ticker without
 //            a series is credited unchecked, as before),
 //   intraday?: true when the prices are from the current trading day before the close (no rebalance, no start),
 //   weights?: { fundamental, technical, buffett, peg, dcf, momentum } (default weights in use),
-//   expect?: { main: {...}, all: {...} } (backtest lab variants, see above) }
+//   expect?: { main: {...}, all: {...}, mainCloud: {...} } (backtest lab variants, see above) }
 
 export const PAPER_SCHEMA = 1;
 export const PAPER_RULE = Object.freeze({ slots: 10, keepRank: 25, keepScore: 65, buyRank: 25, trend: 'entry', costPerSide: 0.00155, startValue: 100000 });
 export const TRACKS = Object.freeze({
-  main: Object.freeze({ id: 'main', mainOnly: true, expectId: 'hold65t200Main', label: 'Main Market only' }),
-  all: Object.freeze({ id: 'all', mainOnly: false, expectId: 'hold65t200', label: 'All stocks (incl. Nomu)' }),
+  main: Object.freeze({ id: 'main', mainOnly: true, cloud: false, expectId: 'hold65t200Main', label: 'Main Market only' }),
+  all: Object.freeze({ id: 'all', mainOnly: false, cloud: false, expectId: 'hold65t200', label: 'All stocks (incl. Nomu)' }),
+  mainCloud: Object.freeze({ id: 'mainCloud', mainOnly: true, cloud: true, expectId: 'hold65t200cMain', label: 'Main Market + cloud (optional setting)' }),
 });
-export const TRACK_IDS = ['main', 'all'];
+// Every track, in the order they are stepped / written. BASE tracks must exist in a stored record; the others were
+// added later (a record without them is valid and gains them at its next post-close build).
+export const TRACK_IDS = ['main', 'all', 'mainCloud'];
+export const BASE_TRACK_IDS = ['main', 'all'];
+export const TRACK_ADDED = Object.freeze({ mainCloud: '2026-12-14' });
+// The buy gate of a track: above the 200-day average (row.ab === true); cloud tracks also above the cloud (row.ac === true).
+// = the lab's _btAbove200 / (_btAbove200 && _btAboveCloud) on the backtest's point-in-time factors.
+export function gateFor(trackId) {
+  return TRACKS[trackId] && TRACKS[trackId].cloud ? (r => r.ab === true && r.ac === true) : (r => r.ab === true);
+}
 
 const r2 = x => Math.round(x * 100) / 100;
 const r4 = x => Math.round(x * 1e4) / 1e4;
@@ -164,10 +185,15 @@ export function rankedFor(rows, trackId) {
   const key = main ? 'rm' : 'r';
   return (rows || []).filter(x => x && typeof x.tk === 'string' && !x.dl && fin(x.c) && fin(x[key]) && x[key] >= 1 && (!main || !x.nomu))
     .sort((a, b) => (a[key] - b[key]) || (a.tk < b.tk ? -1 : a.tk > b.tk ? 1 : 0))
-    .map(x => ({ k: x.tk, c: x.c, ab: x.ab === true ? true : x.ab === false ? false : null, rank: x[key] }));
+    .map(x => ({ k: x.tk, c: x.c, ab: x.ab === true ? true : x.ab === false ? false : null, ac: x.ac === true ? true : x.ac === false ? false : null, rank: x[key] }));
 }
 
 function emptyTrack() { return { cash: 0, pos: {}, nav: [], trades: [], divs: [], splits: [], fees: 0, lastRebal: null, rebals: 0 }; }
+// A new track starting on `date`: tracks added after the base ones carry their own start date (first field).
+function newTrack(id, date, startValue) {
+  const T = Object.assign(emptyTrack(), { cash: startValue });
+  return BASE_TRACK_IDS.includes(id) ? T : Object.assign({ start: date }, T);
+}
 
 // Structural check of a stored record (a broken file must FAIL the build, never restart the record).
 // → list of problems ([] = fine).
@@ -180,7 +206,9 @@ export function checkState(s) {
   if (!s.tracks || typeof s.tracks !== 'object') errs.push('no tracks');
   else for (const id of TRACK_IDS) {
     const T = s.tracks[id];
+    if (T === undefined && !BASE_TRACK_IDS.includes(id)) continue;   // a later-added track not started yet
     if (!T || typeof T !== 'object') { errs.push(`track ${id} missing`); continue; }
+    if (T.start !== undefined && !isDate(T.start)) errs.push(`${id}.start`);
     if (!fin(T.cash)) errs.push(`${id}.cash`);
     if (!T.pos || typeof T.pos !== 'object' || Array.isArray(T.pos)) errs.push(`${id}.pos`);
     else for (const [tk, p] of Object.entries(T.pos)) if (!p || !fin(p.sh) || !(p.sh > 0) || !fin(p.px) || !fin(p.cost)) errs.push(`${id}.pos.${tk}`);
@@ -307,7 +335,7 @@ function rebalance(T, ranked, px, date, rule, log, id) {
   const frozen = held.filter(tk => px.get(tk) == null);
   const tradeable = held.filter(tk => px.get(tk) != null);
   const n = Math.max(0, rule.slots - frozen.length);
-  const gate = r => r.ab === true;
+  const gate = gateFor(id);
   const tgt = n > 0 ? pickTargets(ranked, tradeable, n, rule.keepRank, rule.keepScore, gate, null, rule.buyRank) : new Map();
   // a target must have a price (ranked rows come from priced, listed stocks — belt and braces)
   for (const k of [...tgt.keys()]) if (px.get(k) == null) tgt.delete(k);
@@ -392,12 +420,20 @@ export function stepWithLog(prev, today, opts) {
   const S = prev ? clone(prev) : {
     v: PAPER_SCHEMA, start: today.date, updated: today.date,
     rule: { slots: rule.slots, keepRank: rule.keepRank, keepScore: rule.keepScore, buyRank: rule.buyRank, trend: rule.trend, costPerSide: rule.costPerSide, startValue: rule.startValue, weights: wk },
-    tracks: Object.fromEntries(TRACK_IDS.map(id => [id, Object.assign(emptyTrack(), { cash: rule.startValue })])),
-    tasi: [], expect: { main: null, all: null }, notes: [],
+    tracks: Object.fromEntries(TRACK_IDS.map(id => [id, newTrack(id, today.date, rule.startValue)])),
+    tasi: [], expect: Object.fromEntries(TRACK_IDS.map(id => [id, null])), notes: [],
   };
   if (!prev) log.push(`new record from ${today.date} (${rule.startValue} SAR per track)`);
   S.notes = Array.isArray(S.notes) ? S.notes : [];
   S.expect = S.expect && typeof S.expect === 'object' ? S.expect : { main: null, all: null };
+  // a track this record does not have yet (added to the code later): starts now — never on an intraday build
+  for (const id of TRACK_IDS) {
+    if (S.tracks[id]) continue;
+    if (today.intraday) { log.push(`${id}: new track waits for the first post-close build (prices of ${today.date} are intraday)`); continue; }
+    S.tracks[id] = newTrack(id, today.date, rule.startValue);
+    if (S.expect[id] === undefined) S.expect[id] = null;
+    log.push(`${id}: new track (${TRACKS[id].label}) from ${today.date} (${rule.startValue} SAR) — the other tracks continue unchanged`);
+  }
   // the rule / weights in use — a change is noted (the record continues with the new ones)
   for (const k of ['slots', 'keepRank', 'keepScore', 'buyRank', 'trend', 'costPerSide']) {
     if (S.rule[k] !== rule[k]) { S.notes.push([today.date, `rule ${k} ${S.rule[k]} → ${rule[k]}`]); S.rule[k] = rule[k]; }
@@ -409,6 +445,7 @@ export function stepWithLog(prev, today, opts) {
   const px = priceMap(today.rows);
   for (const id of TRACK_IDS) {
     const T = S.tracks[id];
+    if (!T) continue;
     if (today.expect && today.expect[id] && !S.expect[id]) S.expect[id] = today.expect[id];
     corporateActions(T, today, log, id);
     markToMarket(T, px, today.date);
@@ -431,15 +468,17 @@ export function step(prev, today, opts) { return stepWithLog(prev, today, opts).
 // Headline numbers per track (builder log; the page computes the same in its Live tab).
 export function summary(S) {
   const out = {};
-  const t0 = S.tasi.find(p => p[0] >= S.start), t1 = S.tasi[S.tasi.length - 1];
-  const tasiRet = t0 && t1 ? t1[1] / t0[1] - 1 : null;
+  const t1 = S.tasi[S.tasi.length - 1];
   for (const id of TRACK_IDS) {
-    const T = S.tracks[id], last = T.nav[T.nav.length - 1];
+    const T = S.tracks[id]; if (!T) continue;
+    const day0 = T.start || S.start, t0 = S.tasi.find(p => p[0] >= day0);
+    const tasiRet = t0 && t1 ? t1[1] / t0[1] - 1 : null;
+    const last = T.nav[T.nav.length - 1];
     const v = last ? last[1] : null, start = S.rule.startValue;
-    const days = last ? (Date.parse(last[0]) - Date.parse(S.start)) / 864e5 : 0;
+    const days = last ? (Date.parse(last[0]) - Date.parse(day0)) / 864e5 : 0;
     out[id] = { value: v, ret: v != null ? v / start - 1 : null, days, positions: Object.keys(T.pos).length,
                 cashSlots: Math.max(0, S.rule.slots - Object.keys(T.pos).length), divs: r2(T.divs.reduce((s, d) => s + d[4], 0)), fees: T.fees,
-                cagr: v != null && days >= 91 ? Math.pow(v / start, 365.25 / days) - 1 : null, tasiRet };
+                cagr: v != null && days >= 91 ? Math.pow(v / start, 365.25 / days) - 1 : null, tasiRet, start: day0 };
   }
   return out;
 }

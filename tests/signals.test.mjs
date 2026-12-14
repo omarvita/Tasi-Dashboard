@@ -165,6 +165,25 @@ const strip = evs => evs.map(e => { const o = { ...e }; delete o.msg; delete o.t
   eq(one({ r: 8, ab: true, tr: 1 }, { r: 8, ab: true, tr: 6 }), [], 'still above → no event');
   const rsT = diffSignals(file({ 'X.SR': fix(st({ r: 5, ab: false, tr: -1 })) }), file({ 'X.SR': fix(st({ r: 5, ab: true, tr: 1 })) }, { weights: { ...W0, momentum: 0, technical: 25 } }));
   eq(rsT.map(e => e.type), ['reset', 'trend'], 'trend events are price-based: still reported when the default weights change');
+
+  // Ichimoku cloud of top-25 stocks (the card's optional "200-day + cloud" buy check)
+  eq(strip(one({ r: 8, ab: true, ac: false, ct: -1.5 }, { r: 8, ab: true, ac: true, ct: 0.7 })), [{ tk: 'X.SR', type: 'cloud', dir: 'up', from: -1.5, to: 0.7, r: 8 }], 'top-25 stock above its 200-day average moved above its cloud → cloud up');
+  eq(one({ r: 8, ab: true, ac: false, ct: -1.5 }, { r: 8, ab: true, ac: true, ct: 0.7 })[0].msg, 'X Stock: moved above its cloud (+0.7%) while above its 200-day average — rank #8, a buy candidate under the "200-day + cloud" rule', 'cloud up message');
+  eq(one({ r: 8, ab: false, ac: false }, { r: 8, ab: false, ac: true, ct: 2 }), [], 'above the cloud but below the 200-day average → no cloud event (not a buy candidate)');
+  eq(one({ r: 8, ac: false }, { r: 8, ac: true, ct: 2 }), [], 'no 200-day reading → no cloud up event');
+  eq(one({ r: 40, ab: true, ac: false }, { r: 40, ab: true, ac: true, ct: 1 }), [], 'outside the top 25 → no cloud event');
+  eq(strip(one({ r: 8, ab: false, ac: false, tr: -1, ct: -2 }, { r: 8, ab: true, ac: true, tr: 1, ct: 0.5 })).map(e => e.type + ':' + e.dir), ['trend:up', 'cloud:up'], 'above both at once → trend up AND cloud up (the app keeps one)');
+  eq(strip(one({ r: 20, ab: true, ac: true, ct: 3 }, { r: 30, ab: true, ac: false, ct: -0.4 })).map(e => e.type + ':' + (e.dir || '')), ['cloud:down', 'rank:out'], 'fell under the cloud while leaving the top 25 → cloud down (was top 25) + rank out');
+  eq(/fell back under the top of its cloud \(-0\.4%\) — rank #30; under the "200-day \+ cloud" rule wait/.test(one({ r: 20, ab: true, ac: true, ct: 3 }, { r: 30, ab: true, ac: false, ct: -0.4 })[0].msg), true, 'cloud down message');
+  eq(strip(one({ r: 5, ab: false, ac: true, ct: 1 }, { r: 5, ab: false, ac: false, ct: -1 })).map(e => e.type + ':' + e.dir), ['cloud:down'], 'cloud down does not need the 200-day average');
+  eq(one({ r: 60, ab: true, ac: true }, { r: 70, ab: true, ac: false, ct: -1 }), [], 'outside the top 25 before and now → no cloud down');
+  eq(one({ r: 8, ab: true, ac: undefined }, { r: 8, ab: true, ac: true, ct: 3 }), [], 'first cloud reading (no previous) → no event');
+  eq(one({ r: 8, ab: true, ac: true, ct: 1 }, { r: 8, ab: true, ac: true, ct: 5 }), [], 'still above the cloud → no event');
+  const rsC = diffSignals(file({ 'X.SR': fix(st({ r: 5, ab: true, ac: false })) }), file({ 'X.SR': fix(st({ r: 5, ab: true, ac: true, ct: 1 })) }, { weights: { ...W0, momentum: 0, technical: 25 } }));
+  eq(rsC.map(e => e.type), ['reset', 'cloud'], 'cloud events are price-based: still reported when the default weights change');
+  const NOWc = Date.parse('2026-12-14T12:00:00Z'), cu = { tk: 'X.SR', type: 'cloud', dir: 'up', from: -1, to: 1, r: 8, msg: 'c' };
+  eq(mergeEvents([{ t: new Date(NOWc - 864e5).toISOString(), ...cu }], [{ t: new Date(NOWc).toISOString(), ...cu }], NOWc).length, 1, 'cloud events dedupe like trend events (identical consecutive event of the group dropped)');
+  eq(mergeEvents([{ t: new Date(NOWc - 864e5).toISOString(), ...cu, type: 'trend' }], [{ t: new Date(NOWc).toISOString(), ...cu }], NOWc).length, 2, 'a cloud event and a trend event are different groups');
 }
 
 // ════════ rolling event list ════════

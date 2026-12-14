@@ -2,7 +2,7 @@
 // Installable-app alerts (app/alerts_core.mjs): re-scoring with the owner's own weights, the diff against what the
 // device saw last, the rule filter (my stocks vs any stock), notification grouping. Pure — no IndexedDB / network.
 // Run: node tests/app_alerts.test.mjs — also imported by tests/run_tests.mjs.
-import { computeAlerts, personalise, compactSignals, notificationPlan, wanted, cleanWeights, DEFAULT_RULES } from '../app/alerts_core.mjs';
+import { computeAlerts, personalise, compactSignals, notificationPlan, wanted, cleanWeights, DEFAULT_RULES, TREND_MODES, TREND_REPEAT_DAYS } from '../app/alerts_core.mjs';
 import { combinedFrom, signalOf } from '../scripts/lib/signals_diff.mjs';
 
 let passed = 0, failed = 0;
@@ -11,7 +11,7 @@ const eq = (got, want, msg) => { const g = JSON.stringify(got), w = JSON.stringi
 const W0 = { fundamental: 25, technical: 0, buffett: 10, peg: 25, dcf: 15, momentum: 25 };
 const mk = (gen, stocks, assets) => {
   const S = {};
-  for (const [tk, s] of Object.entries(stocks)) { const c = combinedFrom(s.comp, W0); S[tk] = { n: s.n || tk, comp: s.comp, c, sig: signalOf(c), q: s.q || '2026-06-30', a: s.a || '2025-12-31', fvUp: s.fvUp ?? 10, nomu: false, ...(typeof s.ab === 'boolean' ? { ab: s.ab, tr: s.tr } : {}) }; }
+  for (const [tk, s] of Object.entries(stocks)) { const c = combinedFrom(s.comp, W0); S[tk] = { n: s.n || tk, comp: s.comp, c, sig: signalOf(c), q: s.q || '2026-06-30', a: s.a || '2025-12-31', fvUp: s.fvUp ?? 10, nomu: false, ...(typeof s.ab === 'boolean' ? { ab: s.ab, tr: s.tr } : {}), ...(typeof s.ac === 'boolean' ? { ac: s.ac, ct: s.ct } : {}) }; }
   const order = Object.keys(S).sort((a, b) => (S[b].c - S[a].c) || (a < b ? -1 : 1)); order.forEach((tk, i) => { S[tk].r = i + 1; });
   return { v: 1, generated: gen, generatedISO: new Date(gen).toISOString(), weights: W0, assets: assets || { gold: { score: 40, zone: 'hold' }, btc: { score: 70, zone: 'accumulate' } }, stocks: S };
 };
@@ -124,6 +124,59 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   eq(computeAlerts(prev, feed, { myTickers: ['9601.SR'], mainOnly: true }).alerts.some(a => a.tk === '9601.SR'), true, 'Main Market only: a Nomu stock on my own list is still alerted');
   const pm = personalise(compactSignals(feed), W0, { mainOnly: true });
   eq([pm.stocks['9601.SR'].r, pm.stocks['B.SR'].r], [null, 1], 'Main Market only: Nomu unranked, Main stocks ranked among themselves');
+}
+// Ichimoku cloud ('entryCloud' = the Strategy card's "200-day + cloud" setting): cloudUp alerts, cloud wait notes; other modes unchanged
+{
+  eq([TREND_MODES, DEFAULT_RULES.cloudUp, TREND_REPEAT_DAYS], [['entry', 'entryCloud', 'entryExit', 'off'], true, 7], 'trend modes incl. entryCloud; cloudUp on by default');
+  const mine = new Set();
+  const ev = { tk: 'X.SR', type: 'cloud', dir: 'up' };
+  eq([wanted(ev, mine, DEFAULT_RULES, null, 'entryCloud'), wanted(ev, mine, DEFAULT_RULES, null, 'entry'), wanted(ev, mine, DEFAULT_RULES), wanted(ev, mine, { cloudUp: false }, null, 'entryCloud'), wanted({ ...ev, dir: 'down' }, mine, DEFAULT_RULES, null, 'entryCloud')],
+     [true, false, false, false, false], 'cloud alerts: only "up", only with the rule on and the card in "200-day + cloud" mode');
+  const t0 = JSON.parse(JSON.stringify(base));
+  t0['B.SR'].ab = true; t0['B.SR'].tr = 4.0; t0['B.SR'].ac = false; t0['B.SR'].ct = -1.2;   // B: rank 1, above 200-day, under the cloud
+  t0['A.SR'].ab = false; t0['A.SR'].tr = -1.0; t0['A.SR'].ac = false; t0['A.SR'].ct = -3.0; // A: mine, below both
+  const prev = compactSignals(mk(1000, t0));
+  eq([prev.stocks['B.SR'].ac, prev.stocks['B.SR'].ct, prev.stocks['Z00.SR'].ac], [false, -1.2, null], 'compact feed keeps the cloud reading (ac / ct; missing → null)');
+  const t1 = JSON.parse(JSON.stringify(t0));
+  t1['B.SR'].ac = true; t1['B.SR'].ct = 0.8;                    // B above the cloud now → buy candidate under "200-day + cloud"
+  const feed = mk(2000, t1);
+  const C = { myTickers: ['A.SR'], trendMode: 'entryCloud' }, N = { nowMs: 3000 };
+  const rc = computeAlerts(prev, feed, C, N);
+  const cb = rc.alerts.find(a => a.tk === 'B.SR' && a.type === 'cloud');
+  eq([!!cb, cb && cb.dir, cb && cb.wait, notificationPlan([cb], 'https://x/T/')[0].title], [true, 'up', undefined, '☁ Above the cloud'], 'entryCloud: top-25 stock above its 200-day average moved above the cloud → alert');
+  for (const m of ['entry', 'entryExit', 'off', undefined]) eq(computeAlerts(prev, feed, { myTickers: ['A.SR'], trendMode: m }, N).alerts.some(a => a.type === 'cloud'), false, `trend mode ${m}: no cloud alerts`);
+  eq(computeAlerts(prev, feed, { ...C, rules: { cloudUp: false } }, N).alerts.some(a => a.type === 'cloud'), false, 'cloudUp switched off → no cloud alert');
+  // repeat guard (like the 200-day one)
+  const logC = [{ tk: 'B.SR', type: 'cloud', dir: 'up', t: '2026-12-01T00:00:00.000Z' }];
+  eq(computeAlerts(prev, feed, C, { log: logC, nowMs: Date.parse('2026-12-04T00:00:00Z') }).alerts.filter(a => a.type === 'cloud').length, 0, 'same stock moved above the cloud 3 days ago → not alerted again');
+  eq(computeAlerts(prev, feed, C, { log: logC, nowMs: Date.parse('2026-12-09T00:00:00Z') }).alerts.filter(a => a.type === 'cloud').length, 1, '… 8 days ago → alerted again');
+  eq(computeAlerts(prev, feed, C, { log: [{ ...logC[0], type: 'trend' }], nowMs: Date.parse('2026-12-04T00:00:00Z') }).alerts.filter(a => a.type === 'cloud').length, 1, 'a recent 200-day alert does not block a cloud alert');
+  // 200-day "back above" in entryCloud mode: under the cloud → wait note; above the cloud → says so, and only ONE alert when both happen at once
+  const u0 = JSON.parse(JSON.stringify(t0)); u0['B.SR'].ab = false; u0['B.SR'].tr = -0.5;
+  const prevU = compactSignals(mk(1000, u0));
+  const u1 = JSON.parse(JSON.stringify(u0)); u1['B.SR'].ab = true; u1['B.SR'].tr = 0.6;                 // above 200-day, still under the cloud (−1.2%)
+  const tw = computeAlerts(prevU, mk(2000, u1), C, N).alerts.find(a => a.tk === 'B.SR' && a.type === 'trend');
+  eq([tw.wait, /· ⏳ but still under the cloud \(-1\.2%\) — your rule waits$/.test(tw.msg), notificationPlan([tw], 'https://x/T/')[0].title], [true, true, '📈 Back in an uptrend · ⏳ wait'], 'entryCloud: back above the 200-day average but under the cloud → "your rule waits"');
+  const te = computeAlerts(prevU, mk(2000, u1), { myTickers: [], trendMode: 'entry' }, N).alerts.find(a => a.tk === 'B.SR' && a.type === 'trend');
+  eq([te.wait, /cloud/.test(te.msg)], [undefined, false], 'entry mode: the same alert has no cloud note (as before)');
+  const u2 = JSON.parse(JSON.stringify(u1)); u2['B.SR'].ac = true; u2['B.SR'].ct = 0.3;               // above both at once
+  const both = computeAlerts(prevU, mk(2000, u2), C, N).alerts.filter(a => a.tk === 'B.SR');
+  eq([both.map(a => a.type), /☁ above the cloud too/.test(both[0].msg), both[0].wait], [['trend'], true, undefined], 'entryCloud: above the 200-day average AND the cloud in one update → one alert that says so');
+  eq(computeAlerts(prevU, mk(2000, u2), { ...C, rules: { trendUp: false } }, N).alerts.filter(a => a.tk === 'B.SR').map(a => a.type), ['cloud'], '… with the 200-day rule switched off, the cloud alert is kept');
+  // BUY / top-25 / fair-value news for a stock above its 200-day average but under the cloud → wait note only in entryCloud
+  const w0 = JSON.parse(JSON.stringify(base)); w0['A.SR'].ab = true; w0['A.SR'].tr = 2; w0['A.SR'].ac = false; w0['A.SR'].ct = -2.5;
+  const w1 = JSON.parse(JSON.stringify(w0)); w1['A.SR'].comp = comp(70, 70, 70, 70, 70); w1['A.SR'].fvUp = 40;
+  const pw = compactSignals(mk(1000, w0)), fw = mk(2000, w1);
+  const sC = computeAlerts(pw, fw, C, N).alerts.filter(a => a.tk === 'A.SR');
+  eq(sC.map(a => [a.type, !!a.wait, /⏳ under the cloud \(-2\.5%\) — your "200-day \+ cloud" rule waits$/.test(a.msg)]), [['signal', true, true], ['fv', true, true]], 'entryCloud: BUY signal and fair-value news under the cloud → "your rule waits"');
+  const sE = computeAlerts(pw, fw, { myTickers: ['A.SR'], trendMode: 'entry' }, N).alerts.filter(a => a.tk === 'A.SR');
+  eq(sE.map(a => [a.type, !!a.wait]), [['signal', false], ['fv', false]], 'entry mode: no wait note when above the 200-day average (cloud ignored, as before)');
+  const w2 = JSON.parse(JSON.stringify(w1)); w2['A.SR'].ab = false; w2['A.SR'].tr = -0.9;
+  const s2 = computeAlerts(pw, mk(2000, w2), C, N).alerts.find(a => a.tk === 'A.SR' && a.type === 'signal');
+  eq(/⏳ below its 200-day average \(-0\.9%\) — wait for the uptrend$/.test(s2.msg), true, 'entryCloud: below the 200-day average → the 200-day wait note (one note, not two)');
+  // a stock's rank in the cloud rule follows MY weights / Main-Market setting (personalise), like trend
+  const pm = computeAlerts(prev, feed, { ...C, weights: { fundamental: 0, technical: 0, buffett: 0, peg: 0, dcf: 0, momentum: 100 } }, N);
+  eq(pm.alerts.some(a => a.tk === 'B.SR' && a.type === 'cloud'), personalise(compactSignals(feed), { fundamental: 0, technical: 0, buffett: 0, peg: 0, dcf: 0, momentum: 100 }).stocks['B.SR'].r <= 25, 'cloud alert uses my own ranks (top 25 by my weights)');
 }
 // a feed of another schema version → no alerts, stored snapshot untouched, reported
 {

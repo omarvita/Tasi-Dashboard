@@ -30,7 +30,10 @@
 //     pio?: Piotroski F (0–9, normalised to the tests available, 0.1), pioN?: tests available (of 9),
 //     q?: latest quarterly fiscal_date, a?: latest annual fiscal_date,
 //     tr?: price vs its 200-day average in % (0.1), ab?: true when the price is ABOVE that average (the
-//          dashboard's _trend200: cleaned closes, strict >; both left out with < 200 closes) } },
+//          dashboard's _trend200: cleaned closes, strict >; both left out with < 200 closes),
+//     ct?: price vs the TOP of its Ichimoku cloud in % (0.1), ac?: true when the price is ABOVE the cloud (the
+//          dashboard's _cloud — the 📋 Strategy card's optional "200-day + cloud" buy check: close-based 9 / 26 / 52
+//          cloud drawn 26 sessions ahead, cleaned closes, strict price > top; both left out with < 79 closes) } },
 //   events: [ { t: ISO, tk: '1120.SR' | 'GOLD' | 'BTC' | null, type, msg, …fields } ]   newest first, ≤ 30 days, ≤ 500
 // }
 // Event types (diff vs the previous file; exact rules, no hysteresis):
@@ -43,6 +46,10 @@
 //   trend     { dir: 'up'|'down', from, to, r }   ab changed (both known) for a stock in the top 25: 'up' = back above
 //             its 200-day average while rank ≤ 25 (a new buy candidate under the Strategy card's uptrend rule), 'down' =
 //             fell below it while in the top 25 now or before (from / to = tr before / after; r = rank now)
+//   cloud     { dir: 'up'|'down', from, to, r }   ac changed (both known): 'up' = moved above its cloud while rank ≤ 25
+//             AND above its 200-day average (ab === true) — a new buy candidate under the card's optional "200-day +
+//             cloud" rule; 'down' = fell back into / under the cloud while in the top 25 now or before (from / to = ct
+//             before / after; r = rank now). Price-based like trend (also reported when the default weights change).
 //   zone      { asset: 'gold'|'btc', from, to, s0, s1 }   gold / bitcoin radar zone changed (both non-null)
 //   new       { c, sig, r }                      a stock that was not in the previous file
 //   reset     { from, to }  (weights)           default weights changed → score-based events (signal, rank, fv, new)
@@ -161,6 +168,16 @@ export function diffSignals(prev, next) {
       else if (!s.ab && (inN || inP))
         out.push({ tk, type: 'trend', dir: 'down', from: fin(p.tr) ? p.tr : null, to: fin(s.tr) ? s.tr : null, r,
           msg: `${who(tk, s)}: fell below its 200-day average${fin(s.tr) ? ` (${pct1(s.tr)})` : ''}${r ? ` — rank #${r}` : ''}; under the uptrend rule wait before buying more` });
+    }
+    // Ichimoku cloud of a top-25 stock (the card's optional "200-day + cloud" buy check; price-based like trend)
+    if (typeof p.ac === 'boolean' && typeof s.ac === 'boolean' && p.ac !== s.ac) {
+      const inN = fin(s.r) && s.r <= TOP_N, inP = fin(p.r) && p.r <= TOP_N, r = fin(s.r) ? s.r : null;
+      if (s.ac && inN && s.ab === true)
+        out.push({ tk, type: 'cloud', dir: 'up', from: fin(p.ct) ? p.ct : null, to: fin(s.ct) ? s.ct : null, r,
+          msg: `${who(tk, s)}: moved above its cloud${fin(s.ct) ? ` (${pct1(s.ct)})` : ''} while above its 200-day average — rank #${s.r}, a buy candidate under the "200-day + cloud" rule` });
+      else if (!s.ac && (inN || inP))
+        out.push({ tk, type: 'cloud', dir: 'down', from: fin(p.ct) ? p.ct : null, to: fin(s.ct) ? s.ct : null, r,
+          msg: `${who(tk, s)}: fell back under the top of its cloud${fin(s.ct) ? ` (${pct1(s.ct)})` : ''}${r ? ` — rank #${r}` : ''}; under the "200-day + cloud" rule wait before buying more` });
     }
     if (!scoresComparable) continue;
     // Signal change (65 / 75 are the BUY / STRONG BUY boundaries → the "Combined crossed 65 / 75" event)
