@@ -26308,6 +26308,10 @@ async function _appOnReady() {
       else if (r.alerts.length) {
         const bgOld = P.enabled && _appStandalone() && _appBgStalled(lastBg, bgSince);
         showToast('🔔 ' + r.alerts.length + ' new alert' + (r.alerts.length > 1 ? 's' : '') + ' since your last visit' + (bgOld ? ' — the phone has not run the background check ' + (lastBg ? 'since ' + _appWhen(lastBg.t, true) : 'yet') + ', so no notification came' : '') + ' — see ⚙ Settings → 📲 App & alerts', bgOld ? 9000 : 6000);
+      } else {
+        // server push set up, but this phone lost / changed its push address → the server cannot reach it any more
+        const ps = await _pushState(m);
+        if (ps.s && (ps.sub === 'missing' || ps.sub === 'renewed' || ps.sub === 'other')) showToast('⚠ Server push: this phone\'s push address ' + (ps.sub === 'renewed' ? 'changed — update the TASI_PUSH secret' : 'is gone — set it up again') + ' (⚙ Settings → 📲 App & alerts)', 9000);
       }
     }
   } catch (e) { console.warn('[App] alert check:', e); }
@@ -26341,8 +26345,8 @@ function _appWhen(t, dateOnly) {
 }
 async function _appRenderSettings() {
   const el = document.getElementById('app-settings'); if (!el) return;
-  let P = null, last = null, log = [], tags = null, lastBg = null, psPerm = null, bgSince = null;
-  try { const m = await _appMod(); P = await m.getPrefs(); last = await m.kvGet('lastCheck'); lastBg = await m.kvGet('lastBg'); bgSince = await m.kvGet('bgWatchSince'); log = (await m.kvGet('alertLog')) || []; } catch (e) {}
+  let P = null, last = null, log = [], tags = null, lastBg = null, psPerm = null, bgSince = null, pushSt = null;
+  try { const m = await _appMod(); P = await m.getPrefs(); last = await m.kvGet('lastCheck'); lastBg = await m.kvGet('lastBg'); bgSince = await m.kvGet('bgWatchSince'); log = (await m.kvGet('alertLog')) || []; pushSt = await _pushState(m); } catch (e) {}
   try { if (_appReg && _appReg.periodicSync) tags = await _appReg.periodicSync.getTags(); } catch (e) {}
   try { if (navigator.permissions) psPerm = (await navigator.permissions.query({ name: 'periodic-background-sync' })).state; } catch (e) {}
   const perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
@@ -26367,7 +26371,7 @@ async function _appRenderSettings() {
      + (last ? ' · Last check: ' + esc(_appWhen(last.t)) + (last.error ? ' — ⚠ ' + esc(last.error) : last.first ? ' (first check — alerts start from the next update)' : ' — ' + last.n + ' new') : '')
      + (bgSupported ? '<br>Last background check by the phone: ' + (lastBg ? esc(_appWhen(lastBg.t)) + (lastBg.error ? ' — ⚠ failed: ' + esc(lastBg.error) : ' — ' + lastBg.n + ' new' + (lastBg.n ? (lastBg.notifyError ? ', ⚠ notification not shown: ' + esc(lastBg.notifyError) : lastBg.off ? ', not shown (alerts were off)' : ', ' + lastBg.shown + ' notification' + (lastBg.shown === 1 ? '' : 's') + ' shown') : '')) : 'none recorded yet' + (bgSince ? ' (recording since ' + esc(_appWhen(bgSince, true)) + ')' : ''))
         + (psPerm === 'denied' ? ' · ⚠ the browser does not allow this app to run in the background (Chrome → Site settings → Background sync)' : '') : '')
-     + ((on && bgSupported && installed && _appBgStalled(lastBg, bgSince))
+     + ((on && bgSupported && installed && _appBgStalled(lastBg, bgSince) && !(pushSt && pushSt.s && pushSt.lastPush))
         ? '<div class="xn2" style="margin:4px 0;color:var(--amb)">⚠ The phone has not woken the app for a background check in the last 36 hours, so alerts only appear when you open it. Android decides when (at most about twice a day) and skips it when Chrome\'s battery use is restricted: phone Settings → Apps → Chrome → Battery → <b>Unrestricted</b>; Chrome → Settings → Site settings → <b>Background sync</b> and <b>Notifications</b> allowed for this site; and open the app from its home-screen icon now and then (Android lowers the rhythm for apps that are rarely used). Opening the app re-arms the background check.</div>' : '')
      + '<br>Your list: ' + L.myTickers.length + ' stocks (holdings + ★ watchlist)' + (L.myAssets.gold ? ' + gold' : '') + (L.myAssets.btc ? ' + Bitcoin ETF' : '') + ' — kept on this device only.</div>';
   const R = (P && P.rules) || {};
@@ -26376,6 +26380,7 @@ async function _appRenderSettings() {
     const idle = r[0] === 'cloudUp' && !(P && P.trendMode === 'entryCloud') ? ' <span style="color:var(--tx3)">— not active now: your Strategy card uses ' + (P && P.trendMode === 'off' ? 'no trend check' : 'the 200-day rule only') + '</span>' : '';
     return '<label style="font-size:10px;color:var(--tx2);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ' + (R[r[0]] ? 'checked ' : '') + 'onchange="_appRule(\'' + r[0] + '\',this.checked)"> <span>' + r[1] + idle + '</span></label>';
   }).join('') + '</div>';
+  h += _pushHTML(pushSt, esc);
   if (log.length) {
     h += '<div style="font-family:var(--mono);font-size:9px;color:var(--acc);margin-top:8px">RECENT ALERTS</div><div style="max-height:220px;overflow:auto">' + log.slice(0, 20).map(function (a) {
       const open = a.tk && /\.SR$/.test(a.tk) ? ' style="cursor:pointer" onclick="hideSettings();openModalByTicker(' + _jsArg(a.tk) + ')"' : '';
@@ -26399,7 +26404,7 @@ async function _appEnable(on) {
     } else {
       try { if (_appReg && _appReg.periodicSync) await _appReg.periodicSync.unregister('tasi-alerts'); } catch (e) {}
       await m.setPrefs({ enabled: false });
-      showToast('🔕 Alerts are off');
+      showToast(_pushLoad() ? '🔕 Alerts are off — server push is still set up: after each update the phone shows only a quiet "✓ checked" notice until you remove it below' : '🔕 Alerts are off', _pushLoad() ? 8000 : 3000);
     }
   } catch (e) { showToast('Could not change alerts: ' + (e && e.message || e)); }
   _appRenderSettings();
@@ -26424,6 +26429,208 @@ async function _appCheckNow() {
   _appRenderSettings();
 }
 async function _appTest() { try { await _appAsk('test'); } catch (e) { if (_appReg) _appReg.showNotification('TASI alerts are on', { body: 'This is how alerts will look.', icon: 'icons/icon-192.png' }); } }
+
+// ── 🔔 Server push (reliable alerts) ──
+// Android/Chrome does not reliably run the Periodic Background Sync above, so the SERVER wakes the phone: after each data
+// update that added events, scripts/send_push.mjs (signals workflow) sends an EMPTY Web Push signed with this device's own
+// VAPID key pair → sw.js 'push' runs the same alert check and shows the alerts, or one quiet "✓ TASI checked" notice.
+// This page makes the key pair (WebCrypto ECDSA P-256) and the push subscription, and shows them as the text of the
+// GitHub secret TASI_PUSH ({v:1, devices:[{name, pub, priv, sub:{endpoint, keys}, added}]} — scripts/lib/webpush.mjs).
+// Keys + subscription stay in THIS browser (localStorage 'tasi_push_setup') and in the secret the owner pastes them into —
+// they are never sent anywhere else. The run's record (kv 'lastPush') is written by the service worker.
+var _PUSH_LS = 'tasi_push_setup', _pushOpen = false, _pushBusy = false;
+function _pushLoad() {
+  try { const s = JSON.parse(localStorage.getItem(_PUSH_LS) || 'null'); return s && s.pub && s.priv && s.sub && s.sub.endpoint ? s : null; } catch (e) { return null; }
+}
+function _pushSave(s) { try { localStorage.setItem(_PUSH_LS, JSON.stringify(s)); return true; } catch (e) { return false; } }
+function _pushB64u(buf) {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf); let s = '';
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function _pushB64uBytes(s) {
+  const t = String(s).replace(/-/g, '+').replace(/_/g, '/'), bin = atob(t + '==='.slice((t.length + 3) % 4));
+  const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
+}
+// A new VAPID key pair: pub = raw 65-byte uncompressed point, priv = the JWK 'd' (32 bytes), both base64url.
+async function _pushNewKeys() {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  return { pub: _pushB64u(await crypto.subtle.exportKey('raw', kp.publicKey)), priv: (await crypto.subtle.exportKey('jwk', kp.privateKey)).d };
+}
+function _pushDeviceName() {
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone' : /Windows/i.test(ua) ? 'Windows' : /Mac OS/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Device';
+  const br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/i.test(ua) ? 'Samsung' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return os + (br ? ' ' + br : '') + ' ' + _appWhen(Date.now(), true);
+}
+function _pushDevice(s) { return { name: s.name, pub: s.pub, priv: s.priv, sub: { endpoint: s.sub.endpoint, keys: s.sub.keys || {} }, added: s.added }; }
+function _pushSecretJSON(devices) { return JSON.stringify({ v: 1, devices: devices }); }
+// Devices in a pasted TASI_PUSH text (another device's, or the current secret): {v:1, devices:[…]}, a devices array, or one
+// device — the same forms the server accepts (webpush.mjs parseSecret). Throws a readable Error.
+function _pushParseDevices(text) {
+  let j; try { j = JSON.parse(String(text || '').trim()); } catch (e) { throw new Error('That is not the TASI_PUSH text (not valid JSON) — copy it again from the other device'); }
+  let list = Array.isArray(j) ? j : (j && Array.isArray(j.devices)) ? j.devices : (j && j.sub) ? [j] : null;
+  if (!list) throw new Error('No "devices" list in that text');
+  if (j && !Array.isArray(j) && j.devices && j.v != null && j.v !== 1) throw new Error('That text is in a newer format — update the dashboard on both devices');
+  list = list.filter(function (d) { return d && typeof d.pub === 'string' && typeof d.priv === 'string' && d.sub && typeof d.sub.endpoint === 'string'; });
+  if (!list.length) throw new Error('No complete device entry in that text');
+  return list;
+}
+// Other devices + this one → one TASI_PUSH text. Entries with this device's address or key are replaced by this device;
+// duplicate addresses kept once; names made unique.
+function _pushCombine(text, mine) {
+  const out = [], eps = new Set([mine.sub.endpoint]), names = new Set([mine.name]);
+  _pushParseDevices(text).forEach(function (d) {
+    if (d.pub === mine.pub || eps.has(d.sub.endpoint)) return;
+    eps.add(d.sub.endpoint);
+    let nm = String(d.name || 'device').slice(0, 40), base = nm, k = 2; while (names.has(nm)) nm = base + ' (' + (k++) + ')';
+    names.add(nm);
+    out.push({ name: nm, pub: d.pub, priv: d.priv, sub: { endpoint: d.sub.endpoint, keys: d.sub.keys || {} }, added: d.added });
+  });
+  out.push(mine);
+  return _pushSecretJSON(out);
+}
+function _pushRepo() {   // https://github.com/<owner>/<repo> when served from GitHub Pages, else null
+  try { const m = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname || ''), seg = (location.pathname || '').split('/')[1]; return m && seg ? 'https://github.com/' + m[1] + '/' + seg : null; } catch (e) { return null; }
+}
+async function _pushReg() {
+  if (_appReg) return _appReg;
+  try { return (navigator.serviceWorker && await navigator.serviceWorker.getRegistration()) || null; } catch (e) { return null; }
+}
+// Setup + subscription + last push, for ⚙ Settings. sub: none | ok | missing | renewed (browser renewed the address with
+// the SAME key — stored setup updated, secret must be updated) | other (subscribed with other keys) | foreign (a
+// subscription without stored keys) | unknown.
+async function _pushState(m) {
+  const supported = !!(window.isSecureContext && 'PushManager' in window && window.crypto && crypto.subtle);
+  const s = _pushLoad();
+  let cur = null, perm = null, lastPush = null, changed = null, sub = 'none';
+  try { lastPush = await m.kvGet('lastPush'); changed = await m.kvGet('pushSubChanged'); } catch (e) {}
+  const reg = supported ? await _pushReg() : null;
+  try { if (reg && reg.pushManager) { cur = await reg.pushManager.getSubscription(); perm = await reg.pushManager.permissionState({ userVisibleOnly: true }); } } catch (e) {}
+  if (s) {
+    if (!reg || !reg.pushManager) sub = 'unknown';
+    else if (!cur) sub = 'missing';
+    else if (cur.endpoint === s.sub.endpoint) sub = s.changed ? 'renewed' : 'ok';
+    else {
+      const k = cur.options && cur.options.applicationServerKey ? _pushB64u(cur.options.applicationServerKey) : null;
+      if (k === s.pub) { const j = cur.toJSON(); s.sub = { endpoint: j.endpoint, keys: j.keys || {} }; s.changed = new Date().toISOString(); _pushSave(s); sub = 'renewed'; }
+      else sub = 'other';
+    }
+    // a server push received after the change proves the secret holds the new address
+    if (sub === 'renewed' && lastPush && lastPush.t && s.changed && lastPush.t > s.changed) { delete s.changed; _pushSave(s); sub = 'ok'; }
+  } else if (cur) sub = 'foreign';
+  return { supported: supported, s: s, sub: sub, perm: perm, lastPush: lastPush, changed: changed };
+}
+function _pushLastTxt(p, esc) {
+  if (!p || !p.t) return 'none yet';
+  let t = esc(_appWhen(p.t)) + ' — ';
+  if (p.error) t += '⚠ check failed: ' + esc(p.error);
+  else if (p.first) t += 'first check on this phone';
+  else if (p.n) t += p.n + ' new' + (p.notifyError ? ', ⚠ notification not shown: ' + esc(p.notifyError) : p.off ? ', not shown (alerts were off)' : ', ' + p.shown + ' notification' + (p.shown === 1 ? '' : 's') + ' shown');
+  else t += 'nothing new (quiet ✓ notice)';
+  if (p.noticeError && p.noticeError !== p.notifyError) t += ' · ⚠ notice not shown: ' + esc(p.noticeError);
+  return t;
+}
+function _pushHTML(st, esc) {
+  if (!st) return '';
+  const s = st.s, repo = _pushRepo();
+  let h = '<div id="push-sec" style="margin:10px 0 6px;padding:8px 10px;border:1px solid var(--b2);border-radius:6px;max-width:100%;box-sizing:border-box">'
+    + '<div style="font-weight:600;color:var(--tx);margin-bottom:3px">🔔 Server push (reliable alerts)</div>'
+    + '<div class="xn2" style="color:var(--tx3);margin-bottom:4px">The server wakes this phone right after each data update that brings news, instead of waiting for Android\'s background check (which some phones never run). The phone then checks and shows your alerts — or one quiet "✓ TASI checked" notice when nothing concerns your stocks (Android requires a visible notice for every wake-up; each one replaces the previous). The push carries no data; your keys and the phone\'s push address stay on this phone and in your GitHub secret only.</div>';
+  if (!st.supported) return h + '<div>Not available in this browser (needs Chrome / an installed app over https).</div></div>';
+  const btn = function (cls, on, txt) { return '<button class="sp-btn' + (cls ? ' ' + cls : '') + '" onclick="' + on + '">' + txt + '</button>'; };
+  const row = function (a) { return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">' + a + '</div>'; };
+  if (!s) {
+    h += '<div>' + (st.sub === 'foreign' ? 'This browser has a push subscription whose keys are not stored here — set it up again to replace it.' : 'Not set up on this phone.') + '</div>';
+    h += row(btn('', '_pushSetup()', '🔔 Set up on this phone'));
+    return h + '<div class="xn2" style="color:var(--tx3)">Turns on alerts if needed, makes this phone\'s own keys and push address, and shows a text to paste into GitHub once (step-by-step instructions appear here).</div></div>';
+  }
+  h += '<div>✅ Set up on this phone since ' + esc(s.added || '?') + ' ("' + esc(s.name || '') + '").</div>';
+  h += '<div>Last server push received: ' + _pushLastTxt(st.lastPush, esc) + '</div>';
+  if (!st.lastPush) h += '<div style="color:var(--amb)">Nothing received yet — finish steps 1–4 below (step 4 sends a test push).</div>';
+  if (st.sub === 'missing') h += '<div style="color:var(--amb)">⚠ This phone no longer has its push subscription (site data cleared, notifications blocked or the app re-installed) — tap <b>Set up again</b> and update the TASI_PUSH secret.</div>';
+  else if (st.sub === 'renewed') h += '<div style="color:var(--amb)">⚠ The browser changed this phone\'s push address' + (s.changed ? ' on ' + esc(_appWhen(s.changed, true)) : '') + ' — copy the text below again and update the TASI_PUSH secret (steps 2–3).</div>' + row(btn('sp-btn-sec', '_pushAck()', '✓ Secret updated'));
+  else if (st.sub === 'other') h += '<div style="color:var(--amb)">⚠ This phone is subscribed with other keys than the ones stored here — tap <b>Set up again</b>.</div>';
+  if (st.perm === 'denied') h += '<div style="color:var(--amb)">⚠ Notifications are blocked for this site — server pushes cannot arrive until they are allowed.</div>';
+  const open = _pushOpen || !st.lastPush || st.sub === 'renewed';
+  h += row(btn('', '_pushCopy(\'push-json\')', '📋 Copy secret text') + btn('sp-btn-sec', '_pushSetup()', 'Set up again') + btn('sp-btn-sec', '_pushRemove()', 'Remove'));
+  const gh = function (path, txt) { return repo ? '<a href="' + esc(repo + path) + '" target="_blank" rel="noopener" style="color:var(--acc)">' + txt + '</a>' : txt; };
+  h += '<details id="push-det"' + (open ? ' open' : '') + ' ontoggle="_pushOpen=this.open" style="margin-top:4px"><summary style="cursor:pointer;color:var(--acc)">Secret text + how to add it on GitHub</summary>'
+    + '<textarea id="push-json" readonly rows="5" spellcheck="false" aria-label="TASI_PUSH secret text" style="width:100%;box-sizing:border-box;margin:6px 0 2px;font-family:var(--mono);font-size:9px;line-height:1.4;background:var(--bg3);color:var(--tx);border:1px solid var(--b2);border-radius:4px;padding:6px;word-break:break-all;resize:vertical">'
+    + esc(_pushSecretJSON([_pushDevice(s)])) + '</textarea>'
+    + '<div style="color:var(--tx3);font-size:9px">Private to you — it lets the server notify this phone. Paste it only into the GitHub secret.</div>'
+    + '<ol style="margin:6px 0 4px;padding-left:18px;line-height:1.6">'
+    + '<li>Tap <b>📋 Copy secret text</b>.</li>'
+    + '<li>On GitHub (signed in): ' + gh('', 'your repository') + ' → <b>Settings</b> → <b>Secrets and variables</b> → <b>Actions</b> → ' + gh('/settings/secrets/actions/new', '<b>New repository secret</b>') + '. (Already have <b>TASI_PUSH</b>? Tap its ✏ → <b>Update secret</b>.)</li>'
+    + '<li>Name: <b>TASI_PUSH</b> · Secret: paste → <b>Add secret</b>.</li>'
+    + '<li>' + gh('/actions/workflows/push-test.yml', '<b>Actions</b> → <b>Push test</b>') + ' → <b>Run workflow</b>. Within about a minute this phone shows "✓ TASI checked …" and "Last server push received" above fills in.</li>'
+    + '</ol>'
+    + '<div class="xn2" style="color:var(--tx3)">From then on the server pushes after every data update that brings news (prices several times a day, statements weekly). If a push ever reports this phone\'s subscription as expired, GitHub opens an issue "Phone push subscription expired — set it up again": tap <b>Set up again</b> here and update the secret.</div>'
+    + '<div style="margin-top:8px;font-weight:600;color:var(--tx2)">Second phone or browser?</div>'
+    + '<div class="xn2" style="color:var(--tx3)">Each device has its own keys, and ONE secret holds them all. Set the second device up here too; then on it paste the FIRST device\'s text (shown on the first device in this same place) below and tap <b>Combine</b> → copy the combined text → update TASI_PUSH with it. By hand: put both entries of "devices":[ … ] into one list, separated by a comma.</div>'
+    + '<textarea id="push-combine-in" rows="3" spellcheck="false" placeholder="Paste the other device\'s TASI_PUSH text" aria-label="Other device\'s TASI_PUSH text" style="width:100%;box-sizing:border-box;margin:4px 0;font-family:var(--mono);font-size:9px;background:var(--bg3);color:var(--tx);border:1px solid var(--b2);border-radius:4px;padding:6px;word-break:break-all;resize:vertical"></textarea>'
+    + row(btn('sp-btn-sec', '_pushCombineUI()', 'Combine'))
+    + '</details></div>';
+  return h;
+}
+async function _pushSetup() {
+  if (_pushBusy) return;
+  if (_pushLoad() && !confirm('Set up server push again on this phone?\n\nThis makes new keys and a new push address. The TASI_PUSH secret on GitHub must then be updated with the new text, or this phone gets no more server pushes.')) return;
+  _pushBusy = true;
+  try {
+    if (!(window.isSecureContext && 'PushManager' in window && window.crypto && crypto.subtle)) { showToast('Server push is not supported in this browser'); return; }
+    if (typeof Notification === 'undefined') { showToast('Notifications are not supported in this browser'); return; }
+    const m = await _appMod();
+    // notifications + alerts first (the existing "Turn on alerts" flow asks for the permission)
+    if (Notification.permission !== 'granted' || !(await m.getPrefs()).enabled) {
+      await _appEnable(true);
+      if (Notification.permission !== 'granted') { showToast('Server push needs notifications — allow them for this app first (phone settings → Apps → Chrome → Notifications)', 8000); return; }
+    }
+    if (!_appReg) await _appRegister();
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, bad) { setTimeout(function () { bad(new Error('the app\'s service worker is not active — reload and try again')); }, 15000); })]);
+    const cur = await reg.pushManager.getSubscription();
+    if (cur) { try { await cur.unsubscribe(); } catch (e) {} }   // a subscription is bound to one key: replace it
+    const k = await _pushNewKeys();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: _pushB64uBytes(k.pub) });
+    const j = sub.toJSON();
+    const s = { v: 1, name: _pushDeviceName(), pub: k.pub, priv: k.priv, sub: { endpoint: j.endpoint, keys: j.keys || {} }, added: _appWhen(Date.now(), true) };
+    if (!_pushSave(s)) { try { await sub.unsubscribe(); } catch (e) {} showToast('Could not store the setup on this device (browser storage blocked?)', 7000); return; }
+    try { await m.kvSet('pushSubChanged', null); } catch (e) {}
+    _pushOpen = true;
+    showToast('🔔 Server push set up on this phone — now copy the text into the GitHub secret TASI_PUSH (steps below)', 8000);
+  } catch (e) { showToast('Server push setup failed: ' + (e && e.message || e), 8000); }
+  finally { _pushBusy = false; }
+  await _appRenderSettings();
+  try { const el = document.getElementById('push-sec'); if (el) el.scrollIntoView({ block: 'start' }); } catch (e) {}
+}
+async function _pushRemove() {
+  if (!confirm('Remove server push from this phone?\n\nThe phone stops receiving the server\'s wake-ups. Also remove this device from the TASI_PUSH secret on GitHub (or delete the secret) — otherwise the next update reports its subscription as expired.')) return;
+  try { const reg = await _pushReg(); const cur = reg && reg.pushManager && await reg.pushManager.getSubscription(); if (cur) await cur.unsubscribe(); } catch (e) {}
+  try { localStorage.removeItem(_PUSH_LS); } catch (e) {}
+  try { const m = await _appMod(); await m.kvSet('pushSubChanged', null); } catch (e) {}
+  _pushOpen = false;
+  showToast('Server push removed from this phone');
+  _appRenderSettings();
+}
+function _pushAck() { const s = _pushLoad(); if (s) { delete s.changed; _pushSave(s); } _appRenderSettings(); }
+async function _pushCopy(id) {
+  let el = document.getElementById(id);
+  if (!el) { _pushOpen = true; await _appRenderSettings(); el = document.getElementById(id); if (!el) return; }
+  const txt = el.value;
+  try { await navigator.clipboard.writeText(txt); showToast('📋 Copied — paste it as the GitHub secret TASI_PUSH'); return; } catch (e) {}
+  try { el.focus(); el.select(); if (document.execCommand('copy')) { showToast('📋 Copied — paste it as the GitHub secret TASI_PUSH'); return; } } catch (e) {}
+  showToast('Select the text and copy it by hand');
+}
+function _pushCombineUI() {
+  const s = _pushLoad(), inp = document.getElementById('push-combine-in'), out = document.getElementById('push-json');
+  if (!s || !inp || !out) return;
+  try {
+    const json = _pushCombine(inp.value, _pushDevice(s));
+    out.value = json; inp.value = '';
+    const n = JSON.parse(json).devices.length;
+    showToast('Combined: ' + n + ' devices — tap 📋 Copy secret text and update TASI_PUSH with it', 7000);
+  } catch (e) { showToast(e && e.message || String(e), 7000); }
+}
 </script>
 <script>
 // Populate the auto-refresh controls from saved config (runs after the settings HTML exists)

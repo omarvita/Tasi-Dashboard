@@ -1,0 +1,32 @@
+name: Push test
+
+# Sends ONE server push to every device in the repository secret TASI_PUSH, by hand — to check the setup made in the
+# dashboard (⚙ Settings → 📲 App & alerts → 🔔 Server push). The phone then runs its alert check and shows its alerts or a
+# quiet "✓ TASI checked hh:mm" notice; ⚙ Settings shows "Last server push received". The push is empty (no content),
+# signed with the device's own VAPID key (scripts/send_push.mjs, scripts/lib/webpush.mjs). The log names devices and the
+# push service's host only — never keys or addresses.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      # Exit 0 = every device accepted · 3 = a subscription is gone (set that phone up again) · 1 = anything else,
+      # including "no secret TASI_PUSH" (PUSH_REQUIRE).
+      - name: Send a test push
+        env:
+          TASI_PUSH: ${{ secrets.TASI_PUSH }}
+          PUSH_REQUIRE: '1'
+          PUSH_REASON: test
+        run: node scripts/send_push.mjs
