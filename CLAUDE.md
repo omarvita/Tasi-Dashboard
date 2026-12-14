@@ -1700,3 +1700,26 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   this phone → 📋 Copy secret text → github.com/omarvita/Tasi-Dashboard → Settings → Secrets and variables → Actions → New repository secret
   TASI_PUSH = paste → Actions → Push test → Run workflow → phone shows "✓ TASI checked hh:mm". Second device: set up there, paste the first
   device's text into "Second phone or browser?" → Combine → update the secret. Guide §20 `#server-push` + `#alerts-troubleshoot` updated.
+- 2026-12-14 OHLCV TOOLS STUDY (owner: "improve any analysis that depends on candlesticks or volume"; read-only, NOTHING in the dashboard
+  changed). `scripts/lab/ohlcv_tools.js` (method_lab variant; loads all data/ohlcv files once in the page; 13 tools POINT-IN-TIME per clone:
+  bars only on the clone's timestamps, o/h/l scaled onto the clone's cleaned closes (k = clone close ÷ file close), volume only as ratios in
+  windows, traded value = file close × volume; windows need ≥ 80 % bars; filters coverage-gated at ≥ 50 % of ranked stocks). Rules A/B/C +
+  cloud head-to-head PRE-REGISTERED in the file header (and scratch agentC/study/RULE.txt) before the first run; 40 comparisons. Run:
+  `NODE_PATH=$(npm root -g) node scripts/lab/method_lab.cjs --port 8975 --variant scripts/lab/ohlcv_tools.js --out x.json` (~35 s; evaluation
+  script scratch agentC/study/eval.cjs). Self-checks incl. look-ahead 0 diff, 290 files loaded. Base (data to 2026-12-14): card Main 12.9 %
+  (21.4/5.7) DD 21.2, card All 12.7 % (26.2/1.6); Combined IC 3m .149/.132, 12m .116/.209.
+  A (IC3 h1/h2 · IC12 h1/h2 · tAdj): relVol −.025/−.002 · .002/.083 · −0.62; udVol .066/−.031 · .124/−.054 · 0.69; obvSlope .070/−.026 ·
+  .117/−.057 · 0.87; cmf20 .002/.060 · .016/.085 · 1.15; vwapDist .053/.057 · .101/.112 · 1.73 (near-miss); volSpikeUp .012/−.014 ·
+  .038/−.008; capitulation −.017/−.005 · .004/−.027; dryUp −.025/−.018 · −.013/−.027 (t −2.14 — pullbacks on drying volume did WORSE);
+  illiq −.033/−.005 · −.001/−.049 (NO low-liquidity premium); hlCloud .062/.061 · .118/.104 · 2.01 PASS; dirADX .030/.009 · .092/.014 · 0.87;
+  breakout55 .043/−.006 · .040/.001 (3 % of stocks); stochK .007/−.017 · .048/.016. B: none passes — every 50/50 blend with momentum lowers
+  card Main (base 12.9; best breakout55 11.1, dirADX 9.5; stochK 4.6 t −2.45). C (card Main · All, CAGR (H1/H2) DD): hlCloud 17.7 (29.6/7.7)
+  12.6 · 16.5 (30.0/5.4) PASS (t 1.23/0.91); vwapDist 15.3 (24.3/7.5) 21.6 · 14.5 (24.7/5.8) fails All H1; obvSlope 13.9 · 11.8; udVol 13.5 ·
+  11.8; stochK50 12.4 · 12.6; adx20 12.0 · 10.2; cmf20 12.0 · 12.4; liq2m 11.6 · 11.7; relVol 9.3 · 10.4; breakout55 9.2 · 10.0;
+  volSpikeUp 5.0 · 4.7; dryUp −0.1 · 0.5; capitulation −3.3 · −3.3 (cash most months). CLOUD head-to-head: the card's close cloud (option
+  "200-day + cloud") Main 17.4 (27.9/8.5) DD 12.6 · All 16.7 (30.5/5.4) vs high/low cloud 17.7 (29.6/7.7) · 16.5 (30.0/5.4): Main H1 better /
+  H2 worse, All H1 worse / H2 equal, paired t 0.26 / −0.35, the two agree on 97.8 % of stock-dates → NO switch. Robustness (window.__ohlcvP
+  cloud 7/22/44/22 · 12/30/60/30): C passes at both (Main 18.1 / 15.9, All 15.8 / 15.0), A only at 12/30/60 (tAdj 2.17; 1.90 at 7/22/44),
+  head-to-head never better in both halves (t −0.92…+0.50). VERDICT: keep the close-based cloud (the true high/low cloud is the same signal,
+  ~95–98 % agreement, no edge); no volume or high/low signal deserves a card option or a score weight (vwapDist the only near-miss — re-test
+  in 6–12 months); the 💧 thin-trading note stays information only (no premium for illiquid stocks in this sample).
