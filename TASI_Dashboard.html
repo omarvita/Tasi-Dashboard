@@ -9572,6 +9572,11 @@ function renderPortfolioV3HTML() {
       ? `<button onclick="_portV3GdSaveNow()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--green)" title="Save portfolio to Google Drive now">☁ Save to Drive</button>`
       : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6" title="Connect Google Drive in Settings to enable cloud save">☁ Save to Drive</button>`,
       gdConnected ? 'Save the portfolio to your Google Drive now.' : 'Connect Google Drive in ⚙ Settings to enable cloud save.')}
+    ${tool(gdConnected
+      ? `<button onclick="_ohlcvGdCopyAll()" style="${TB}white-space:normal;line-height:1.3;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">☁ Copy all stocks' price &amp; volume history to Drive</button>`
+      : `<button onclick="showToast('Connect Google Drive in ⚙ Settings first')" style="${TB}white-space:normal;line-height:1.3;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);opacity:.6">☁ Copy all stocks' price &amp; volume history to Drive</button>`,
+      'Saves every stock\'s daily open / high / low / close / volume history (5 years, from the server) as one file on your Google Drive, TASI_ohlcv_cache.json (about 15 MB). Only on request; the charts already keep a copy of each stock you open, saved in the background at most once an hour. Your other Drive files are not touched.')}
+    <div id="ohlcv-gd-status" style="font-family:var(--mono);font-size:9px;color:var(--tx2);line-height:1.4"></div>
     ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding). The request goes through a public proxy site, which sees these tickers — the automatic dividends below use the dashboard\'s own data instead.'):''}
     ${Object.values(assets).some(a=>a.type==='manual'&&a.unit!=='gram'&&a.ticker)?tool(`<button onclick="_portV3RefreshLinkedFunds().then(n=>showToast(n?'✓ Fund prices updated':'No fund price found'))" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⟳ Linked fund prices</button>`, 'Look up the funds you linked to a Yahoo code. Only on request: the lookup goes through a public proxy site, which sees the fund codes.'):''}
     ${tool(`<label style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${_pv3AutoDivOn() ? 'checked' : ''} onchange="_pv3SetAutoDiv(this.checked)"> 💰 Record dividends automatically</label>`, 'When a TASI stock you hold pays a dividend, it is added from the server\'s daily dividend data, dated on the payment day (≈ estimated when the data has no payment date yet; corrected later) — shares held the day before the ex-date × amount per share. Starts from the day it is switched on (dividends you recorded before, per payment or as lump sums, are left alone — use ⚡ Fill All Dividends for history). With Google Drive it waits until this session has merged the Drive copy. An entry you make from 15 days before to 50 days after the ex-date counts as the same dividend and replaces the automatic one; a dividend you delete stays deleted. Turn off if you prefer to record them yourself.')}
@@ -10453,6 +10458,7 @@ const TIPS = {
   sma50:          '50-day Simple Moving Average — medium-term trend. Golden cross (SMA-20 crosses above SMA-50) is bullish; death cross is bearish. The tile value uses dividend-adjusted (total-return) closes, like the Technical Score; the chart line follows the Price / Total return toggle.',
   momentum:       'Return over the last 21 trading sessions (~1 month) INCLUDING dividends: the drop on an ex-dividend day is added back, so a dividend is not counted as a loss. Equals the plain price change when no dividend went ex in the window.',
   perf_tr:        'Total return = price change plus dividends reinvested on their ex-dates (the same adjusted-close method Yahoo uses). The small line under each figure is the plain price change; the gap between them is the dividends. Each window ends at the latest close. Dividend data comes from the daily data snapshot (and the live Yahoo fetch when you open a stock). Prices are repaired for Yahoo glitches first (bad ticks, splits Yahoo did not apply; jumps from rights issues / capital changes count as 0% in total return) — the 🔧 note above the chart lists any repair.',
+  chart_style:    'Line or candlesticks for the price chart (remembered on this device). A candle = one day (or one week / month on long ranges, so each stays readable): the box spans open → close, green when the close is higher, red when lower; the thin line spans the day\'s low → high. From Yahoo\'s daily prices, put on the repaired price line. Candles show traded prices, so the Total-return view always draws the line.',
   chart_tr:       'Switch the price chart between the traded price and the total-return line (dividends reinvested). The total-return line ends at today\'s price; earlier points are scaled down by each later dividend, so the line shows what the shareholder actually earned. SMA, Bollinger, RSI and MACD follow the selected line. Both lines use prices repaired for Yahoo glitches (bad ticks, splits Yahoo did not apply) — a 🔧 note above the chart says when anything was repaired.',
   volatility:     'Annualised standard deviation of daily returns. Higher volatility means more uncertainty and risk. Compare to TASI benchmark for context.',
   moat:           'Competitive advantage protecting profit margins from rivals — strong brand, switching costs, network effects, cost advantages, or regulatory licences.',
@@ -13028,21 +13034,24 @@ function _dcStatusHTML(){
 }
 
 // Short words for the Strategy card / radar rows ('' when no spike).
-// Liquidity note (review 2026-12-05, economist): average daily traded value = 3-month average volume × price. Under
-// SAR 2 m a day a stock is THIN — buying or selling a full position can move the price and costs more than the
-// backtest's 0.155%. INFORMATION ONLY: nothing in the scores, ranks or rules reads it.
+// Liquidity note (review 2026-12-05, economist): average daily traded value over 3 months — from the daily OHLCV history's
+// index (data/ohlcv/index.json `adv` = Σ close × volume ÷ n over the last 63 sessions, loaded lazily via _ohlcvAdv), else
+// the quote's 3-month average volume × price. Under SAR 2 m a day a stock is THIN — buying or selling a full position can
+// move the price and costs more than the backtest's 0.155%. INFORMATION ONLY: nothing in the scores, ranks or rules reads it.
 const _LIQ_THIN_SAR = 2e6;
 function _liqInfo(d){
   if (!d) return null;
+  let a = null; try { a = typeof _ohlcvAdv === 'function' ? _ohlcvAdv(d.ticker) : null; } catch (e) { a = null; }
+  if (a > 0) return { val: a, thin: a < _LIQ_THIN_SAR, src: 'adv' };
   const v = Number(d.avgVolume3M), p = Number(d.price);
   if (!(v > 0 && p > 0)) return null;
   const val = v * p;
-  return { val, thin: val < _LIQ_THIN_SAR };
+  return { val, thin: val < _LIQ_THIN_SAR, src: 'quote' };
 }
 function _liqTxt(val){ return val >= 1e6 ? (val / 1e6).toFixed(1) + ' m' : Math.round(val / 1e3) + 'k'; }
 function _liqShort(d){
   const L = _liqInfo(d);
-  return L && L.thin ? `💧 thinly traded — about SAR ${_liqTxt(L.val)} a day; large orders can move the price (note only)` : '';
+  return L && L.thin ? `💧 thinly traded — avg daily traded value (3 months) about SAR ${_liqTxt(L.val)}; large orders can move the price (note only)` : '';
 }
 function _spikeShort(d){
   let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
@@ -14411,7 +14420,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value = 3-month average volume × price. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value over the last 3 months = ${L.src==='adv'?'Σ close × volume of the last 63 sessions ÷ 63 (daily price &amp; volume history)':'3-month average volume × price'}. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -17194,15 +17203,18 @@ function selectChartRange(idx){
 
 function buildChartPanel(d){
   const hasData=(d.closes||[]).length>1;
-  const hasFull=hasData&&(d.volumes||[]).length>1;
+  // Volumes / highs / lows: the stock's own (↓ Load OHLCV, aligned 1:1) else its server OHLCV file (data/ohlcv/<CODE>.json)
+  const volumes=_chartVolumes(d), _hl=_chartHL(d);
+  const hasFull=hasData&&volumes.some(v=>v!=null);
+  const _ohlcvWait=!!_ohlcvCode(d.ticker)&&(!_ohlcvMem.has(d.ticker)||_ohlcvPending.has(d.ticker));   // file still loading
+  const _ohlcvNone=!_ohlcvCode(d.ticker)||(_ohlcvMem.has(d.ticker)&&!_ohlcvMem.get(d.ticker));       // no server file → old fallback
   const fs=typeof _modalFS!=='undefined'&&_modalFS;
   const chartH=fs?400:210, volH=fs?120:95, indH=fs?110:80;
 
   // Pre-compute signals for the signals section
   const closes=d.closes||[];
-  const highs=d.highs||[];
-  const lows=d.lows||[];
-  const volumes=d.volumes||[];
+  const highs=_hl.h;
+  const lows=_hl.l;
   const n=closes.length;
   // DISPLAY series (_displaySeries): Yahoo bad ticks / unapplied splits repaired. Trend/momentum signal
   // cards (MACD, Bollinger) use its dividend-adjusted (total-return) line — an ex-dividend drop is not a
@@ -17251,12 +17263,12 @@ function buildChartPanel(d){
       else{stochDesc='%K='+kv.toFixed(0)+' %D='+(dv!=null?dv.toFixed(0):'—')+' — neutral';}
     }
   } else if(n<17){stochDesc='Need 17+ days for stochastic';}
-  else {stochDesc='Need OHLCV data — click Load chart';}
+  else {stochDesc=_ohlcvWait?'Loading daily highs / lows…':'Need OHLCV data — click Load chart';}
 
   // Volume signal
   let volSignal='neutral',volDesc='';
   const avgVol=d.avgVolume3M??d.volume;
-  const curVol=volumes.length>0?volumes[volumes.length-1]:null;
+  const curVol=(()=>{ for(let i=volumes.length-1;i>=Math.max(0,volumes.length-3);i--) if(volumes[i]!=null) return volumes[i]; return null; })();   // last day with a bar
   const volRatio=curVol&&avgVol?curVol/avgVol:null;
   if(volumes.length>=5){
     const priceUp=n>=2&&dispC[n-1]>dispC[n-2];
@@ -17265,7 +17277,7 @@ function buildChartPanel(d){
     else if(volRatio!=null&&volRatio<0.5){volDesc='Low volume ('+volRatio.toFixed(1)+'x avg) — weak conviction';}
     else if(volRatio!=null){volDesc='Volume '+volRatio.toFixed(1)+'x avg — normal activity';}
     else{volDesc='Volume trend normal';}
-  } else {volDesc=hasFull?'Insufficient volume data':'Click Load chart for volume data';}
+  } else {volDesc=hasFull?'Insufficient volume data':_ohlcvWait?'Loading volume history…':'Click Load chart for volume data';}
 
   // Bollinger signal
   let bbSignal='neutral',bbDesc='';
@@ -17347,7 +17359,11 @@ function buildChartPanel(d){
   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:8px">
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Range:</span>
     ${RANGES.map((r,i)=>`<button id="rng-${i}" onclick="selectChartRange(${i})" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;background:${i===chartRangeIdx?"var(--acc)":"var(--bg3)"};color:${i===chartRangeIdx?"#000":"var(--tx3)"};cursor:pointer">${r.label}</button>`).join("")}
+    <span style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-left:6px">Style:</span>
+    <button id="cst-line" data-tip="${TIPS.chart_style}" onclick="_chartSetStyle('line')" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Line</button>
+    <button id="cst-candles" data-tip="${TIPS.chart_style}" onclick="_chartSetStyle('candles')" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Candles</button>
   </div>
+  <div id="chart-style-note" class="xn" style="font-family:var(--mono);color:var(--tx3);margin:-4px 0 6px"></div>
   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:8px">
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Overlays:</span>
     <button id="ov-sma20" data-tip="${TIPS.sma20}" onclick="chartShowSMA20=!chartShowSMA20;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">SMA-20</button>
@@ -17356,12 +17372,12 @@ function buildChartPanel(d){
     <button id="ov-cloud" data-tip="${TIPS.cloud}" onclick="chartShowCloud=!chartShowCloud;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">☁ Cloud</button>
     <button id="ov-bb"    data-tip="${TIPS.bollinger}" onclick="chartShowBollinger=!chartShowBollinger;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Bollinger</button>
     <button id="ov-rsi"   data-tip="${TIPS.rsi}" onclick="chartShowRSI=!chartShowRSI;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">RSI (14)</button>
-    <button id="ov-vol"   data-tip="${TIPS.vol_ratio}" onclick="chartShowVolume=!chartShowVolume;if(chartShowVolume&&!(_modalStock()?.volumes?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Volume</button>
+    <button id="ov-vol"   data-tip="${TIPS.vol_ratio}" onclick="_chartToggleVolume()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Volume</button>
     <button id="ov-macd"  data-tip="${TIPS.macd_ind}" onclick="chartShowMACD=!chartShowMACD;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">MACD</button>
-    <button id="ov-stoch" data-tip="${TIPS.stochastic}" onclick="chartShowStoch=!chartShowStoch;if(chartShowStoch&&!(_modalStock()?.highs?.length))fetchChartData();else redrawChart();" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Stoch</button>
+    <button id="ov-stoch" data-tip="${TIPS.stochastic}" onclick="_chartToggleStoch()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Stoch</button>
     <button id="ov-tr" data-tip="${TIPS.chart_tr}" onclick="chartShowTR=!chartShowTR;redrawChart()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Total return</button>
     ${!hasData?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load chart</button>':""}
-    ${hasData&&!hasFull?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load OHLCV</button>':""}
+    ${hasData&&!hasFull&&_ohlcvNone?'<button onclick="fetchChartData()" style="font-family:var(--mono);font-size:9px;padding:2px 10px;border:1px solid var(--acc);border-radius:3px;background:var(--adm);color:var(--acc);cursor:pointer">&#8595; Load OHLCV</button>':""}
   </div>
   ${_priceRepairNoteHTML(d)}
   <div class="cbox" style="height:${chartH}px;margin-bottom:4px"><canvas id="price-chart"></canvas></div>
@@ -17598,6 +17614,10 @@ function _chartBtnStyles(){
     b.style.color=on?clr:"var(--tx3)";
     b.style.borderColor=on?clr:"var(--b2)";
   });
+  [["line",_chartStyle!=='candles'],["candles",_chartStyle==='candles']].forEach(([id,on])=>{
+    const b=document.getElementById("cst-"+id); if(!b) return;
+    b.style.background=on?"var(--acc)":"var(--bg3)"; b.style.color=on?"#000":"var(--tx3)";
+  });
 }
 
 // The chart's ☁ Cloud button starts ON when the 📋 Strategy card uses "200-day + cloud" (the line its buy check reads).
@@ -17619,16 +17639,356 @@ function _chartFutureLabels(lastSec, count){
   return out;
 }
 
+// ═══ DAILY OHLCV HISTORY — server files data/ohlcv/<CODE>.json + data/ohlcv/index.json (market-data job, scripts/lib/ohlcv.mjs) ═══
+// Yahoo's raw daily open / high / low / close / volume per stock, for the stock chart only — candlesticks, the Volume panel,
+// Stochastic, ATR — and the index's `adv` (average daily traded value over 3 months) for the liquidity note. DISPLAY ONLY:
+// no score, rank, signal, fair value or backtest reads it, and the Ichimoku cloud rule stays close-based.
+// Loading: only the OPEN stock's file (~50 KB), only when its chart needs it — never at page start. Kept in memory for the
+// session AND as a copy on this device (Cache Storage 'tasi-ohlcv-v1': one entry per stock opened + the index), reused across
+// sessions and refreshed at most once a Riyadh day (_ohlcvNeedRefresh) with a conditional request (ETag → a 304 costs nothing
+// when the file is unchanged). Google Drive: a SEPARATE file TASI_ohlcv_cache.json (_ohlcvGd*) keeps a copy of what this phone
+// loaded — read lazily the first time a chart needs data, used when the server file is unreachable or older; the other Drive
+// files are never touched. An encrypted file opens with this device's data passphrase (_dataDecrypt).
+const _OHLCV_CACHE='tasi-ohlcv-v1', _OHLCV_MAX_AGE_D=7;
+const _ohlcvMem=new Map(), _ohlcvPending=new Map();      // ticker → file object | null (none) ; ticker → Promise
+const _ohlcvDay=ms=>Math.floor((ms/1000+3*3600)/86400);  // Riyadh day number of a time in ms
+let _ohlcvIdx=null, _ohlcvIdxP=null;                      // data/ohlcv/index.json (liquidity `adv`, the Drive copy-all list)
+function _ohlcvCode(tk){const m=/^(\d{4})\.SR$/.exec(String(tk||''));return m?m[1]:null;}
+// PURE: refresh this device's copy? copy = {fetchedAt (ms), lastSec (last bar, sec)} | null; closeLastSec = the stock's last
+// close (sec; 0 = unknown, e.g. the index). No copy → yes. Fetched today (Riyadh) → no (at most once a day). ≥ 7 days old →
+// yes (Yahoo corrections / split basis). Copy already reaches the stock's last close day → no (nothing newer can exist). Else yes.
+function _ohlcvNeedRefresh(copy,nowMs,closeLastSec){
+  if(!copy||!(copy.fetchedAt>0)) return true;
+  const today=_ohlcvDay(nowMs), got=_ohlcvDay(copy.fetchedAt);
+  if(got>=today) return false;
+  if(today-got>=_OHLCV_MAX_AGE_D) return true;
+  const cs=closeLastSec>1e11?closeLastSec/1000:closeLastSec;
+  if(copy.lastSec>0&&cs>0&&_ohlcvDay(copy.lastSec*1000)>=_ohlcvDay(cs*1000)) return false;
+  return true;
+}
+// A usable stock file (t and c of the same length).
+function _ohlcvOk(f){ return !!f&&Array.isArray(f.t)&&Array.isArray(f.c)&&f.t.length===f.c.length; }
+// File text → object, or null (not ours / an encrypted file this device cannot open). kind 'index' or 'file'.
+async function _ohlcvParse(text,kind){
+  try{
+    let j=JSON.parse(text);
+    if(_isDataEnvelope(j)) j=await _dataDecrypt(j,_dataKeyGet());
+    if(kind==='index') return j&&j.stocks&&typeof j.stocks==='object'?j:null;
+    return _ohlcvOk(j)?j:null;
+  }catch(e){return null;}
+}
+async function _ohlcvPut(cache,key,text,etag,lm){
+  if(!cache) return;
+  try{ await cache.put(key,new Response(text,{headers:{'Content-Type':'application/json','X-Tasi-Fetched':String(Date.now()),'X-Tasi-ETag':etag||'','X-Tasi-LM':lm||''}})); }catch(e){}
+}
+// One data/ohlcv URL: device copy → (at most once a day) the server, conditional. Never throws. → {S, fresh, reached}
+async function _ohlcvGetFile(url,kind,closeLastSec){
+  let key=url, cache=null, copy=null, out=null, fresh=false, reached=false;
+  try{ key=new URL(url,location.href).href; }catch(e){}
+  try{
+    if(typeof caches!=='undefined'){
+      cache=await caches.open(_OHLCV_CACHE);
+      const r=await cache.match(key);
+      if(r){ const text=await r.text(), S=await _ohlcvParse(text,kind);
+        if(S) copy={text,S,fetchedAt:+(r.headers.get('X-Tasi-Fetched')||0),etag:r.headers.get('X-Tasi-ETag')||'',lm:r.headers.get('X-Tasi-LM')||''}; }
+    }
+  }catch(e){ cache=null; copy=null; }
+  if(copy) out=copy.S;
+  const lastSec=copy&&kind!=='index'&&copy.S.t.length?copy.S.t[copy.S.t.length-1]:0;
+  if(_ohlcvNeedRefresh(copy?{fetchedAt:copy.fetchedAt,lastSec}:null,Date.now(),closeLastSec)){
+    try{
+      const h={}; if(copy&&copy.etag) h['If-None-Match']=copy.etag; else if(copy&&copy.lm) h['If-Modified-Since']=copy.lm;
+      const resp=await fetch(url,{cache:'no-store',headers:h,signal:AbortSignal.timeout(20000)});
+      reached=resp.ok||resp.status===304;
+      if(resp.status===304&&copy) await _ohlcvPut(cache,key,copy.text,copy.etag,copy.lm);   // unchanged: only the date moves
+      else if(resp.ok){ const text=await resp.text(), S=await _ohlcvParse(text,kind);
+        if(S){ out=S; fresh=true; await _ohlcvPut(cache,key,text,resp.headers.get('ETag')||'',resp.headers.get('Last-Modified')||''); } }
+      // 404 (no file for this stock yet) or another status: keep the device copy, if any
+    }catch(e){ /* offline / timeout: the device copy (if any) */ }
+  }else reached=true;
+  return {S:out,fresh,reached};
+}
+// One stock's OHLCV: memory → device copy → (at most once a day) the server → the Google Drive copy when the server file was
+// unreachable / missing or is older. Never throws; null = none anywhere.
+function _ohlcvLoad(tk,closeLastSec){
+  if(_ohlcvMem.has(tk)) return Promise.resolve(_ohlcvMem.get(tk));
+  if(_ohlcvPending.has(tk)) return _ohlcvPending.get(tk);
+  const p=(async()=>{
+    let out=null;
+    try{
+      const code=_ohlcvCode(tk); if(!code) return null;
+      out=(await _ohlcvGetFile('data/ohlcv/'+code+'.json','file',closeLastSec)).S;
+      if(typeof GD_TOKEN!=='undefined'&&GD_TOKEN){
+        const gdP=_ohlcvGdRead();                 // first chart this session → read the Drive copy (in the background)
+        if(!out) await gdP;
+        const g=_ohlcvGd.data&&_ohlcvGd.data.stocks?_ohlcvGd.data.stocks[tk]:null;
+        if(_ohlcvOk(g)&&(!out||(g.updated||0)>(out.updated||0))) out=g;
+        if(out) _ohlcvGdNote(tk,out);             // keep the Drive copy complete (uploaded later, at most once an hour)
+      }
+    }catch(e){}
+    _ohlcvMem.set(tk,out);
+    _ohlcvPending.delete(tk);
+    return out;
+  })();
+  _ohlcvPending.set(tk,p);
+  return p;
+}
+// data/ohlcv/index.json (once per session; device copy refreshed at most once a day). Never throws.
+function _ohlcvIndexLoad(){
+  if(_ohlcvIdxP) return _ohlcvIdxP;
+  _ohlcvIdxP=(async()=>{
+    try{ const r=await _ohlcvGetFile('data/ohlcv/index.json','index',0); if(r.S){ _ohlcvIdx=r.S; if(typeof GD_TOKEN!=='undefined'&&GD_TOKEN) _ohlcvGdNoteIndex(r.S); } }catch(e){}
+    return _ohlcvIdx;
+  })();
+  return _ohlcvIdxP;
+}
+// Average daily traded value (SAR, last 63 sessions) from the index — starts loading it the first time it is asked for.
+function _ohlcvAdv(tk){
+  if(!_ohlcvIdxP) _ohlcvIndexLoad();
+  const r=_ohlcvIdx&&_ohlcvIdx.stocks?_ohlcvIdx.stocks[tk]:null;
+  return r&&r.adv>0?r.adv:null;
+}
+// PURE: a stock file aligned to a stock's timestamps by Riyadh day → {o,h,l,c,v} (null where the file has no such day).
+const _ohlcvAlignMemo=new WeakMap();
+function _ohlcvAlign(S,ts){
+  const E={o:[],h:[],l:[],c:[],v:[]};
+  if(!_ohlcvOk(S)||!Array.isArray(ts)) return E;
+  const m=_ohlcvAlignMemo.get(S);
+  if(m&&m.ts===ts&&m.n===ts.length&&m.last===ts[ts.length-1]) return m.A;
+  const by=new Map();
+  for(let i=0;i<S.t.length;i++) by.set(_ohlcvDay(S.t[i]>1e11?S.t[i]:S.t[i]*1000),i);
+  const A={o:[],h:[],l:[],c:[],v:[]};
+  for(const t of ts){ const i=by.get(_ohlcvDay(t>1e11?t:t*1000));
+    for(const k of ['o','h','l','c','v']){ const x=i==null||!Array.isArray(S[k])?null:S[k][i]; A[k].push(x==null?null:x); } }
+  _ohlcvAlignMemo.set(S,{ts,n:ts.length,last:ts[ts.length-1],A});
+  return A;
+}
+// Volumes the chart draws: the stock's own (aligned 1:1 with its closes) else the server history aligned by day, else as before.
+function _chartVolumes(d){
+  const own=d.volumes||[], n=(d.closes||[]).length;
+  if(own.length>1&&own.length===n) return own;
+  const S=_ohlcvMem.get(d.ticker);
+  if(_ohlcvOk(S)&&S.t.length&&(d.timestamps||[]).length===n){ const a=_ohlcvAlign(S,d.timestamps).v; if(a.some(v=>v!=null)) return a; }
+  return own;
+}
+// Highs / lows for Stochastic and ATR (which pair them with the stored raw closes): the stock's own when aligned, else the
+// file's, put on the stored closes' basis (k = close ÷ file close that day); a day without a bar → high = low = close.
+function _chartHL(d){
+  const n=(d.closes||[]).length, oh=d.highs||[], ol=d.lows||[];
+  if(oh.length>1&&oh.length===n&&ol.length===n) return {h:oh,l:ol};
+  const S=_ohlcvMem.get(d.ticker);
+  if(!_ohlcvOk(S)||!S.t.length||(d.timestamps||[]).length!==n) return {h:oh,l:ol};
+  const A=_ohlcvAlign(S,d.timestamps);
+  if(!A.h.some(v=>v!=null)) return {h:oh,l:ol};
+  const h=new Array(n), l=new Array(n);
+  for(let i=0;i<n;i++){
+    const c=d.closes[i], fc=A.c[i], k=fc>0&&c>0?c/fc:1;
+    h[i]=A.h[i]>0?Math.max(A.h[i]*k,c):c; l[i]=A.l[i]>0?Math.min(A.l[i]*k,c):c;
+  }
+  return {h,l};
+}
+// PURE: candles on the chart's (repaired) price line px: each day's file bar scaled by k = px ÷ the file's close that day, so
+// an unapplied split or a repaired bad tick never makes a candle jump; the close IS the line. null where a day has no OHLC.
+function _candlesFor(px,A){
+  const n=px.length, out=new Array(n).fill(null);
+  if(!A||!A.c) return out;
+  for(let i=0;i<n;i++){
+    const c=A.c[i], o=A.o[i], h=A.h[i], l=A.l[i], p=px[i];
+    if(!(c>0)||!(o>0)||!(h>0)||!(l>0)||!(p>0)) continue;
+    const k=p/c, O=o*k;
+    out[i]={o:O,h:Math.max(h*k,O,p),l:Math.min(l*k,O,p),c:p};
+  }
+  return out;
+}
+// PURE: candle period for n visible days on a chart w px wide — daily while a day gets ≥ 2.5 px and n ≤ 260, weekly while a
+// week (5 sessions) gets ≥ 2.5 px, else monthly.
+function _candleUnit(n,w){ if(n<=260&&w/Math.max(n,1)>=2.5) return 'day'; if(w/Math.max(n/5,1)>=2.5) return 'week'; return 'month'; }
+// PURE: one candle per Sun–Thu week / calendar month (Riyadh dates): open of the first day, high / low of the period, close of
+// the last day; drawn on the group's middle day (null elsewhere). → {cand, span (median sessions per group)}.
+function _candleAgg(cand,ts,unit){
+  if(unit==='day') return {cand,span:1};
+  const n=cand.length, out=new Array(n).fill(null), groups=[];
+  const key=i=>{ const ms=(ts[i]>1e11?ts[i]:ts[i]*1000)+3*36e5, r=new Date(ms); return unit==='month'?r.getUTCFullYear()*12+r.getUTCMonth():Math.floor((Math.floor(ms/864e5)+4)/7); };
+  for(let i=0;i<n;i++){ const k=key(i), g=groups[groups.length-1]; if(!g||g.k!==k) groups.push({k,idx:[i]}); else g.idx.push(i); }
+  const spans=[];
+  for(const G of groups){
+    const cs=G.idx.map(i=>cand[i]).filter(Boolean); if(!cs.length) continue;
+    out[G.idx[Math.floor((G.idx.length-1)/2)]]={o:cs[0].o,h:Math.max(...cs.map(x=>x.h)),l:Math.min(...cs.map(x=>x.l)),c:cs[cs.length-1].c,from:G.idx[0],to:G.idx[G.idx.length-1]};
+    spans.push(G.idx.length);
+  }
+  spans.sort((a,b)=>a-b);
+  return {cand:out,span:spans.length?spans[Math.floor(spans.length/2)]:1};
+}
+// Chart style (Line | Candles) — per device.
+let _chartStyle=(()=>{ try{ return localStorage.getItem('tasi_chart_style')==='candles'?'candles':'line'; }catch(e){ return 'line'; } })();
+function _chartSetStyle(s){ _chartStyle=s==='candles'?'candles':'line'; try{ localStorage.setItem('tasi_chart_style',_chartStyle); }catch(e){} redrawChart(); }
+// Rebuild the open Chart tab (signal cards, ATR, panels) once the stock's OHLCV file has arrived (or is known to be missing).
+function _chartPanelRefresh(tk){
+  try{
+    const d=_modalStock(); if(!d||d.ticker!==tk||window._curTab!=='chart') return;
+    const body=document.getElementById('panel-content'); if(!body) return;
+    const mb=document.getElementById('mbody'), st=mb?mb.scrollTop:0;
+    body.innerHTML=buildChartPanel(d); drawChart(d); _chartBtnStyles();
+    if(mb) mb.scrollTop=st;
+  }catch(e){}
+}
+// Volume / Stoch buttons: the server history first; only if it has nothing for this stock → the old "↓ Load OHLCV" download.
+function _chartNeedOhlcv(on,has){
+  const d=_modalStock();
+  if(!on||!d||has(d)){redrawChart();return;}
+  const tk=d.ticker;
+  if(!_ohlcvCode(tk)){fetchChartData();return;}
+  redrawChart();   // the panel says "Loading…"; drawChart starts the server load and rebuilds the tab when it arrives
+  (_ohlcvPending.get(tk)||_ohlcvLoad(tk,(d.timestamps||[]).slice(-1)[0])).then(S=>{
+    if(!(S&&S.t&&S.t.length)&&_modalStock()?.ticker===tk) fetchChartData();
+  });
+}
+function _chartToggleVolume(){ chartShowVolume=!chartShowVolume; _chartNeedOhlcv(chartShowVolume,d=>(_chartVolumes(d)||[]).some(v=>v!=null)); }
+function _chartToggleStoch(){ chartShowStoch=!chartShowStoch; _chartNeedOhlcv(chartShowStoch,d=>_chartHL(d).h.filter(v=>v!=null).length>=17); }
+
+// ── Google Drive copy: TASI_ohlcv_cache.json (a NEW file; no other Drive file or schema changes) ──
+// { v:1, savedAt, index:<data/ohlcv/index.json>|null, stocks:{ '1120.SR': <data/ohlcv/1120.json object>, … } }.
+// Holds every stock file this phone loaded (merged per stock by `updated`, _ohlcvCacheMerge) + the index. Read lazily (the
+// first chart that needs data); uploaded in the background at most once an hour and only when something newer arrived, and
+// ONLY after this session read the Drive copy (never overwrites a copy it has not seen). ⚙ Tools → "☁ Copy all stocks'
+// price & volume history to Drive" fills it with every stock on request (_ohlcvGdCopyAll).
+const _OHLCV_GD_NAME='TASI_ohlcv_cache.json', _OHLCV_GD_EVERY_MS=36e5;
+const _ohlcvGd={read:false,reading:null,fileId:null,data:null,local:{stocks:{},index:null},dirty:false,lastUp:0,timer:null,busy:false};
+try{ _ohlcvGd.lastUp=+localStorage.getItem('tasi_ohlcv_gd_up')||0; }catch(e){}
+// PURE: merge cache b into a — per stock the newer `updated` wins (a tie → the one with more days), the index with the newer
+// `updated`. → {out, changed (out differs from a)}.
+function _ohlcvCacheMerge(a,b){
+  const A=a&&a.stocks&&typeof a.stocks==='object'?a:{stocks:{},index:null}, B=b&&b.stocks&&typeof b.stocks==='object'?b:{stocks:{},index:null};
+  const stocks={...A.stocks}; let changed=false;
+  for(const [tk,f] of Object.entries(B.stocks)){
+    if(!_ohlcvOk(f)) continue;
+    const g=stocks[tk], fu=f.updated||0, gu=g?(g.updated||0):-1;
+    if(!_ohlcvOk(g)||fu>gu||(fu===gu&&f.t.length>g.t.length)){ stocks[tk]=f; changed=true; }
+  }
+  let index=A.index||null;
+  if(B.index&&B.index.stocks&&(!index||(B.index.updated||0)>(index.updated||0))){ index=B.index; changed=true; }
+  return {out:{v:1,savedAt:A.savedAt||0,index,stocks},changed};
+}
+function _ohlcvGdTokenLost(){
+  GD_TOKEN=null; try{ sessionStorage.removeItem('TASI_gd_token'); }catch(e){}
+  try{ updateGDStatus(); }catch(e){} try{ _gdArmAutoReconnect(); }catch(e){}
+}
+// Read the Drive copy once per session. No file → read (an upload creates it). A failed / unreadable read leaves the gate
+// closed: nothing is uploaded over a copy this session could not read.
+function _ohlcvGdRead(){
+  if(typeof GD_TOKEN==='undefined'||!GD_TOKEN) return Promise.resolve(null);
+  if(_ohlcvGd.read) return Promise.resolve(_ohlcvGd.data);
+  if(_ohlcvGd.reading) return _ohlcvGd.reading;
+  _ohlcvGd.reading=(async()=>{
+    try{
+      const H={Authorization:`Bearer ${GD_TOKEN}`};
+      const sr=await fetch(`https://www.googleapis.com/drive/v3/files?q=name%3D%27${_OHLCV_GD_NAME}%27+and+trashed%3Dfalse&fields=files(id,modifiedTime,size)&orderBy=modifiedTime%20desc`,{headers:H,signal:AbortSignal.timeout(10000)});
+      if(sr.status===401){ _ohlcvGdTokenLost(); return null; }
+      if(!sr.ok) return null;
+      const files=((await _bodyJson(sr,9000))||{}).files||[];
+      if(!files.length){ _ohlcvGd.fileId=null; _ohlcvGd.data=null; _ohlcvGd.read=true; return null; }
+      _ohlcvGd.fileId=files[0].id;
+      const r=await fetch(`https://www.googleapis.com/drive/v3/files/${files[0].id}?alt=media`,{headers:H,signal:AbortSignal.timeout(120000)});
+      if(!r.ok) return null;
+      const j=await _bodyJson(r,115000);
+      if(!j||typeof j!=='object'||!j.stocks||typeof j.stocks!=='object'){ _ohlcvGd.unreadable=true; return null; }
+      _ohlcvGd.data=j; _ohlcvGd.read=true;
+      return j;
+    }catch(e){ return null; }
+    finally{ _ohlcvGd.reading=null; }
+  })();
+  return _ohlcvGd.reading;
+}
+function _ohlcvGdNote(tk,f){
+  if(!_ohlcvOk(f)) return;
+  const g=_ohlcvGd.local.stocks[tk];
+  if(g&&(g.updated||0)>=(f.updated||0)) return;
+  _ohlcvGd.local.stocks[tk]=f; _ohlcvGd.dirty=true; _ohlcvGdSchedule();
+}
+function _ohlcvGdNoteIndex(ix){
+  if(!ix||!ix.stocks) return;
+  const g=_ohlcvGd.local.index;
+  if(g&&(g.updated||0)>=(ix.updated||0)) return;
+  _ohlcvGd.local.index=ix; _ohlcvGd.dirty=true; _ohlcvGdSchedule();
+}
+// Background upload: debounced, at most once an hour (per device), only while Drive is connected.
+function _ohlcvGdSchedule(){
+  if(typeof GD_TOKEN==='undefined'||!GD_TOKEN||_ohlcvGd.timer) return;
+  const wait=Math.max(60e3,_ohlcvGd.lastUp+_OHLCV_GD_EVERY_MS-Date.now());
+  _ohlcvGd.timer=setTimeout(()=>{ _ohlcvGd.timer=null; if(_ohlcvGd.dirty) _ohlcvGdUpload({}).catch(()=>{}); },wait);
+}
+async function _ohlcvGdUpload(opts){
+  opts=opts||{};
+  if(typeof GD_TOKEN==='undefined'||!GD_TOKEN) return {ok:false,why:'Google Drive is not connected'};
+  if(_ohlcvGd.busy) return {ok:false,why:'a save is already running'};
+  _ohlcvGd.busy=true;
+  try{
+    await _ohlcvGdRead();
+    if(!_ohlcvGd.read&&!(opts.overwriteUnreadable&&_ohlcvGd.unreadable)) return {ok:false,why:_ohlcvGd.unreadable?'the Drive copy could not be read':'could not read the Drive copy first',unreadable:!!_ohlcvGd.unreadable};
+    const m=_ohlcvCacheMerge(_ohlcvGd.read?_ohlcvGd.data:null,_ohlcvGd.local);
+    if(!m.changed&&_ohlcvGd.data){ _ohlcvGd.dirty=false; return {ok:true,same:true,bytes:0,stocks:Object.keys(m.out.stocks).length}; }
+    m.out.savedAt=Date.now();
+    const body=JSON.stringify(m.out);
+    const form=new FormData();
+    form.append('metadata',new Blob([JSON.stringify({name:_OHLCV_GD_NAME})],{type:'application/json'}));
+    form.append('file',new Blob([body],{type:'application/json'}));
+    const id=_ohlcvGd.fileId;
+    const res=await fetch(id?`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=multipart`:'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+      {method:id?'PATCH':'POST',headers:{Authorization:`Bearer ${GD_TOKEN}`},body:form,signal:AbortSignal.timeout(180000)});
+    if(res.ok){
+      if(!id){ const meta=await _bodyJson(res,10000); if(meta&&meta.id) _ohlcvGd.fileId=meta.id; }
+      _ohlcvGd.data=m.out; _ohlcvGd.read=true; _ohlcvGd.unreadable=false; _ohlcvGd.dirty=false; _ohlcvGd.lastUp=Date.now();
+      try{ localStorage.setItem('tasi_ohlcv_gd_up',String(_ohlcvGd.lastUp)); }catch(e){}
+      return {ok:true,bytes:body.length,stocks:Object.keys(m.out.stocks).length};
+    }
+    if(res.status===401) _ohlcvGdTokenLost();
+    else if(res.status===404||res.status===410) _ohlcvGd.fileId=null;
+    return {ok:false,why:'Google Drive answered HTTP '+res.status};
+  }catch(e){ return {ok:false,why:String(e&&e.message||e)}; }
+  finally{ _ohlcvGd.busy=false; }
+}
+// ⚙ Tools → "☁ Copy all stocks' price & volume history to Drive": every stock's file once (device copy / server), then save.
+async function _ohlcvGdCopyAll(){
+  const el=document.getElementById('ohlcv-gd-status'), say=t=>{ if(el) el.textContent=t; };
+  if(typeof GD_TOKEN==='undefined'||!GD_TOKEN){ showToast('Connect Google Drive in ⚙ Settings first'); return; }
+  say('Reading the stock list…');
+  const ix=await _ohlcvIndexLoad();
+  const tks=Object.keys((ix&&ix.stocks)||{}).filter(tk=>ix.stocks[tk].n>0);
+  if(!tks.length){ say('No price & volume history on the server yet — the market-data job creates it.'); return; }
+  let done=0, got=0;
+  for(const tk of tks){
+    const S=await _ohlcvLoad(tk,0); done++;
+    if(S){ got++; _ohlcvGdNote(tk,S); }
+    if(done%10===0||done===tks.length) say(`Downloaded ${done} of ${tks.length} stocks…`);
+  }
+  if(ix) _ohlcvGdNoteIndex(ix);
+  say(`Saving ${got} stocks to Google Drive…`);
+  let r=await _ohlcvGdUpload({});
+  if(!r.ok&&r.unreadable&&confirm('The price & volume copy on Google Drive could not be read. Replace it with a new copy?')) r=await _ohlcvGdUpload({overwriteUnreadable:true});
+  say(r.ok?(r.same?`✓ Google Drive copy already up to date (${r.stocks} stocks).`:`✓ Saved to Google Drive: ${_OHLCV_GD_NAME} — ${r.stocks} stocks, ${(r.bytes/1048576).toFixed(1)} MB.`):`Not saved: ${r.why}.`);
+}
+
 function fmtVol(v){if(!v)return'0';if(v>=1e9)return(v/1e9).toFixed(1)+'B';if(v>=1e6)return(v/1e6).toFixed(1)+'M';if(v>=1e3)return(v/1e3).toFixed(0)+'K';return v.toFixed(0);}
 
+// Each drawChart call owns its timers: a newer call (e.g. the Chart tab rebuilt when the stock's OHLCV file arrives) makes
+// the older call's pending timers skip, so two draws never meet on the same canvas.
+let _drawGen=0;
 function drawChart(d){
+  const _gen=++_drawGen;
   if(chartInst){try{chartInst.destroy();}catch(e){}}
   if(rsiChartInst){try{rsiChartInst.destroy();}catch(e){}}
   if(volumeChartInst){try{volumeChartInst.destroy();}catch(e){}}
   if(macdChartInst){try{macdChartInst.destroy();}catch(e){}}
   if(stochChartInst){try{stochChartInst.destroy();}catch(e){}}
   let closes=d.closes||[];let timestamps=d.timestamps||[];
-  let volumes=d.volumes||[];let highs=d.highs||[];let lows=d.lows||[];
+  let volumes=_chartVolumes(d);const _hl=_chartHL(d);let highs=_hl.h;let lows=_hl.l;
+  // This stock's daily OHLCV file (data/ohlcv/<CODE>.json: memory / device copy / at most once a day from the server / the
+  // Drive copy) — loaded only now that its chart is open (candles, Volume, Stochastic, ATR); the Chart tab is rebuilt when it
+  // arrives (or when it is known to be missing, so the old "↓ Load OHLCV" fallback appears).
+  if(closes.length>=2&&_ohlcvCode(d.ticker)&&!_ohlcvMem.has(d.ticker)){
+    const tk=d.ticker;
+    _ohlcvLoad(tk,timestamps[timestamps.length-1]).then(()=>_chartPanelRefresh(tk));
+  }
   if(closes.length<2){
     // Show placeholder
     const ctx2=document.getElementById("price-chart");
@@ -17647,6 +18007,12 @@ function drawChart(d){
   let pxCloses=_ds?_ds.c:closes;
   if(_ds) closes=_trOn?_ds.tr:_ds.c;
   else if(_trOn) closes=_trSeriesFor(d.ticker,closes,timestamps).c;
+  // Candles (Line | Candles switch; price view only): the file's daily bars put on the repaired price line (_candlesFor).
+  const _ohlcvS=_ohlcvMem.get(d.ticker)||null;
+  const _candleWant=_chartStyle==='candles';
+  let cand=null;
+  if(_candleWant&&!_trOn&&_ohlcvOk(_ohlcvS)&&timestamps.length===pxCloses.length) cand=_candlesFor(pxCloses,_ohlcvAlign(_ohlcvS,timestamps));
+  const _nFull=closes.length;
   // Apply range filter — use calendar-time cutoff so the range is correct even when Yahoo
   // returns weekly/monthly bars for older history (count-based slice would undercount).
   // Volume/high/low arrays are sliced in lockstep so they stay aligned with the price labels.
@@ -17673,8 +18039,15 @@ function drawChart(d){
   } else if(closes.length>_rng.days){
     closes=closes.slice(-_rng.days);if(sma200)sma200=sma200.slice(-_rng.days);if(cloudA){cloudA=cloudA.slice(-_rng.days);cloudB=cloudB.slice(-_rng.days);}rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
   }
+  if(cand) cand=cand.slice(_nFull-closes.length);
+  if(cand&&!cand.some(Boolean)) cand=null;
+  { const note=document.getElementById('chart-style-note');
+    if(note) note.textContent=!_candleWant?'':_trOn?'Candles show traded prices — the Total-return view draws the line. Switch Total return off to see candles.'
+      :cand?"Candles: Yahoo's daily open / high / low / close, put on the repaired price line (a split Yahoo did not apply or a bad tick never makes a candle jump). Long ranges show one candle per week or month so each stays readable. Days without a bar show the line."
+      :_ohlcvPending.has(d.ticker)||!_ohlcvMem.has(d.ticker)?'Loading daily open / high / low prices…':'No daily open / high / low prices for this stock yet — the line is shown.'; }
   setTimeout(()=>{
     try{
+      if(_gen!==_drawGen)return;
       if(typeof Chart==='undefined')return;
       const ctx=document.getElementById("price-chart");if(!ctx)return;
       const labels=timestamps.map(t=>{const d=new Date(t*1000);return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+String(d.getFullYear()).slice(-2);});
@@ -17698,6 +18071,17 @@ function drawChart(d){
         datasets.push({label:"Cloud 52",data:cloudB.concat(cloudFwdB),borderColor:"rgba(239,68,68,0.6)",backgroundColor:"transparent",pointRadius:0,borderWidth:0.8,tension:0.2,
           fill:{target:"-1",above:"rgba(239,68,68,0.13)",below:"rgba(34,197,94,0.13)"}});
       }
+      // candles last (fill targets of the cloud / Bollinger lines are relative to the dataset before them); drawn BEHIND the lines
+      let candAgg=null, candUnit='day';
+      if(cand){
+        candUnit=_candleUnit(closes.length,(ctx.parentElement&&ctx.parentElement.clientWidth)||window.innerWidth||390);
+        const A=_candleAgg(cand,timestamps,candUnit); candAgg=A.cand;
+        const up='rgba(34,197,94,0.9)', dn='rgba(239,68,68,0.9)', col=candAgg.map(x=>x?(x.c>=x.o?up:dn):'transparent');
+        datasets[0]={...datasets[0],borderColor:'rgba(226,232,240,0.28)',borderWidth:1};
+        datasets.push({type:'bar',label:'_wick',data:candAgg.map(x=>x?[x.l,x.h]:null),backgroundColor:col,borderWidth:0,barThickness:candUnit==='day'?1:1.5,grouped:false,order:6});
+        datasets.push({type:'bar',label:'Candles',data:candAgg.map(x=>x?[Math.min(x.o,x.c),Math.max(x.o,x.c)]:null),backgroundColor:col,borderWidth:0,minBarLength:1,
+          barPercentage:0.8*A.span,categoryPercentage:1,grouped:false,order:5});
+      }
       if(chartShowBollinger){
         const bb=computeBollinger(closes);
         datasets.push({label:"BB Upper",data:bb.map(b=>b.upper),borderColor:CC.bb+'99',backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[2,2],tension:0.2});
@@ -17706,15 +18090,20 @@ function drawChart(d){
       const fontOpts={size:8,family:"'IBM Plex Mono'"};
       const tooltipStyle={backgroundColor:"rgba(24,28,34,0.97)",borderColor:"#2d3440",borderWidth:1,titleColor:"#e8eaed",bodyColor:"#8a9ab5",titleFont:{family:"'IBM Plex Mono'",size:10},bodyFont:{family:"'IBM Plex Mono'",size:10},callbacks:{title:items=>`Date: ${items[0].label}`,label:item=>`${item.dataset.label}: ${item.raw!=null?item.raw.toFixed(2)+" SAR":"—"}`}};
       const nReal=labels.length;
-      const tooltipMain={...tooltipStyle,callbacks:{...tooltipStyle.callbacks,title:items=>items[0].dataIndex>=nReal?`≈ ${items[0].label} (cloud ahead)`:`Date: ${items[0].label}`}};
-      chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10}},tooltip:tooltipMain},scales:{x:{ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
+      const _pf=v=>v.toFixed(v<10?3:2), _cw=candUnit==='week'?'Week ':candUnit==='month'?'Month ':'';
+      const tooltipMain={...tooltipStyle,
+        filter:it=>it.dataset.label!=='_wick'&&!(it.dataset.label==='Candles'&&(!candAgg||!candAgg[it.dataIndex])),
+        callbacks:{...tooltipStyle.callbacks,title:items=>items[0].dataIndex>=nReal?`≈ ${items[0].label} (cloud ahead)`:`Date: ${items[0].label}`,
+          label:item=>{ if(item.dataset.label==='Candles'){ const x=candAgg&&candAgg[item.dataIndex]; return x?`${_cw}O ${_pf(x.o)} · H ${_pf(x.h)} · L ${_pf(x.l)} · C ${_pf(x.c)}`:null; }
+            return tooltipStyle.callbacks.label(item); }}};
+      chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'}},tooltip:tooltipMain},scales:{x:{offset:!!candAgg,ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{beginAtZero:false,ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
 
       // RSI chart — show/hide panel and render
       const rsiPanel=document.getElementById("rsi-panel");
       if(rsiPanel)rsiPanel.style.display=chartShowRSI?"block":"none";
       if(chartShowRSI){
         setTimeout(()=>{
-          const rsiCtx=document.getElementById("rsi-chart");
+          if(_gen!==_drawGen)return;const rsiCtx=document.getElementById("rsi-chart");
           if(!rsiCtx)return;
           if(rsiChartInst){try{rsiChartInst.destroy();}catch(e){}}
           const rsiArr=computeRSIArr(closes);
@@ -17745,13 +18134,13 @@ function drawChart(d){
       if(volPanel) volPanel.style.display=chartShowVolume?"block":"none";
       if(chartShowVolume){
         setTimeout(()=>{
-          const volCtx=document.getElementById("vol-chart");
+          if(_gen!==_drawGen)return;const volCtx=document.getElementById("vol-chart");
           if(!volCtx)return;
           if(volumeChartInst){try{volumeChartInst.destroy();}catch(e){}}
           const vols=volumes;
           if(!vols.length||!vols.some(v=>v!=null)){
             const c2=volCtx.getContext("2d");
-            if(c2){c2.fillStyle="#4a5568";c2.font="10px IBM Plex Mono";c2.fillText("No volume data — click '↓ Load OHLCV' button above",14,38);}
+            if(c2){c2.fillStyle="#4a5568";c2.font="10px IBM Plex Mono";c2.fillText(_ohlcvPending.has(d.ticker)||(_ohlcvCode(d.ticker)&&!_ohlcvMem.has(d.ticker))?"Loading volume history…":"No volume data — click '↓ Load OHLCV' button above",14,38);}
             return;
           }
           const volSMA20=vols.map((_,i)=>{if(i<19)return null;const sl=vols.slice(i-19,i+1).filter(v=>v!=null);return sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null;});
@@ -17778,7 +18167,7 @@ function drawChart(d){
       if(macdPanel) macdPanel.style.display=chartShowMACD?"block":"none";
       if(chartShowMACD&&closes.length>=27){
         setTimeout(()=>{
-          const macdCtx=document.getElementById("macd-chart");
+          if(_gen!==_drawGen)return;const macdCtx=document.getElementById("macd-chart");
           if(!macdCtx)return;
           if(macdChartInst){try{macdChartInst.destroy();}catch(e){}}
           const {macd:macdArr,signal:sigArr,histogram:histArr}=computeMACD(closes);
@@ -17804,15 +18193,15 @@ function drawChart(d){
       const _stochHasData=highs.filter(v=>v!=null).length>=17;
       if(chartShowStoch&&!_stochHasData){
         setTimeout(()=>{
-          const stCtx=document.getElementById("stoch-chart");if(!stCtx)return;
+          if(_gen!==_drawGen)return;const stCtx=document.getElementById("stoch-chart");if(!stCtx)return;
           if(stochChartInst){try{stochChartInst.destroy();}catch(e){}}
           const c2=stCtx.getContext("2d");
-          if(c2){c2.fillStyle="#4a5568";c2.font="10px IBM Plex Mono";c2.fillText("No OHLCV data — click '↓ Load OHLCV' button above",14,42);}
+          if(c2){c2.fillStyle="#4a5568";c2.font="10px IBM Plex Mono";c2.fillText(_ohlcvPending.has(d.ticker)||(_ohlcvCode(d.ticker)&&!_ohlcvMem.has(d.ticker))?"Loading daily highs / lows…":"No OHLCV data — click '↓ Load OHLCV' button above",14,42);}
         },80);
       }
       if(chartShowStoch&&_stochHasData){
         setTimeout(()=>{
-          const stCtx=document.getElementById("stoch-chart");
+          if(_gen!==_drawGen)return;const stCtx=document.getElementById("stoch-chart");
           if(!stCtx)return;
           if(stochChartInst){try{stochChartInst.destroy();}catch(e){}}
           const {kLine,dLine}=computeStochastic(highs,lows,rawCloses);

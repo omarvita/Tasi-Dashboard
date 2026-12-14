@@ -18,14 +18,18 @@
 //   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
 //   divPay: { fetched, stats, data: { "1120.SR": [[exSec, paySec], …] } }   // dividend PAYMENT dates (scripts/lib/dividends.mjs)
 // }
+// Also (separate files, after the snapshot is written): data/ohlcv/<CODE>.json daily OHLCV history per stock + data/ohlcv/index.json
+// (scripts/lib/ohlcv.mjs — backfilled once per stock, topped up at most once per trading day; never fatal; candles / volume /
+// high-low analyses only — the closes above, the scores and the backtest do not read them).
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
+import { updateOhlcv, describeOhlcv, formatOhlcvFile, formatOhlcvIndex, ohlcvFileName, BUDGET_MS as OHLCV_BUDGET_MS, MAX_BACKFILL as OHLCV_MAX_BACKFILL } from './lib/ohlcv.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -1130,3 +1134,38 @@ mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
 console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB${wr.encrypted ? `, encrypted ${(wr.bytes / 1048576).toFixed(2)} MB` : ''})`);
+
+// ── Daily OHLCV history (scripts/lib/ohlcv.mjs): one file per stock in data/ohlcv/ + data/ohlcv/index.json ──
+// Yahoo's chart endpoint (the spark closes above carry no open / high / low / volume). Each stock is BACKFILLED ONCE (5 years;
+// marker `bf` in its file and index row) and then TOPPED UP at most once per Riyadh trading day after the close; stored days
+// are never dropped. Runs after the snapshot is written, one polite request at a time; NEVER fatal: any failure keeps the
+// stored files, a stock left out (time budget / Yahoo refusing) is picked up next run. Each file is read with readPrevSnapshot
+// and written with writeDataJSON (plain JSON one year per line today; follows the dormant encryption switch). Only changed
+// files are written. For candles / volume / high-low analyses only — the merged closes above, the scores and the backtest
+// never read these files. OHLCV=0 switches the step off; OHLCV_MAX_BACKFILL / OHLCV_BUDGET_S override the per-run limits.
+async function updateOhlcvStep(ohlcvTickers, closesMap) {
+  if (process.env.OHLCV === '0') { console.log('ohlcv: off (OHLCV=0)'); return; }
+  const dir = join(ROOT, 'data', 'ohlcv'), idxPath = join(dir, 'index.json');
+  const fileOf = tk => join(dir, ohlcvFileName(tk));
+  try {
+    const index = readPrevSnapshot(idxPath);   // locked / unreadable index → throws → nothing written this run
+    mkdirSync(dir, { recursive: true });
+    const r = await updateOhlcv({
+      tickers: ohlcvTickers, index, closes: closesMap, nowMs: Date.now(),
+      readFile: tk => readPrevSnapshot(fileOf(tk)),
+      writeFile: (tk, obj) => writeDataJSON(fileOf(tk), obj, { format: formatOhlcvFile }),
+      get: url => fetchJSON(url, UA, 1, 15000), sleep, log: m => console.log(m), warn: m => console.warn(m),
+      maxBackfill: Number(process.env.OHLCV_MAX_BACKFILL) > 0 ? Number(process.env.OHLCV_MAX_BACKFILL) : OHLCV_MAX_BACKFILL,
+      budgetMs: Number(process.env.OHLCV_BUDGET_S) > 0 ? Number(process.env.OHLCV_BUDGET_S) * 1000 : OHLCV_BUDGET_MS,
+    });
+    if (r.indexChanged) writeDataJSON(idxPath, r.index, { format: formatOhlcvIndex });
+    let bytes = 0;
+    try { for (const f of readdirSync(dir)) if (f.endsWith('.json')) bytes += statSync(join(dir, f)).size; } catch (e) { bytes = null; }
+    console.log(describeOhlcv(r, bytes));
+    if (r.failed.length) console.warn(`ohlcv: failed this run (stored files kept, retried later): ${r.failed.slice(0, 20).join(' ')}${r.failed.length > 20 ? ' …' : ''}`);
+  } catch (e) {
+    console.warn(`ohlcv: ${e.message} — stored files kept unchanged`);
+  }
+}
+// Delisted / suspended tickers are not asked (Yahoo has nothing new for them); their stored files stay as they are.
+await updateOhlcvStep(tickers.filter(t => !delisted.includes(t)), closes);
