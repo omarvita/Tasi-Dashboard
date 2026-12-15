@@ -32,11 +32,12 @@ for (const re of [/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm]) for (con
 for (const re of [/^const _MKT_MIN_COV = [^;\n]+;/m, /^const _MKT_CPI = [^;\n]+;/m, /^const _MKT_FILL_DAYS = [^;\n]+;/m, /^const SAUDI_RF = [^;\n]+;/m,
                   /^const SAUDI_GDP_BY_YEAR = \{[\s\S]*?\};/m, /^const _clamp01 = [^;\n]+;/m, /^const _MKT_MON = [^;\n]+;/m,
                   /^const _MPE_RANGES = [^;\n]+;/m, /^let _mktValHistCache = [^;\n]+;/m, /^let _mpeRange = [^;\n]+;/m, /^let _mpeCurve = [^;\n]+;/m,
-                  /^const _GDP = \{[\s\S]*?\};/m, /^const _GDPQ_LAG_MS = [^\n]+$/m, /^const _GDPQ_STALE_MS = [^\n]+$/m, /^const _GDPQ_SRC_TXT = [^\n]+$/m]) {
+                  /^const _GDP = \{[\s\S]*?\};/m, /^const _GDPQ_LAG_MS = [^\n]+$/m, /^const _GDPQ_STALE_MS = [^\n]+$/m, /^const _GDPQ_SRC_TXT = [^\n]+$/m,
+                  /^let _rates = null;$/m, /^const _RF_SPREAD = [^;\n]+;/m, /^const _riyadhISO = [^\n]+$/m]) {
   const m = html.match(re); if (!m) throw new Error(`${re} not found`); vm.runInContext(m[0], ctx);
 }
 vm.runInContext("let allData = []; let _stmtCache = {}; let _corpEv = {}; let _mktValIndicator = 'pe';", ctx);
-for (const fn of ['_mktRiskFree', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpHistTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
+for (const fn of ['_rfManual', '_ratesApply', '_rateValueAt', '_rfMarketAt', '_mktRiskFreeAt', '_rfKey', '_mktRiskFree', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpHistTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_mktPEEligible', '_mktPEFinalize', '_asof', '_stmtTimeline', '_shareFactorTimeline', '_mktScorePart',
   '_computeOverallScore', '_computeTrendScore', '_buildMktValHistory', '_mktValHist', '_mktHistStats', '_mktMonTxt', '_mktHistKey', '_mktSinceTxt',
   '_mktHistNote', '_mpeRangeDays', '_mpeStyleRanges', '_mpeSyncRanges', '_axDateAfterBuild']) vm.runInContext(extractFunction(fn), ctx);
 vm.runInContext('let SAUDI_GDP_INFO = gdpForBuffett(Date.now()); let SAUDI_GDP_SAR = SAUDI_GDP_INFO.value;', ctx);
@@ -308,6 +309,29 @@ const drop = (s, ks) => { const keep = s.closes.map((_, k) => !ks.includes(k)); 
   const note = G('_mktHistNote')('buffett');
   eq(/last 4 quarters public on that day/.test(note) && /100 days/.test(note) && /4 quarters to Q1 2026/.test(note) && /GASTAT/.test(note), true, 'Buffett note: basis, 100-day lag, last point\'s quarters, source');
   eq(new RegExp(`${nA} of ${nA + nQ} days use annual GDP`).test(note), true, 'Buffett note: says how many days fell back to annual GDP');
+}
+
+// ── Earnings-yield gap (ERP) uses the interest rate KNOWN EACH DAY (2026-12-15): US 10-yr of the last US day BEFORE that Riyadh
+// day + 0.65 % Saudi spread; 5.5 % without rate data; fair values unaffected (they never read _mktRiskFreeAt) ──
+{
+  const base = market(25, 60, (i, k) => 10 + i * 0.1 + k * 0.01);
+  const H0 = build(base);
+  const days = [...H0.keys()].filter(d => H0.get(d).ey != null);
+  eq(days.every(d => Math.abs(H0.get(d).erp - (H0.get(d).ey - 0.055)) < 1e-12), true, 'no rate data → every day\'s gap = earnings yield − 5.5 % (as before)');
+  // a US 10-yr series that steps on the 20th trading day; Saudi day D uses the US value of the day BEFORE D
+  const d20 = days[20];
+  const us = [['2022-12-01', 3.5], [d20, 4.5]];
+  eq(G('_ratesApply')({ v: 1, us10y: { d: us }, repo: { steps: [['2022-11-02', 4.5]], asOf: '2023-02-01' } }), true, 'rates applied');
+  const H1 = G('__set')(base) || G('_mktValHist')();
+  let bad = 0;
+  for (const d of days) { const want = H1.get(d).ey - ((d > d20 ? 4.5 : 3.5) / 100 + 0.0065); if (Math.abs(H1.get(d).erp - want) > 1e-12) bad++; }
+  eq(bad, 0, `each day's gap uses the US 10-yr known BEFORE that day + 0.65 % (the step day itself still uses the old rate; ${days.length} days)`);
+  eq(Math.abs(G('_mktRiskFree')() - 0.0515) < 1e-12, true, 'today\'s market risk-free = last US 10-yr + spread');
+  vm.runInContext("localStorage = { getItem: k => k === 'TASI_wacc_rf' ? '0.06' : null };", ctx);
+  const H2 = G('_mktValHist')();
+  eq(days.every(d => Math.abs(H2.get(d).erp - (H2.get(d).ey - 0.06)) < 1e-12), true, 'a rate typed in Settings wins on every day (history re-derived in place)');
+  vm.runInContext("localStorage = { getItem: () => null }; _rates = null;", ctx);
+  eq(G('_rfKey')(), 'd', 'cleared → default key');
 }
 
 console.log(`market_valuation.test: ${passed} passed, ${failed} failed`);

@@ -57,6 +57,7 @@ vm.runInContext(html.match(/^const _stmtMetricsMemo = new WeakMap\(\);$/m)[0], c
 vm.runInContext(html.match(/^const _BOOK_POINTS = [^\n]+;$/m)[0], ctx);
 { const m2 = html.match(/^const _BOOK_STEP_TXT = \{[\s\S]*?\n\};$/m); if (!m2) throw new Error('_BOOK_STEP_TXT not found'); vm.runInContext(m2[0], ctx); }
 vm.runInContext(html.match(/^const _AT1_RATE = [^\n]+;$/m)[0], ctx);
+vm.runInContext(html.match(/^let _rfOverride = null;$/m)[0], ctx);   // getWaccRf's what-if rate (rate-sensitivity probe)
 const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
