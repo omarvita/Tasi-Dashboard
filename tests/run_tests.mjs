@@ -1456,6 +1456,7 @@ await import('./webpush.test.mjs');
 await import('./ohlcv.test.mjs');
 await import('./tasi_candles.test.mjs');
 await import('./rates.test.mjs');
+await import('./ui_state.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
