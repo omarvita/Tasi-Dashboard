@@ -128,7 +128,7 @@ ok(/checkSectors\(\{ sectors, names, tv \}\)/.test(fs.readFileSync(join(ROOT, 's
 // page: discovered rows are built like MORE_TICKERS rows; the old browser discovery steps aside
 ok(/function _universeReady\(\)/.test(html) && /await _universeReady\(\); \} catch \(e\) \{\}\s+\/\/ discovered stocks first, so they get this snapshot/.test(html), 'page: loadRepoSnapshot awaits the discovered list');
 ok(/async function loadRepoStatements\(\) \{\s+if \(_stmtSnapAttempted\) return 0;\s+try \{ await _universeReady\(\); \}/.test(html), 'page: loadRepoStatements awaits it too');
-ok(/if \(_universeOk\) return;/.test(html), 'page: old in-browser discovery skipped when the server list loaded');
+ok(!/function autoDiscoverSaudiStocks/.test(html), 'page: the old in-browser discovery is gone (2026-12-15) — the server list (data/universe.json) is the only discovery');
 ok(/scanner\.tradingview\.com\/ksa\/scan/.test(html) && !/scanner\.tradingview\.com\/saudi\/scan/.test(html), 'page: TradingView live quotes use the ksa market (saudi answers 404)');
 // the page's own list no longer carries the identities the check found wrong
 for (const [c, wrong] of [['4011', 'Dur Hospitality'], ['4031', 'Saudi Chemical Company'], ['4051', 'Batic'], ['6020', 'Al Dawaa'], ['9653', 'KDL Co.",s:"Banking'], ['4326', 'REIT']])

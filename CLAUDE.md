@@ -1751,3 +1751,30 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   fixture): 2020.SR 1Y 246 daily candles; TASI 1Y 250 days, 30 daily candles with the fixture / note + line without it (1 request, no loop);
   mocked Drive: both files via resumable upload, second call nothing sent, only the 2 new names touched; 0 page errors, no overflow. Guide v5.3
   (#chart-candles daily ≤ 1Y, #tasi-candles, #ohlcv-drive automatic copies, §20 automatic table rows).
+- 2026-12-15 (v20261215a, DEPLOYED): owner: "clean the dashboard" → chose (AskUserQuestion): remove the Equities / REITs / Buy-signals
+  boxes, ONE market line, filters in one row (phones), remove unused code. (1) `.metrics` = Total · Mkt Cap · Avg Score · Prices Loaded
+  (`updateMetrics` no longer writes m-e / m-r / m-b). (2) `#market-bar.mkt-line` = "TASI level change YTD" (tap → openTASIModal) · "▲adv
+  ▼dec" · "P/E x ▾" (both tap → toggleMarketPEChart); the old Market Valuation header row is gone — its read-outs moved with the same ids
+  (tasi-val, tasi-chg, tasi-mood, mpe-median, mpe-mean, mpe-count, fin-last-fetched, tasi-time) into `#mkt-more` at the top of
+  `#market-pe-chart-wrap` (now the boxed panel itself; `#market-pe-bar` is a bare wrapper); hint ▾/▴. (3) `.ctrl.flt-row` = search +
+  `#flt-btn` "⚙ Filters · n" (`_fltCount` market/sector/type/signal/watchlist, `_fltPaint` from doFilter, `_fltToggle`); `#flt-panel` =
+  market pills + `#secperf-bar` + the old `.ctrl` (sort, vs, sigs, ☆ Watchlist, ⊞ All Columns, ⚙ Columns) — always shown > 640 px, behind
+  the button on phones (`.open`). NOTE: All Columns / Columns DO work on phones (I first told the owner they did nothing) → kept, inside
+  Filters. (4) UNUSED CODE (scratch clean/dead2.cjs = TypeScript-parser scan: top-level functions / const fns never used outside their own
+  body — identifiers, words in string/template literals (inline onclick), markup, tests/scripts/app/sw/workflows; comments ignored;
+  fixpoint; deadvars.cjs; deadcss.cjs; rmfns.cjs removes exact AST spans + attached comment lines): removed _portV3ActiveBenchmark,
+  saveFMPKey, testFMPKey, enrichFundamentalsFromStatements, setCacheTTL, mergeStatementYears, _oppUniverse (+ _oppUniCache),
+  _nextEarningsDate, _nextDivDate, _fmtDate, _daysUntil, PORT_SECTOR_BETA, 5 CSS rules (.cgrid .ci-detail .aibox .pill-live .pill-est),
+  `_universeOk`. LEGACY v1 PORTFOLIO removed: panel (renderPortfolioHTML, _renderAddForm, _portFilter, _portSelectStock, _portAddLot,
+  _portSetPosition, _portOpenSell, _portConfirmSell, renderPortfolioPanel, _portRemovePosition, _portExportCSV, getPortfolioStats) and its
+  storage (`portfolio` var, gdSavePortfolio, gdSchedulePortfolioSave, gdLoadPortfolio, _savePortfolio, setPortfolioPosition,
+  addPortfolioLot, loadPortfolio, _portfolioFileId, _portfolioSaveTimer + calls in the Drive connect / load paths / unload). The panel is
+  ALWAYS v3 (`showPortfolioPanel`; no v3 data → empty state with ➕ Add Asset + 📂 Import + "connect Google Drive"). TASI_portfolio.json (v1)
+  on Drive and localStorage `TASI_portfolio` are left untouched — never read or written any more (the Drive-compatibility rule is about
+  names/schema; nothing renamed). OLD IN-BROWSER DISCOVERY removed (autoDiscoverSaudiStocks, ~220 lines; only ran when data/universe.json
+  failed; its Yahoo-screener proxies were dead) — manual add (Settings → Advanced, addCustomTicker / _addDiscoveredStock) kept. Net −~900
+  lines. universe test: "old discovery gone". PROOF: build_signals old page (git worktree of HEAD) vs new on the same data: 292/292 stocks
+  identical in every field, weights/counts/market/assets identical, paper.json byte-identical. Tests run_tests 484 + all imports green,
+  ledger 139. Smoke 360/390/1280 px (scratch clean/smoke.cjs, made-up portfolio / none): 4 boxes, market line fits (338/338 at 360), Filters
+  badge "· 1", stock modal, v3 panel with data, empty state → Add Asset form opens, Settings, 0 page errors, no overflow. Guide v5.4
+  (#main-top, #filters-button, P/E ▾ wording, IPOs added automatically).
