@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261215c'; // bump this string on every deploy that matters
+  var V='20261215d'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -73,6 +73,10 @@ body{background:var(--bg);color:var(--tx);font-family:var(--sans);min-height:100
 .ml-sep{color:var(--b2)}
 .flt-btn{display:none;font-size:10px;padding:5px 10px;background:#1a1a2e;border-color:var(--b2);color:var(--tx3);white-space:nowrap}
 .flt-btn.on{background:var(--adm);color:var(--acc);border-color:var(--acc)}
+.cw-row{display:flex;align-items:center;gap:8px;padding:2px 0}
+.cw-l{width:34px;color:var(--tx3)}
+.cw-row input[type=range]{flex:1;min-width:0;accent-color:var(--acc);height:22px}
+.cw-d{width:78px;text-align:right;white-space:nowrap}
 .sw{position:relative;flex:1;min-width:130px;max-width:210px}
 .si{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:var(--tx3);font-size:11px;pointer-events:none}
 input[type=text]{width:100%;background:var(--bg2);border:1px solid var(--b2);border-radius:5px;color:var(--tx);font-family:var(--mono);font-size:11px;padding:5px 8px 5px 22px;outline:none;transition:border-color .15s}
@@ -599,7 +603,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215c · The stock list opens on TASI Main (Main Market) by default — tap All or NOMU to include Nomu. Fixed: your sort, market, sector and search choices were reset on every reload; they are now remembered · v20261215b · Interest rates: the server now fetches the SAMA repo rate and the US 10-year yield every day; they show in the market details (tap P/E on the market line). Each stock's Fair Value tab shows its rate sensitivity — how much its fair value would fall if rates rose 1 point (REITs and banks about −12%, industrials about −1%). Fair values keep the fixed 5.5% rate: letting them follow the market rate was tested and did worse. The market's earnings-yield gap now compares with the actual rate · v20261215a · Cleaner main screen: the Equities, REITs and Buy signals boxes are gone; TASI, stocks up/down and the market P/E share one line (tap the P/E for the full market details); on phones the search box sits next to one ⚙ Filters button that holds market, sector, sort, type, signal, watchlist and column options (it shows how many filters are on). About 900 lines of unused code removed (the old v1 portfolio screen and the old in-browser stock search) — no score changes</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215d · Stock chart: new 📅 Dates button — drag From and To to show any period of the stock's history, with the price on both days, the change, and the high and low in between · v20261215c · The stock list opens on TASI Main (Main Market) by default — tap All or NOMU to include Nomu. Fixed: your sort, market, sector and search choices were reset on every reload; they are now remembered · v20261215b · Interest rates: the server now fetches the SAMA repo rate and the US 10-year yield every day; they show in the market details (tap P/E on the market line). Each stock's Fair Value tab shows its rate sensitivity — how much its fair value would fall if rates rose 1 point (REITs and banks about −12%, industrials about −1%). Fair values keep the fixed 5.5% rate: letting them follow the market rate was tested and did worse. The market's earnings-yield gap now compares with the actual rate</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -14015,7 +14019,7 @@ function switchTab(tab){
     else delete d._htmlCache[tab];
     body.innerHTML=html;
   }
-  else if(tab==="chart"){chartRangeIdx=3;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowSMA200=true;chartShowCloud=_chartCloudDefault();chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
+  else if(tab==="chart"){chartRangeIdx=3;chartWin=null;_cwOpen=false;chartShowRSI=false;chartShowSMA20=true;chartShowSMA50=false;chartShowSMA200=true;chartShowCloud=_chartCloudDefault();chartShowBollinger=false;chartShowVolume=true;chartShowMACD=false;chartShowStoch=false;body.innerHTML=buildChartPanel(d);drawChart(d);_chartBtnStyles();}
   else if(tab==="dcf"){
     body.innerHTML=`<div class="tab-loading"><span class="spin"></span> Building fair value model…</div>`;
     buildDCF(d).then(html=>{
@@ -16384,6 +16388,9 @@ function _bookChecklistHTML(d){
 // Chart state
 let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,chartShowSMA200=true,chartShowCloud=false,chartShowBollinger=false,chartShowVolume=true,chartShowMACD=false,chartShowStoch=false;
 let chartShowTR=false; // price chart: false = traded price (default), true = total return (dividends reinvested)
+// 📅 Dates (owner 2026-12-15: "view a specific time with the stock price"): a custom window {t0, t1} (seconds) picked with the From / To
+// sliders over the stock's whole history; null = the range buttons. A range button clears it. Display only.
+let chartWin=null, _cwTs=[], _cwOpen=false, _cwT=null;
 
 // Period-return strip for the Chart tab: total return incl. dividends per window, with the
 // price-only return underneath. Windows the stored history can't reach are left out.
@@ -16415,6 +16422,7 @@ const RANGES=[
 ];
 function selectChartRange(idx){
   chartRangeIdx=idx;
+  chartWin=null;
   const r=RANGES[idx];
   const d=_modalStock();
   // For 5Y / All, fetch deeper history if we don't have it yet — but ALWAYS via range=10y
@@ -16592,7 +16600,13 @@ function buildChartPanel(d){
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-left:6px">Style:</span>
     <button id="cst-line" data-tip="${TIPS.chart_style}" onclick="_chartSetStyle('line')" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Line</button>
     <button id="cst-candles" data-tip="${TIPS.chart_style}" onclick="_chartSetStyle('candles')" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer">Candles</button>
+    <button id="cw-btn" data-tip="Pick any period: drag From and To over the stock's whole history — the chart shows just those dates, with the price at both ends, the change, and the high / low in between." onclick="_chartWinToggle()" style="font-family:var(--mono);font-size:9px;padding:2px 7px;border:1px solid var(--b2);border-radius:3px;cursor:pointer;background:var(--bg3);color:var(--tx3)">📅 Dates</button>
   </div>
+  <div id="cw-panel" style="display:none;margin:-2px 0 8px;padding:6px 8px;background:var(--bg3);border:1px solid var(--b1);border-radius:6px;font-family:var(--mono);font-size:9.5px;color:var(--tx2)">
+    <div class="cw-row"><span class="cw-l">From</span><input type="range" id="cw-from" min="0" max="1" value="0" step="1" oninput="_chartWinInput('from')"><span id="cw-from-d" class="cw-d"></span></div>
+    <div class="cw-row"><span class="cw-l">To</span><input type="range" id="cw-to" min="0" max="1" value="1" step="1" oninput="_chartWinInput('to')"><span id="cw-to-d" class="cw-d"></span></div>
+  </div>
+  <div id="cw-sum" style="display:none;font-family:var(--mono);font-size:10px;color:var(--tx2);margin:-2px 0 8px;line-height:1.5"></div>
   <div id="chart-style-note" class="xn" style="font-family:var(--mono);color:var(--tx3);margin:-4px 0 6px"></div>
   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:8px">
     <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Overlays:</span>
@@ -16821,12 +16835,53 @@ function redrawChart(){
   drawChart(d);
   _chartBtnStyles();
 }
+// ── 📅 Dates: From / To sliders over the stock's whole history ──────────────────────────────────────────────────────────────
+const _cwDay=s=>{ const d=new Date(s*1000+3*36e5); return d.getUTCDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]+' '+String(d.getUTCFullYear()).slice(-2); };
+// PURE: window summary from the shown (already cut) series → {t0,t1,p0,p1,chg,hi,hiT,lo,loT,tr,days}
+function _chartWinStats(W){
+  const px=W.px||[], ts=W.ts||[], n=px.length; if(n<2) return null;
+  let hi=-Infinity,lo=Infinity,hiT=null,loT=null;
+  for(let i=0;i<n;i++){ const h=(W.hi&&W.hi[i]>0)?W.hi[i]:px[i], l=(W.lo&&W.lo[i]>0)?W.lo[i]:px[i];
+    if(h>hi){hi=h;hiT=ts[i];} if(l<lo){lo=l;loT=ts[i];} }
+  const tr=W.tr&&W.tr.length===n&&W.tr[0]>0?W.tr[n-1]/W.tr[0]-1:null;
+  return { t0:ts[0], t1:ts[n-1], p0:px[0], p1:px[n-1], chg:px[0]>0?px[n-1]/px[0]-1:null, hi, hiT, lo, loT, tr, days:Math.round((ts[n-1]-ts[0])/86400) };
+}
+function _chartWinPaint(fullTs,i0,i1,W){
+  _cwTs=fullTs||[];
+  const f=document.getElementById('cw-from'), t=document.getElementById('cw-to');
+  if(f&&t){ const mx=Math.max(1,_cwTs.length-1); f.max=t.max=String(mx); f.value=String(i0); t.value=String(i1);
+    const fd=document.getElementById('cw-from-d'), td=document.getElementById('cw-to-d');
+    if(fd&&_cwTs[i0]) fd.textContent=_cwDay(_cwTs[i0]); if(td&&_cwTs[i1]) td.textContent=_cwDay(_cwTs[i1]); }
+  const p=document.getElementById('cw-panel'); if(p) p.style.display=_cwOpen?'':'none';
+  const s=document.getElementById('cw-sum'); if(!s) return;
+  const S=(chartWin||_cwOpen)?_chartWinStats(W):null;
+  if(!S){ s.style.display='none'; return; }
+  const pc=v=>`<b style="color:${v>=0?'var(--green)':'var(--red)'}">${v>=0?'+':''}${(v*100).toFixed(1)}%</b>`, f2=v=>v>=10?v.toFixed(2):v.toFixed(3);
+  const span=S.days>=730?(S.days/365.25).toFixed(1)+' years':S.days>=60?Math.round(S.days/30.44)+' months':S.days+' days';
+  s.style.display='';
+  s.innerHTML=`📅 ${_cwDay(S.t0)} → ${_cwDay(S.t1)} (${span}): <b>${f2(S.p0)}</b> → <b>${f2(S.p1)}</b> SAR ${S.chg!=null?pc(S.chg):''}${S.tr!=null?` · with dividends ${pc(S.tr)}`:''} · high ${f2(S.hi)} (${_cwDay(S.hiT)}) · low ${f2(S.lo)} (${_cwDay(S.loT)})`
+    +(chartWin?` · <span style="color:var(--acc);cursor:pointer;text-decoration:underline" onclick="_chartWinReset()">back to 1Y</span>`:'');
+}
+function _chartWinToggle(){ _cwOpen=!_cwOpen; const p=document.getElementById('cw-panel'); if(p) p.style.display=_cwOpen?'':'none'; const d=_modalStock(); if(d) drawChart(d); _chartBtnStyles(); }
+function _chartWinReset(){ chartWin=null; chartRangeIdx=3; _cwOpen=false; const d=_modalStock(); if(d) drawChart(d); _chartBtnStyles(); }
+function _chartWinInput(which){
+  const f=document.getElementById('cw-from'), t=document.getElementById('cw-to'); if(!f||!t||!_cwTs.length) return;
+  let a=+f.value, b=+t.value; const GAP=5;
+  if(b-a<GAP){ if(which==='from') a=Math.max(0,b-GAP); else b=Math.min(_cwTs.length-1,a+GAP); f.value=String(a); t.value=String(b); }
+  chartWin={t0:_cwTs[a],t1:_cwTs[b]};
+  const fd=document.getElementById('cw-from-d'), td=document.getElementById('cw-to-d');
+  if(fd) fd.textContent=_cwDay(_cwTs[a]); if(td) td.textContent=_cwDay(_cwTs[b]);
+  _chartBtnStyles();
+  clearTimeout(_cwT); _cwT=setTimeout(()=>{ const d=_modalStock(); if(d) drawChart(d); },140);
+}
 // Range / overlay buttons coloured by their state (also right after the Chart tab opens, so the lines shown are marked).
 function _chartBtnStyles(){
   RANGES.forEach((r,i)=>{
     const b=document.getElementById("rng-"+i);
-    if(b){b.style.background=i===chartRangeIdx?"var(--acc)":"var(--bg3)";b.style.color=i===chartRangeIdx?"#000":"var(--tx3)";}
+    const on=i===chartRangeIdx&&!chartWin;
+    if(b){b.style.background=on?"var(--acc)":"var(--bg3)";b.style.color=on?"#000":"var(--tx3)";}
   });
+  { const b=document.getElementById('cw-btn'); if(b){ const on=!!chartWin||_cwOpen; b.style.background=chartWin?'var(--acc)':'var(--bg3)'; b.style.color=chartWin?'#000':(on?'var(--acc)':'var(--tx3)'); } }
   [["sma20",chartShowSMA20,CC.sma20],
    ["sma50",chartShowSMA50,CC.sma50],
    ["sma200",chartShowSMA200,CC.sma200],
@@ -17371,15 +17426,31 @@ function drawChart(d){
     const L=_cloudLines(closes), n=closes.length;
     cloudA=L.a.slice(0,n); cloudB=L.b.slice(0,n); cloudFwdA=L.a.slice(n); cloudFwdB=L.b.slice(n);
   }
+  // The window shown: a 📅 custom window (chartWin, seconds) or the range button (calendar-time cutoff, so the range is right even
+  // when older history arrived as weekly/monthly bars). Every series is cut in lockstep [i0, i1] so labels / volume / highs-lows /
+  // candles stay aligned; the long averages and the cloud were computed on the full series above, so they are correct from the
+  // window's first day.
   const _rng=RANGES[chartRangeIdx]||RANGES[6];
-  if(_rng.calDays<99999 && timestamps.length>0){
+  const _fullTs=timestamps;
+  let _i0=0,_i1=closes.length-1;
+  if(chartWin&&timestamps.length>1){
+    let a=timestamps.findIndex(t=>t>=chartWin.t0); if(a<0) a=timestamps.length-2;
+    let b=timestamps.length-1; while(b>0&&timestamps[b]>chartWin.t1) b--;
+    if(b-a<1) a=Math.max(0,b-1);
+    _i0=a; _i1=b;
+  } else if(_rng.calDays<99999 && timestamps.length>0){
     const cutoffSec=Math.floor(Date.now()/1000)-_rng.calDays*86400;
     const idx=timestamps.findIndex(t=>t>=cutoffSec);
-    if(idx>0){closes=closes.slice(idx);if(sma200)sma200=sma200.slice(idx);if(cloudA){cloudA=cloudA.slice(idx);cloudB=cloudB.slice(idx);}rawCloses=rawCloses.slice(idx);pxCloses=pxCloses.slice(idx);timestamps=timestamps.slice(idx);volumes=volumes.slice(idx);highs=highs.slice(idx);lows=lows.slice(idx);}
-  } else if(closes.length>_rng.days){
-    closes=closes.slice(-_rng.days);if(sma200)sma200=sma200.slice(-_rng.days);if(cloudA){cloudA=cloudA.slice(-_rng.days);cloudB=cloudB.slice(-_rng.days);}rawCloses=rawCloses.slice(-_rng.days);pxCloses=pxCloses.slice(-_rng.days);timestamps=timestamps.slice(-_rng.days);volumes=volumes.slice(-_rng.days);highs=highs.slice(-_rng.days);lows=lows.slice(-_rng.days);
+    if(idx>0) _i0=idx;
+  } else if(closes.length>_rng.days) _i0=closes.length-_rng.days;
+  if(_i0>0||_i1<closes.length-1){
+    const _cut=x=>x?x.slice(_i0,_i1+1):x;
+    closes=_cut(closes);sma200=_cut(sma200);cloudA=_cut(cloudA);cloudB=_cut(cloudB);rawCloses=_cut(rawCloses);pxCloses=_cut(pxCloses);
+    timestamps=_cut(timestamps);volumes=_cut(volumes);highs=_cut(highs);lows=_cut(lows);
   }
-  if(cand) cand=cand.slice(_nFull-closes.length);
+  if(_i1<_nFull-1){cloudFwdA=[];cloudFwdB=[];}   // a window that ends in the past has no "cloud ahead"
+  if(cand) cand=cand.slice(_i0,_i1+1);
+  try{ _chartWinPaint(_fullTs,_i0,_i1,{px:pxCloses,tr:_trOn?closes:null,hi:highs,lo:lows,ts:timestamps}); }catch(e){}
   if(cand&&!cand.some(Boolean)) cand=null;
   { const note=document.getElementById('chart-style-note');
     if(note) note.textContent=!_candleWant?'':_trOn?'Candles show traded prices — the Total-return view draws the line. Switch Total return off to see candles.'
