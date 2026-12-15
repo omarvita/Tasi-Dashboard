@@ -1455,6 +1455,7 @@ await import('./webpush.test.mjs');
 // highs-lows from the file, device copy at most once a day, Drive cache merge, liquidity from the index's adv
 await import('./ohlcv.test.mjs');
 await import('./tasi_candles.test.mjs');
+await import('./rates.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
