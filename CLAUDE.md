@@ -1808,3 +1808,12 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   sandbox gets `let _rfOverride`. Smoke 390 px (scratch rates/smoke.cjs): rates line, sector list, ERP tile, 4340 FV tab line (−14 %),
   Settings line, no leak of `_rfOverride`, 0 errors, no overflow. Guide v5.5 §7 `#interest-rates` + `#rate-sensitivity`, §16 ERP row.
   OFFERED (not done): an earnings-side rate effect (banks' margins, interest cost of borrowers) would need statement-level modelling.
+- 2026-12-15 (v20261215c, DEPLOYED): owner (screenshot with TASI Main picked by hand): "let the default show TASI stocks". (1) Screener
+  default market = TASI Main: `activeMarket="TASI"`, TASI pill `sp-active` in the markup; `_fltCount` counts the market only when ≠ TASI;
+  saveUIState writes `mv:2`; restoreUIState: a state without mv holding 'All' (= the OLD default) → TASI, NOMU kept, anything with mv 2
+  kept ('All' too). (2) PRE-EXISTING BUG FIXED: init() calls setSector("All") → saveUIState BEFORE the boot's restoreUIState, so the defaults
+  overwrote TASI_ui_state on every load and NO sort / market / sector / search choice ever survived a reload. Now `_uiRestored` gate (saves
+  are skipped until restore ran; restore sets it in all paths, re-highlights the sector pill and repaints the Filters button). Tests:
+  tests/ui_state.test.mjs 7 (imported by run_tests). Smoke 390 px (scratch mkt/smoke.cjs): fresh → TASI 273 shown / 0 Nomu, "⚙ Filters";
+  old {All} → TASI; {All, mv 2} → All 292 + "· 1"; {TASI, sort pe, mv 2} → kept. Signals unaffected (builder never reads activeMarket;
+  liveRankMkt is computed per market regardless of the filter). Guide v5.6 (screener paragraph, Filters count wording).
