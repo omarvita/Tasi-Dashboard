@@ -17,6 +17,7 @@
 //   gdpQ:   { src, series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched, q: { "2026-Q1": SAR, … } }   // IMF QNEA quarterly GDP
 //   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
 //   divPay: { fetched, stats, data: { "1120.SR": [[exSec, paySec], …] } }   // dividend PAYMENT dates (scripts/lib/dividends.mjs)
+//   rates:  { v, us10y: { src, fetched, d: [[ISO, pct]…] }, repo: { src, fetched, asOf, steps: [[ISO, pct]…], now? } }   // scripts/lib/rates.mjs
 // }
 // Also (separate files, after the snapshot is written): data/ohlcv/<CODE>.json daily OHLCV history per stock + data/ohlcv/index.json
 // (scripts/lib/ohlcv.mjs — backfilled once per stock, topped up at most once per trading day; never fatal; candles / volume /
@@ -30,6 +31,7 @@ import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
 import { updateOhlcv, describeOhlcv, formatOhlcvFile, formatOhlcvIndex, ohlcvFileName, BUDGET_MS as OHLCV_BUDGET_MS, MAX_BACKFILL as OHLCV_MAX_BACKFILL, tasiScanBody, tasiBarFromScan, mergeTasiBar, TASI_OHLCV_FILE } from './lib/ohlcv.mjs';
+import { buildRatesBlock, describeRates, parseUstCsv, parseBisCsv, ustUrl, bisRepoUrl, ustYearsToFetch, repoStartISO, TV_SYMBOL_URL, TV_REPO_SYMBOL } from './lib/rates.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' };
@@ -1128,8 +1130,27 @@ try {
     (r.stats.dropped ? ` · ${r.stats.dropped} dates outside ex … ex+120 d dropped` : ''));
 } catch (e) { console.warn(`dividend pay dates: ${e.message} — previous block carried forward`); }
 
+// ── Interest rates (scripts/lib/rates.mjs): US 10-year Treasury yield (official daily CSV) + SAMA repo rate (BIS policy-rate
+// series; TradingView for the current value). Every run (2–3 small requests); merged with the previous block, a failed source
+// is carried forward, never fatal. The dashboard's fair values read them (risk-free rate) — see the page's _rates* helpers.
+let rates = prevSnap?.rates || null;
+try {
+  const now = Date.now();
+  const years = ustYearsToFetch(prevSnap?.rates?.us10y?.d, now);
+  let ust = [];
+  for (const y of years) { const t = await fetchText(ustUrl(y), { headers: { Accept: 'text/csv' } }); const rows = t ? parseUstCsv(t) : null; if (rows) ust = ust.concat(rows); }
+  const bisTxt = await fetchText(bisRepoUrl(repoStartISO(prevSnap?.rates?.repo)), { headers: { Accept: 'text/csv' } });
+  const repo = bisTxt ? parseBisCsv(bisTxt) : null;
+  let tvRepo = null;
+  try { const tj = JSON.parse((await fetchText(TV_SYMBOL_URL(TV_REPO_SYMBOL))) || 'null'); if (tj && typeof tj.close === 'number') tvRepo = { v: tj.close, at: new Date(now + 3 * 36e5).toISOString().slice(0, 10) }; } catch (e) {}
+  const r = buildRatesBlock(prevSnap?.rates, { ust: ust.length ? ust : null, repo: repo && repo.length ? repo : null, tvRepo, nowMs: now });
+  rates = r.block;
+  console.log(describeRates(rates, r.info));
+} catch (e) { console.warn(`Rates: ${e.message} — previous block carried forward`); }
+
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}) };
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}),
+                   ...(rates ? { rates } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
