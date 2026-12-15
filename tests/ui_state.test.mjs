@@ -37,5 +37,13 @@ eq([s.activeMarket, s.mv], ['All', 2], 'saveUIState writes mv 2 so a later All s
   vm.runInContext('saveUIState(); restoreUIState();', ctx);
   eq([vm.runInContext('activeMarket', ctx), vm.runInContext('sortKey', ctx)], ['NOMU', 'pe'], 'a save before the restore (init) no longer overwrites the stored choices');
 }
+// 📅 chart window summary (pure)
+{
+  const c2 = vm.createContext({ Math, Infinity });
+  vm.runInContext(fn('_chartWinStats'), c2);
+  const S = vm.runInContext('_chartWinStats', c2)({ px: [10, 12, 9, 11], ts: [0, 86400, 172800, 259200], hi: [10.5, 12.4, null, 11.2], lo: [9.8, 11.5, 8.7, 10.6], tr: [10, 12.1, 9.2, 11.4] });
+  eq([S.p0, S.p1, +S.chg.toFixed(4), S.hi, S.hiT, S.lo, S.loT, +S.tr.toFixed(4), S.days], [10, 11, 0.1, 12.4, 86400, 8.7, 172800, 0.14, 3], 'window summary: start/end price, change, high/low with dates (missing high → close), total return, days');
+  eq(vm.runInContext('_chartWinStats', c2)({ px: [5], ts: [0] }), null, 'one point → no summary');
+}
 console.log(`ui state tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

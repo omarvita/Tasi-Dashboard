@@ -1817,3 +1817,14 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   tests/ui_state.test.mjs 7 (imported by run_tests). Smoke 390 px (scratch mkt/smoke.cjs): fresh → TASI 273 shown / 0 Nomu, "⚙ Filters";
   old {All} → TASI; {All, mv 2} → All 292 + "· 1"; {TASI, sort pe, mv 2} → kept. Signals unaffected (builder never reads activeMarket;
   liveRankMkt is computed per market regardless of the filter). Guide v5.6 (screener paragraph, Filters count wording).
+- 2026-12-15 (v20261215d, DEPLOYED): owner: "can charts have dynamic zone — view a specific time with the stock price?" → stock chart 📅 Dates:
+  button `#cw-btn` (Range row) toggles `#cw-panel` = From / To `<input type=range>` (`#cw-from` / `#cw-to`, indices into the FULL timestamps
+  `_cwTs`, min gap 5 sessions, redraw debounced 140 ms, `_chartWinInput`), state `chartWin` {t0, t1} seconds (null = range buttons; any range
+  button / tab open / "back to 1Y" `_chartWinReset` clears it; `_cwOpen` panel flag reset on tab open). drawChart: ONE cut [i0, i1] for every
+  series (closes, sma200, cloud, raw/px closes, timestamps, volumes, highs, lows, candles) — replaced the old suffix-only slices; a window ending
+  in the past drops the "cloud ahead"; long averages / cloud still computed on the full series first. `_chartWinPaint` (sliders + `#cw-sum`
+  "📅 d0 → d1 (span): p0 → p1 SAR ±x% · with dividends (TR view) · high (date) · low (date)", shown while a window is set or the panel is open),
+  pure `_chartWinStats` (high/low from the file's daily highs/lows when present, else closes). Range highlight off while a window is set.
+  Display only. Tests: ui_state +2 (9). Smoke 390 px (scratch cw/smoke.cjs, 2020.SR candles): window 200→500 = 5 Apr 22 → 10 Jul 23 (301 days,
+  65 weekly candles, volume 301), summary prices = repaired series at those indices, range button returns (6M 128 days), 0 errors, no
+  overflow. Guide v5.7 `#chart-dates`. OFFERED: the same for the TASI index chart.
