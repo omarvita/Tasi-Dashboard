@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261215a'; // bump this string on every deploy that matters
+  var V='20261215b'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -599,7 +599,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215a · Cleaner main screen: the Equities, REITs and Buy signals boxes are gone; TASI, stocks up/down and the market P/E share one line (tap the P/E for the full market details); on phones the search box sits next to one ⚙ Filters button that holds market, sector, sort, type, signal, watchlist and column options (it shows how many filters are on). About 900 lines of unused code removed (the old v1 portfolio screen and the old in-browser stock search) — no score changes · v20261214e · Candles: one candle per day for every range up to 1 year (a note says “1 candle = 1 day”); the TASI index chart gets Line | Candles too — the server now records the index's daily open/high/low/close after each close (from today; earlier days stay a line), and its range buttons mean calendar time (1Y was ~1½ years). Automatic Google Drive copies: once a week on Wi-Fi, all stocks' price &amp; volume history and the server data files are copied to your Drive by themselves (⚙ Tools; switch to stop) · v20261214d · Stock chart: Line | Candles switch, and the Volume, Stochastic and ATR panels work again — from each stock's daily open/high/low/close/volume history, which the server downloads once and then only adds new days (charts show it from the next data update). The 💧 thin-trading note uses real traded value. Copies go to a new Google Drive file (⚙ Tools: copy all stocks); your existing Drive files are unchanged</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215b · Interest rates: the server now fetches the SAMA repo rate and the US 10-year yield every day; they show in the market details (tap P/E on the market line). Each stock's Fair Value tab shows its rate sensitivity — how much its fair value would fall if rates rose 1 point (REITs and banks about −12%, industrials about −1%). Fair values keep the fixed 5.5% rate: letting them follow the market rate was tested and did worse. The market's earnings-yield gap now compares with the actual rate · v20261215a · Cleaner main screen: the Equities, REITs and Buy signals boxes are gone; TASI, stocks up/down and the market P/E share one line (tap the P/E for the full market details); on phones the search box sits next to one ⚙ Filters button that holds market, sector, sort, type, signal, watchlist and column options (it shows how many filters are on). About 900 lines of unused code removed (the old v1 portfolio screen and the old in-browser stock search) — no score changes · v20261214e · Candles: one candle per day for every range up to 1 year (a note says “1 candle = 1 day”); the TASI index chart gets Line | Candles too — the server now records the index's daily open/high/low/close after each close (from today; earlier days stay a line), and its range buttons mean calendar time (1Y was ~1½ years). Automatic Google Drive copies: once a week on Wi-Fi, all stocks' price &amp; volume history and the server data files are copied to your Drive by themselves (⚙ Tools; switch to stop)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -670,6 +670,8 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
         <span id="fin-last-fetched" title="When financial statements were last updated (the server updates them every week; or your last 📊 Retrieve All)"></span>
         <span style="margin-left:auto">updated <span id="tasi-time">—</span></span>
         <span class="ml-tap" onclick="toggleMarketPEChart()" style="color:var(--tx2)">▴ close</span>
+        <span id="mkt-rates" style="flex-basis:100%"></span>
+        <div id="mkt-ratesens" class="xn" style="flex-basis:100%;font-size:9px;color:var(--tx3)"></div>
       </div>
       <div style="display:flex;align-items:center;gap:16px;margin-bottom:6px;flex-wrap:wrap">
         <div>
@@ -6971,6 +6973,7 @@ function showSettings() {
   const rfi  = document.getElementById('wacc-rf-input');
   const erpi = document.getElementById('wacc-erp-input');
   if (rfi)  rfi.value  = (getWaccRf()  * 100).toFixed(1);
+  try { _waccMktPaint(); } catch (e) {}
   if (erpi) erpi.value = (getWaccErp() * 100).toFixed(1);
   ov.style.display = 'flex';
 }
@@ -9858,7 +9861,7 @@ const TIPS = {
   wacc:           'Weighted Average Cost of Capital — the minimum return needed to create value. Formula: ke × E/(D+E) + kd×(1−t) × D/(D+E). TASI range: 9–13%.',
   ke:             'Cost of Equity — the return shareholders require. Calculated via CAPM: Risk-Free Rate + Beta × Equity Risk Premium.',
   kd:             'Cost of Debt — effective interest rate the company pays on borrowings, after the Zakat/tax shield benefit.',
-  rfr:            'Risk-Free Rate — return on Saudi government sukuk (10Y SAR, ~5.5% as of June 2026). Used as the baseline for all investment returns in the DCF and WACC models. Configurable in Settings → WACC Assumptions.',
+  rfr:            'Risk-Free Rate — the long-term Saudi government rate the fair values discount with: fixed 5.5% (≈ US 10-year + Saudi spread when it was set), or your Settings → WACC value. Today\'s market rate is shown in the market details and Settings (the server fetches the US 10-year and the SAMA repo rate daily); fair values do not follow it automatically — a backtest of that did worse. The stock\'s rate sensitivity line below shows what a 1-point rise would do.',
   erp:            'Equity Risk Premium — extra return demanded over the risk-free rate for taking equity risk. Saudi ERP: ~5.5% (Damodaran 2025: mature 4.2% + country risk ~1.3%). Configurable in Settings → WACC Assumptions.',
   term_growth:    'Perpetual growth rate assumed after year 5 — typically at or below long-run nominal GDP growth (2–3%). Small changes have a large impact on valuation.',
   term_value:     'Present value of all cash flows beyond the 5-year forecast. Typically 60–80% of total DCF value — highly sensitive to WACC and terminal growth.',
@@ -15328,7 +15331,9 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
 async function buildAnnual(d, forceRefetch=false){ return buildFinancials(d, 'annual', forceRefetch); }
 
 // ── WACC assumption overrides (configurable in Settings) ─────────────────────
-function getWaccRf()  { return Math.max(0.01, Math.min(0.15, parseFloat(localStorage.getItem('TASI_wacc_rf'))  || 0.055)); }
+// _rfOverride: a what-if risk-free rate used ONLY while _fvAtRf (rate-sensitivity probe) runs buildDCF on a copy of a stock.
+let _rfOverride = null;
+function getWaccRf()  { if (_rfOverride != null) return _rfOverride; return Math.max(0.01, Math.min(0.15, parseFloat(localStorage.getItem('TASI_wacc_rf'))  || 0.055)); }
 function getWaccErp() { return Math.max(0.02, Math.min(0.12, parseFloat(localStorage.getItem('TASI_wacc_erp')) || 0.055)); }
 function saveWaccAssumptions() {
   const rf  = parseFloat(document.getElementById('wacc-rf-input')?.value);
@@ -15336,6 +15341,14 @@ function saveWaccAssumptions() {
   if (!isNaN(rf)  && rf  >= 1 && rf  <= 15) localStorage.setItem('TASI_wacc_rf',  rf  / 100);
   if (!isNaN(erp) && erp >= 2 && erp <= 12) localStorage.setItem('TASI_wacc_erp', erp / 100);
   showToast('✓ WACC assumptions saved — applies to next DCF calculation');
+}
+// Settings → WACC: today's market long rate (US 10-yr + Saudi spread) next to the rate the fair values use. Information only — the
+// pre-registered backtest of fair values that follow the market rate did worse (see _ratesApply notes), so there is no "follow" switch.
+function _waccMktPaint() {
+  const el = document.getElementById('wacc-mkt-line'); if (!el) return;
+  const a = _rfMarketAt(Date.now()), r = _repoNow(), cur = getWaccRf();
+  if (!a) { el.textContent = 'Market rates: not loaded yet.'; return; }
+  el.innerHTML = `Today's market long rate ≈ <b>${(a.rf * 100).toFixed(2)}%</b> (US 10-yr ${a.us.toFixed(2)}% on ${_fmtDay(a.usDate)} + ${(_RF_SPREAD * 100).toFixed(2)}% Saudi spread)${r ? ` · SAMA repo ${r.v.toFixed(2)}%` : ''} · fair values use <b>${(cur * 100).toFixed(1)}%</b>. They do not follow the market rate by themselves: a backtest of that did worse (guide → Interest rates).`;
 }
 function resetWaccAssumptions() {
   localStorage.removeItem('TASI_wacc_rf');
@@ -15349,12 +15362,12 @@ function resetWaccAssumptions() {
 
 // ── DCF ANALYSIS ──
 async function buildDCF(d, _opts={}) {
-  const {noFetch=false, noHtml=false} = (_opts && typeof _opts === 'object') ? _opts : {};
+  const {noFetch=false, noHtml=false, probe=false} = (_opts && typeof _opts === 'object') ? _opts : {};   // probe: what-if run on a copy (rate sensitivity) — no Drive read/write
   // Backtest (point-in-time clone): no Drive/localStorage reads (today's cached DCF and
   // statements would leak the future into a past date) and no writes (see _btRunning).
   const _bt = _btRunning;
   // ── FAST PATH: return cached DCF result from Drive if fresh ──
-  if (GD_TOKEN && !_bt) {
+  if (GD_TOKEN && !_bt && !probe) {
     const driveStock = gdGetStatement(d.ticker);
     if (_dcfCacheOk(driveStock?.dcfResult, driveStock?.dcfUpdated)) {
       const r = driveStock.dcfResult;
@@ -15862,7 +15875,7 @@ async function buildDCF(d, _opts={}) {
   if (primaryPS != null) {
     d.dcfPS = primaryPS; d.dcfUpside = primaryUpside; d.dcfMethod = primaryMethod;
     const _rescored = _dcfRescore(d);   // live stock: refresh Combined (a clone's Combined is set by _btFairValue)
-    if (!_bt) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod, ver: DCF_VER }, dcfUpdated: Date.now() });
+    if (!_bt && !probe) gdSetStatement(d.ticker, { dcfResult: { dcfPS: primaryPS, dcfUpside: primaryUpside, dcfMethod: primaryMethod, ver: DCF_VER }, dcfUpdated: Date.now() });
     // Keep the main table in sync — the cell renders d.dcfPS which just changed (and, if the
     // Combined score moved with it, re-sort + re-rank). Skip when called in bulk (noHtml) — the
     // caller refreshes once at the end.
@@ -15899,6 +15912,9 @@ async function buildDCF(d, _opts={}) {
   </div>
 </div>`;
   }
+
+  // RATE SENSITIVITY (information only — fair value if the risk-free rate rose 1 point; computed on a copy of the stock)
+  html += _rateSensHTML(d);
 
   // ANALYST CONSENSUS CARD
   if (d.analystTarget > 0 && d.price) {
@@ -17969,6 +17985,14 @@ async function loadRepoSnapshot() {
       _mktValHistCache = null;
       if (marketPEChartVisible) { try { _renderMarketConditions(); _renderMPEChart(); } catch(e) {} }
     }
+    // Interest rates (scripts/lib/rates.mjs): the Earnings-yield gap (tile + history) follows them, the market details
+    // show them, the stock page's rate-sensitivity line reads them. Fair values do NOT (see _rfManual / _ratesApply notes).
+    try {
+      if (_ratesApply(snap.rates)) {
+        _ratesPaint();
+        if (marketPEChartVisible && !gdpChanged) { try { _renderMarketConditions(); _renderMPEChart(); } catch(e) {} }
+      }
+    } catch(e) { console.warn('[Snapshot] rates ignored', e); }
     // Dividend + split events (added 2026-12; older snapshots have none → price-only as before).
     // Applied BEFORE the closes loop so every technical score below is computed on total return.
     let evChanged = false;
@@ -20180,10 +20204,144 @@ const SAUDI_RF = 0.055;
 // the user's WACC risk-free setting (Settings → localStorage TASI_wacc_rf, same 1–15% bounds as
 // the DCF) when set, else SAUDI_RF (10Y SAR sukuk ≈ 5.5%). The portfolio Sharpe ratio keeps its
 // own rate.
-function _mktRiskFree() {
+function _rfManual() {
   let v = NaN;
   try { v = parseFloat(localStorage.getItem('TASI_wacc_rf')); } catch(e) {}
-  return (v >= 0.01 && v <= 0.15) ? v : SAUDI_RF;
+  return (v >= 0.01 && v <= 0.15) ? v : null;
+}
+// ── INTEREST RATES (owner 2026-12-15: "interest is increasing … fetch the current rate automatically") ──────────────────────
+// Snapshot `rates` (server, scripts/lib/rates.mjs): US 10-year Treasury yield, daily since 2021 (official Treasury CSV), and the
+// SAMA repo rate change points (BIS; TradingView for the current value). Saudi long rate ≈ US 10-yr + _RF_SPREAD (Saudi sovereign
+// spread; = 5.51 % on 2026-12-14, the model's old fixed 5.5 %). USES: (1) the market valuation's Earnings-yield gap (tile AND its
+// history, each day vs the rate known the day before — the US close comes after the Riyadh close) unless you typed a rate in
+// Settings → WACC; (2) display (market details, Settings); (3) per-stock RATE SENSITIVITY (_rateSens*: fair value with the rate
+// +1 point, information only). The FAIR VALUES keep the fixed 5.5 % (or your Settings value): the pre-registered backtest
+// (2026-12-15) of "fair value follows the market rate" made the strategy WORSE — rf = US 10-yr + 0.65 %: card Main 12.6 → 9.7 %
+// (H1 21.4 → 20.0, H2 5.0 → 1.1), card All 12.6 → 10.1 %; rf = repo + 1 %: card Main 11.0 % (H2 5.0 → −0.5).
+let _rates = null;
+const _RF_SPREAD = 0.0065;
+function _ratesApply(r) {
+  if (!r || r.v !== 1) return false;
+  const ok = s => Array.isArray(s) && s.every(x => Array.isArray(x) && /^\d{4}-\d{2}-\d{2}$/.test(x[0]) && typeof x[1] === 'number');
+  const us = r.us10y && ok(r.us10y.d) ? r.us10y.d : null, st = r.repo && ok(r.repo.steps) ? r.repo.steps : null;
+  if (!us && !st) return false;
+  const sig = JSON.stringify([us && us[us.length - 1], us && us.length, st && st[st.length - 1], r.repo && r.repo.now]);
+  if (_rates && _rates.sig === sig) return false;
+  _rates = { us, steps: st, asOf: r.repo && r.repo.asOf, now: r.repo && r.repo.now, sig };
+  return true;
+}
+// Value on or before (strict: before) an ISO day in an ascending [[ISO, v]] list (≡ scripts/lib/rates.mjs valueAt).
+function _rateValueAt(S, iso, strict) {
+  if (!Array.isArray(S) || !S.length || !iso) return null;
+  let lo = 0, hi = S.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (strict ? S[mid][0] < iso : S[mid][0] <= iso) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans < 0 ? null : S[ans];
+}
+const _riyadhISO = tMs => new Date(tMs + 3 * 36e5).toISOString().slice(0, 10);
+// Market long rate known at tMs: US 10-yr of the last US day BEFORE that Riyadh day + spread → { rf, us, usDate } | null.
+function _rfMarketAt(tMs) {
+  if (!_rates || !_rates.us) return null;
+  const p = _rateValueAt(_rates.us, _riyadhISO(tMs), true);
+  if (!p) return null;
+  return { rf: Math.max(0.01, Math.min(0.15, p[1] / 100 + _RF_SPREAD)), us: p[1], usDate: p[0] };
+}
+function _mktRiskFreeAt(tMs) { const m = _rfManual(); if (m != null) return m; const a = _rfMarketAt(tMs); return a ? a.rf : SAUDI_RF; }
+function _mktRiskFree() { return _mktRiskFreeAt(Date.now()); }
+function _rfKey() { const m = _rfManual(); if (m != null) return 'm' + m; return _rates && _rates.us ? 'a' + _rates.sig : 'd'; }
+function _rfSourceTxt(rf) {
+  if (_rfManual() != null) return 'your Settings → WACC risk-free rate';
+  const a = _rfMarketAt(Date.now());
+  return a ? `today's market rate: US 10-yr ${a.us.toFixed(2)}% (${a.usDate}) + ${(_RF_SPREAD * 100).toFixed(2)}% Saudi spread` : 'default 10Y SAR sukuk ≈ 5.5%';
+}
+// SAMA repo now: newest of BIS's last step and TradingView's current value → { v, since, prev, src, at }.
+function _repoNow() {
+  if (!_rates || !_rates.steps || !_rates.steps.length) return null;
+  const st = _rates.steps, last = st[st.length - 1], prev = st.length > 1 ? st[st.length - 2] : null;
+  const n = _rates.now;
+  if (n && typeof n.v === 'number' && n.v !== last[1] && n.at > (_rates.asOf || last[0])) return { v: n.v, since: null, prev: last[1], src: 'TradingView', at: n.at };
+  return { v: last[1], since: last[0], prev: prev ? prev[1] : null, src: 'BIS', at: _rates.asOf };
+}
+const _fmtDay = iso => { try { const d = new Date(iso + 'T12:00:00Z'); return d.getUTCDate() + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()] + ' ' + d.getUTCFullYear(); } catch (e) { return iso; } };
+// One line for the market details: "Rates: SAMA repo 4.50% (▲ +0.25 on 16 Sep 2026) · US 10-yr 4.86% (14 Dec 2026; ▲ +0.6 over 12 months)"
+function _ratesLineHTML() {
+  if (!_rates) return '';
+  const parts = [], r = _repoNow(), arrow = x => x > 0 ? `<span style="color:var(--red)">▲ +${x.toFixed(2)}</span>` : x < 0 ? `<span style="color:var(--green)">▼ ${x.toFixed(2)}</span>` : '±0';
+  if (r) parts.push(`SAMA repo <b style="color:var(--tx)">${r.v.toFixed(2)}%</b>` + (r.prev != null ? ` (${arrow(r.v - r.prev)}${r.since ? ' on ' + _fmtDay(r.since) : ' — TradingView, ' + _fmtDay(r.at)})` : ''));
+  if (_rates.us && _rates.us.length) {
+    const l = _rates.us[_rates.us.length - 1], y = _rateValueAt(_rates.us, new Date(Date.parse(l[0] + 'T00:00:00Z') - 365 * 864e5).toISOString().slice(0, 10), false);
+    parts.push(`US 10-yr <b style="color:var(--tx)">${l[1].toFixed(2)}%</b> (${_fmtDay(l[0])}${y ? '; ' + arrow(+(l[1] - y[1]).toFixed(2)) + ' over 12 months' : ''})`);
+  }
+  return parts.length ? 'Rates: ' + parts.join(' · ') : '';
+}
+// ── RATE SENSITIVITY (information only): fair value if the risk-free rate were 1 point higher, on a COPY of the stock (buildDCF
+// probe: no Drive read / write, nothing on the stock changes). Discount-rate effect only — earnings that move with rates (banks
+// usually earn more when rates rise; borrowers pay more interest) appear when the next statements do.
+function _fvAtRf(d, rf) {
+  if (!d) return null;
+  const h = Object.assign({}, d), prevO = _rfOverride;
+  _rfOverride = rf;
+  try { const p = buildDCF(h, { noFetch: true, noHtml: true, probe: true }); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {} finally { _rfOverride = prevO; }
+  return h.dcfPS > 0 ? h.dcfPS : null;
+}
+const _rateSensMemo = new Map();
+function _rateSens(d) {
+  if (!d || !d.ticker) return null;
+  const rf = getWaccRf(), key = d.ticker + '|' + rf + '|' + (d.price || 0) + '|' + ((d.rawTwelveData && d.rawTwelveData.annual && JSON.stringify(d.rawTwelveData.annual).length) || 0);
+  if (_rateSensMemo.has(key)) return _rateSensMemo.get(key);
+  const a = _fvAtRf(d, rf), b = a ? _fvAtRf(d, Math.min(0.16, rf + 0.01)) : null;
+  const r = a && b ? { pct: b / a - 1, fv: a, fvUp: b, rf } : null;
+  _rateSensMemo.set(key, r);
+  return r;
+}
+// All stocks (in chunks, cached per snapshot + rate): sector medians for the market details and the stock page's comparison.
+let _rateSensAll = null, _rateSensRun = null;
+function _rateSensAllRun() {
+  const key = (typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.generated) + '|' + getWaccRf() + '|' + allData.length;
+  if (_rateSensAll && _rateSensAll.key === key) return Promise.resolve(_rateSensAll);
+  if (_rateSensRun && _rateSensRun.key === key) return _rateSensRun.p;
+  const list = allData.filter(d => d.dcfPS > 0 && d.price > 0);
+  const p = new Promise(res => {
+    const by = new Map(); let i = 0;
+    const step = () => {
+      const end = Math.min(list.length, i + 12);
+      for (; i < end; i++) { const s = _rateSens(list[i]); if (s) by.set(list[i].ticker, s.pct); }
+      if (i < list.length) return setTimeout(step, 0);
+      const sec = {}; list.forEach(d => { const v = by.get(d.ticker); if (v != null) (sec[d.sector] = sec[d.sector] || []).push(v); });
+      const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+      _rateSensAll = { key, by, all: med([...by.values()]), sectors: Object.entries(sec).map(([s, v]) => ({ s, m: med(v), n: v.length })).sort((a, b) => a.m - b.m) };
+      _rateSensRun = null; res(_rateSensAll);
+    };
+    setTimeout(step, 0);
+  });
+  _rateSensRun = { key, p };
+  return p;
+}
+const _pctTxt = v => Math.abs(v) < 0.0005 ? '0%' : (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0) + '%';
+function _rateSensSectorsHTML(A) {
+  if (!A || !A.sectors.length) return '';
+  const top = A.sectors.filter(x => x.n >= 3);
+  return `Rate sensitivity — fair value if the risk-free rate rises 1 point (median): all stocks ${_pctTxt(A.all)} · ` +
+    top.map(x => `${escapeHTML(x.s)} ${_pctTxt(x.m)}`).join(' · ') +
+    '. Discount-rate effect only: banks usually EARN more when rates rise, borrowers pay more interest — that shows in their next statements. Fair values keep the fixed risk-free rate; this is information only.';
+}
+function _ratesPaint() {
+  const el = document.getElementById('mkt-rates'); if (el) el.innerHTML = _ratesLineHTML();
+  const s = document.getElementById('mkt-ratesens');
+  if (s && document.getElementById('market-pe-chart-wrap')?.style.display !== 'none') {
+    if (!s.innerHTML) s.textContent = 'Rate sensitivity: calculating…';
+    _rateSensAllRun().then(A => { const e2 = document.getElementById('mkt-ratesens'); if (e2) e2.innerHTML = _rateSensSectorsHTML(A); }).catch(() => {});
+  }
+}
+// Stock page (Fair Value tab): this stock vs its sector and all stocks.
+function _rateSensHTML(d) {
+  const s = _rateSens(d); if (!s) return '';
+  const A = _rateSensAll && _rateSensAll.key && _rateSensAll.by ? _rateSensAll : null;
+  const secM = A ? (A.sectors.find(x => x.s === d.sector) || {}).m : null;
+  if (!A) setTimeout(() => _rateSensAllRun().catch(() => {}), 1500);
+  const r = _repoNow();
+  return `<div style="font-family:var(--mono);font-size:10px;color:var(--tx2);margin:8px 0 2px;padding:7px 10px;background:var(--bg3);border:1px solid var(--b1);border-radius:6px">📉 <b>Rate sensitivity</b>: if the risk-free rate rises 1 point (${(s.rf * 100).toFixed(1)}% → ${(s.rf * 100 + 1).toFixed(1)}%), this fair value would be <b style="color:${s.pct < -0.08 ? 'var(--red)' : s.pct < -0.03 ? 'var(--amb)' : 'var(--tx)'}">${_pctTxt(s.pct)}</b> (${s.fv.toFixed(2)} → ${s.fvUp.toFixed(2)} SAR)`
+    + (secM != null ? ` · ${escapeHTML(d.sector)} median ${_pctTxt(secM)}` : '') + (A && A.all != null ? ` · all stocks ${_pctTxt(A.all)}` : '') + '.'
+    + `<div class="xn" style="margin-top:3px;color:var(--tx3)">Information only — the fair value keeps the fixed risk-free rate (a backtest of fair values that follow the market rate did worse). Discount-rate effect only: stocks valued mostly on distant cash flows (REITs, steady dividend payers, fast growers) move most; banks usually earn more when rates rise and borrowers pay more interest, which shows when their next statements arrive.${r ? ` SAMA repo now ${r.v.toFixed(2)}%.` : ''}</div></div>`;
 }
 const _clamp01 = x => Math.max(0, Math.min(1, x));
 const _MKT_CPI = 0.018; // Saudi CPI ≈1.8%/yr (SAMA 2024-25) — CAPE inflation adjustment
@@ -20447,10 +20605,10 @@ let _mktValHistCache = null; // { data: Map<dateStr,{...}>, rf }
 // Accessor for the reconstruction: builds it once, and re-derives the ERP fields in place when the
 // risk-free setting changed since the build (Settings → WACC) so tile and history use one rate.
 function _mktValHist() {
-  const rf = _mktRiskFree();
+  const rf = _rfKey();   // the ERP's rate: your Settings value, else the market rate of each day (rates loaded later → re-derived)
   if (!_mktValHistCache) _mktValHistCache = { data: _buildMktValHistory(), rf };
   else if (_mktValHistCache.rf !== rf) {
-    for (const v of _mktValHistCache.data.values()) v.erp = v.ey != null ? v.ey - rf : null;
+    for (const v of _mktValHistCache.data.values()) v.erp = v.ey != null ? v.ey - _mktRiskFreeAt(v.t < 1e12 ? v.t * 1000 : v.t) : null;
     _mktValHistCache.rf = rf; _mktValHistCache.stats = null;
   }
   return _mktValHistCache.data;
@@ -20575,7 +20733,6 @@ function _stmtTimeline(qRows, aRows, field, isFlow) {
 // P/E moved > 3 % on 180 of 1,152 days. Breadth / 52-week high-low stay on real closes only.
 const _MKT_FILL_DAYS = 7;
 function _buildMktValHistory() {
-  const RF = _mktRiskFree();
   const YR = 365.25 * 864e5, T0 = Date.UTC(2020, 0, 1), DAYMS = 864e5;
   const infl = t => Math.pow(1 + _MKT_CPI, (t - T0) / YR); // CPI index (separable deflator)
   const CAPE_MIN_OBS = 250, CAPE_WIN = 10 * YR, MIN_N = 20;
@@ -20748,7 +20905,7 @@ function _buildMktValHistory() {
     const f     = peOK ? _mktPEFinalize(A.peMC, A.niSum, A.peList) : { pe: null, med: null, mean: null };
     const wtdPE = f.pe;
     const ey    = wtdPE > 0 ? 1 / wtdPE : null;
-    const erp   = ey != null ? ey - RF : null;
+    const erp   = ey != null ? ey - _mktRiskFreeAt(A.t < 1e12 ? A.t * 1000 : A.t) : null;   // the rate known that day (Settings value if typed)
     // CAPE — same basket & same coverage rule (stocks with ≥250 days of earnings history).
     const capeOK = refPE > 0 && A.capeCov / refPE >= _MKT_MIN_COV && A.capeN >= MIN_N && A.capeE > 0;
     const cape   = capeOK ? A.capeMC / A.capeE : null;
@@ -21061,7 +21218,7 @@ function _renderMarketConditions() {
     const e = m.erp;
     const { col, verdict } = relVerdict('erp', e, 'richLow', () => e > 0.03
       ? { col:'#2ed573', verdict:'Stocks cheap vs bonds' } : e > 0.01 ? { col:'#7bed9f', verdict:'Fair' } : e > 0 ? { col:'#f5a623', verdict:'Slightly rich' } : { col:'#e74c3c', verdict:'Stocks rich vs bonds' });
-    const rfSrc = m.rf === SAUDI_RF ? 'default 10Y SAR sukuk ≈ 5.5%' : 'your WACC risk-free setting';
+    const rfSrc = _rfSourceTxt(m.rf);
     // Review 2026-12-05 (economist): earnings yield is a REAL yield (company earnings grow with inflation) while the
     // sukuk yield is NOMINAL, so EY − rf understates the premium. Implied premium ≈ EY + long-run inflation − rf.
     const _INFL = 0.02, impl = e + _INFL;
@@ -21213,7 +21370,7 @@ function toggleMarketPEChart() {
   marketPEChartVisible = !marketPEChartVisible;
   wrap.style.display = marketPEChartVisible ? 'block' : 'none';
   if (hint) hint.textContent = marketPEChartVisible ? '▴' : '▾';
-  if (marketPEChartVisible) { updateMarketPEStats(); _renderMarketConditions(); setTimeout(_renderMPEChart, 30); }
+  if (marketPEChartVisible) { updateMarketPEStats(); _renderMarketConditions(); setTimeout(_renderMPEChart, 30); try { _ratesPaint(); } catch (e) {} }
   else {
     if (marketPEChartInst) { try { marketPEChartInst.destroy(); } catch(e){} marketPEChartInst = null; }
     if (_mpeBreakdownInst) { try { _mpeBreakdownInst.destroy(); } catch(e){} _mpeBreakdownInst = null; }
@@ -25752,6 +25909,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       <button class="sp-btn" onclick="saveWaccAssumptions()">💾 Save</button>
       <button class="sp-btn sp-btn-sec" onclick="resetWaccAssumptions()">Reset to Default</button>
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">RF + β×ERP = cost of equity (ke) → drives all DCF fair values</span>
+    </div>
+    <div class="sp-row" style="align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+      <span id="wacc-mkt-line" style="font-family:var(--mono);font-size:9px;color:var(--tx2)"></span>
     </div>
 
       <div class="sp-h" style="margin-top:10px">Stock universe</div>

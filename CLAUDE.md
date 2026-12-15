@@ -1778,3 +1778,33 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   ledger 139. Smoke 360/390/1280 px (scratch clean/smoke.cjs, made-up portfolio / none): 4 boxes, market line fits (338/338 at 360), Filters
   badge "· 1", stock modal, v3 panel with data, empty state → Add Asset form opens, Settings, 0 page errors, no overflow. Guide v5.4
   (#main-top, #filters-button, P/E ▾ wording, IPOs added automatically).
+- 2026-12-15 (v20261215b, DEPLOYED): owner: "now that interest is increasing some stocks would be affected more than others — can the
+  current rate be fetched automatically and the dashboard change its evaluation based on it?" → chose "Test, then adopt".
+  DATA (server, deployed first as a server-only commit fa3fb8f): `scripts/lib/rates.mjs` (pure; schema + sources in its header) —
+  US 10-yr from the OFFICIAL US Treasury daily par-yield CSV (one file per year, `ustUrl`; full 2021→ backfill once, then the current
+  year), SAMA repo rate from BIS WS_CBPOL D.SA (`bisRepoUrl`, window = 60 days before the last published day; stored as CHANGE POINTS)
+  + TradingView `ECONOMICS:SAINTR` (`repo.now`, current value, BIS lags days–weeks). Probes from a runner (temporary, removed): Yahoo
+  ^TNX 429, FRED timeout, IMF MFS_IR 400 (dims COUNTRY/INDICATOR/FREQUENCY), OECD 500, TradingView has no Saudi 10Y (TVC:SA10Y 404).
+  Additive snapshot field `rates:{v:1, us10y:{src,fetched,d:[[ISO,pct]]}, repo:{src,fetched,asOf,steps:[[ISO,pct]],now?}}` (merged,
+  never drops a day, failed source carried; ~35 KB). Job `updateRatesStep` block before the snapshot write, log "Rates: US 10-yr …
+  · SAMA repo …"; market-data.yml push path + lib. First run: 1,487 days 2021-01-04 → 2026-12-14 (4.86 %), repo 4.50 % since
+  2026-09-16 (4.25 % before; 1 % in 2020–22, peak 6 % 2023-07 → cuts from 2024-09). tests/rates.test.mjs 24 (imported by run_tests).
+  LAB (pre-registered, scratch rates/RULE.txt; variant rates/rf_common.js patches `_btFairValue` to know the clone's date and
+  `getWaccRf` to return rf(t) point-in-time; US value strictly BEFORE the Riyadh day): base fixed 5.5 % card Main 12.6 % (21.4/5.0) DD
+  21.2, card All 12.6 (26.2/1.5), FV IC 3m .0491/.0718 12m .0466/.1526. R10 rf = US10Y + 0.65 %: card Main 9.7 (20.0/1.1), All 10.1
+  (21.6/0.6), FV IC 3m H1 .0475 12m H1 .0368 → FAIL (lower in both halves). RREPO rf = repo + 1 %: Main 11.0 (25.0/−0.5), All 12.1
+  (26.8/0.1), FV IC 3m H2 .0687 12m H2 .1448 → FAIL. → fair values KEEP the fixed 5.5 % (or the Settings value); no "follow" switch.
+  PAGE (information only; signals builder HEAD vs new: 292/292 identical, paper byte-identical; live dcfPS/combined unchanged):
+  `_rates`/`_ratesApply` (loadRepoSnapshot after GDP), `_rateValueAt`, `_rfMarketAt(tMs)` (US 10-yr before that Riyadh day +
+  `_RF_SPREAD` 0.65 %), `_mktRiskFreeAt` (Settings value wins, else market, else SAUDI_RF), `_mktRiskFree`, `_rfKey`, `_rfSourceTxt`,
+  `_repoNow`, `_ratesLineHTML` (`#mkt-rates` in `#mkt-more`), Earnings-yield gap (ERP) tile + HISTORY now per-day market rate
+  (`_buildMktValHistory` erp = ey − `_mktRiskFreeAt(A.t)`; `_mktValHist` re-derives by `_rfKey`) — ERP percentile is no longer just the
+  EY percentile (today +0.6 %, 67th %ile). RATE SENSITIVITY: `_rfOverride` (getWaccRf what-if), buildDCF option `probe` (no Drive read /
+  write), `_fvAtRf(d, rf)` on `Object.assign({}, d)`, `_rateSens` (memo), `_rateSensAllRun` (all stocks in chunks, sector medians),
+  `_rateSensHTML(d)` (Fair Value tab, under the headline, before the analyst card), `#mkt-ratesens` sector list. Today per +1 pt: all
+  −3.3 %, REITs −12 %, Banking −12 %, Consumer −7.6 %, Real Estate −6.7 %, Tech −5.5 %, Telecom −4.8 %, Healthcare −4.7 %, Industrial
+  −1.1 %, Insurance / Utilities 0 (≡ the whole-page reload measurement at rf 6.5 %). Settings → WACC `#wacc-mkt-line` (`_waccMktPaint`).
+  TIPS.rfr updated. Tests: market_valuation 48 (+6: per-day ERP vs the rate known the day before, Settings wins, defaults), backtest.test
+  sandbox gets `let _rfOverride`. Smoke 390 px (scratch rates/smoke.cjs): rates line, sector list, ERP tile, 4340 FV tab line (−14 %),
+  Settings line, no leak of `_rfOverride`, 0 errors, no overflow. Guide v5.5 §7 `#interest-rates` + `#rate-sensitivity`, §16 ERP row.
+  OFFERED (not done): an earnings-side rate effect (banks' margins, interest cost of borrowers) would need statement-level modelling.
