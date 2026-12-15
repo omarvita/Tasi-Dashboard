@@ -1828,3 +1828,13 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   Display only. Tests: ui_state +2 (9). Smoke 390 px (scratch cw/smoke.cjs, 2020.SR candles): window 200→500 = 5 Apr 22 → 10 Jul 23 (301 days,
   65 weekly candles, volume 301), summary prices = repaired series at those indices, range button returns (6M 128 days), 0 errors, no
   overflow. Guide v5.7 `#chart-dates`. OFFERED: the same for the TASI index chart.
+- 2026-12-15 (v20261215e, DEPLOYED): owner: "I mean dynamic zoom" → gesture zoom on the stock chart (no library): `_zoomBind` (once per
+  canvas, called right after chartInst is created; canvas `touch-action: pan-y` so vertical drags still scroll the page) — pointer events:
+  2 fingers = pinch (scale = start gap ÷ gap, anchored at the start centre), 1 finger / mouse-drag sideways > 8 px = pan (pointer capture),
+  double-tap (< 320 ms) / dblclick = `_chartWinReset` (1Y), wheel = zoom ×1.25 / ×0.8 at the pointer. Pure `_zoomWindow(a0, b0, n, {shift |
+  scale, f})` (keeps width on pan, anchor on zoom, clamps to [0, n−1], min `_ZOOM_MIN` 15 sessions); `_zoomApply` sets chartWin + `_cwCur` +
+  the 📅 sliders and redraws at most every 90 ms; `_zoomQuietAnim` turns Chart.defaults.animation off during a gesture (restored 700 ms after).
+  One-time toast tip (localStorage `tasi_zoom_tip`). drawChart: SMA-20/50, Bollinger, RSI, MACD computed on `_wc` = up to 120 days BEFORE the
+  window + the window, trimmed by `_wTrim` → they start at the left edge (also on 1M). Tests: ui_state 16 (zoom maths). Smoke 390 px (scratch
+  cw/zoom.cjs, synthetic PointerEvents on 2020.SR candles): pinch out 248 → 83 days (daily candles), drag right → earlier window, pinch in →
+  411 days, double-tap → 248 (1Y), SMA-20 present on the first day, animation restored, 0 errors, no overflow. Guide v5.8 `#chart-zoom`.

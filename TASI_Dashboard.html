@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261215d'; // bump this string on every deploy that matters
+  var V='20261215e'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -603,7 +603,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215d · Stock chart: new 📅 Dates button — drag From and To to show any period of the stock's history, with the price on both days, the change, and the high and low in between · v20261215c · The stock list opens on TASI Main (Main Market) by default — tap All or NOMU to include Nomu. Fixed: your sort, market, sector and search choices were reset on every reload; they are now remembered · v20261215b · Interest rates: the server now fetches the SAMA repo rate and the US 10-year yield every day; they show in the market details (tap P/E on the market line). Each stock's Fair Value tab shows its rate sensitivity — how much its fair value would fall if rates rose 1 point (REITs and banks about −12%, industrials about −1%). Fair values keep the fixed 5.5% rate: letting them follow the market rate was tested and did worse. The market's earnings-yield gap now compares with the actual rate</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261215e · Stock chart zoom: pinch to zoom in/out, drag sideways to move through time, double-tap to reset (mouse wheel / drag on a computer). Averages, Bollinger, RSI and MACD now start at the left edge of any zoomed view · v20261215d · Stock chart: new 📅 Dates button — drag From and To to show any period of the stock's history, with the price on both days, the change, and the high and low in between · v20261215c · The stock list opens on TASI Main (Main Market) by default — tap All or NOMU to include Nomu. Fixed: your sort, market, sector and search choices were reset on every reload; they are now remembered</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -16390,7 +16390,7 @@ let chartRangeIdx=0,chartShowRSI=false,chartShowSMA20=true,chartShowSMA50=false,
 let chartShowTR=false; // price chart: false = traded price (default), true = total return (dividends reinvested)
 // 📅 Dates (owner 2026-12-15: "view a specific time with the stock price"): a custom window {t0, t1} (seconds) picked with the From / To
 // sliders over the stock's whole history; null = the range buttons. A range button clears it. Display only.
-let chartWin=null, _cwTs=[], _cwOpen=false, _cwT=null;
+let chartWin=null, _cwTs=[], _cwOpen=false, _cwT=null, _cwCur={i0:0,i1:0};
 
 // Period-return strip for the Chart tab: total return incl. dividends per window, with the
 // price-only return underneath. Windows the stored history can't reach are left out.
@@ -16847,7 +16847,7 @@ function _chartWinStats(W){
   return { t0:ts[0], t1:ts[n-1], p0:px[0], p1:px[n-1], chg:px[0]>0?px[n-1]/px[0]-1:null, hi, hiT, lo, loT, tr, days:Math.round((ts[n-1]-ts[0])/86400) };
 }
 function _chartWinPaint(fullTs,i0,i1,W){
-  _cwTs=fullTs||[];
+  _cwTs=fullTs||[]; _cwCur={i0,i1};
   const f=document.getElementById('cw-from'), t=document.getElementById('cw-to');
   if(f&&t){ const mx=Math.max(1,_cwTs.length-1); f.max=t.max=String(mx); f.value=String(i0); t.value=String(i1);
     const fd=document.getElementById('cw-from-d'), td=document.getElementById('cw-to-d');
@@ -16861,6 +16861,80 @@ function _chartWinPaint(fullTs,i0,i1,W){
   s.style.display='';
   s.innerHTML=`📅 ${_cwDay(S.t0)} → ${_cwDay(S.t1)} (${span}): <b>${f2(S.p0)}</b> → <b>${f2(S.p1)}</b> SAR ${S.chg!=null?pc(S.chg):''}${S.tr!=null?` · with dividends ${pc(S.tr)}`:''} · high ${f2(S.hi)} (${_cwDay(S.hiT)}) · low ${f2(S.lo)} (${_cwDay(S.loT)})`
     +(chartWin?` · <span style="color:var(--acc);cursor:pointer;text-decoration:underline" onclick="_chartWinReset()">back to 1Y</span>`:'');
+}
+// ── 🔍 Dynamic zoom on the stock chart (owner 2026-12-15: "I mean dynamic zoom"): pinch = zoom around the fingers, one-finger
+// sideways drag = move through time (vertical drags still scroll the page — touch-action pan-y), double-tap = back to 1Y; mouse:
+// wheel = zoom at the pointer, drag = move, double-click = reset. Each gesture sets the same window as 📅 Dates (chartWin) and
+// redraws at most every 90 ms, without animation while the fingers move. Display only.
+const _ZOOM_MIN = 15;   // sessions on screen at the closest zoom
+let _zoomSess=null, _zoomP=new Map(), _zoomTimer=null, _zoomAnimSave=null, _zoomAnimT=null, _zoomLastTap=0;
+function _zoomQuietAnim(on){
+  if(typeof Chart==='undefined') return;
+  clearTimeout(_zoomAnimT);
+  if(on){ if(_zoomAnimSave==null) _zoomAnimSave=Chart.defaults.animation; Chart.defaults.animation=false; }
+  else _zoomAnimT=setTimeout(()=>{ if(_zoomAnimSave!=null){ Chart.defaults.animation=_zoomAnimSave; _zoomAnimSave=null; } },700);
+}
+// PURE: new window [a, b] (indices) for a pan by `shift` indices or a zoom by `scale` around fraction `f` of the shown window.
+function _zoomWindow(a0,b0,n,o){
+  const last=Math.max(1,n-1); let span=b0-a0;
+  if(o.scale){ span=Math.round(span*o.scale); span=Math.max(Math.min(_ZOOM_MIN,last),Math.min(last,span)); const anchor=a0+(o.f||0)*(b0-a0); let a=Math.round(anchor-(o.f||0)*span); a=Math.max(0,Math.min(last-span,a)); return [a,a+span]; }
+  let a=a0+Math.round(o.shift||0); a=Math.max(0,Math.min(last-span,a)); return [a,a+span];
+}
+function _zoomApply(a,b){
+  if(!_cwTs.length) return;
+  chartWin={t0:_cwTs[a],t1:_cwTs[b]}; _cwCur={i0:a,i1:b};
+  const fd=document.getElementById('cw-from-d'), td=document.getElementById('cw-to-d'), f=document.getElementById('cw-from'), t=document.getElementById('cw-to');
+  if(f) f.value=String(a); if(t) t.value=String(b); if(fd) fd.textContent=_cwDay(_cwTs[a]); if(td) td.textContent=_cwDay(_cwTs[b]);
+  if(_zoomTimer) return;
+  _zoomTimer=setTimeout(()=>{ _zoomTimer=null; const d=_modalStock(); if(d) drawChart(d); _chartBtnStyles(); },90);
+}
+function _zoomGeom(){
+  const C=chartInst; if(!C||!C.chartArea||!C.scales||!C.scales.x) return null;
+  const x=C.scales.x, px=Math.abs(x.getPixelForValue(1)-x.getPixelForValue(0))||((C.chartArea.right-C.chartArea.left)/Math.max(1,(C.data.labels||[]).length-1));
+  return { left:C.chartArea.left, width:Math.max(1,C.chartArea.right-C.chartArea.left), px, shown:Math.max(1,_cwCur.i1-_cwCur.i0) };
+}
+function _zoomBind(){
+  const cv=document.getElementById('price-chart'); if(!cv||cv._zoomBound) return; cv._zoomBound=true;
+  cv.style.touchAction='pan-y';
+  const rel=e=>{ const r=cv.getBoundingClientRect(); return e.clientX-r.left; };
+  const start=()=>{ const g=_zoomGeom(); if(!g||!_cwTs.length) return null; return { a0:_cwCur.i0, b0:_cwCur.i1, n:_cwTs.length, g }; };
+  cv.addEventListener('pointerdown',e=>{
+    _zoomP.set(e.pointerId,rel(e));
+    const s=start(); if(!s) return;
+    if(_zoomP.size===1) _zoomSess={...s, mode:null, x0:rel(e), y0:e.clientY, moved:false, mouse:e.pointerType==='mouse'};
+    else if(_zoomP.size===2){ const [x1,x2]=[..._zoomP.values()]; _zoomSess={...s, mode:'pinch', d0:Math.max(12,Math.abs(x1-x2)), c0:(x1+x2)/2, moved:true}; _zoomQuietAnim(true); }
+  });
+  cv.addEventListener('pointermove',e=>{
+    if(!_zoomP.has(e.pointerId)||!_zoomSess) return;
+    if(e.pointerType==='mouse'&&!(e.buttons&1)) return;
+    _zoomP.set(e.pointerId,rel(e));
+    const S=_zoomSess;
+    if(S.mode==='pinch'&&_zoomP.size>=2){
+      const [x1,x2]=[..._zoomP.values()], d=Math.max(12,Math.abs(x1-x2));
+      const f=Math.max(0,Math.min(1,(S.c0-S.g.left)/S.g.width));
+      const [a,b]=_zoomWindow(S.a0,S.b0,S.n,{scale:S.d0/d,f}); _zoomApply(a,b); e.preventDefault(); return;
+    }
+    if(_zoomP.size!==1) return;
+    const dx=rel(e)-S.x0, dy=e.clientY-S.y0;
+    if(!S.mode){ if(Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy)){ S.mode='pan'; S.moved=true; _zoomQuietAnim(true); try{cv.setPointerCapture(e.pointerId);}catch(_){} } else return; }
+    if(S.mode==='pan'){ const per=S.g.width/S.g.shown; const [a,b]=_zoomWindow(S.a0,S.b0,S.n,{shift:-dx/Math.max(0.5,per)}); _zoomApply(a,b); e.preventDefault(); }
+  },{passive:false});
+  const end=e=>{
+    _zoomP.delete(e.pointerId);
+    if(_zoomP.size>0){ const s=start(); if(s&&_zoomP.size===1){ const x=[..._zoomP.values()][0]; _zoomSess={...s, mode:'pan', x0:x, y0:0, moved:true}; } return; }
+    const S=_zoomSess; _zoomSess=null;
+    if(S&&S.moved){ _zoomQuietAnim(false); return; }
+    if(e.type==='pointerup'&&e.pointerType!=='mouse'){ const now=Date.now(); if(now-_zoomLastTap<320){ _zoomLastTap=0; _chartWinReset(); } else _zoomLastTap=now; }
+  };
+  cv.addEventListener('pointerup',end); cv.addEventListener('pointercancel',end);
+  cv.addEventListener('dblclick',()=>_chartWinReset());
+  cv.addEventListener('wheel',e=>{
+    const g=_zoomGeom(); if(!g||!_cwTs.length) return;
+    e.preventDefault(); _zoomQuietAnim(true);
+    const f=Math.max(0,Math.min(1,(rel(e)-g.left)/g.width));
+    const [a,b]=_zoomWindow(_cwCur.i0,_cwCur.i1,_cwTs.length,{scale:e.deltaY>0?1.25:0.8,f}); _zoomApply(a,b); _zoomQuietAnim(false);
+  },{passive:false});
+  try{ if(!localStorage.getItem('tasi_zoom_tip')){ localStorage.setItem('tasi_zoom_tip','1'); setTimeout(()=>showToast('Tip: pinch the chart to zoom, drag sideways to move through time, double-tap to reset',5000),1200); } }catch(_){}
 }
 function _chartWinToggle(){ _cwOpen=!_cwOpen; const p=document.getElementById('cw-panel'); if(p) p.style.display=_cwOpen?'':'none'; const d=_modalStock(); if(d) drawChart(d); _chartBtnStyles(); }
 function _chartWinReset(){ chartWin=null; chartRangeIdx=3; _cwOpen=false; const d=_modalStock(); if(d) drawChart(d); _chartBtnStyles(); }
@@ -17431,7 +17505,7 @@ function drawChart(d){
   // candles stay aligned; the long averages and the cloud were computed on the full series above, so they are correct from the
   // window's first day.
   const _rng=RANGES[chartRangeIdx]||RANGES[6];
-  const _fullTs=timestamps;
+  const _fullTs=timestamps, _fullCloses=closes;
   let _i0=0,_i1=closes.length-1;
   if(chartWin&&timestamps.length>1){
     let a=timestamps.findIndex(t=>t>=chartWin.t0); if(a<0) a=timestamps.length-2;
@@ -17450,6 +17524,9 @@ function drawChart(d){
   }
   if(_i1<_nFull-1){cloudFwdA=[];cloudFwdB=[];}   // a window that ends in the past has no "cloud ahead"
   if(cand) cand=cand.slice(_i0,_i1+1);
+  // Short indicators (SMA-20/50, Bollinger, RSI, MACD) get up to 120 days BEFORE the window as warm-up, so a zoomed window shows
+  // them from its first day instead of after 20–50 blank days; the extra values are dropped (_wTrim).
+  const _warm=Math.min(_i0,120), _wc=_fullCloses.slice(_i0-_warm,_i1+1), _wTrim=a=>_warm?a.slice(_warm):a;
   try{ _chartWinPaint(_fullTs,_i0,_i1,{px:pxCloses,tr:_trOn?closes:null,hi:highs,lo:lows,ts:timestamps}); }catch(e){}
   if(cand&&!cand.some(Boolean)) cand=null;
   { const note=document.getElementById('chart-style-note');
@@ -17466,11 +17543,11 @@ function drawChart(d){
         ?{label:"Total return (div. reinvested)",data:closes,borderColor:CC.tr,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}
         :{label:"Price (SAR)",data:closes,borderColor:CC.price,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}];
       if(chartShowSMA20){
-        const sma20arr=closes.map((_,i)=>{if(i<19)return null;return closes.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20;});
+        const sma20arr=_wTrim(_wc.map((_,i)=>{if(i<19)return null;return _wc.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20;}));
         datasets.push({label:"SMA-20",data:sma20arr,borderColor:CC.sma20,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[4,3],tension:0.2});
       }
       if(chartShowSMA50){
-        const sma50arr=closes.map((_,i)=>{const l=Math.min(50,i+1);if(i<49)return null;return closes.slice(i-49,i+1).reduce((a,b)=>a+b,0)/50;});
+        const sma50arr=_wTrim(_wc.map((_,i)=>{if(i<49)return null;return _wc.slice(i-49,i+1).reduce((a,b)=>a+b,0)/50;}));
         datasets.push({label:"SMA-50",data:sma50arr,borderColor:CC.sma50,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[6,3],tension:0.2});
       }
       if(sma200&&sma200.some(v=>v!=null)) datasets.push({label:"200-day avg",data:sma200,borderColor:CC.sma200,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2});
@@ -17494,7 +17571,7 @@ function drawChart(d){
           barPercentage:0.8*A.span,categoryPercentage:1,grouped:false,order:5});
       }
       if(chartShowBollinger){
-        const bb=computeBollinger(closes);
+        const bb=_wTrim(computeBollinger(_wc));
         datasets.push({label:"BB Upper",data:bb.map(b=>b.upper),borderColor:CC.bb+'99',backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[2,2],tension:0.2});
         datasets.push({label:"BB Lower",data:bb.map(b=>b.lower),borderColor:CC.bb+'99',backgroundColor:CC.bb+'0d',pointRadius:0,borderWidth:1,borderDash:[2,2],fill:"-1",tension:0.2});
       }
@@ -17508,6 +17585,7 @@ function drawChart(d){
           label:item=>{ if(item.dataset.label==='Candles'){ const x=candAgg&&candAgg[item.dataIndex]; return x?`${_cw}O ${_pf(x.o)} · H ${_pf(x.h)} · L ${_pf(x.l)} · C ${_pf(x.c)}`:null; }
             return tooltipStyle.callbacks.label(item); }}};
       chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'}},tooltip:tooltipMain},scales:{x:{offset:!!candAgg,ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{beginAtZero:false,ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
+      try{ _zoomBind(); }catch(e){}
 
       // RSI chart — show/hide panel and render
       const rsiPanel=document.getElementById("rsi-panel");
@@ -17517,7 +17595,7 @@ function drawChart(d){
           if(_gen!==_drawGen)return;const rsiCtx=document.getElementById("rsi-chart");
           if(!rsiCtx)return;
           if(rsiChartInst){try{rsiChartInst.destroy();}catch(e){}}
-          const rsiArr=computeRSIArr(closes);
+          const rsiArr=_wTrim(computeRSIArr(_wc));
           rsiChartInst=new Chart(rsiCtx,{
             type:"line",
             data:{labels,datasets:[
@@ -17581,7 +17659,7 @@ function drawChart(d){
           if(_gen!==_drawGen)return;const macdCtx=document.getElementById("macd-chart");
           if(!macdCtx)return;
           if(macdChartInst){try{macdChartInst.destroy();}catch(e){}}
-          const {macd:macdArr,signal:sigArr,histogram:histArr}=computeMACD(closes);
+          const _md=computeMACD(_wc), macdArr=_wTrim(_md.macd), sigArr=_wTrim(_md.signal), histArr=_wTrim(_md.histogram);
           const histColors=histArr.map(v=>v==null?"transparent":v>=0?"rgba(34,197,94,0.6)":"rgba(239,68,68,0.6)");
           macdChartInst=new Chart(macdCtx,{
             type:"bar",

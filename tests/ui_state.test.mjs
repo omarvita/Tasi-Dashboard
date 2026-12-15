@@ -45,5 +45,18 @@ eq([s.activeMarket, s.mv], ['All', 2], 'saveUIState writes mv 2 so a later All s
   eq([S.p0, S.p1, +S.chg.toFixed(4), S.hi, S.hiT, S.lo, S.loT, +S.tr.toFixed(4), S.days], [10, 11, 0.1, 12.4, 86400, 8.7, 172800, 0.14, 3], 'window summary: start/end price, change, high/low with dates (missing high → close), total return, days');
   eq(vm.runInContext('_chartWinStats', c2)({ px: [5], ts: [0] }), null, 'one point → no summary');
 }
+// 🔍 zoom window maths (pure)
+{
+  const c3 = vm.createContext({ Math });
+  vm.runInContext(html.match(/const _ZOOM_MIN = [^;]+;/)[0] + fn('_zoomWindow'), c3);
+  const Z = vm.runInContext('_zoomWindow', c3);
+  eq(Z(100, 200, 1000, { shift: 30 }), [130, 230], 'pan right by 30 sessions keeps the width');
+  eq(Z(100, 200, 1000, { shift: 5000 }), [899, 999], 'pan stops at the last day');
+  eq(Z(100, 200, 1000, { shift: -5000 }), [0, 100], 'pan stops at the first day');
+  eq(Z(100, 200, 1000, { scale: 0.5, f: 0.5 }), [125, 175], 'pinch out ×2 around the middle keeps the middle date');
+  eq(Z(100, 200, 1000, { scale: 0.5, f: 1 }), [150, 200], 'zoom at the right edge keeps the right edge');
+  eq(Z(100, 200, 1000, { scale: 0.01, f: 0.5 }), [143, 158], 'never closer than 15 sessions');
+  eq(Z(100, 200, 1000, { scale: 50, f: 0.5 }), [0, 999], 'zoom out stops at the whole history');
+}
 console.log(`ui state tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
