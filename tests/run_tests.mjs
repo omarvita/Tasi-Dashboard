@@ -1461,6 +1461,8 @@ await import('./ui_state.test.mjs');
 await import('./guru.test.mjs');
 // ⚖ portfolio pack: sleeve bands (5/25, trade to the edge), new-money planner, weekly risk shares, bitcoin cap, alloc Drive merge
 await import('./portfolio_alloc.test.mjs');
+// guru checks VIEW (information only): stock-page 🧭 Guru tab rows, lab-result wording, screener guru screen ≡ lab-row picks, UI state
+await import('./guru_view.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
