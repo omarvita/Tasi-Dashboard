@@ -1457,6 +1457,8 @@ await import('./ohlcv.test.mjs');
 await import('./tasi_candles.test.mjs');
 await import('./rates.test.mjs');
 await import('./ui_state.test.mjs');
+// guru checks (fund-manager strategy metrics, point-in-time): EV / EVY, shareholder yield, SUE, ROC, Graham, CAN SLIM
+await import('./guru.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
