@@ -267,10 +267,13 @@ const line = (s, re) => s.lines.find(l => re.test(l.label));
     { id: 'guruTV', group: 'guru', main: true, cagr: 0.1408, h1: { cagr: 0.301 }, h2: { cagr: 0.0116 }, maxDD: 0.2739, from: '2022-03-31', cagrFrom: 0.1408 },
     { id: 'guruCons', group: 'guru', main: true, cagr: 0.15, h1: { cagr: 0.25 }, h2: { cagr: 0.06 }, maxDD: 0.12, from: '2022-03-31' },
     { id: 'hold65t200Main', cagr: 0.1241, h1: { cagr: 0.2137 }, h2: { cagr: 0.0479 }, maxDD: 0.2123 }] } };
-  eq(G('_guruLabTxt')('guruAcq', R).text, 'Tested on TASI Mar 2022 – Dec 2026 (Main Market, 10 stocks, monthly): 7.5 %/yr (19.9 / −2.8), worst fall 19.5 % (its figures exist only from Nov 2022 — cash before; 8.7 %/yr from then) — your Strategy card 12.4 %/yr (21.4 / 4.8), worst fall 21.2 %. Not adopted.',
+  eq(G('_guruLabTxt')('guruAcq', R).text, 'Tested on TASI Mar 2022 – Dec 2026: 7.5 %/yr (19.9 / −2.8), worst fall 19.5 % (figures from Nov 2022, cash before) — your Strategy card 12.4 %/yr (21.4 / 4.8). Not adopted.',
     'lab line: CAGR (1st / 2nd half), worst fall, start of its figures, vs the card\'s Main row, "Not adopted"');
-  eq(G('_guruLabTxt')('guruTV', R).text, 'Tested on TASI Mar 2022 – Dec 2026 (Main Market, 10 stocks, monthly): 14.1 %/yr (30.1 / 1.2), worst fall 27.4 % — your Strategy card 12.4 %/yr (21.4 / 4.8), worst fall 21.2 %. Higher overall, but weaker in the 2nd half and a deeper worst fall. Not adopted.',
+  eq(G('_guruLabTxt')('guruAcq', R).more, 'How it was tested: Main Market only, 10 stocks of 1/10 each, checked every month-end, kept while in the rule\'s top 25, after 0.155 % costs per trade and with dividends — the 🧪 Backtest Lab row "guruAcq". Its figures exist only from Nov 2022; it waited in cash before — 8.7 %/yr from then. Your Strategy card\'s worst fall: 21.2 %.',
+    'the box explains how the row was tested, the CAGR from its first month and the card\'s worst fall');
+  eq(G('_guruLabTxt')('guruTV', R).text, 'Tested on TASI Mar 2022 – Dec 2026: 14.1 %/yr (30.1 / 1.2), worst fall 27.4 % — your Strategy card 12.4 %/yr (21.4 / 4.8). Higher overall, but weaker in the 2nd half and a deeper worst fall (27.4 % vs 21.2 %). Not adopted.',
     'a row above the card overall says honestly where it was worse');
+  eq(G('_guruLabTxt')('guruZero', { lab: { dates: ['2022-03-31', '2026-12-16'], variants: [{ id: 'guruZero', cagr: -0.0001, h1: { cagr: 0.0051 }, h2: { cagr: -0.0049 }, maxDD: 0.12 }] } }).text.slice(0, 50), 'Tested on TASI Mar 2022 – Dec 2026: 0.0 %/yr (0.5 ', 'a value that rounds to zero is shown as 0.0, not −0.0');
   ok(/Higher in this test, but one test on about 5 years is not proof\. Not adopted\.$/.test(G('_guruLabTxt')('guruCons', R).text), 'a row better everywhere still reads "not proof … Not adopted"');
   for (const R2 of [null, {}, { lab: { variants: [] } }, { lab: { variants: [{ id: 'hold65t200Main', cagr: 0.1 }] } }]) {
     const t = G('_guruLabTxt')('guruAcq', R2);
@@ -285,8 +288,8 @@ const line = (s, re) => s.lines.find(l => re.test(l.label));
   const card = R0.lab.variants.find(v => v.id === 'hold65t200Main');
   for (const id of ['guruAcq', 'guruMagic', 'guruTV', 'guruShy', 'guruCons', 'guruGraham', 'guruCanslim']) {
     const v = R0.lab.variants.find(x => x.id === id), t = G('_guruLabTxt')(id, R0);
-    const f = x => (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(1);
-    ok(t.ok && t.text.includes(`${f(v.cagr)} %/yr (${f(v.h1.cagr)} / ${f(v.h2.cagr)}), worst fall ${f(v.maxDD)} %`) && t.text.includes(`your Strategy card ${f(card.cagr)} %/yr`) && /Not adopted\.$/.test(t.text), `real backtest.json: ${id} line carries its own figures and the card's`);
+    const f0 = x => { const s = Math.abs(x * 100).toFixed(1); return (x < 0 && +s !== 0 ? '−' : '') + s; };
+    ok(t.ok && t.text.includes(`${f0(v.cagr)} %/yr (${f0(v.h1.cagr)} / ${f0(v.h2.cagr)}), worst fall ${f0(v.maxDD)} %`) && t.text.includes(`your Strategy card ${f0(card.cagr)} %/yr`) && /Not adopted\.$/.test(t.text), `real backtest.json: ${id} line carries its own figures and the card's`);
   }
   eq(G('_guruBothHalves')(R0), [], 'real backtest.json: no guru row beat the card in both halves');
   // which results: this device's results when they carry guru rows, else the server file
