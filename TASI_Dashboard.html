@@ -11171,27 +11171,31 @@ function _guruLabRes() {
 const _GURU_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function _guruMon(iso) { const m = /^(\d{4})-(\d{2})/.exec(String(iso || '')); return m ? `${_GURU_MON[+m[2] - 1]} ${m[1]}` : '—'; }
 // PURE: the TASI test line of a guru heading from its lab row (results R) vs the Strategy card's Main row (hold65t200Main).
-// Missing results / row → { ok: false } with "backtest not loaded" — never a number that is not in the results.
+// → { ok, text (the heading line), more (how the row was tested — shown inside the box) }. Missing results / row → ok false
+// with "backtest not loaded" — never a number that is not in the results.
 function _guruLabTxt(id, R) {
   const V = R && R.lab && Array.isArray(R.lab.variants) ? R.lab.variants : null;
   const v = V && V.find(x => x && x.id === id), c = V && V.find(x => x && x.id === 'hold65t200Main');
-  if (!v || typeof v.cagr !== 'number' || !Number.isFinite(v.cagr)) return { ok: false, text: 'TASI test: backtest not loaded yet — the result appears here once the 🧪 Backtest data has loaded.' };
-  const f = x => typeof x === 'number' && Number.isFinite(x) ? (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(1) : '—';
+  if (!v || typeof v.cagr !== 'number' || !Number.isFinite(v.cagr)) return { ok: false, text: 'TASI test: backtest not loaded yet — the result appears here once the 🧪 Backtest data has loaded.', more: '' };
+  const f = x => { if (typeof x !== 'number' || !Number.isFinite(x)) return '—'; const t = Math.abs(x * 100).toFixed(1); return (x < 0 && +t !== 0 ? '−' : '') + t; };
   const h = x => f(x && x.cagr);
   const Lb = R.lab, d0 = (Lb.dates && Lb.dates[0]) || (Lb.h1Range && Lb.h1Range[0]), d1 = (Lb.dates && Lb.dates[Lb.dates.length - 1]) || (Lb.h2Range && Lb.h2Range[1]);
-  let s = `Tested on TASI ${_guruMon(d0)} – ${_guruMon(d1)} (Main Market, 10 stocks, monthly): ${f(v.cagr)} %/yr (${h(v.h1)} / ${h(v.h2)}), worst fall ${f(v.maxDD)} %`;
-  if (v.from && d0 && v.from > d0) s += ` (its figures exist only from ${_guruMon(v.from)} — cash before; ${f(v.cagrFrom)} %/yr from then)`;
+  const late = !!(v.from && d0 && v.from > d0);
+  let s = `Tested on TASI ${_guruMon(d0)} – ${_guruMon(d1)}: ${f(v.cagr)} %/yr (${h(v.h1)} / ${h(v.h2)}), worst fall ${f(v.maxDD)} %${late ? ` (figures from ${_guruMon(v.from)}, cash before)` : ''}`;
   if (c && typeof c.cagr === 'number') {
-    s += ` — your Strategy card ${f(c.cagr)} %/yr (${h(c.h1)} / ${h(c.h2)}), worst fall ${f(c.maxDD)} %.`;
+    s += ` — your Strategy card ${f(c.cagr)} %/yr (${h(c.h1)} / ${h(c.h2)}).`;
     if (v.cagr > c.cagr) {
       const w = [];
       if (v.h1 && c.h1 && v.h1.cagr < c.h1.cagr) w.push('weaker in the 1st half');
       if (v.h2 && c.h2 && v.h2.cagr < c.h2.cagr) w.push('weaker in the 2nd half');
-      if (v.maxDD > c.maxDD) w.push('a deeper worst fall');
+      if (v.maxDD > c.maxDD) w.push(`a deeper worst fall (${f(v.maxDD)} % vs ${f(c.maxDD)} %)`);
       s += w.length ? ` Higher overall, but ${w.join(' and ')}.` : ' Higher in this test, but one test on about 5 years is not proof.';
     }
   } else s += '.';
-  return { ok: true, text: s + ' Not adopted.' };
+  const more = `How it was tested: Main Market only, 10 stocks of 1/10 each, checked every month-end, kept while in the rule's top 25, after 0.155 % costs per trade and with dividends — the 🧪 Backtest Lab row "${v.short || id}"`
+    + (late ? `. Its figures exist only from ${_guruMon(v.from)}; it waited in cash before — ${f(v.cagrFrom)} %/yr from then` : '')
+    + (c && typeof c.maxDD === 'number' ? `. Your Strategy card's worst fall: ${f(c.maxDD)} %` : '') + '.';
+  return { ok: true, text: s + ' Not adopted.', more };
 }
 // TASI above its 200-day average today (CAN SLIM's "M") — the lab row's test on the live index; null = not known.
 function _guruTasiUp() {
@@ -11242,7 +11246,7 @@ function _guruView(d, U, R, mkt, opts) {
   // 1) Carlisle — Acquirer's Multiple
   { const s = mk('acq', 'Tobias Carlisle', 'Acquirer\'s Multiple', 'guruAcq');
     s.note = 'Cheap, profitable businesses: enterprise value (what buying the whole company costs: market cap + debt − cash) ÷ operating income. The lab row buys the 10 cheapest non-financials and keeps them while they stay in the cheapest 25.';
-    if (fin) { s.verdict = { state: 'na', text: 'n/a — financial' }; s.lines.push(Ln('Not applied to financials', 'na', 'n/a — financial', FIN_TXT)); }
+    if (fin) { s.verdict = { state: 'na', text: 'n/a — financial' }; s.lines.push(Ln('Not applied to financials', 'na', '', FIN_TXT)); }
     else {
       let E = null; try { E = _guruEV(d); } catch (e) {}
       if (!E) s.lines.push(Ln('Enterprise value (EV)', 'na', 'n/a', 'needs a balance sheet with total assets and a market cap'));
@@ -11260,7 +11264,7 @@ function _guruView(d, U, R, mkt, opts) {
   // 2) Greenblatt — Magic Formula
   { const s = mk('magic', 'Joel Greenblatt', 'Magic Formula', 'guruMagic');
     s.note = 'Good businesses at bargain prices: the earnings-yield rank (operating income ÷ EV) plus the return-on-capital rank; the lowest sum wins. PP&E (plant and equipment) is not in the data, so capital = net working capital + (total assets − current assets) — an approximation.';
-    if (fin) { s.verdict = { state: 'na', text: 'n/a — financial' }; s.lines.push(Ln('Not applied to financials', 'na', 'n/a — financial', FIN_TXT)); }
+    if (fin) { s.verdict = { state: 'na', text: 'n/a — financial' }; s.lines.push(Ln('Not applied to financials', 'na', '', FIN_TXT)); }
     else {
       let E = null, Rc = null; try { E = _guruEV(d); Rc = _guruROC(d); } catch (e) {}
       const pE = pos(O && O.magicEvy), pR = pos(O && O.magicRoc);
@@ -11337,7 +11341,7 @@ function _guruView(d, U, R, mkt, opts) {
   }
   // 7) Zweig — earnings surprise (SUE)
   { const s = mk('zweig', 'Martin Zweig', 'Earnings surprise', null);
-    s.labTxt = { ok: true, static: true, text: 'Pre-registered lab study (16 Dec 2026, not a weekly lab row): as a stand-alone factor, SUE ranked TASI stocks well (3-month rank IC 0.22 / 0.09 in the two halves, t 3.9), but adding it to the score made the Strategy card worse in both halves (Main 7.9 %/yr vs 12.4 %) — so it stays information only.' };
+    s.labTxt = { ok: true, static: true, more: '', text: 'Pre-registered lab study (16 Dec 2026, not a weekly lab row): as a stand-alone factor, SUE ranked TASI stocks well (3-month rank IC 0.22 / 0.09 in the two halves, t 3.9), but adding it to the score made the Strategy card worse in both halves (Main 7.9 %/yr vs 12.4 %) — so it stays information only.' };
     s.note = 'SUE (standardized unexpected earnings) = this period\'s EPS change vs a year earlier ÷ the usual size of such changes (last up to 8). It is the one item here that predicted later returns on TASI as a stand-alone factor; adding it to the Combined score made the card worse, so it is information only.';
     let U2 = null, Y2 = []; try { U2 = _guruSUE(d); Y2 = _guruEpsYoY(d); } catch (e) {}
     const y0 = Y2[0], y1 = Y2[1];
@@ -11400,7 +11404,7 @@ function _guruTabHTML(d) {
     const lab = s.labTxt ? `<div class="gu-lab${s.labTxt.ok ? '' : ' gu-miss'}">${escapeHTML(s.labTxt.text)}</div>` : '';
     return `<details class="gu-box" id="gu-${s.id}" data-guru="${s.id}" data-state="${s.verdict.state}" style="border-color:${st[2]}">
       <summary class="gu-sum"><div class="gu-h"><span class="gu-dot" style="background:${st[1]}"></span><span class="gu-nm">${s.who ? `<b>${escapeHTML(s.who)}</b> — ` : ''}${escapeHTML(s.name)}</span><span class="gu-vd" style="color:${st[1]}">${escapeHTML(s.verdict.text)}</span><span class="gu-arr">▾</span></div>${lab}</summary>
-      <div class="gu-body">${s.note ? `<div class="xn gu-note">${escapeHTML(s.note)}</div>` : ''}${s.lines.map(row).join('')}</div></details>`; };
+      <div class="gu-body">${s.note ? `<div class="xn gu-note">${escapeHTML(s.note)}</div>` : ''}${s.labTxt && s.labTxt.more ? `<div class="xn gu-note">${escapeHTML(s.labTxt.more)}</div>` : ''}${s.lines.map(row).join('')}</div></details>`; };
   const S = V.screens, col = S.passed >= 3 ? 'var(--green)' : S.passed >= 1 ? 'var(--amb)' : 'var(--tx2)';
   return `<div id="gu-tab">
     <div class="xn gu-intro">These are famous investors' published rules applied to this stock. They are information only — none of them changes the Combined score, rank or Strategy card; ${escapeHTML(head)} (see 🧪 Backtest → Lab).</div>
