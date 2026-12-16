@@ -117,7 +117,7 @@ function paneKeys(fnName, varName) {
   eq(ids('pv3').every(k => used.includes(k)), true, 'renderPortfolioV3HTML: every portfolio tab gets content');
   eq(/return _ptabPanesHTML\('pv3', P\);/.test(src), true, 'renderPortfolioV3HTML returns the panes');
   eq(/\bhtml \+=/.test(src), false, 'renderPortfolioV3HTML: no card left outside a pane (no stray html +=)');
-  for (const [k, needle] of [['radar', '_pv3RadarHTML()'], ['radar', '_pv3StrategyHTML()'], ['income', '_portV3ZakatHTML()']])
+  for (const [k, needle] of [['radar', '_pv3RadarHTML()'], ['radar', '_pv3StrategyHTML()'], ['income', '_portV3ZakatHTML()'], ['overview', '_pv3AllocHTML()'], ['perf', '_pv3RiskHTML()']])
     eq(new RegExp(`P\\.${k} \\+= ${needle.replace(/[()]/g, '\\$&')}`).test(src), true, `${needle} → ${k} pane`);
   for (const [k, canvas] of [['overview', 'pv3-alloc'], ['overview', 'pv3-sector'], ['perf', 'pv3-perf'], ['perf', 'pv3-cumret'], ['perf', 'pv3-drawdown'], ['perf', 'pv3-apr'], ['income', 'pv3-divyear']]) {
     const i = src.indexOf(`id="${canvas}"`), j = src.lastIndexOf('  P.', i);
