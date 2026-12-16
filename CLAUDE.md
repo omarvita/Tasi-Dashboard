@@ -21,7 +21,7 @@ The owner uses it on a phone for real investment decisions. Be accurate over cle
   to main 3×/day, so always rebase right before pushing.
 - Syntax check after every edit (all inline scripts must parse):
   `node -e "const h=require('fs').readFileSync('TASI_Dashboard.html','utf8');(h.match(/<script>([\s\S]*?)<\/script>/g)||[]).forEach((b,i)=>new Function(b.replace(/^<script>/,'').replace(/<\/script>$/,'')))"`
-  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 98 + tests/app_alerts.test.mjs 57 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 165 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 12 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
+  Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 98 + tests/app_alerts.test.mjs 57 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 165 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 12 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/guru.test.mjs 62 + tests/guru_view.test.mjs 107 + tests/portfolio_alloc.test.mjs 134; run_tests own count now 484, backtest.test.mjs now 489, panel_tabs 105) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/webpush.test.mjs 114; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   Tests: `node tests/run_tests.mjs` (398 assertions + imports tests/backtest.test.mjs 368 + tests/asset_backtest.test.mjs 60 + tests/rsi_forecast.test.mjs 83 + tests/table_cols.test.mjs 97 + tests/panel_tabs.test.mjs 103 + tests/statements_supplement.test.mjs 63 + tests/stmt_checks.test.mjs 118 + tests/data_crypto.test.mjs 69 + tests/signals.test.mjs 83 + tests/app_alerts.test.mjs 37 + tests/display_series.test.mjs 55 + tests/paper.test.mjs 120 + tests/market_valuation.test.mjs 42 + tests/gdp.test.mjs 85 + tests/paper_view.test.mjs 7 + tests/closes_merge.test.mjs 49 + tests/dividends.test.mjs 29 + tests/universe.test.mjs 57 + tests/common_equity.test.mjs 14 + tests/ohlcv.test.mjs 137; run_tests own count now 484, backtest.test.mjs now 467) and `node tests/portfolio_ledger.test.cjs` (139 assertions:
   ledger migration/backdating/CSV order/Drive merge/modified Dietz/DRIP/benchmark + vs-TASI stats, zakat, income).
@@ -1838,3 +1838,54 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   window + the window, trimmed by `_wTrim` → they start at the left edge (also on 1M). Tests: ui_state 16 (zoom maths). Smoke 390 px (scratch
   cw/zoom.cjs, synthetic PointerEvents on 2020.SR candles): pinch out 248 → 83 days (daily candles), drag right → earlier window, pinch in →
   411 days, double-tap → 248 (1Y), SMA-20 present on the first day, animation restored, 0 errors, no overflow. Guide v5.8 `#chart-zoom`.
+- 2026-12-15/16 RESEARCH (read-only, reports NOT committed — local only in reports/ + research_notes/, excluded via .git/info/exclude):
+  "Ideas from similar stock dashboards" (owner: nothing interested him) and "Fund manager strategies for TASI" (owner: "Yes" to the
+  plan: Guru tab + portfolio rules + lab-test 4 strategies). Findings used below; Saudi fund holdings / dual momentum / All Weather /
+  vol targeting rejected in the report (late top-10 disclosure, already-rejected trend timing, no bonds, real-time failures).
+- 2026-12-16 FUND-MANAGER STRATEGY TESTS (agent, merged). Binding pre-registration scripts/lab/guru_prereg.md (be68dc3, committed BEFORE any
+  run). (1) INFO-ONLY HELPERS (6f70e1d), live + clone, point-in-time: `_guruEV` (EV = cap + ST + LT debt + minority − cash, newest BS with
+  total assets, null lines 0; evy = TTM op. income ÷ EV), `_guruShareChange`/`_guruShy` (12-m share change on the `_shareFactorTimeline`
+  basis, splits listed ≤ t; rise ≥ 15 % = rights issue only if equity grew ≥ 30 % of the implied new money, else unlisted bonus → n/a;
+  SHY = dy − iss + debt paydown ÷ cap; npy), `_guruSUE` (last ≤ 8 y/y EPS changes incl. newest, ≥ 4, half-years for half-year filers),
+  `_guruROC` (op ÷ (NWC + TA − CA); PP&E not fetched), `_guruVol12`, `_guruRet6`, `_guruRS12`, `_guruFromHigh`, `_guruVC2Parts`,
+  `_guruGraham`, `_guruCanslim`, `_guruPct`, `_guruFactors` (`_GURU_KEYS`); deriveMetricsFromStatements gets a NON-enumerable `_ttm(key,
+  field)`. Cash & equivalents is in the statements for 291/291 stocks (EV computable). tests/guru.test.mjs 62.
+  (2) LAB ROWS (1560c5d), group 'guru' (excluded from best-Main picks): guruAcq guruMagic guruTV guruShy guruCons guruGraham guruCanslim
+  (Main, 10 slots, keep while in the rule's top 25, no 200-day gate, cash until ≥ 50 % of ranked Main stocks have the metric → from /
+  cagrFrom) + tvCard / tvCardMain (Trending Value + 200-day entry). Rows carry r.g = _guruFactors; look-ahead self-check covers them
+  (606,270 values, 0 diff). CAN SLIM market test `_btTasiAbove200At` (X.tasiUp). Picks `_btGv`, `_btGuruOrder`, `_btGuruHold`, `_btTVPick`.
+  Results (data to 2026-12-16, self-checks 0 diff): guruTV 14.1 % (30.1/1.2) DD 27.4, guruAcq 7.5 (19.9/−2.8), guruMagic 7.7, guruShy −6.1,
+  guruCons 0.0, guruGraham −2.6 (from 2024-03), guruCanslim −3.0 (from 2025-04, invested 10 %), tvCardMain 10.6 (20.3/2.4) DD 28.5 vs card
+  Main 12.4 (21.4/4.8) DD 21.2, card All 12.5 (26.2/1.2). backtest.test 467 → 489.
+  (3) TESTS (e8b65a1) scripts/lab/guru_tests.js → scripts/lab/guru_results.md (guru_report.cjs). NOTHING PASSES, NOTHING ADOPTED: S1 EVY in the
+  P/E slot (12m IC H1, card Main/All H2), S2 SHY in the yield slot (IC H1, cards), V3 GP/A (IC H2, cards), S3c SUE in the momentum slot (IC up
+  in all 4 cells but card Main 7.9 / All 9.7, t −1.6 / −1.1), S3b no buy at SUE ≤ −1 (H2 both; −1.5 never blocks a buy), V1 avoid the most
+  volatile fifth (card Main ~6 %, t −2.4), V2 buy rank ≤ 12 (all four CAGR points), S4 Trending Value 30 % (Main 10.6, DD 28.5; 40 %:
+  14.5 / 15.0 but DD 30.1, All H1 lower). S3a SUE passes Rule A as a stand-alone factor (IC3 .223/.087 t 3.91; IC12 .172/.110) — report only.
+- 2026-12-16 PORTFOLIO PACK (agent, merged; advice/display only, no score change). Block after _portV3ZakatHTML. SLEEVES `_ALLOC_SLEEVES`
+  stocks/gold/btc/funds/etf (`_pv3SleeveOf`: gram unit or gold ETF `_ALLOC_GOLD_ETF` → gold; _isSpotBitcoinETF → btc; yahoo → etf; manual →
+  funds; no cash type → "keep as cash"). SETTINGS = NEW ADDITIVE top-level `portfolioV3.alloc` {v:1, targets{k:%}, bands{k:±pts}, rule:'5/25',
+  btcMode 'static'(default)|'trend', btcRiskCap (default 5 = % of portfolio RISK), ts} (`_pv3AllocSettings`/`_pv3AllocOut`); `_portV3MergeData`
+  merges it like zakat (newest ts; one side missing keeps the other), `_pv3SyncSig` includes it, import keeps it. Old clients drop it on
+  re-save (restored by the next new-client merge). PURE: `_allocBand` (5/25), `_allocBandCheck` (trade to the band EDGE), `_allocWaterFill`,
+  `_allocPlan` (card free slots first, then water-fill sleeves below target, never above target / bitcoin risk-cap weight / trend OUT →
+  no bitcoin; leftover cash with why), `_allocThursdays`/`_allocWeekly` (weekly Thursday closes), `_allocCov`, `_allocRiskContrib`
+  (RC = w(Σw)/wᵀΣw), `_allocEffBets` (1/ΣRC²), `_allocBtcCap`, `_allocRisk` (104 weekly returns), `_allocBtcTrend` (200-day + cloud on BTC
+  daily = the 2026-12-14 study rule). LIVE `_pv3AllocState`, `_pv3AllocRiskInputs` (cash-like funds = zero risk; funds without enough NAV
+  points left out + note), `_pv3AllocPlanFor`, `_pv3AllocNextLine`. UI: card #pv3-sleeves "⚖ Allocation & rebalancing" (Overview; ids
+  pv3-slv-* — pv3-alloc is the donut canvas) and #pv3-risk "🧩 Risk share & diversification" (Performance). Radar 💵 Next SAR = planner's
+  plan when sleeve targets are set. Tests: tests/portfolio_alloc.test.mjs 134, panel_tabs 105. Guide §12 #allocation + #risk-share.
+- 2026-12-16 GURU CHECKS VIEW (agent, merged; information only). Stock tab "🧭 Guru" (tab-guru, between Buffett and Chart; never cached;
+  redrawn on 'tasi:backtest'): `_guruTabHTML(d)` → nine boxes (Carlisle, Greenblatt (ROC PP&E proxy), O'Shaughnessy TV (six ratios),
+  Faber, Graham (5-year SHORTENED; Graham Number shown), O'Neil CAN SLIM (+ TASI above 200-day; all 4 + market down = amber "wait"), Zweig /
+  SUE (FIXED 2026-12-16 study text), Robeco Conservative, links to Buffett/Piotroski/PEG); financial sectors → "n/a — financial". Each
+  heading `_guruLabTxt(id, R)` from `_guruLabRes()` vs `hold65t200Main` ("Tested on TASI …: x %/yr (h1/h2), worst fall … — your Strategy card
+  … Not adopted."; missing → "backtest not loaded"); intro via `_guruBothHalves(R)` ("none beat the card in both halves" — TV beat it
+  overall). PURE `_guruRow`, `_guruSortRows`, `_guruOrders` (first 10 ≡ the guru lab row's pick with nothing held), `_guruScreenPass`,
+  `_guruUniverseOf`, `_guruView`; live `_guruUniverse(scope)` (memo), `_guruScreenSet`. SCREENER ⚙ Filters select #guru-sel
+  (`_GURU_SCREENS`, `_GURU_TOP` 30), ranks within activeMarket, counted by `_fltCount`, UI-state field guruSel (additive). Lab tab guru rows
+  `_GURU_LAB_SHORT` + "not adopted — information only". Guide §22 #guru-checks. Tests guru_view 107.
+- 2026-12-16 (v20261216a, DEPLOYED): the three agent pieces above merged (conflicts only in run_tests imports). Coordinator checks: all 28
+  test files green + ledger 139; signals builder old page (cc8fe63) vs merged page: 292/292 stocks identical, weights/counts/market/assets
+  identical, paper.json byte-identical; smokes on the merged page (portfolio pack made-up portfolio 390/1280; Guru tab 4030/1120/4330/2380 +
+  screens + lab) 0 page errors, no overflow. Guide v5.9.
