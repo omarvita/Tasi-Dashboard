@@ -1459,6 +1459,8 @@ await import('./rates.test.mjs');
 await import('./ui_state.test.mjs');
 // guru checks (fund-manager strategy metrics, point-in-time): EV / EVY, shareholder yield, SUE, ROC, Graham, CAN SLIM
 await import('./guru.test.mjs');
+// ⚖ portfolio pack: sleeve bands (5/25, trade to the edge), new-money planner, weekly risk shares, bitcoin cap, alloc Drive merge
+await import('./portfolio_alloc.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {

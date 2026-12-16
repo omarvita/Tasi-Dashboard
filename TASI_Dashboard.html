@@ -1423,7 +1423,7 @@ function _pv3SyncSig(pf) {
     if (a.delDivs) o.delDivs = a.delDivs.slice().sort();
     assets[id] = o;
   }
-  return canon({ fx: (pf && pf.fx) || {}, zakat: (pf && pf.zakat) || null, deletedAssets: (pf && pf.deletedAssets) || {}, assets });
+  return canon({ fx: (pf && pf.fx) || {}, zakat: (pf && pf.zakat) || null, alloc: (pf && pf.alloc) || null, deletedAssets: (pf && pf.deletedAssets) || {}, assets });
 }
 
 function _portV3LoadLS() {
@@ -1530,6 +1530,9 @@ function _portV3MergeData(local, remote) {
   const isZ = z => z && typeof z === 'object' && !Array.isArray(z);
   const zl = isZ(local.zakat) ? local.zakat : null, zr = isZ(remote.zakat) ? remote.zakat : null;
   if (zl || zr) merged.zakat = !zl ? zr : !zr ? zl : pick(zl, zr);
+  // ⚖ Allocation settings (additive top-level field, same rule as zakat): newer `ts` wins; a side without it keeps the other's.
+  const al = isZ(local.alloc) ? local.alloc : null, ar = isZ(remote.alloc) ? remote.alloc : null;
+  if (al || ar) merged.alloc = !al ? ar : !ar ? al : pick(al, ar);
   const mergeList = (lList, rList, dead) => {
     const m = new Map();
     for (const rec of (lList || [])) if (!dead.has(rec.id)) m.set(rec.id, rec);
@@ -2181,6 +2184,7 @@ function _portV3ValidateImport(data) {
   if (data.fx != null && !isObj(data.fx)) return { ok: false, error: '"fx" is not an object' };
   // Optional zakat settings (added later; files without it are fine — fields are re-validated on read)
   if (data.zakat != null && !isObj(data.zakat)) return { ok: false, error: '"zakat" settings are not an object' };
+  if (data.alloc != null && !isObj(data.alloc)) return { ok: false, error: '"alloc" (allocation) settings are not an object' };
   return { ok: true, counts: { assets: ids.length, txns, navRows, divs } };
 }
 
@@ -2225,6 +2229,7 @@ function _pv3ImportReplace(cur, data, now) {
   if (Object.keys(tomb).length) pf.deletedAssets = tomb; else delete pf.deletedAssets;
   const isZ = z => z && typeof z === 'object' && !Array.isArray(z);
   if (isZ(pf.zakat)) pf.zakat.ts = now; else if (cur && isZ(cur.zakat)) pf.zakat = cur.zakat;
+  if (isZ(pf.alloc)) pf.alloc.ts = now; else if (cur && isZ(cur.alloc)) pf.alloc = cur.alloc;
   return pf;
 }
 
@@ -3190,6 +3195,724 @@ function _portV3ZakatHTML() {
         ⚠ <b>Estimate only — not a fatwa.</b> Zakat rules for shares, funds and ETFs differ between scholars and between personal and company zakat; please consult a qualified scholar and ZATCA guidance. Values are as of today — on your due date, use that day's market values and gold price. Only the assets in this portfolio are counted: your cash, savings and other zakatable wealth also count toward the nisab, and debts due may reduce it.${z.rolled ? ' Your saved due date has passed, so the next one is shown — update it if needed.' : ''}
       </div>
     </div></details></div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// ⚖ ALLOCATION & REBALANCING — the "portfolio pack" (owner 2026-12-16, after the fund-manager strategies report:
+// "manager rules for the whole portfolio are worth adopting without a lab test" — they make NO forecast about which
+// stock wins; they lower cost and risk). Advice and display only: nothing is traded, no score changes.
+//   • SLEEVES — every open holding belongs to one: Saudi stocks (type tasi), gold (unit gram, or a gold ETF such as GLD),
+//     bitcoin (spot-bitcoin ETF / a holding named bitcoin — _isSpotBitcoinETF), funds (manual NAV), other ETFs (type yahoo). Cash is not a
+//     tracked asset type, so money the plan does not place is "keep as cash".
+//   • TARGETS + BANDS (owner settings) live in portfolioV3.alloc — an ADDITIVE top-level field merged on Drive like
+//     `zakat` (newest `ts` wins; a copy saved by an older client has none, so the other side's settings are kept):
+//       { v: 1, targets: { stocks|gold|btc|funds|etf: % }, bands: { sleeve: ± percentage points (overrides the rule) },
+//         rule: '5/25', btcMode: 'static' | 'trend', btcRiskCap: % of portfolio risk (default 5), ts }
+//     Read through _pv3AllocSettings (validates every field, fills defaults). Per-asset targets (asset.target, the
+//     🎯 Target Allocation table) are separate and unchanged.
+//   • BAND RULE (Vanguard-style "rebalance only outside the band"): the 5/25 rule — ±5 points for a target ≥ 20 %,
+//     ±25 % of the target below that (10 % → 7.5–12.5 %); a sleeve outside its band is traded back to the band EDGE,
+//     not to the target (_allocBand / _allocBandCheck).
+//   • NEW MONEY (_allocPlan): first the 📋 Strategy card's free slots (its buy candidates, one slot each), then the
+//     sleeves furthest below target (water-filling), never above a target, never bitcoin above its risk-cap weight,
+//     never bitcoin while the trend mode says OUT; the rest → cash. The radar's "💵 Next SAR" line is this plan's
+//     first riyal once sleeve targets are set (_pv3AllocNextLine).
+//   • RISK SHARES (_allocRisk): covariance of WEEKLY returns (Thursday closes — the one day Saudi Sun–Thu, US Mon–Fri
+//     and 7-day bitcoin calendars share — last close on or before each Thursday, Riyadh day; 2 years); risk
+//     contribution RC_i = w_i (Σw)_i ÷ wᵀΣw; effective number of independent bets = 1 ÷ Σ RC_i²; bitcoin's largest
+//     weight whose risk share stays ≤ the cap (_allocBtcCap, other sleeves in their current mix). Series: Saudi
+//     stocks = current-weight mix of the held stocks' cleaned total-return closes; gold = snapshot gold (GC=F);
+//     bitcoin = snapshot crypto.BTC (else the held ETF's closes); other ETFs = snapshot `external` closes; funds =
+//     their own daily closes (linked Yahoo code) or NAV observations when they cover ≥ 80 % of the weeks, cash-like
+//     funds (NAV volatility < 2 %/yr) as zero risk, others left out with a note.
+//   • BITCOIN TREND MODE: the 200-day average + close-based cloud on bitcoin's own daily history (_trend200Of +
+//     _cloudOf after _atNormSeries / _atDespike — exactly the gold / bitcoin technical study's rule): IN only when
+//     above both. Weak evidence (≈ 2.75 halving cycles) — said wherever the mode is shown.
+// Pure parts (unit-tested in tests/portfolio_alloc.test.mjs): _pv3AllocSettings, _pv3SleeveOf, _allocBand,
+// _allocBandCheck, _allocWaterFill, _allocPlan, _allocDay, _allocThursdays, _allocWeekly, _allocWeeklyCoverage,
+// _allocMixReturns, _allocCov, _allocRiskContrib, _allocEffBets, _allocBtcCap, _allocRisk, _allocBtcTrend.
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+const _ALLOC_SLEEVES = [
+  { k: 'stocks', label: 'Saudi stocks', short: 'Stocks', col: '#5b9bd5' },
+  { k: 'gold', label: 'Gold', short: 'Gold', col: '#ffd700' },
+  { k: 'btc', label: 'Bitcoin', short: 'BTC', col: '#f7931a' },
+  { k: 'funds', label: 'Funds', short: 'Funds', col: '#a78bfa' },
+  { k: 'etf', label: 'Other ETFs', short: 'ETFs', col: '#f5a623' },
+];
+const _ALLOC_WEEKS = 104, _ALLOC_MIN_WEEKS = 52, _ALLOC_STALE_DAYS = 21, _ALLOC_MIN = 0.005;
+// The bitcoin trend rule's evidence (gold / bitcoin technical study 2026-12-14, 2015-12 → 2026-12, 0.05 % per side).
+const _ALLOC_BTC_EVIDENCE = '200-day average + cloud on bitcoin itself: 66.5 %/yr vs 52.4 % for holding, worst fall 45 % vs 83 % (2015–2026) — but the edge came from sitting out the 2018, 2022 and 2026 falls, about 2.75 halving cycles: weak evidence, and it lagged in most rising years';
+
+// Settings object (portfolioV3.alloc) → valid settings with defaults; targets / bands null = not set.
+function _pv3AllocSettings(pf) {
+  const isO = o => o && typeof o === 'object' && !Array.isArray(o);
+  const z = isO(pf && pf.alloc) ? pf.alloc : {};
+  const num = (v, lo, hi) => { if (v === null || v === undefined || v === '') return null; const x = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
+  const T = isO(z.targets) ? z.targets : {}, B = isO(z.bands) ? z.bands : {};
+  const targets = {}, bands = {};
+  for (const s of _ALLOC_SLEEVES) { targets[s.k] = num(T[s.k], 0, 100); bands[s.k] = num(B[s.k], 0, 50); }
+  const cap = num(z.btcRiskCap, 0.1, 100);
+  return { v: 1, targets, bands, rule: '5/25', btcMode: z.btcMode === 'trend' ? 'trend' : 'static', btcRiskCap: cap != null ? cap : 5, ts: +z.ts || 0 };
+}
+// Settings → the compact object stored in portfolioV3.alloc (unset targets / bands left out).
+function _pv3AllocOut(s) {
+  const o = { v: 1, targets: {}, bands: {}, rule: '5/25', btcMode: s.btcMode === 'trend' ? 'trend' : 'static', btcRiskCap: s.btcRiskCap, ts: s.ts || Date.now() };
+  for (const x of _ALLOC_SLEEVES) { if (s.targets[x.k] != null) o.targets[x.k] = s.targets[x.k]; if (s.bands[x.k] != null) o.bands[x.k] = s.bands[x.k]; }
+  return o;
+}
+// Which sleeve a portfolio asset belongs to (a physical-gold ETF counts as gold — the same asset class).
+const _ALLOC_GOLD_ETF = new Set(['GLD', 'IAU', 'GLDM', 'SGOL', 'AAAU', 'BAR', 'OUNZ', 'IAUM']);
+function _pv3SleeveOf(a) {
+  if (!a) return 'funds';
+  if (a.unit === 'gram') return 'gold';
+  if (a.type === 'tasi') return 'stocks';
+  if (typeof _isSpotBitcoinETF === 'function' && _isSpotBitcoinETF(a.ticker, a.name)) return 'btc';
+  if (a.type === 'yahoo') return _ALLOC_GOLD_ETF.has(String(a.ticker || '').toUpperCase().trim()) ? 'gold' : 'etf';
+  return 'funds';
+}
+// Band around a target % (null = no target): the 5/25 rule — ±5 points for a target ≥ 20 %, else ±25 % of the
+// target — unless `half` (± points, the owner's own band) is given. → { lo, hi, half, custom } in %.
+function _allocBand(target, half) {
+  if (target == null || !Number.isFinite(target)) return null;
+  const own = half != null && Number.isFinite(half) && half >= 0;
+  const h = own ? half : (target >= 20 ? 5 : target * 0.25);
+  return { lo: Math.max(0, target - h), hi: Math.min(100, target + h), half: h, custom: own };
+}
+// Band check per sleeve. values { k: SAR }, targets { k: % | null } (effective), halves { k: ± points | null },
+// total (default Σ values). Sleeves with neither money nor a target are left out. A sleeve outside its band gets
+// `trade` = SAR to the band EDGE (+ buy, − sell; the total is assumed to stay the same — a sale pays for the buys).
+// → { total, rows [{ k, value, pct, target, lo, hi, half, custom, status 'in'|'below'|'above'|'none', edge, trade }], outside }
+function _allocBandCheck(values, targets, halves, total) {
+  values = values || {}; targets = targets || {}; halves = halves || {};
+  const T = total != null ? total : _ALLOC_SLEEVES.reduce((s, x) => s + Math.max(0, +values[x.k] || 0), 0);
+  const rows = [];
+  for (const s of _ALLOC_SLEEVES) {
+    const v = Math.max(0, +values[s.k] || 0), t = targets[s.k];
+    if (!(v > 0) && t == null) continue;
+    const pct = T > 0 ? v / T * 100 : 0, b = _allocBand(t, halves[s.k]);
+    const r = { k: s.k, value: v, pct, target: t == null ? null : t, lo: b ? b.lo : null, hi: b ? b.hi : null, half: b ? b.half : null, custom: !!(b && b.custom), status: 'none', edge: null, trade: 0 };
+    if (b) {
+      if (pct < b.lo - 1e-9) { r.status = 'below'; r.edge = b.lo; r.trade = (b.lo - pct) / 100 * T; }
+      else if (pct > b.hi + 1e-9) { r.status = 'above'; r.edge = b.hi; r.trade = (b.hi - pct) / 100 * T; }
+      else r.status = 'in';
+    }
+    rows.push(r);
+  }
+  return { total: T, rows, outside: rows.filter(r => r.status === 'below' || r.status === 'above') };
+}
+// Water-filling: parts [{ gap, cap }] and an amount → amounts x_i = min(cap_i, max(0, gap_i − λ)) for the smallest
+// λ ≥ 0 that fits — the largest gap is filled first, until the remaining gaps are equal (Σ x ≤ amount).
+function _allocWaterFill(parts, amount) {
+  if (!Array.isArray(parts) || !parts.length || !(amount > 0)) return (parts || []).map(() => 0);
+  const f = l => parts.reduce((a, p) => a + Math.min(Math.max(0, p.cap), Math.max(0, p.gap - l)), 0);
+  if (f(0) <= amount) return parts.map(p => Math.min(Math.max(0, p.cap), Math.max(0, p.gap)));
+  let lo = 0, hi = Math.max(...parts.map(p => p.gap));
+  for (let i = 0; i < 200 && hi - lo > 1e-9 * Math.max(1, hi); i++) { const m = (lo + hi) / 2; if (f(m) > amount) lo = m; else hi = m; }
+  return parts.map(p => Math.min(Math.max(0, p.cap), Math.max(0, p.gap - hi)));
+}
+// NEW-MONEY PLANNER. o = { amount (SAR), values { k: SAR }, targets { k: % | null } (effective: bitcoin capped at its
+// risk-cap weight, 0 while the trend mode says OUT), caps { k: % | null } (extra ceilings — bitcoin's risk-cap weight),
+// blocked { k: reason } (no new money — bitcoin while the trend says OUT / has no reading),
+// slots: { n (card positions), buys [{ tk, name, rank }] (the card's buy candidates), keep [{ id, name, tk, mv }]
+// (positions the card keeps), cashSlots } | null (card not loaded) }.
+// 1. Each card buy gets one slot = stock budget ÷ n (stock budget = stock target × total after the deposit, or the
+//    stock sleeve + the deposit without a target), never pushing Saudi stocks above their target; a leftover under 5 % of
+//    a slot does not start another position.
+// 2. The rest goes to the sleeves furthest below target (_allocWaterFill on the SAR gaps), never above a target or
+//    cap. Saudi stocks take more only as top-ups of kept positions below one slot (the card's equal slots) — with the
+//    card not loaded, as a plain sleeve.
+// 3. Anything left → cash, with the reasons: 'notargets' | 'waiting' (card slots wait for an uptrend) | 'slots'
+//    (every card position is full) | 'btc' (bitcoin blocked) | 'cap' (bitcoin at its risk cap) | 'full'.
+// → { amount, total0, total1, slotSize, lines [{ kind 'slot'|'sleeve'|'cash', k, amt, … }], add { k }, cash, why, after { k: % } }
+function _allocPlan(o) {
+  o = o || {};
+  const K = _ALLOC_SLEEVES.map(s => s.k), MIN = _ALLOC_MIN;
+  const A = Math.max(0, Number(o.amount) || 0);
+  const V = {}; let T0 = 0;
+  for (const k of K) { const v = Number((o.values || {})[k]); V[k] = v > 0 ? v : 0; T0 += V[k]; }
+  const T1 = T0 + A;
+  const tg = o.targets || {}, cp = o.caps || {}, bl = o.blocked || {};
+  const has = x => x != null && Number.isFinite(x);
+  const room = k => {
+    if (bl[k]) return 0;
+    let c = Infinity;
+    if (has(tg[k])) c = Math.min(c, tg[k] / 100 * T1);
+    if (has(cp[k])) c = Math.min(c, cp[k] / 100 * T1);
+    return c === Infinity ? Infinity : Math.max(0, c - V[k]);
+  };
+  const lines = [], add = {}; for (const k of K) add[k] = 0;
+  let left = A;
+  const sl = o.slots && o.slots.n > 0 ? o.slots : null;
+  const slotSize = sl ? (has(tg.stocks) ? tg.stocks / 100 * T1 : V.stocks + A) / sl.n : 0;
+  // 1. free 📋 Strategy slots first
+  if (sl && slotSize > MIN) {
+    let stockRoom = room('stocks');
+    for (const b of (sl.buys || [])) {
+      const x = Math.min(slotSize, left, stockRoom);
+      if (!(x > MIN)) break;
+      if (lines.length && x < slotSize * 0.05) break;   // a few riyals left over do not start another new position
+      lines.push({ kind: 'slot', k: 'stocks', tk: b.tk, name: b.name || '', rank: b.rank, amt: x, size: slotSize, full: x >= slotSize - MIN });
+      left -= x; stockRoom -= x; add.stocks += x;
+    }
+  }
+  // 2. the sleeves furthest below target
+  const parts = [];
+  for (const k of K) {
+    if (!has(tg[k]) || bl[k]) continue;
+    const gap = tg[k] / 100 * T1 - V[k] - add[k];
+    let cap = Math.min(gap, room(k) - add[k]), topUps = null;
+    if (k === 'stocks' && sl) {
+      topUps = (sl.keep || []).map(h => ({ id: h.id, name: h.name || h.id, tk: h.tk || '', room: Math.max(0, slotSize - (+h.mv || 0)) })).filter(u => u.room > MIN);
+      cap = Math.min(cap, topUps.reduce((a, u) => a + u.room, 0));
+    }
+    if (cap > MIN) parts.push({ k, gap, cap, topUps });
+  }
+  const xs = _allocWaterFill(parts, left);
+  parts.map((p, i) => ({ p, x: xs[i] })).filter(e => e.x > MIN).sort((a, b) => b.x - a.x || K.indexOf(a.p.k) - K.indexOf(b.p.k)).forEach(({ p, x }) => {
+    let split = null;
+    if (p.topUps) {
+      const ys = _allocWaterFill(p.topUps.map(u => ({ gap: u.room, cap: u.room })), x);
+      split = p.topUps.map((u, i) => Object.assign({}, u, { amt: ys[i] })).filter(u => u.amt > MIN).sort((a, b) => b.amt - a.amt);
+    }
+    lines.push({ kind: 'sleeve', k: p.k, amt: x, gap: p.gap, split });
+    left -= x; add[p.k] += x;
+  });
+  // 3. the rest → cash, and why
+  const why = [];
+  if (left > MIN) {
+    if (!K.some(k => has(tg[k]))) why.push('notargets');
+    else {
+      const short = k => has(tg[k]) && tg[k] / 100 * T1 - V[k] - add[k] > MIN;
+      if (short('stocks') && sl) why.push(sl.cashSlots > 0 ? 'waiting' : 'slots');
+      if (short('btc')) why.push(bl.btc ? 'btc' : 'cap');
+      if (!why.length) why.push('full');
+    }
+    lines.push({ kind: 'cash', amt: left, why });
+  }
+  const after = {}; for (const k of K) after[k] = T1 > 0 ? (V[k] + add[k]) / T1 * 100 : 0;
+  return { amount: A, total0: T0, total1: T1, slotSize, lines, add, cash: left > MIN ? left : 0, why, after };
+}
+// ── weekly returns across calendars ──
+// Riyadh calendar day number of a timestamp (ms, or seconds < 1e11). Day 0 = Thursday 1970-01-01, so a day d is a
+// Thursday when d % 7 === 0.
+function _allocDay(t) { const ms = t < 1e11 ? t * 1000 : t; return Math.floor((ms + 3 * 36e5) / 864e5); }
+// n + 1 Thursdays (day numbers, oldest first) ending with the last Thursday on or before endDay.
+function _allocThursdays(endDay, n) {
+  const last = endDay - (((endDay % 7) + 7) % 7), out = [];
+  for (let i = n; i >= 0; i--) out.push(last - 7 * i);
+  return out;
+}
+// Price at each Thursday = the last positive close on or before that Riyadh day (null before the first close).
+// t / c oldest → newest.
+function _allocWeekly(t, c, thus) {
+  const out = new Array(thus.length).fill(null), n = Math.min((t || []).length, (c || []).length);
+  let i = 0, last = null;
+  for (let w = 0; w < thus.length; w++) {
+    while (i < n && _allocDay(t[i]) <= thus[w]) { if (c[i] > 0 && Number.isFinite(c[i])) last = c[i]; i++; }
+    out[w] = last;
+  }
+  return out;
+}
+// Share of the weeks (Thursday → Thursday) since the first observation that contain an observation of their own —
+// a fund recorded once a month covers ~¼ of the weeks and is NOT used for weekly risk.
+function _allocWeeklyCoverage(t, thus) {
+  const days = (t || []).map(_allocDay).sort((a, b) => a - b);
+  if (!days.length || thus.length < 2) return 0;
+  let weeks = 0, hit = 0;
+  for (let w = 1; w < thus.length; w++) {
+    if (thus[w] < days[0]) continue;
+    weeks++;
+    if (days.some(d => d > thus[w - 1] && d <= thus[w])) hit++;
+  }
+  return weeks ? hit / weeks : 0;
+}
+// One sleeve's weekly returns from its members [{ w, p: weekly prices } | { w, zero: true }] (current weights): week k =
+// Σ w·r over members priced at both ends ÷ Σ of their w (a zero-risk member returns 0 and only dilutes); null when a
+// sleeve with priced members has none priced that week. → returns[] (length = prices − 1).
+function _allocMixReturns(members, W) {
+  const out = [], priced = members.some(m => m && !m.zero && m.w > 0);
+  for (let k = 1; k < W; k++) {
+    let s = 0, sw = 0, any = false;
+    for (const m of members) {
+      if (!m || !(m.w > 0)) continue;
+      if (m.zero) { sw += m.w; continue; }
+      const a = m.p[k - 1], b = m.p[k];
+      if (a > 0 && b > 0) { s += m.w * (b / a - 1); sw += m.w; any = true; }
+    }
+    out.push(priced && !any ? null : sw > 0 ? s / sw : null);
+  }
+  return out;
+}
+// Sample covariance matrix (n − 1) of m return series of equal length.
+function _allocCov(R) {
+  const m = R.length, n = m ? R[0].length : 0;
+  const mu = R.map(r => r.reduce((a, x) => a + x, 0) / n);
+  const C = [];
+  for (let i = 0; i < m; i++) {
+    C.push([]);
+    for (let j = 0; j < m; j++) {
+      if (j < i) { C[i].push(C[j][i]); continue; }
+      let s = 0; for (let k = 0; k < n; k++) s += (R[i][k] - mu[i]) * (R[j][k] - mu[j]);
+      C[i].push(n > 1 ? s / (n - 1) : 0);
+    }
+  }
+  return C;
+}
+// Risk contributions: weights w (Σ = 1), covariance C → { variance, vol, rc[] (shares of variance, Σ = 1; null when the
+// portfolio has no variance), marg (Σw) }.
+function _allocRiskContrib(w, C) {
+  const marg = C.map(row => row.reduce((a, x, j) => a + x * (w[j] || 0), 0));
+  const v = w.reduce((a, x, i) => a + (x || 0) * marg[i], 0);
+  return { variance: v, vol: Math.sqrt(Math.max(0, v)), rc: v > 1e-18 ? w.map((x, i) => (x || 0) * marg[i] / v) : w.map(() => null), marg };
+}
+// Effective number of independent bets = 1 ÷ Σ RC_i² (RC = risk shares); null without risk.
+function _allocEffBets(rc) {
+  const s = (rc || []).reduce((a, x) => a + (x == null ? 0 : x * x), 0);
+  return s > 0 ? 1 / s : null;
+}
+// Largest bitcoin weight b (0–1) whose share of portfolio risk stays ≤ cap (fraction), the other sleeves keeping their
+// current mix (w_i (1 − b) ÷ Σ others). Scan in 0.1-point steps to the first crossing, then bisection. → { w, rc }
+// (rc = bitcoin's risk share at w) or null (no bitcoin variance / no other sleeve).
+function _allocBtcCap(C, w, iB, cap) {
+  if (!(iB >= 0) || !C[iB] || !(C[iB][iB] > 0)) return null;
+  let so = 0; for (let i = 0; i < w.length; i++) if (i !== iB) so += Math.max(0, w[i] || 0);
+  if (!(so > 0)) return null;
+  const base = w.map((x, i) => i === iB ? 0 : Math.max(0, x || 0) / so);
+  const rcAt = b => { const r = _allocRiskContrib(base.map((x, i) => i === iB ? b : x * (1 - b)), C); return r.rc[iB] == null ? 0 : r.rc[iB]; };
+  if (!(cap < 1)) return { w: 1, rc: 1 };
+  let prev = 0;
+  for (let s = 1; s <= 1000; s++) {
+    const b = s / 1000;
+    if (rcAt(b) > cap) {
+      let lo = prev, hi = b;
+      for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (rcAt(m) > cap) hi = m; else lo = m; }
+      return { w: lo, rc: rcAt(lo) };
+    }
+    prev = b;
+  }
+  return { w: 1, rc: rcAt(1) };
+}
+// RISK SHARES of the sleeves. sleeves [{ k, value (SAR — its weight; 0 allowed, e.g. bitcoin only for the cap),
+// members [{ w, t, c } | { w, zero: true }] }]; opts { weeks (104), minWeeks (52), staleDays (21), cap (bitcoin risk
+// cap, fraction) }. Weekly grid: Thursdays ending at the last Thursday every included sleeve has reached (a sleeve
+// whose newest price is > staleDays older than the newest one is left out); a sleeve with fewer than minWeeks
+// returns in common is dropped (latest start first). → { keys, w, cov (annual), vol, corr, rc, portVol, nEff, n,
+// from, to (day numbers), excluded [{ k, why }], btcCap } or null.
+function _allocRisk(sleeves, opts) {
+  opts = opts || {};
+  const weeks = opts.weeks || _ALLOC_WEEKS, minW = opts.minWeeks || _ALLOC_MIN_WEEKS, stale = opts.staleDays || _ALLOC_STALE_DAYS;
+  const excluded = [];
+  let S = (sleeves || []).filter(s => s && s.members && s.members.some(m => m && (m.zero || (m.t && m.t.length))));
+  const lastDay = s => { let d = -Infinity; for (const m of s.members) if (m && !m.zero && m.t && m.t.length) d = Math.max(d, _allocDay(m.t[m.t.length - 1])); return d; };
+  const lasts = S.map(lastDay), newest = Math.max(...lasts.filter(Number.isFinite), -Infinity);
+  S = S.filter((s, i) => { if (Number.isFinite(lasts[i]) && lasts[i] < newest - stale) { excluded.push({ k: s.k, why: 'stale' }); return false; } return true; });
+  if (!S.length) return null;
+  const end = Math.min(...S.map(lastDay).filter(Number.isFinite));
+  if (!Number.isFinite(end)) return null;
+  const thus = _allocThursdays(end, weeks);
+  let rets = S.map(s => _allocMixReturns(s.members.map(m => m && m.zero ? m : Object.assign({}, m, { p: _allocWeekly(m.t, m.c, thus) })), thus.length));
+  const startOf = r => { let i = r.length; while (i > 0 && r[i - 1] != null) i--; return i; };   // first index of the unbroken run to the end
+  for (;;) {
+    const st = rets.map(startOf), common = Math.max(...st);
+    if (weeks - common >= minW || S.length <= 1) {
+      if (weeks - common < minW) { excluded.push(...S.map(s => ({ k: s.k, why: 'short' }))); return { keys: [], excluded }; }
+      const R = rets.map(r => r.slice(common));
+      const Cw = _allocCov(R), C = Cw.map(row => row.map(x => x * 52));
+      const tot = S.reduce((a, s) => a + Math.max(0, +s.value || 0), 0);
+      const w = S.map(s => tot > 0 ? Math.max(0, +s.value || 0) / tot : 0);
+      const vol = C.map((row, i) => Math.sqrt(Math.max(0, row[i])));
+      const corr = C.map((row, i) => row.map((x, j) => vol[i] > 0 && vol[j] > 0 ? x / (vol[i] * vol[j]) : null));
+      const RC = _allocRiskContrib(w, C);
+      const keys = S.map(s => s.k), iB = keys.indexOf('btc');
+      return { keys, w, cov: C, vol, corr, rc: RC.rc, portVol: RC.vol, nEff: _allocEffBets(RC.rc), n: R[0].length, from: thus[common], to: thus[thus.length - 1],
+               excluded, btcCap: iB >= 0 && opts.cap != null ? _allocBtcCap(C, w, iB, opts.cap) : null };
+    }
+    const j = st.indexOf(common);
+    excluded.push({ k: S[j].k, why: 'short', weeks: weeks - common });
+    S = S.filter((_, i) => i !== j); rets = rets.filter((_, i) => i !== j);
+  }
+}
+// Bitcoin trend state: series {t|timestamps, c|closes} → { in: true | false | null, trend (_trend200Of), cloud (_cloudOf),
+// asOf (ms), since (ms of the first day of the current state, scanning back ≤ 3 years) } — the study's rule (normalised,
+// despiked like _rsiForecastBacktest; 200 daily = calendar-day closes for bitcoin).
+function _allocBtcTrend(series) {
+  if (!series) return null;
+  const raw = _atNormSeries(series);
+  if (raw.c.length < 200) return { in: null, trend: null, cloud: null, asOf: raw.t.length ? raw.t[raw.t.length - 1] : null, since: null };
+  const K = _AM_KIND.btc.despike, P = _atDespike(raw, K[0], K[1]), c = P.c, n = c.length;
+  const at = i => { const t = _trend200Of(c.slice(Math.max(0, i - 199), i + 1)), k = _cloudOf(c.slice(Math.max(0, i - 78), i + 1)); return t.above == null || k.above == null ? null : (t.above && k.above); };
+  const trend = _trend200Of(c), cloud = _cloudOf(c), now = trend.above == null || cloud.above == null ? null : (trend.above && cloud.above);
+  let since = null;
+  if (now != null) { let i = n - 1; while (i > 0 && n - 1 - i < 1100 && at(i - 1) === now) i--; since = P.t[i]; }
+  return { in: now, trend, cloud, asOf: P.t[n - 1], since };
+}
+
+// ── live glue ──
+let _pv3AllocRiskMemo = { key: '', val: null }, _pv3AllocBtcMemo = { key: '', val: null };
+// One weekly-risk sleeve list from the open holdings (holds { k: [{ id, a, mv }] }) and the market snapshot.
+function _pv3AllocRiskInputs(holds, values) {
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const ext = tk => { const e = tk && snap && snap.external ? snap.external[tk] : null; return e && Array.isArray(e.closes) && Array.isArray(e.timestamps) && e.closes.length === e.timestamps.length && e.closes.length > 20 ? e : null; };
+  const all = typeof allData !== 'undefined' && Array.isArray(allData) ? allData : [];
+  const notes = [], sleeves = [];
+  // Saudi stocks: current-weight mix of the held stocks' cleaned total-return closes
+  if (holds.stocks.length) {
+    const mem = [], miss = [];
+    for (const h of holds.stocks) {
+      const d = all.find(x => x.ticker === h.a.ticker);
+      const S = d && typeof _oppSeries === 'function' ? _oppSeries(d) : null;
+      if (S && S.n > 20) mem.push({ w: h.mv, t: S.ts, c: S.tr }); else miss.push((h.a.ticker || h.id).replace('.SR', ''));
+    }
+    if (miss.length) notes.push(`${miss.length} stock${miss.length === 1 ? '' : 's'} without price history left out of the stock mix (${miss.slice(0, 4).join(', ')})`);
+    if (mem.length) sleeves.push({ k: 'stocks', value: values.stocks, members: mem });
+  }
+  // gold: the snapshot's daily gold history (GC=F)
+  const g = snap && snap.gold;
+  if (values.gold > 0 && g && Array.isArray(g.closes) && g.timestamps && g.timestamps.length === g.closes.length) sleeves.push({ k: 'gold', value: values.gold, members: [{ w: 1, t: g.timestamps, c: g.closes }] });
+  // bitcoin: bitcoin's own history (always, for the cap), else the held ETF's closes
+  const b = snap && snap.crypto && snap.crypto.BTC;
+  if (b && Array.isArray(b.closes) && b.timestamps && b.timestamps.length === b.closes.length && b.closes.length > 200) sleeves.push({ k: 'btc', value: values.btc, members: [{ w: 1, t: b.timestamps, c: b.closes }] });
+  else { const e = holds.btc.map(h => ext(h.a.ticker)).find(Boolean); if (e) sleeves.push({ k: 'btc', value: values.btc, members: [{ w: 1, t: e.timestamps, c: e.closes }] }); }
+  // other ETFs: the snapshot's `external` closes of the held ones
+  if (holds.etf.length) {
+    const mem = []; let lost = 0;
+    for (const h of holds.etf) { const e = ext(h.a.ticker); if (e) mem.push({ w: h.mv, t: e.timestamps, c: e.closes }); else lost++; }
+    if (lost) notes.push(`${lost} ETF${lost === 1 ? '' : 's'} without price history left out of the ETF mix`);
+    if (mem.length) sleeves.push({ k: 'etf', value: values.etf, members: mem });
+  }
+  // funds: own daily closes (linked code) or weekly-enough NAVs; cash-like → zero risk; others left out
+  if (holds.funds.length) {
+    const mem = []; let val = 0, out = 0, outN = 0;
+    const thus = _allocThursdays(_allocDay(Date.now()), _ALLOC_WEEKS);
+    for (const h of holds.funds) {
+      const e = ext(h.a.ticker);
+      if (e) { mem.push({ w: h.mv, t: e.timestamps, c: e.closes }); val += h.mv; continue; }
+      const obs = (typeof _pv3PriceObs === 'function' ? _pv3PriceObs(h.a) : []).map(x => [Date.parse(x.d + 'T12:00:00Z'), x.price]);
+      const lastD = obs.length ? new Date(obs[obs.length - 1][0]).toISOString().slice(0, 10) : '';
+      if (h.a.navPrice > 0 && h.a.navDate && h.a.navDate > lastD) obs.push([Date.parse(h.a.navDate + 'T12:00:00Z'), h.a.navPrice]);
+      const t = obs.map(o => o[0]), c = obs.map(o => o[1]);
+      let ft = null; try { ft = typeof _pv3FundTiming === 'function' ? _pv3FundTiming({ t, c }, { name: h.a.name }) : null; } catch (err) { ft = null; }
+      if (ft && ft.cashLike) { mem.push({ w: h.mv, zero: true }); val += h.mv; }   // the radar's cash-like rule (NAV volatility < 2 %/yr) → zero risk
+      else if (obs.length >= _ALLOC_MIN_WEEKS && _allocWeeklyCoverage(t, thus) >= 0.8) { mem.push({ w: h.mv, t, c }); val += h.mv; }
+      else { out += h.mv; outN++; }
+    }
+    if (outN) notes.push(`${outN} fund${outN === 1 ? '' : 's'} (${Math.round(out).toLocaleString('en-US')} SAR) left out — not enough NAV points for weekly risk and not cash-like (record the NAV weekly, or link a Yahoo code)`);
+    if (mem.length && val > 0) sleeves.push({ k: 'funds', value: val, members: mem });
+  }
+  return { sleeves, notes };
+}
+function _pv3AllocRiskLive(holds, values, cfg) {
+  const snap = typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0;
+  const key = [snap, cfg.btcRiskCap, ...Object.keys(holds).map(k => k + ':' + holds[k].map(h => h.id + '=' + Math.round(h.mv)).join(','))].join('|');
+  if (_pv3AllocRiskMemo.key === key) return _pv3AllocRiskMemo.val;
+  const inp = _pv3AllocRiskInputs(holds, values);
+  const R = _allocRisk(inp.sleeves, { cap: cfg.btcRiskCap / 100 });
+  const val = R ? Object.assign(R, { notes: inp.notes }) : (inp.notes.length ? { keys: [], excluded: [], notes: inp.notes } : null);
+  _pv3AllocRiskMemo = { key, val };
+  return val;
+}
+function _pv3AllocBtcTrendLive(holds) {
+  const snap = typeof _snapshotData !== 'undefined' ? _snapshotData : null;
+  const b = snap && snap.crypto && snap.crypto.BTC;
+  let s = b && Array.isArray(b.closes) && b.timestamps && b.timestamps.length === b.closes.length ? { t: b.timestamps, c: b.closes } : null, etf = false;
+  if (!s) {
+    for (const h of holds.btc) { const e = h.a.ticker && snap && snap.external ? snap.external[h.a.ticker] : null; if (e && e.closes && e.timestamps && e.closes.length === e.timestamps.length) { s = { t: e.timestamps, c: e.closes }; etf = h.a.ticker; break; } }
+  }
+  if (!s) return null;
+  const key = s.c.length + ':' + s.t[s.t.length - 1] + ':' + s.c[s.c.length - 1];
+  if (_pv3AllocBtcMemo.key !== key) _pv3AllocBtcMemo = { key, val: _allocBtcTrend(s) };
+  return _pv3AllocBtcMemo.val ? Object.assign({}, _pv3AllocBtcMemo.val, { etf }) : null;
+}
+// Everything the two cards and the radar line show (memo ≤ 2 s per portfolio save / settings / snapshot — one render
+// asks several times).
+let _pv3AllocStateMemo = { key: '', t: 0, val: null };
+function _pv3AllocState() {
+  const pf = typeof portfolioV3 !== 'undefined' ? portfolioV3 : null, snap = typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0;
+  const key = [pf && pf.savedAt, pf && pf.alloc ? JSON.stringify(pf.alloc) : '', snap, pf && pf.assets ? Object.keys(pf.assets).length : 0].join('|');
+  if (_pv3AllocStateMemo.key === key && Date.now() - _pv3AllocStateMemo.t < 2000) return _pv3AllocStateMemo.val;
+  const val = _pv3AllocStateCalc();
+  _pv3AllocStateMemo = { key, t: Date.now(), val };
+  return val;
+}
+function _pv3AllocStateCalc() {
+  const cfg = _pv3AllocSettings(typeof portfolioV3 !== 'undefined' ? portfolioV3 : null);
+  const K = _ALLOC_SLEEVES.map(s => s.k), values = {}, holds = {};
+  for (const k of K) { values[k] = 0; holds[k] = []; }
+  let rows = []; try { rows = _portV3ComputeRows().rows; } catch (e) { rows = []; }
+  for (const r of rows) { if (!(r.qty > 1e-9) || !(r.mv > 0)) continue; const k = _pv3SleeveOf(r.a); values[k] += r.mv; holds[k].push({ id: r.id, a: r.a, mv: r.mv }); }
+  const total = K.reduce((s, k) => s + values[k], 0);
+  let risk = null; try { risk = _pv3AllocRiskLive(holds, values, cfg); } catch (e) { console.warn('[Alloc] risk', e); }
+  let btc = null; try { btc = _pv3AllocBtcTrendLive(holds); } catch (e) { console.warn('[Alloc] btc trend', e); }
+  const capW = risk && risk.btcCap ? risk.btcCap.w * 100 : null;
+  const eff = Object.assign({}, cfg.targets), blocked = {};
+  if (cfg.btcMode === 'trend' && !(btc && btc.in === true)) {
+    blocked.btc = btc && btc.in === false ? 'out' : 'unknown';
+    if (blocked.btc === 'out' && (eff.btc != null || values.btc > 0)) eff.btc = 0;
+  }
+  const capped = eff.btc != null && eff.btc > 0 && capW != null && capW < eff.btc;
+  if (capped) eff.btc = capW;
+  return { cfg, values, holds, total, risk, btc, capW, eff, capped, blocked, band: _allocBandCheck(values, eff, cfg.bands, total), hasTargets: K.some(k => cfg.targets[k] != null) };
+}
+function _pv3AllocHasTargets() { try { const s = _pv3AllocSettings(portfolioV3); return _ALLOC_SLEEVES.some(x => s.targets[x.k] != null); } catch (e) { return false; } }
+// Planner input from the live state + the 📋 Strategy card.
+function _pv3AllocPlanFor(st, amount) {
+  let S = null; try { S = _pv3StrategyState(); } catch (e) { S = null; }
+  const slots = S && S.n ? { n: S.cfg.slots, cashSlots: S.cashSlots || 0,
+    buys: (S.buys || []).map(r => ({ tk: r.tk, name: (r.d && r.d.name) || '', rank: r.rank })),
+    keep: (S.keep || []).map(h => ({ id: h.id, name: h.name, tk: h.ticker, mv: h.mv })) } : null;
+  return _allocPlan({ amount, values: st.values, targets: st.eff, caps: { btc: st.capW }, blocked: st.blocked, slots });
+}
+function _ALLOC_LBL(k) { return (_ALLOC_SLEEVES.find(s => s.k === k) || { label: k }).label; }
+function _ALLOC_SHORT(k) { return (_ALLOC_SLEEVES.find(s => s.k === k) || { short: k }).short; }
+function _allocF0(v) { return Math.round(v || 0).toLocaleString('en-US'); }
+// "60%", "12.5%", "4.3%" — whole numbers without decimals, else one decimal (12.5 must not read "13%").
+function _allocP(v, d) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  if (d != null) return v.toFixed(d) + '%';
+  const r1 = Math.round(v * 10) / 10;
+  return (Math.abs(r1 - Math.round(r1)) < 1e-9 ? Math.round(r1).toFixed(0) : r1.toFixed(1)).replace(/^-0$/, '0') + '%';
+}
+function _allocRange(lo, hi) { return _allocP(lo).replace('%', '') + '–' + _allocP(hi); }
+// Where a sleeve's money goes inside it: one holding → its name; several → the names (your choice).
+function _pv3AllocWhereIn(st, k) {
+  const H = (st.holds[k] || []).slice().sort((a, b) => b.mv - a.mv);
+  const nm = h => (h.a.type === 'tasi' ? String(h.a.ticker || '').replace('.SR', '') + ' · ' : '') + (h.a.name || h.id);
+  if (!H.length) return k === 'btc' ? 'no holding yet — e.g. a spot-bitcoin ETF' : k === 'gold' ? 'no holding yet' : 'no holding yet';
+  if (H.length === 1) return nm(H[0]);
+  return H.slice(0, 3).map(nm).join(', ') + (H.length > 3 ? ' …' : '') + ' — split as you like';
+}
+const _ALLOC_WHY = {
+  notargets: 'no sleeve targets set yet (⚙ below) — only the 📋 Strategy card\'s free slots are filled; the radar\'s 💵 Next SAR line has a buy-timing suggestion',
+  waiting: 'Saudi stocks are below target, but the 📋 Strategy card\'s free slots wait in cash for an uptrend',
+  slots: 'Saudi stocks are below target, but every 📋 Strategy position already has a full slot',
+  btc: 'bitcoin is below target, but the trend rule says OUT — no new bitcoin until it is back above its 200-day average and the cloud',
+  cap: 'bitcoin is at its risk cap',
+  full: 'every sleeve with a target is at its target',
+};
+function _pv3AllocPlanHTML(st, plan) {
+  if (!plan || !(plan.amount > 0)) return '';
+  const TS = 'font-family:var(--mono);font-size:9.5px;line-height:1.55';
+  const rows = plan.lines.map(L => {
+    let what, sub = '';
+    if (L.kind === 'slot') { what = `🛒 New position <b>${escapeHTML(String(L.tk || '').replace('.SR', ''))}${L.name ? ' · ' + escapeHTML(L.name) : ''}</b>`; sub = `📋 free slot, rank #${L.rank}${L.full ? '' : ` — part of a ${_allocF0(L.size)} SAR slot`}`; }
+    else if (L.kind === 'sleeve') {
+      what = `<b>${escapeHTML(_ALLOC_LBL(L.k))}</b>`;
+      sub = L.split && L.split.length ? 'top up: ' + L.split.map(u => `${escapeHTML(String(u.tk || u.name).replace('.SR', ''))} ${_allocF0(u.amt)}`).join(', ') + ' (positions below one slot)'
+        : escapeHTML(_pv3AllocWhereIn(st, L.k));
+      sub += ` · ${_allocP(plan.total0 > 0 ? st.values[L.k] / plan.total0 * 100 : 0)} → ${_allocP(plan.after[L.k])} (target ${_allocP(st.eff[L.k])})`;
+    } else { what = '💤 Keep as cash'; sub = (L.why || []).map(w => _ALLOC_WHY[w] || w).join('; '); }
+    return `<tr><td>${what}<span class="sub" style="white-space:normal">${sub}</span></td><td class="r" style="vertical-align:top;color:${L.kind === 'cash' ? 'var(--tx3)' : 'var(--green)'};font-weight:600">${_allocF0(L.amt)}</td></tr>`;
+  }).join('');
+  return `<table class="dt" style="margin-top:6px"><thead><tr><th>Where</th><th class="r">SAR</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="xn" style="${TS};color:var(--tx3);margin-top:4px">Order: the 📋 Strategy card's free slots first (one slot = ${plan.slotSize > 0 ? _allocF0(plan.slotSize) + ' SAR — ' : ''}the stock budget ÷ the card's positions), then the sleeves furthest below their targets until the gaps are even — never above a target, never bitcoin above its risk cap${st.cfg.btcMode === 'trend' ? ' or while its trend rule says OUT' : ''}. Invest it promptly: lump sums beat spreading the money out about two-thirds of the time (Vanguard 1976–2022); the ⚖ market risk dial's "buy in stages" is comfort that costs expected return. Advice only — nothing is traded.</div>`;
+}
+let _pv3AllocAmt = null, _pv3AllocSetOpen = false;
+function _pv3AllocAmtGet() {
+  if (_pv3AllocAmt == null) { let v = null; try { v = parseFloat(localStorage.getItem('tasi_alloc_amt')); } catch (e) { v = null; } _pv3AllocAmt = v > 0 ? v : 0; }
+  return _pv3AllocAmt;
+}
+function _pv3AllocPlanRun(v) {
+  const x = parseFloat(v);
+  _pv3AllocAmt = x > 0 ? x : 0;
+  try { if (_pv3AllocAmt > 0) localStorage.setItem('tasi_alloc_amt', String(_pv3AllocAmt)); else localStorage.removeItem('tasi_alloc_amt'); } catch (e) {}
+  const el = document.getElementById('pv3-slv-plan'); if (!el) return;
+  if (!(_pv3AllocAmt > 0)) { el.innerHTML = ''; return; }
+  try { const st = _pv3AllocState(); el.innerHTML = _pv3AllocPlanHTML(st, _pv3AllocPlanFor(st, _pv3AllocAmt)); } catch (e) { console.warn('[Alloc] plan', e); el.textContent = 'Could not plan — try again once prices have loaded.'; }
+}
+// Settings edits (⚙ inside the card). Every change stamps ts (Drive merge: newest wins), saves and redraws.
+function _pv3AllocSet(field, key, value) {
+  if (typeof portfolioV3 === 'undefined' || !portfolioV3) return;
+  const s = _pv3AllocSettings(portfolioV3), K = _ALLOC_SLEEVES.map(x => x.k);
+  if (field === 'target' || field === 'band') {
+    if (!K.includes(key)) return;
+    const box = field === 'target' ? s.targets : s.bands, max = field === 'target' ? 100 : 50;
+    if (value === '' || value == null) box[key] = null;
+    else { const x = parseFloat(value); if (!(Number.isFinite(x) && x >= 0 && x <= max)) { showToast(field === 'target' ? 'Enter a target between 0 and 100 %' : 'Enter a band between 0 and 50 points'); _pv3AllocRefresh(); return; } box[key] = +x.toFixed(2); }
+  } else if (field === 'btcMode') s.btcMode = value === 'trend' ? 'trend' : 'static';
+  else if (field === 'btcRiskCap') { const x = parseFloat(value); if (!(Number.isFinite(x) && x >= 0.1 && x <= 100)) { showToast('Enter a risk cap between 0.1 and 100 %'); _pv3AllocRefresh(); return; } s.btcRiskCap = +x.toFixed(2); }
+  else if (field === 'useCurrent') {
+    const st = _pv3AllocState(); if (!(st.total > 0)) return;
+    const raw = K.map(k => ({ k, x: st.values[k] / st.total * 100 })).filter(e => e.x > 0);
+    const fl = raw.map(e => ({ k: e.k, v: Math.floor(e.x), r: e.x - Math.floor(e.x) }));
+    let rest = 100 - fl.reduce((a, e) => a + e.v, 0);
+    fl.slice().sort((a, b) => b.r - a.r).forEach(e => { if (rest > 0) { e.v++; rest--; } });
+    for (const k of K) s.targets[k] = null;
+    for (const e of fl) s.targets[e.k] = e.v;
+  } else if (field === 'btcCap') {
+    const st = _pv3AllocState(); if (st.capW == null) return;
+    s.targets.btc = +Math.max(0, Math.floor(st.capW * 10) / 10).toFixed(1);
+  } else if (field === 'clear') { if (!confirm('Clear all sleeve targets and bands?')) return; for (const k of K) { s.targets[k] = null; s.bands[k] = null; } }
+  else return;
+  s.ts = Date.now();
+  portfolioV3.alloc = _pv3AllocOut(s);
+  _portV3PersistLS();
+  _pv3AllocRefresh();
+  try { _pv3RadarRefresh(); } catch (e) {}
+}
+// Re-render the two cards in place (keeps the planner amount and the open settings).
+function _pv3AllocRefresh() {
+  for (const [id, fn] of [['pv3-sleeves', _pv3AllocHTML], ['pv3-risk', _pv3RiskHTML]]) {
+    const el = document.getElementById(id); if (!el) continue;
+    const tmp = document.createElement('div'); tmp.innerHTML = fn();
+    const fresh = tmp.firstElementChild; if (fresh) el.replaceWith(fresh);
+  }
+  if (_pv3AllocAmtGet() > 0) _pv3AllocPlanRun(_pv3AllocAmt);
+}
+function _pv3AllocGo() {
+  try { if (document.getElementById('pv3-pane-overview')) _ptabShow('pv3', 'overview'); else showPortfolioPanel('overview'); } catch (e) {}
+  setTimeout(() => { const el = document.getElementById('pv3-sleeves'); if (el) try { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { el.scrollIntoView(); } }, 150);
+}
+// "💵 Next SAR" for the radar once sleeve targets are set: where the planner puts the first riyal.
+function _pv3AllocNextLine() {
+  const st = _pv3AllocState(), plan = _pv3AllocPlanFor(st, 1), L = plan.lines[0];
+  const link = ` <a href="#" onclick="event.preventDefault();_pv3AllocGo()" style="color:var(--acc)">⚖ plan a deposit</a>`;
+  if (!L) return '';
+  if (L.kind === 'slot') return `💵 Next SAR → <b>${escapeHTML(String(L.tk || '').replace('.SR', ''))}${L.name ? ' · ' + escapeHTML(L.name) : ''}</b> — a free 📋 Strategy slot (rank #${L.rank})${link}<span class="xn" style="color:var(--tx3)">From the ⚖ allocation planner: the card's free slots come first, then the sleeves furthest below their targets.</span>`;
+  if (L.kind === 'sleeve') {
+    const r = st.band.rows.find(x => x.k === L.k);
+    const inner = L.split && L.split.length ? 'top up ' + L.split.map(u => escapeHTML(String(u.tk || u.name).replace('.SR', ''))).slice(0, 2).join(', ') : escapeHTML(_pv3AllocWhereIn(st, L.k));
+    return `💵 Next SAR → <b>${escapeHTML(_ALLOC_LBL(L.k))}</b> <span style="color:var(--tx3)">(${inner})</span>${link}<span class="xn" style="color:var(--tx3)">From the ⚖ allocation planner: furthest below its target${r ? ` — now ${_allocP(r.pct)} vs ${_allocP(st.eff[L.k])}` : ''}${L.k === 'gold' ? '; gold is held at a steady share, not timed' : ''}.</span>`;
+  }
+  return `💵 Next SAR → keep it as cash${link}<span class="xn" style="color:var(--tx3)">From the ⚖ allocation planner: ${escapeHTML((L.why || []).map(w => _ALLOC_WHY[w] || w).join('; '))}.</span>`;
+}
+// ⚖ Allocation & rebalancing card (Overview tab).
+function _pv3AllocHTML() {
+  if (typeof portfolioV3 === 'undefined' || !portfolioV3 || !portfolioV3.assets) return '';
+  let st; try { st = _pv3AllocState(); } catch (e) { console.warn('[Alloc]', e); return ''; }
+  if (!(st.total > 0)) return '';
+  const cfg = st.cfg, TS = 'font-family:var(--mono);font-size:9.5px;line-height:1.55';
+  const fmtK = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : _allocF0(v);
+  const btcRow = st.band.rows.find(r => r.k === 'btc');
+  const rows = st.band.rows.map(r => {
+    const s = _ALLOC_SLEEVES.find(x => x.k === r.k), n = (st.holds[r.k] || []).length;
+    let tgt = '—', tsub = cfg.targets[r.k] == null && r.k !== 'btc' ? 'no target' : '';
+    if (r.target != null) { tgt = _allocP(r.target); tsub = `band ${_allocRange(r.lo, r.hi)}${r.custom ? ' (yours)' : ''}`; }
+    if (r.k === 'btc') {
+      if (st.capped) tsub = `risk cap (yours ${_allocP(cfg.targets.btc)})` + (tsub ? ' · ' + tsub : '');
+      else if (cfg.targets.btc == null && st.capW != null) tsub = `risk cap → max ≈ ${_allocP(st.capW)}`;
+      if (cfg.btcMode === 'trend' && st.blocked.btc === 'out') tsub = 'trend OUT → hold none';
+    }
+    let act;
+    // a trade under 0.25 % of the portfolio (or 100 SAR) is not worth its fee — say so, steer the next deposit instead
+    const tiny = Math.abs(r.trade) < Math.max(100, st.total * 0.0025);
+    const SUB = '<span class="sub" style="white-space:normal">';
+    if (r.status === 'in') act = `<span style="color:var(--green)">✓ inside</span>${SUB}no trade</span>`;
+    else if (r.status === 'below') act = `<span style="color:var(--blue)">Buy ≈ ${fmtK(r.trade)}</span>${SUB}${tiny ? 'tiny — use new money' : `to ${_allocP(r.edge)}, the band edge`}</span>`;
+    else if (r.status === 'above') act = `<span style="color:var(--amb)">Sell ≈ ${fmtK(-r.trade)}</span>${SUB}${tiny ? 'tiny — not worth a trade' : `to ${_allocP(r.edge)}, the band edge`}</span>`;
+    else act = r.k === 'btc' && st.capW != null && r.pct > st.capW + 1e-9 ? `<span style="color:var(--amb)">above its risk cap</span>${SUB}≈ ${_allocP(st.capW)} = ${_allocP(cfg.btcRiskCap)} of risk</span>` : `<span style="color:var(--tx3)">—</span>`;
+    const note = r.k === 'gold' ? 'steady share — no timing' : n ? `${n} holding${n === 1 ? '' : 's'}` : 'none held';
+    return `<tr><td><span style="white-space:nowrap"><span style="color:${s.col}">●</span> ${escapeHTML(s.label)}</span><span class="sub">${note}</span></td><td class="r">${_allocP(r.pct)}<span class="sub">${fmtK(r.value)}</span></td><td class="r">${tgt}<span class="sub" style="white-space:normal">${tsub}</span></td><td class="r">${act}</td></tr>`;
+  }).join('');
+  const tinyT = r => Math.abs(r.trade) < Math.max(100, st.total * 0.0025);
+  const out = st.band.outside.filter(r => !tinyT(r)), nTiny = st.band.outside.length - out.length;
+  let verdict;
+  if (!st.hasTargets) verdict = `<span style="color:var(--tx2)">Set a target % for each sleeve (⚙ below) — the card then checks the bands and plans your deposits.</span>`;
+  else if (!out.length) verdict = `<span style="color:var(--green)">✓ Every sleeve with a target is inside its band — no trade needed.</span>${nTiny ? `<span style="color:var(--tx3)"> (${nTiny} just past an edge by a tiny amount — let the next deposit fix it.)</span>` : ''}`;
+  else {
+    const sells = out.filter(r => r.status === 'above').reduce((a, r) => a - r.trade, 0);
+    verdict = `<span style="color:var(--amb)">⚖ ${out.length} sleeve${out.length === 1 ? '' : 's'} outside the band: ${out.map(r => `${r.status === 'above' ? 'sell' : 'buy'} ${escapeHTML(_ALLOC_LBL(r.k))} ≈ ${fmtK(Math.abs(r.trade))} SAR`).join(', ')}</span>${sells > 0 ? ` <a href="#" onclick="event.preventDefault();var i=document.getElementById('pv3-slv-amt');if(i){i.value=${Math.round(sells)};_pv3AllocPlanRun(${Math.round(sells)})}" style="color:var(--acc)">plan the ${fmtK(sells)} SAR from the sale${out.filter(r => r.status === 'above').length > 1 ? 's' : ''}</a>` : ''}`;
+  }
+  // bitcoin line (trend mode / cap)
+  let btcLine = '';
+  if (cfg.btcMode === 'trend' || (btcRow && (btcRow.value > 0 || btcRow.target != null))) {
+    const T = st.btc;
+    const since = T && T.since ? ' since ' + new Date(T.since).toISOString().slice(0, 10) : '';
+    const state = cfg.btcMode === 'trend'
+      ? (T && T.in === true ? `<b style="color:var(--green)">IN</b>${since} — above its 200-day average and the cloud` : T && T.in === false ? `<b style="color:var(--amb)">OUT</b>${since} — ${T.trend && T.trend.above ? 'above its 200-day average but below the cloud' : T.cloud && T.cloud.above ? 'above the cloud but below its 200-day average' : 'below its 200-day average and the cloud'}: no new bitcoin${btcRow && btcRow.value > 0 ? ', the rule holds none' : ''}` : 'no trend reading yet — no new bitcoin until there is one')
+      : 'static — a fixed target with a band (no timing)';
+    btcLine = `<div style="${TS};color:var(--tx2);margin-top:6px;overflow-wrap:anywhere">₿ Bitcoin rule: ${state}${st.capW != null ? ` · risk cap ${_allocP(cfg.btcRiskCap)} of portfolio risk → at most ≈ <b>${_allocP(st.capW)}</b> of the portfolio` : ''}.</div>${cfg.btcMode === 'trend' ? `<div class="xn2" style="${TS};color:var(--tx3)">${escapeHTML(_ALLOC_BTC_EVIDENCE)}. In trend mode the cap is only a ceiling; never band-rebalance into bitcoin while the rule says OUT.${T && T.etf ? ` (Read from ${escapeHTML(T.etf)}'s own closes — bitcoin's history is not in the market data.)` : ''}</div>` : ''}`;
+  }
+  // targets sum
+  const tsum = _ALLOC_SLEEVES.reduce((a, s) => a + (cfg.targets[s.k] || 0), 0);
+  const sumTxt = st.hasTargets && Math.abs(tsum - 100) > 0.01 ? `<div style="${TS};color:var(--amb);margin-top:4px">Targets add up to ${_allocP(tsum)}${tsum < 100 ? ` — the other ${_allocP(100 - tsum)} has no target and is left wherever it is` : ' — more than 100 %; lower one of them'}.</div>` : '';
+  // settings
+  const inp = (field, k, val, ph, max) => `<input type="number" inputmode="decimal" step="0.5" min="0" max="${max}" value="${val != null ? escapeHTML(String(val)) : ''}" placeholder="${escapeHTML(ph)}" aria-label="${field === 'target' ? 'Target' : 'Band'} ${escapeHTML(_ALLOC_LBL(k))}" onchange="_pv3AllocSet('${field}',${_jsArg(k)},this.value)" style="${_PV3_INP};width:62px;padding:4px 6px;font-size:10px;text-align:right">`;
+  const setRows = _ALLOC_SLEEVES.map(s => {
+    const t = cfg.targets[s.k], auto = _allocBand(t, null);
+    return `<tr><td>${escapeHTML(s.label)}<span class="sub">now ${_allocP(st.total > 0 ? st.values[s.k] / st.total * 100 : 0)}</span></td><td class="r">${inp('target', s.k, t, '—', 100)}</td><td class="r">${inp('band', s.k, cfg.bands[s.k], auto ? '±' + (+auto.half.toFixed(2)) : 'rule', 50)}</td></tr>`;
+  }).join('');
+  const BTN = 'font-family:var(--mono);font-size:9.5px;padding:5px 10px;border-radius:4px;cursor:pointer;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)';
+  const settings = `<details id="pv3-slv-set" ${_pv3AllocSetOpen ? 'open' : ''} ontoggle="_pv3AllocSetOpen=this.open" style="margin-top:8px;border-top:1px solid var(--b1);padding-top:6px">
+      <summary style="${TS};color:var(--tx2);cursor:pointer;list-style:none">⚙ Targets, bands &amp; bitcoin rule ›</summary>
+      <table class="dt" style="margin-top:6px"><thead><tr><th>Sleeve</th><th class="r">Target %</th><th class="r">Band ± pts</th></tr></thead><tbody>${setRows}</tbody></table>
+      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px">Empty band = the 5/25 rule (shown greyed): ±5 points for a target of 20 % or more, ±25 % of the target below that. Empty target = not checked. A target of 0 means "hold none".</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button onclick="_pv3AllocSet('useCurrent')" style="${BTN}">Use today's split</button>${st.capW != null ? `<button onclick="_pv3AllocSet('btcCap')" style="${BTN}">Bitcoin target = cap weight (≈ ${_allocP(st.capW)})</button>` : ''}<button onclick="_pv3AllocSet('clear')" style="${BTN}">Clear</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <label style="${TS};color:var(--tx2)">₿ Bitcoin <select onchange="_pv3AllocSet('btcMode',null,this.value)" style="${_PV3_INP};width:auto;padding:4px 6px;font-size:10px"><option value="static"${cfg.btcMode === 'static' ? ' selected' : ''}>static — fixed target + band</option><option value="trend"${cfg.btcMode === 'trend' ? ' selected' : ''}>trend — 200-day + cloud decides in / out</option></select></label>
+        <label style="${TS};color:var(--tx2)">risk cap <input type="number" inputmode="decimal" step="0.5" min="0.1" max="100" value="${escapeHTML(String(cfg.btcRiskCap))}" onchange="_pv3AllocSet('btcRiskCap',null,this.value)" style="${_PV3_INP};width:56px;padding:4px 6px;font-size:10px;text-align:right"> % of risk</label>
+      </div>
+      <div class="xn2" style="${TS};color:var(--tx3);margin-top:4px">Bitcoin is sized by its share of the portfolio's RISK, not by a copied weight: BlackRock's 1–2 % describes a stock-and-bond portfolio (2 % ≈ 5 % of its risk); in an all-equity Saudi portfolio the same weight is a different share of risk, so the card turns your cap into a weight from the last two years of weekly prices (🧩 Risk share on the Performance tab). Static: a fixed target with a band (capped at that weight). Trend: the 200-day + cloud rule decides in or out and the cap is only a ceiling — ${escapeHTML(_ALLOC_BTC_EVIDENCE)}. Gold has no timing rule (0 of 17 tested rules beat holding it since 2002) — keep a steady share. Saved with your portfolio (Google Drive too).</div>
+    </details>`;
+  const amt = _pv3AllocAmtGet();
+  return `<div id="pv3-sleeves" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--acc)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+      <span class="mil" style="margin:0;color:var(--acc)">⚖ Allocation &amp; rebalancing</span>
+      <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">check monthly · trade only outside the band</span>
+    </div>
+    <div style="${TS};color:var(--tx);overflow-wrap:anywhere">${verdict}</div>${sumTxt}
+    <div style="overflow-x:auto;margin-top:6px"><table class="dt"><thead><tr><th>Sleeve</th><th class="r">Now</th><th class="r">Target</th><th class="r">Action</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${btcLine}
+    <div class="xn" style="${TS};color:var(--tx3);margin-top:4px">A sleeve outside its band is traded back to the band <b>edge</b>, not to the target, and only then: Vanguard found a band rebalanced to its edge added about 0.15–0.22 %/yr and cut rebalancing costs by 70–80 % compared with trading back to target; checking monthly vs yearly made no material difference. Amounts assume the money stays in the portfolio (a sale pays for the buys). Saudi stocks inside the sleeve follow the 📋 Strategy card's equal slots.</div>
+    <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--b1)">
+      <div style="${TS};color:var(--tx2);display:flex;gap:6px;align-items:center;flex-wrap:wrap">💵 <b>New money</b> — where does a deposit go?
+        <span style="display:inline-flex;gap:4px;align-items:center"><input id="pv3-slv-amt" type="number" inputmode="decimal" min="0" step="any" value="${amt > 0 ? escapeHTML(String(amt)) : ''}" placeholder="SAR" aria-label="Deposit amount in SAR" onkeydown="if(event.key==='Enter')_pv3AllocPlanRun(this.value)" style="${_PV3_INP};width:96px;padding:4px 6px;font-size:10px;text-align:right">
+        <button onclick="_pv3AllocPlanRun(document.getElementById('pv3-slv-amt').value)" style="${BTN};color:var(--acc);border-color:var(--acc)">Plan</button></span></div>
+      <div id="pv3-slv-plan">${amt > 0 ? (() => { try { return _pv3AllocPlanHTML(st, _pv3AllocPlanFor(st, amt)); } catch (e) { return ''; } })() : ''}</div>
+    </div>
+    ${settings}
+  </div>`;
+}
+// 🧩 Risk share & diversification card (Performance tab).
+function _pv3RiskHTML() {
+  if (typeof portfolioV3 === 'undefined' || !portfolioV3 || !portfolioV3.assets) return '';
+  let st; try { st = _pv3AllocState(); } catch (e) { return ''; }
+  if (!(st.total > 0)) return '';
+  const TS = 'font-family:var(--mono);font-size:9.5px;line-height:1.55', R = st.risk;
+  const head = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="mil" style="margin:0;color:var(--blue)">🧩 Risk share &amp; diversification</span><span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">weekly prices · 2 years · by sleeve</span></div>`;
+  const notesHtml = R && R.notes && R.notes.length ? `<div class="xn2" style="${TS};color:var(--amb);margin-top:4px">${R.notes.map(escapeHTML).join('; ')}.</div>` : '';
+  if (!R || !R.keys || !R.keys.length) return `<div id="pv3-risk" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">${head}<div style="${TS};color:var(--tx3)">Risk shares need two years of weekly prices for your holdings — they appear once the market data has loaded.</div>${notesHtml}</div>`;
+  const idx = R.keys.map((k, i) => i).filter(i => R.w[i] > 0 || R.keys[i] === 'btc');
+  const pct = x => x == null ? '—' : _allocP(Math.abs(x) < 5e-4 ? 0 : x * 100);
+  const flat = i => !(R.vol[i] >= 0.005);   // < 0.5 %/yr: cash-like — a correlation would be noise
+  const bar = x => x == null ? '' : `<span style="display:inline-block;vertical-align:middle;width:44px;height:6px;background:var(--bg2);border-radius:3px;overflow:hidden;margin-left:4px"><span style="display:block;height:100%;width:${Math.max(0, Math.min(100, x * 100)).toFixed(0)}%;background:var(--blue)"></span></span>`;
+  const rows = idx.map(i => {
+    const k = R.keys[i], s = _ALLOC_SLEEVES.find(x => x.k === k);
+    return `<tr><td><span style="color:${s.col}">●</span> ${escapeHTML(s.label)}${R.w[i] > 0 ? '' : '<span class="sub">not held — for the cap</span>'}</td><td class="r">${pct(R.w[i])}</td><td class="r">${flat(i) ? '≈ 0 <span class="sub">cash-like</span>' : pct(R.vol[i])}</td><td class="r"><b>${pct(R.rc[i])}</b><span class="dk">${bar(R.rc[i])}</span></td></tr>`;
+  }).join('');
+  // reading
+  const held = idx.filter(i => R.w[i] > 0 && R.rc[i] != null);
+  let top = held[0]; for (const i of held) if (R.rc[i] > R.rc[top]) top = i;
+  let reading = '';
+  if (R.nEff != null && top != null) {
+    const n = R.nEff, tl = _ALLOC_LBL(R.keys[top]), tp = pct(R.rc[top]);
+    reading = held.length === 1 ? `One sleeve — ${escapeHTML(tl)} — carries all the risk: <b>1</b> independent bet.`
+      : R.rc[top] >= 0.85 ? `About <b>${n.toFixed(1)}</b> independent bet${n.toFixed(1) === '1.0' ? '' : 's'} — ${escapeHTML(tl)}: ${tp} of the risk; the other sleeves barely change how the portfolio moves.`
+      : n < 2 ? `About <b>${n.toFixed(1)}</b> independent bets — ${escapeHTML(tl)}: ${tp} of the risk.`
+      : `About <b>${n.toFixed(1)}</b> independent bets — the risk is spread over ${held.filter(i => R.rc[i] >= 0.1).length} sleeves.`;
+  }
+  // bitcoin
+  const iB = R.keys.indexOf('btc');
+  let btc = '';
+  if (iB >= 0) {
+    const c = R.btcCap;
+    btc = `<div style="${TS};color:var(--tx2);margin-top:6px;overflow-wrap:anywhere">₿ Bitcoin: ${R.w[iB] > 0 ? `${pct(R.w[iB])} of the value = <b>${pct(R.rc[iB])}</b> of the risk` : 'not held'}${c ? ` · a cap of ${_allocP(st.cfg.btcRiskCap)} of the risk allows at most <b>≈ ${pct(c.w)}</b> of the portfolio` : ''}${R.vol[iB] > 0 ? ` (bitcoin moves ≈ ${pct(R.vol[iB])} a year${R.keys.indexOf('stocks') >= 0 && R.corr[iB][R.keys.indexOf('stocks')] != null ? `, correlation with your Saudi stocks ${R.corr[iB][R.keys.indexOf('stocks')].toFixed(2)}` : ''})` : ''}.</div>`;
+  }
+  // correlation matrix
+  let corr = '';
+  const mx = idx.filter(i => !flat(i));   // cash-like sleeves do not move — nothing to correlate
+  if (mx.length >= 2) {
+    const cc = x => x == null ? 'var(--tx3)' : x >= 0.7 ? 'var(--red)' : x >= 0.4 ? 'var(--amb)' : x <= 0.1 ? 'var(--green)' : 'var(--tx2)';
+    corr = `<div class="pv3-tsub" style="margin-top:10px">Correlation of weekly returns</div><div style="overflow-x:auto"><table class="dt"><thead><tr><th></th>${mx.map(i => `<th class="r">${escapeHTML(_ALLOC_SHORT(R.keys[i]))}</th>`).join('')}</tr></thead><tbody>${mx.map(i => `<tr><td>${escapeHTML(_ALLOC_SHORT(R.keys[i]))}</td>${mx.map(j => { const x = i === j ? 1 : R.corr[i][j]; return `<td class="r" style="color:${i === j ? 'var(--tx3)' : cc(x)}">${x == null ? '—' : x.toFixed(2)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+  const from = new Date(R.from * 864e5).toISOString().slice(0, 10), to = new Date(R.to * 864e5).toISOString().slice(0, 10);
+  const exTxt = (R.excluded || []).length ? ` Left out: ${R.excluded.map(e => escapeHTML(_ALLOC_LBL(e.k)) + (e.why === 'stale' ? ' (prices out of date)' : ` (only ${e.weeks != null ? e.weeks + ' weeks' : 'a short history'} of prices)`)).join(', ')}.` : '';
+  return `<div id="pv3-risk" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">${head}
+    ${reading ? `<div style="${TS};color:var(--tx)">${reading}</div>` : ''}
+    <div style="overflow-x:auto;margin-top:6px"><table class="dt"><thead><tr><th>Sleeve</th><th class="r">Weight</th><th class="r">Volatility</th><th class="r">Share of risk</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td><b>Portfolio</b></td><td class="r">100%</td><td class="r"><b>${pct(R.portVol)}</b></td><td class="r">100%</td></tr></tfoot></table></div>
+    ${btc}${corr}${notesHtml}
+    <div class="xn" style="${TS};color:var(--tx3);margin-top:6px">Share of risk = how much of the portfolio's ups and downs each sleeve causes: its weight × its volatility × how it moves with the rest (risk contribution w·(Σw) ÷ wᵀΣw, from ${R.n} weekly returns ${from} → ${to}, Thursday closes — the one day the Saudi, US and 7-day bitcoin calendars share). Independent bets = 1 ÷ the sum of the squared risk shares. Professional multi-asset managers aim for 10–15 uncorrelated return streams; a portfolio of Saudi stocks is ONE bet however many stocks it holds, and sleeves with a low correlation to it (gold, global ETFs) add the most diversification per riyal. Saudi stocks = your current stock weights on their dividend-adjusted closes; gold = COMEX futures; bitcoin = bitcoin itself; funds = their own prices, cash-like funds count as zero risk.${exTxt} Past correlations change — information, not a forecast.</div>
+  </div>`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -4843,7 +5566,7 @@ function _pv3AssetBtLine(res, styleT) {
   const p = x => _atPct(x, 1), dd = x => '−' + Math.round(x * 100) + '%';
   const v = a.verdict || {}, col = { good: 'var(--green)', mixed: 'var(--amb)', risk: 'var(--blue)', none: 'var(--red)' }[v.tone] || 'var(--tx2)';
   const fee = k === 'btc' && a.etf ? ` (bitcoin itself; ${escapeHTML(a.etf.ticker)} ≈ ${(a.etf.fee * 100).toFixed(2)}%/yr less)` : '';
-  return `<div style="${styleT || ''};color:var(--tx2);margin-top:6px;padding:6px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2);overflow-wrap:anywhere">🧪 Timing-rule backtest ${escapeHTML(String(a.from).slice(0, 4))}–${escapeHTML(String(a.to).slice(0, 4))}${fee}: buying at score ≥ ${a.params?.threshold || 60}, cash otherwise → <b>${p(Tm.cagr)}/yr</b> vs buy-and-hold <b>${p(H.cagr)}/yr</b>, max drawdown ${dd(Tm.maxDD)} vs ${dd(H.maxDD)} (invested ${Math.round((Tm.invested || 0) * 100)}% of months).${v.short ? ` Verdict: <span style="color:${col}">${escapeHTML(v.short)}</span>.` : ''}${v.tone === 'none' ? `<br><b>No timing evidence</b> — treat ${k === 'gold' ? 'gold' : 'it'} as a steady share of the portfolio you choose in advance (rebalance about once a year) rather than buying and selling on this score; the score shows how stretched the price is, not when to act.` : ''} ${(() => { const D = _pv3DcaCompare(a.curve); if (!D) return '';
+  return `<div style="${styleT || ''};color:var(--tx2);margin-top:6px;padding:6px 8px;border:1px solid var(--b1);border-radius:5px;background:var(--bg2);overflow-wrap:anywhere">🧪 Timing-rule backtest ${escapeHTML(String(a.from).slice(0, 4))}–${escapeHTML(String(a.to).slice(0, 4))}${fee}: buying at score ≥ ${a.params?.threshold || 60}, cash otherwise → <b>${p(Tm.cagr)}/yr</b> vs buy-and-hold <b>${p(H.cagr)}/yr</b>, max drawdown ${dd(Tm.maxDD)} vs ${dd(H.maxDD)} (invested ${Math.round((Tm.invested || 0) * 100)}% of months).${v.short ? ` Verdict: <span style="color:${col}">${escapeHTML(v.short)}</span>.` : ''}${v.tone === 'none' ? `<br><b>No timing evidence</b> — treat ${k === 'gold' ? 'gold' : 'it'} as a steady share of the portfolio you choose in advance (⚖ Allocation: rebalance only when it leaves its band) rather than buying and selling on this score; the score shows how stretched the price is, not when to act.` : ''} ${(() => { const D = _pv3DcaCompare(a.curve); if (!D) return '';
     const best = [['monthly buying', D.dca], ['buying only at signals', D.signal], ['buying more when the score is high', D.tilted]].sort((x, y) => y[1].mult - x[1].mult)[0];
     const m = x => x.mult.toFixed(2) + '×';
     return `<br>💵 <b>Monthly buying vs waiting for signals</b> (same money, ${D.months} months): every month ${m(D.dca)} the money in (${p(D.dca.irr)}/yr) · only at score ≥ 60 ${m(D.signal)} (${p(D.signal.irr)}/yr) · more when the score is high ${m(D.tilted)} (${p(D.tilted.irr)}/yr). Best here: <b>${best[0]}</b>${Math.abs(D.signal.mult - D.dca.mult) / D.dca.mult < 0.05 ? ' — but the gap is small' : ''}.`; })()} <a href="#" onclick="event.preventDefault();showBacktestPanel('assets')" style="color:var(--acc)">Details</a></div>`;
@@ -4917,6 +5640,15 @@ function _pv3RadarHTML() {
   if (strat && strat.buys && strat.buys.length && (!rk.next || rk.next.kind === 'stock')) {
     const b = strat.buys[0], tk = String(b.tk || '').replace('.SR', ''), nmB = (b.d && b.d.name) || '';
     nextLine += `${nextLine ? '<br>' : ''}💵 For Saudi stocks the 📋 Strategy card comes first: <b>${strat.free} free slot${strat.free === 1 ? '' : 's'}</b> — a new position in <b>${escapeHTML(tk)}${nmB ? ' · ' + escapeHTML(nmB) : ''}</b> (rank #${b.rank}) before adding to a stock you already hold.`;
+  }
+  // Once sleeve targets are set (⚖ Allocation, Overview tab) the ONE answer is the allocation planner's first riyal —
+  // card slots first, then the sleeve furthest below its target (gold at a steady share, never timed) — so the radar
+  // and the planner can never disagree. Without targets: the buy-timing pick above + a pointer to the planner.
+  if (items.length) {
+    try {
+      if (_pv3AllocHasTargets()) { const nl = _pv3AllocNextLine(); if (nl) nextLine = nl; }
+      else if (nextLine) nextLine += `<span class="xn" style="color:var(--tx3)">To split new money by asset class (stocks, gold, bitcoin, funds), set sleeve targets in <a href="#" onclick="event.preventDefault();_pv3AllocGo()" style="color:var(--acc)">⚖ Allocation</a> (Overview tab) — this line then follows that plan.</span>`;
+    } catch (e) { console.warn('[Alloc] next SAR', e); }
   }
   const stratLine = it => {
     if (it.kind !== 'stock' || !strat) return '';
@@ -5016,18 +5748,25 @@ function _pv3RadarDataSig() {
 // One timer for the radar AND the 📋 Strategy card: the radar re-renders when its own inputs or the
 // strategy statuses it shows change; the Strategy card when the ranks / holdings / backtest / its
 // settings change (_pv3StratSig). Stops when neither card is on screen.
+let _pv3AllocSigLast = '';
+function _pv3AllocWatchSig(ss) { return (typeof _snapshotData !== 'undefined' && _snapshotData ? _snapshotData.generated || 1 : 0) + '|' + ss; }
 function _pv3RadarWatch() {
   _pv3RadarSig = _pv3RadarDataSig();
   try { _pv3StratSigLast = _pv3StratSig(); } catch (e) {}
+  _pv3AllocSigLast = _pv3AllocWatchSig(_pv3StratSigLast);
   if (_pv3RadarTimer) return;
   _pv3RadarTimer = setInterval(() => {
     const hasR = !!document.getElementById('pv3-radar'), hasS = !!document.getElementById('pv3-strategy');
-    if (!hasR && !hasS) { clearInterval(_pv3RadarTimer); _pv3RadarTimer = null; return; }
+    const hasA = !!(document.getElementById('pv3-sleeves') || document.getElementById('pv3-risk'));
+    if (!hasR && !hasS && !hasA) { clearInterval(_pv3RadarTimer); _pv3RadarTimer = null; return; }
     let ss = _pv3StratSigLast; try { ss = _pv3StratSig(); } catch (e) {}
     const stratChanged = ss !== _pv3StratSigLast;
     if (hasR && (stratChanged || _pv3RadarDataSig() !== _pv3RadarSig)) { try { _pv3RadarRefresh(); } catch (e) { console.warn('[Radar] refresh', e); } }
     if (hasS && stratChanged) { try { _pv3StrategyRefresh(); } catch (e) { console.warn('[Strategy] refresh', e); } }
     _pv3StratSigLast = ss;
+    // ⚖ / 🧩 cards: redraw when the market data or the card's picks change — not while you are typing in them
+    const as = _pv3AllocWatchSig(ss), box = document.getElementById('pv3-sleeves');
+    if (hasA && as !== _pv3AllocSigLast && !(box && box.contains(document.activeElement))) { _pv3AllocSigLast = as; try { _pv3AllocRefresh(); } catch (e) { console.warn('[Alloc] refresh', e); } }
   }, 4000);
 }
 // The backtest loader (or anything else) can push an immediate refresh.
@@ -9157,6 +9896,8 @@ function renderPortfolioV3HTML() {
       ${fxFlag?`<div style="font-family:var(--mono);font-size:9px;color:var(--amb)" title="USD-denominated assets as % of portfolio. You bear currency risk on this portion.">⚠ FX ${conc.fxPct.toFixed(1)}% USD</div>`:`<div style="font-family:var(--mono);font-size:9px;color:var(--tx3)">FX exposure ${conc.fxPct.toFixed(1)}% USD</div>`}
     </div>`;
   }
+  // ⚖ Allocation & rebalancing — sleeve targets, bands, the new-money planner (risk shares: Performance tab)
+  try { P.overview += _pv3AllocHTML(); } catch (e) { console.warn('[Alloc]', e); }
 
   // ── INCOME: dividend calendar (shown below the income chart) ──
   let incCal = '';
@@ -9197,6 +9938,8 @@ function renderPortfolioV3HTML() {
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">📊 Annualized Return by Asset (CAGR)</span><button onclick="_portV3ExpandChart('apr')" class="pv3-xbtn" aria-label="Enlarge CAGR chart">⛶</button></div><div id="pv3-apr-mode" style="margin-bottom:6px">${_pv3CagrModeHTML(false)}</div><div style="height:170px;position:relative"><canvas id="pv3-apr"></canvas></div><div class="pv3-cnote xn" id="pv3-apr-note">${_pv3CagrNote(false)}</div></div>
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Total Return by Asset (since first buy)</span><button onclick="_portV3ExpandChart('tr')" class="pv3-xbtn" aria-label="Enlarge total return chart">⛶</button></div><div id="pv3-tr-mode" style="margin-bottom:6px">${_pv3TrModeHTML(false)}</div><div style="height:170px;position:relative"><canvas id="pv3-tr"></canvas></div><div class="pv3-cnote xn" id="pv3-tr-note"></div></div>
   </div>`;
+  // 🧩 Risk share & diversification — sleeves' share of risk, bitcoin's cap weight, correlations, independent bets
+  try { P.perf += _pv3RiskHTML(); } catch (e) { console.warn('[Risk]', e); }
   P.income += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px">
     <div class="mi" style="padding:10px;grid-column:1/-1"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span class="mil">💰 Dividend Income / Year</span><button onclick="_portV3ExpandChart('divyear')" class="pv3-xbtn" aria-label="Enlarge dividend chart">⛶</button></div>${_pv3IncomeStripHTML(inc)}<div style="height:${inc.years.length?170:40}px">${inc.years.length?'<canvas id="pv3-divyear"></canvas>':'<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);padding-top:12px">No dividends recorded yet.</div>'}</div></div>
   </div>`;
