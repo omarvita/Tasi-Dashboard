@@ -68,7 +68,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',
   '_btFixSplitDivs', '_btSimulate', '_btHoldPick', '_btHoldPickGate', '_btAbove200', '_btAboveCloud', '_trend200Of', '_trend200', '_cloudOf', '_cloud', '_cloudLines', '_btPctRanks', '_btBlendOrder', '_btMomCombinedOrder', '_btHalfStats', '_btDiffT',
-  '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun',
+  '_btLabVerdict', '_btICSeries', '_btSpearmanBrute', '_btLabRun', '_btGv', '_btGuruOrder', '_btGuruHold', '_btTVPick', '_btTasiAbove200At',
   '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_momPresetWeights', '_parseScoreWeights',
   '_btOrderByWeights', '_btLabMomW', '_btCheckMomentum',
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
@@ -643,6 +643,67 @@ const DAY = 864e5;
   const V3 = Object.fromEntries(L3.variants.map(v => [v.id, v]));
   eq([V3.hold65t200Cap3.avgHoldings, V3.hold65t200Cap3.avgInvested], [3, 0.3], 'one sector only → 3 positions, 70% waits in cash');
   eq(V3.hold65t200.cagr, V.hold65t200.cagr, 'the card rule itself ignores sectors');
+}
+// ════════ _btLabRun — guru (fund-manager) rows: permanent, information only, cash until their data exists ════════
+{
+  // 14 months, 30 stocks (k ≥ 25 Nomu); Combined = 100 − 2k; guru figures from month 3 on (none before)
+  const P = 14, recs = [];
+  const gOf = (k, i) => i < 3 ? null : { fin: k % 5 === 0 ? 1 : 0, evy: 0.02 * (k % 7) + 0.01, roc: 0.3 - 0.01 * k, shy: 0.1 - 0.003 * k, npy: 0.05 - 0.001 * k, vol: 0.2 + 0.01 * k, ret6: 0.01 * ((k * 7) % 11) - 0.03, rs12: 0.02 * (k % 9),
+    ey: 0.1 - 0.002 * k, bp: 0.5 + 0.01 * k, sp: 1 - 0.01 * k, ebitdaEv: 0.1, ocfp: 0.05 + 0.001 * k, vcN: 6, grN: k % 3 === 0 ? 5 : 2, grAv: 7, pePb: 10 + k, cs: k % 4 === 0 ? 1 : 0, csAv: 4 };
+  for (let i = 0; i < P; i++) recs.push({ j: i, day: 19000 + i * 30, rows: [], ranked: Array.from({ length: 30 }, (_, k) => ({ k, c: 100 - 2 * k, f: { mom12_1: 0.01 * k, above200: k % 2 ? 1 : 0 }, g: gOf(k, i), comps: [100 - 2 * k, 50, 100 - 2 * k, 50, null] })) });
+  const pret = (k, i) => 0.01 * (k % 5) - 0.01;
+  const days = recs.map(r => r.day).concat([19000 + P * 30]);
+  const ew = recs.map((r, i) => r.ranked.reduce((a, x) => a + pret(x.k, i), 0) / 30);
+  const base = { recs, P, pret, curveDays: days, years: (days[P] - days[0]) / 365.25, nComplete: P, ewRets: ew, tasiRets: ew.map(() => 0), costPerSide: 0.00155,
+    curW: [0.3, 0.2, 0.35, 0.15, 0], isNomuK: k => k >= 25, iso: d => new Date(d * DAY).toISOString().slice(0, 10), tk: Array.from({ length: 30 }, (_, k) => 'S' + k), splitISO: null, minN: 20 };
+  const L = G('_btLabRun')(Object.assign({}, base, { tasiUp: rec => rec.j % 2 === 0 }));
+  const V = Object.fromEntries(L.variants.map(v => [v.id, v]));
+  const ids = ['guruAcq', 'guruMagic', 'guruTV', 'guruShy', 'guruCons', 'guruGraham', 'guruCanslim', 'tvCard', 'tvCardMain'];
+  ok(ids.every(id => V[id] && V[id].group === 'guru'), 'the seven guru rows + the two Trending Value card rows are always in the lab (group guru)');
+  ok(ids.slice(0, 7).every(id => !V[id].hindsight) && V.tvCard.hindsight && V.tvCardMain.hindsight, 'guru rows are published rules (not hindsight); the card rows carry the 200-day check (hindsight)');
+  ok(L.variants.filter(v => v.group === 'main').every(v => !/^guru|^tvCard/.test(v.id)), 'guru rows are never re-added as hindsight "best Main" picks');
+  eq(L.variants.filter(v => v.group === 'main').length, 2, '… the two best-second-half Main picks still come from the other rules');
+  const iso3 = base.iso(recs[3].day);
+  ok(ids.every(id => V[id].from === iso3), 'each row starts in the first month where half of the stocks have its figures (month 4 here)');
+  ok(ids.every(id => V[id].curve.slice(0, 4).every(x => x === 1)), '… and waits in cash before that');
+  const yF = (days[P] - days[3]) / 365.25;
+  eq(V.guruShy.cagrFrom, Math.round((Math.pow(V.guruShy.curve[P] / V.guruShy.curve[3], 1 / yF) - 1) * 1e4) / 1e4, 'cagrFrom = yearly return from the first month with data');
+  // Shareholder yield: Main only, top 10 by SHY (= lowest k), kept while in the top 25 → the 10 stocks 0..9
+  const main = i => Object.assign({}, recs[i], { ranked: recs[i].ranked.filter(r => r.k < 25) });
+  const sim = pick => G('_btSimulate')(P, main, pret, pick, 1, 0.00155);
+  const cg = s => Math.round(G('_btSeriesStats')(s.rets, base.years, P).cagr * 1e4) / 1e4;
+  eq(V.guruShy.cagr, cg(sim(rec => rec.j < 3 ? new Map() : new Map(Array.from({ length: 10 }, (_, k) => [k, 0.1])))), 'Shareholder yield = the 10 highest SHY, slots of 1/10, cash before its data');
+  // Acquirer's Multiple: non-financials only (k % 5 ≠ 0), highest EVY
+  const acqTop = rec => rec.ranked.filter(r => r.k < 25 && r.k % 5 !== 0).sort((a, b) => (b.g.evy - a.g.evy) || (a.k - b.k)).slice(0, 10).map(r => r.k);
+  eq(V.guruAcq.cagr, cg(sim((rec, w) => rec.j < 3 ? new Map() : G('_btHoldPickGate')(G('_btGuruOrder')(rec.ranked.filter(r => r.g.fin === 0), r => r.g.evy), w, 10, 25, -Infinity, null, null, 0))), "Acquirer's Multiple = hold-while-top-25 on EVY among non-financials");
+  ok(acqTop(recs[5]).every(k => k % 5 !== 0) && acqTop(recs[5]).length === 10, '… never a financial (fin = 1)');
+  // CAN SLIM: cash in months when TASI is not above its 200-day average
+  const Lno = G('_btLabRun')(base);   // no TASI reading at all → always cash
+  eq([Lno.variants.find(v => v.id === 'guruCanslim').avgInvested, Lno.variants.find(v => v.id === 'guruCanslim').cagr], [0, 0], 'CAN SLIM without a TASI reading → never invested');
+  ok(V.guruCanslim.avgInvested > 0 && V.guruCanslim.avgInvested < 0.6, 'CAN SLIM invested only in the months TASI is above its 200-day average (every other month here)');
+  ok(L.notes.some(n => /Fund-manager rules/.test(n) && /Never used by the score/.test(n)), 'notes describe the guru rows');
+  ok(/from \d{4}-\d{2}-\d{2}/.test(V.guruTV.verdict) && /information only/.test(V.guruTV.verdict), 'verdict carries the why text and the first month');
+  // no guru figures anywhere (old fixtures / results) → rows simply wait in cash all along
+  const L0 = G('_btLabRun')(Object.assign({}, base, { recs: recs.map(r => Object.assign({}, r, { ranked: r.ranked.map(x => Object.assign({}, x, { g: undefined })) })) }));
+  ok(ids.every(id => { const v = L0.variants.find(x => x.id === id); return v.from === null && v.cagr === 0 && v.cagrFrom === null; }), 'without guru figures every guru row is all cash (from null), never an error');
+}
+// ════════ _btTVPick — Trending Value pick rule ════════
+{
+  const TV = G('_btTVPick');
+  // 10 stocks: composite cheapness rises with k (all six ratios increase with k); 6-month return = (k * 3) % 10
+  const R = Array.from({ length: 10 }, (_, k) => ({ k, g: { ey: k, bp: k, sp: k, ebitdaEv: k, ocfp: k, shy: k, ret6: ((k * 3) % 10) / 100 }, f: { above200: k === 9 ? 0 : 1 } }));
+  const keys = m => [...m.keys()];
+  // cheapest 30 % = k 7, 8, 9 (composite percentile ≥ 0.7); by 6-month return: 7 (0.01), 8 (0.04), 9 (0.07) → 9, 8, 7
+  eq(keys(TV(R, null, { n: 2 })), [9, 8], 'buys the best 6-month returns among the cheapest 30 %');
+  eq(keys(TV(R, null, { n: 2, entryOk: r => r.f.above200 === 1 })), [8, 7], 'entry gate: 9 is below its 200-day average → skipped for the next candidate');
+  eq(keys(TV(R, null, { n: 5 })).length, 3, 'only 3 candidates → 2 slots wait in cash');
+  eq([...TV(R, null, { n: 5 }).values()].every(v => v === 0.2), true, 'every position is one slot of 1/n');
+  // holding k = 5 (cheapest half: percentile 0.55 ≥ 0.5; 6-month return 0.05 → percentile 0.55 ≥ 0.5) is kept; k = 4 (percentile 0.45) sold
+  const held = new Map([[5, 0.5], [4, 0.5]]);
+  eq(keys(TV(R, held, { n: 2 })), [5, 9], 'keeps a holding still in the cheapest half with a better-half 6-month return; sells the rest; fills with the best candidate');
+  const R2 = R.map(r => Object.assign({}, r, { g: Object.assign({}, r.g, { ocfp: null, shy: null, sp: null }) }));
+  eq(keys(TV(R2, null, { n: 2 })), [], 'fewer than 4 of the 6 ratios → no composite → nothing bought');
+  eq(G('_btTasiAbove200At')(Array.from({ length: 199 }, (_, i) => i), Array(199).fill(1), 1e15), null, 'TASI 200-day test needs 200 closes');
 }
 // ════════ _btHoldPickGate — sector cap (lab variants only) ════════
 {
