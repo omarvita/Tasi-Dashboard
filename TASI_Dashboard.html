@@ -25646,6 +25646,18 @@ Object.assign(TIPS, {
   bt_hind:   'Hindsight: this idea was suggested by the same data it is tested on (for example 12-1 momentum looked strongest in the factor table on the Signals & weights tab, or a rule was picked because it did best). Its numbers flatter it — expect less in future.',
   bt_checks: 'Automatic checks of the backtest\'s own arithmetic on the real data, re-done by independent routes every time it runs.',
 });
+// One-line rule of each guru lab row for the Lab table on a phone (the full label stays in "Verdict for every rule").
+const _GURU_LAB_SHORT = {
+  guruAcq: 'Carlisle · the 10 cheapest non-financials on EV ÷ operating income',
+  guruMagic: 'Greenblatt · cheap (EV yield) + high return on capital',
+  guruTV: 'O\'Shaughnessy · cheapest 30 % on six ratios, then the best 6-month returns',
+  guruShy: 'Faber · dividends − new shares + debt paid down',
+  guruCons: 'van Vliet (Robeco) · calmer half, then momentum + payout',
+  guruGraham: 'Graham · ≥ 5 of 7 defensive checks (5-year version), lowest P/E × P/B',
+  guruCanslim: 'O\'Neil · fast EPS growth near the 52-week high, only while TASI is above its 200-day average',
+  tvCard: 'Trending Value + the card\'s 200-day buy check (all markets)',
+  tvCardMain: 'Trending Value + the card\'s 200-day buy check',
+};
 function _btLabHTML(res) {
   const L = res && res.lab;
   if (!L) return '';
@@ -25671,7 +25683,17 @@ function _btLabHTML(res) {
   sayV('Buy only when the price is above its 200-day average?', 'hold65t200', also(['top10t200', 'hold65t200x', 'hold65t200Main']));
   sayV('Buy only above the 200-day average AND above the cloud?', 'hold65t200cMain', also(['hold65t200Main', 'hold65t200c', 'hold65t200']));
   sayV('At most 3 stocks from one sector?', 'hold65t200Cap3', also(['hold65t200MainCap3', 'hold65t200', 'hold65t200Main']));
-  sayV('Published fund-manager rules (information only)?', 'guruTV', also(['guruAcq', 'guruMagic', 'guruShy', 'guruCons', 'guruGraham', 'guruCanslim', 'tvCardMain']));
+  { // famous investors' rules (the 🧭 Guru tab's lab rows) — one compact answer instead of the long verdict text
+    const G = ['guruTV', 'guruAcq', 'guruMagic', 'guruShy', 'guruCons', 'guruGraham', 'guruCanslim'].map(id => V[id]).filter(v => v && typeof v.cagr === 'number').sort((a, b) => b.cagr - a.cagr);
+    const card = V.hold65t200Main, nmS = v => escapeHTML(String(v.short || v.id).replace(/ · Main Mkt$/, ''));
+    if (G.length) {
+      const both = card && card.h1 && card.h2 ? G.filter(v => v.h1 && v.h2 && v.h1.cagr > card.h1.cagr && v.h2.cagr > card.h2.cagr) : [];
+      const list = G.map((v, i) => i === 0 ? `${nmS(v)} ${yr(v)} (${_btP(v.h1 && v.h1.cagr)} / ${_btP(v.h2 && v.h2.cagr)}, worst fall ${dd(v.maxDD)})` : `${nmS(v)} ${yr(v)}`).join(' · ');
+      const vtx = !card ? 'None adopted.' : both.length ? `${both.map(nmS).join(', ')} beat your card (Main ${yr(card)}) in both halves this time — still information only, not adopted.`
+        : `None beat your card (Main ${yr(card)}) in both halves — none adopted.`;
+      ans.push(`<li><b>Famous investors' rules (information only, Main Market)?</b> ${vtx} ${list}. <span style="color:var(--tx3)">Each stock's own checks: stock page → 🧭 Guru.</span></li>`);
+    }
+  }
   if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
   else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (Classic weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
@@ -25681,7 +25703,7 @@ function _btLabHTML(res) {
   h += `<div class="bt-box"><div class="bt-note xn2" style="margin:0 0 4px"><b>Baseline</b> — Top-10 by Combined, monthly: ${yr(base)} (1st half ${_btP(base && base.h1 && base.h1.cagr)}, 2nd half ${_btP(base && base.h2 && base.h2.cagr)}). ${bothTxt}</div><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ans.join('')}</ul></div>`;
   // (b) table
   const ids = (L.order || L.variants.map(v => v.id)).filter(id => V[id]);
-  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${nm(v)}${v.hindsight ? ' ' + hChip : ''}${v.group === 'guru' && v.why ? `<div class="bt-small xn">${escapeHTML(v.why)}${v.from ? ` · from ${escapeHTML(v.from)}` : ''}</div>` : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td class="bt-hide-m">${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td class="bt-hide-m">${v.cashMonths || 0}${typeof v.avgInvested === 'number' && v.avgInvested < 0.95 ? `<span class="bt-small"> ·${Math.round((1 - v.avgInvested) * 100)}%</span>` : ''}</td></tr>`;
+  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${nm(v)}${v.hindsight ? ' ' + hChip : ''}${v.group === 'guru' ? `<div class="bt-small xn">${escapeHTML(_GURU_LAB_SHORT[v.id] || v.label || '')} · <b>not adopted</b> — information only${v.from && L.dates && v.from > L.dates[0] ? ` · figures from ${escapeHTML(_guruMon(v.from))} (cash before)` : ''}.${v.why ? ' ' + escapeHTML(v.why) + '.' : ''}</div>` : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td class="bt-hide-m">${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td class="bt-hide-m">${v.cashMonths || 0}${typeof v.avgInvested === 'number' && v.avgInvested < 0.95 ? `<span class="bt-small"> ·${Math.round((1 - v.avgInvested) * 100)}%</span>` : ''}</td></tr>`;
   const ref = r => r ? `<tr class="bt-bench"><td>${escapeHTML(r.label)}</td>${cell(r.cagr)}<td>${dd(r.maxDD)}</td>${cell(r.h1 && r.h1.cagr)}${cell(r.h2 && r.h2.cagr)}<td>—</td><td class="bt-hide-m">—</td><td class="bt-hide-m">—</td></tr>` : '';
   h += `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Rule</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_maxdd')}>Max DD</th><th ${T('bt_half')}>1st half</th><th ${T('bt_half')}>2nd half</th><th ${T('bt_turnover')}>Turn.</th><th class="bt-hide-m" ${T('bt_held')}>Held</th><th class="bt-hide-m" ${T('bt_cashm')}>Cash</th></tr></thead><tbody>
     ${ids.map(id => row(V[id])).join('')}${ref(L.refs && L.refs.ew)}${ref(L.refs && L.refs.tasi)}</tbody></table></div>
