@@ -23475,6 +23475,46 @@ function _btHoldPickGate(ranked, w, n, keepRank, keepScore, entryOk, exitOk, buy
 function _btAbove200(r) { return !!(r && r.f && r.f.above200 === 1); }
 // The cloud gate of the "200-day + cloud" variants: factor aboveCloud is exactly 1 (0 and null do not pass).
 function _btAboveCloud(r) { return !!(r && r.f && r.f.aboveCloud === 1); }
+// ── GURU lab rows (fund-manager strategies, owner 2026-12-16 — scripts/lab/guru_prereg.md) ──
+// A guru factor of a backtest row (r.g = _guruFactors of the point-in-time clone); null when absent.
+function _btGv(r, k) { const v = r && r.g ? r.g[k] : null; return typeof v === 'number' && Number.isFinite(v) ? v : null; }
+// The rows re-ordered by a guru value (higher = better); rows without a value dropped; ties keep the incoming (Combined,
+// ticker) order. Rows come back as { k, c: 0, f, g } so _btHoldPickGate applies no score floor.
+function _btGuruOrder(ranked, valOf) {
+  return (ranked || []).map((r, i) => ({ r, i, v: valOf(r) })).filter(x => typeof x.v === 'number' && Number.isFinite(x.v))
+    .sort((a, b) => (b.v - a.v) || (a.i - b.i)).map(x => ({ k: x.r.k, c: 0, f: x.r.f, g: x.r.g }));
+}
+// Hold while ranked on a guru order: a holding is kept while it is still in the order's top keepRank; free slots go to the
+// best-ranked stocks not held (entryOk gate for new buys). n slots of 1/n; a slot with no stock waits in cash.
+function _btGuruHold(order, w, n, keepRank, entryOk) { return _btHoldPickGate(order, w, n, keepRank, -Infinity, entryOk || null, null, 0); }
+// TRENDING VALUE (James O'Shaughnessy) — test S4 of the pre-registration. Value Composite 2 = the mean of the percentiles,
+// among these rows, of six "higher = cheaper" ratios (_guruVC2Parts: earnings yield, book ÷ price, sales ÷ price, EBITDA ÷ EV,
+// operating cash flow ÷ price, shareholder yield); a stock needs ≥ 4 of 6. Candidates = the cheapest `cheap` share
+// (composite percentile ≥ 1 − cheap); free slots are filled with the best 6-month total returns among them (entryOk for
+// new buys); a holding is kept while it stays in the cheapest `keepCheap` share AND its 6-month return is in the better
+// half of these rows (if more than n qualify, the best 6-month returns). n slots of 1/n, unfilled = cash. Returns Map k → w.
+function _btTVPick(ranked, w, o) {
+  o = o || {};
+  const n = o.n || 10, cheap = o.cheap != null ? o.cheap : 0.3, keepCheap = o.keepCheap != null ? o.keepCheap : 0.5, R = ranked || [];
+  const parts = ['ey', 'bp', 'sp', 'ebitdaEv', 'ocfp', 'shy'].map(k => _btPctRanks(R.map(r => _btGv(r, k))));
+  const comp = R.map((r, i) => { const v = parts.map(p => p[i]).filter(x => x != null); return v.length >= 4 ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+  const pc = _btPctRanks(comp), ret = R.map(r => _btGv(r, 'ret6')), pr = _btPctRanks(ret);
+  const at = new Map(); R.forEach((r, i) => { if (!at.has(r.k)) at.set(r.k, i); });
+  let keep = [];
+  for (const [k, wk] of w || []) { const i = at.get(k); if (wk > 0 && i != null && pc[i] != null && pc[i] >= 1 - keepCheap && pr[i] != null && pr[i] >= 0.5) keep.push(i); }
+  keep = keep.sort((a, b) => (ret[b] - ret[a]) || (a - b)).slice(0, n);
+  const tgt = new Map(); for (const i of keep) tgt.set(R[i].k, 1 / n);
+  const cand = R.map((r, i) => i).filter(i => pc[i] != null && pc[i] >= 1 - cheap && ret[i] != null).sort((a, b) => (ret[b] - ret[a]) || (a - b));
+  for (const i of cand) { if (tgt.size >= n) break; const r = R[i]; if (tgt.has(r.k) || (o.entryOk && !o.entryOk(r))) continue; tgt.set(r.k, 1 / n); }
+  return tgt;
+}
+// TASI above its 200-day average at tMs (CAN SLIM's market test): the last index close ≤ tMs (≤ 7 days old) vs the mean of
+// the last 200 closes up to it (_trend200Of). null with fewer than 200 closes or a stale close.
+function _btTasiAbove200At(ts, c, tMs) {
+  const i = _btIdxAt(ts, tMs);
+  if (i < 199 || !(c[i] > 0) || tMs - _btMs(ts[i]) > _BT_MAX_GAP_MS) return null;
+  return _trend200Of(c.slice(i - 199, i + 1)).above;
+}
 // "Hold until no longer viable" (hysteresis). ranked: this date's rows, best first ({k, c});
 // w: Map k → current (drifted) weight. A holding is KEPT, at its current weight (no trimming back
 // to equal weight), while it is still viable: rank ≤ keepRank AND Combined ≥ keepScore. Every
@@ -23611,6 +23651,7 @@ function _btLabVerdict(v, b) {
     notes.push(`worst fall ${v.maxDD > b.maxDD ? 'deeper' : 'shallower'} (−${(v.maxDD * 100).toFixed(0)}% vs −${(b.maxDD * 100).toFixed(0)}%)`);
   if (v.tVsBase != null && tag !== 'similar' && Math.abs(v.tVsBase) < 2) notes.push(`the gap is within luck (monthly t = ${v.tVsBase.toFixed(1)})`);
   if (v.hindsight) notes.push(`hindsight: ${v.why || 'idea found in this same data'} — expect less in future`);
+  else if (v.group === 'guru' && v.why) notes.push(v.why + (v.from ? ` (from ${v.from})` : ''));
   return { tag, text: head + (notes.length ? '; ' + notes.join('; ') : '') + '.' };
 }
 // Monthly rank-IC series of one factor: for every record, Spearman correlation (average ranks for
@@ -23738,7 +23779,8 @@ async function _btRunInner(opts, onProgress) {
       // comps in WEIGHT_KEYS order; momScore = this date's 12-1 momentum percentile (_btScoreDate)
       rows.push({ k, s: h._hasStmt && h.combined != null, c: h.combined, f, pe: h.pe, px: h.price,
                   comps: [h.fundamental, h.technical, h.buffett, h.pegScore, dScore, h.momScore != null ? h.momScore : null],
-                  bt: _betaVsTasi(h) });   // own beta vs TASI the fair value used (cached) — checked by _btSelfChecks
+                  bt: _betaVsTasi(h),      // own beta vs TASI the fair value used (cached) — checked by _btSelfChecks
+                  g: _guruFactors(h) });   // fund-manager (guru) metrics of the clone — the guru lab rows; checked by the look-ahead audit
     }
     // Combined desc, ties by ticker — the SAME comparator as the live rank (_liveRankList)
     const ranked = rows.filter(r => r.s).sort((a, b) => _combinedOrder(a.c, tk[a.k], b.c, tk[b.k]));
@@ -23880,7 +23922,8 @@ async function _btRunInner(opts, onProgress) {
   try {
     lab = _btLabRun({ recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK,
                       iso, tk, splitISO: weights ? weights.oosRange[0] : null, nIS: gs ? gs.nIS : null, bench3: bench.map(b => b[3]), minN: o.minIcStocks,
-                      sectorK: k => (bases[k] && bases[k].d && bases[k].d.sector) || null });
+                      sectorK: k => (bases[k] && bases[k].d && bases[k].d.sector) || null,
+                      tasiUp: rec => _btTasiAbove200At(tasiT, tasiC, tOf(rec.day)) });   // CAN SLIM's market test (guru row)
     lab.checks = _btSelfChecks({ recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P, minN: o.minIcStocks, dcf: o.dcf, auditDates: o.auditDates });
   } catch (e) { lab = { error: String((e && e.message) || e) }; }
   // 9c) Market filters — should the market's condition decide WHEN to hold stocks? (res.marketOverlay)
@@ -23949,7 +23992,8 @@ async function _btRunInner(opts, onProgress) {
 // from the factor table; the Main-Market versions were picked because they did best) — their
 // numbers flatter them. Live scoring is never changed here. Schema:
 //   { version 1, split, h1Range, h2Range, h1Periods, h2Periods, base 'top10', order [ids by 2nd-half
-//     CAGR], variants [{ id, label, short, group size|threshold|hold|momentum|weights|main|trend, hindsight, why,
+//     CAGR], variants [{ id, label, short, group size|threshold|hold|momentum|weights|main|trend|sector|guru, hindsight, why,
+//     from / cagrFrom (guru rows: first month with data, CAGR from then),
 //     cagr, cum, maxDD, vol, hitEW, turnover, avgHoldings, minHoldings, cashMonths, avgInvested (added later; share in stocks), periods,
 //     h1 {cagr,cum,periods,years}, h2 {…}, tVsBase, beatsBaseBoth, beatsEWBoth, tag, verdict,
 //     curve (growth of 1 at each of `dates`) }], dates [P + 1 period boundaries],
@@ -23984,6 +24028,36 @@ function _btLabRun(X) {
   const tkOf = r => (tk ? tk[r.k] : r.k);   // the main ranking's tie-break (ticker) for weight variants
   const secOf = typeof X.sectorK === 'function' ? X.sectorK : (() => null);   // stock index → sector (sector-cap variants)
   const CAP_WHY = 'built on the 200-day trend rule, which was chosen after testing price signals on this same data (the sector cap itself was not)';
+  // FUND-MANAGER ("guru") STRATEGIES (owner 2026-12-16, scripts/lab/guru_prereg.md) — permanent INFORMATION rows (Guru checks
+  // tab): each published rule as written — Main Market only, 10 slots of 1/10, monthly, unfilled = cash, NO 200-day check;
+  // kept while the stock stays in the rule's top 25 (Graham / CAN SLIM: while it still passes AND ranks in the top 25). A row
+  // starts in the first month where ≥ half of the ranked Main stocks have its metric (cash before; `from`, `cagrFrom`). Never
+  // used by the score or the card; excluded from the hindsight "best Main" picks. Trending Value also as card rows (tvCard /
+  // tvCardMain: the same rule with the card's 200-day entry check — the pre-registered test S4). Inputs r.g (_guruFactors).
+  const gv = _btGv, nonFin = r => gv(r, 'fin') === 0;
+  const covI = (has, main) => { const i = recs.findIndex(rec => { const R = main ? rec.ranked.filter(r => !isNomuK(r.k)) : rec.ranked; return R.length > 0 && R.filter(has).length / R.length >= 0.5; }); return i < 0 ? P : i; };
+  const hasTV = r => (gv(r, 'vcN') || 0) >= 4 && gv(r, 'ret6') != null;
+  const hasMom = r => !!(r.f && typeof r.f.mom12_1 === 'number' && Number.isFinite(r.f.mom12_1));
+  const GI = {
+    acq: covI(r => nonFin(r) && gv(r, 'evy') != null, true), magic: covI(r => nonFin(r) && gv(r, 'evy') != null && gv(r, 'roc') != null, true),
+    tv: covI(hasTV, true), tvAll: covI(hasTV, false), shy: covI(r => gv(r, 'shy') != null, true),
+    cons: covI(r => gv(r, 'vol') != null && hasMom(r) && gv(r, 'npy') != null, true), graham: covI(r => (gv(r, 'grAv') || 0) >= 5, true), canslim: covI(r => gv(r, 'csAv') === 4, true),
+  };
+  const fromGate = (fi, fn) => (rec, w) => (fi >= P || rec.j < recs[fi].j) ? new Map() : fn(rec, w);
+  const acqPick = (rec, w) => _btGuruHold(_btGuruOrder(rec.ranked.filter(nonFin), r => gv(r, 'evy')), w, 10, 25);
+  const magicPick = (rec, w) => { const R = rec.ranked.filter(r => nonFin(r) && gv(r, 'evy') != null && gv(r, 'roc') != null);
+    const pe = _btPctRanks(R.map(r => gv(r, 'evy'))), pr = _btPctRanks(R.map(r => gv(r, 'roc'))), m = new Map(R.map((r, i) => [r.k, pe[i] + pr[i]]));
+    return _btGuruHold(_btGuruOrder(R, r => m.get(r.k)), w, 10, 25); };   // lowest rank sum = highest percentile sum (ties averaged)
+  const shyPick = (rec, w) => _btGuruHold(_btGuruOrder(rec.ranked, r => gv(r, 'shy')), w, 10, 25);
+  const consPick = (rec, w) => { const V = rec.ranked.filter(r => gv(r, 'vol') != null), pv = _btPctRanks(V.map(r => gv(r, 'vol')));
+    const L = V.filter((r, i) => pv[i] <= 0.5 && hasMom(r) && gv(r, 'npy') != null);
+    const pm = _btPctRanks(L.map(r => r.f.mom12_1)), pn = _btPctRanks(L.map(r => gv(r, 'npy'))), m = new Map(L.map((r, i) => [r.k, (pm[i] + pn[i]) / 2]));
+    return _btGuruHold(_btGuruOrder(L, r => m.get(r.k)), w, 10, 25); };
+  const grahamPick = (rec, w) => _btGuruHold(_btGuruOrder(rec.ranked.filter(r => (gv(r, 'grN') || 0) >= 5 && gv(r, 'pePb') > 0), r => -gv(r, 'pePb')), w, 10, 25);
+  const canslimPick = (rec, w) => (typeof X.tasiUp === 'function' && X.tasiUp(rec) === true) ? _btGuruHold(_btGuruOrder(rec.ranked.filter(r => gv(r, 'cs') === 1), r => gv(r, 'rs12')), w, 10, 25) : new Map();
+  const tvPick = gate => (rec, w) => _btTVPick(rec.ranked, w, { n: 10, cheap: 0.3, keepCheap: 0.5, entryOk: gate ? gate(rec) : null });
+  const GURU_WHY = 'a published fund-manager rule tested as written (pre-registered 2026-12-16) — information only, not used by the score or the card';
+  const TVC_WHY = 'Trending Value (pre-registered 2026-12-16) with the card\'s 200-day entry check, which was chosen after testing price signals on this same data';
   const defs = [
     { id: 'top5',  group: 'size', short: 'Top-5', label: 'Top-5 by Combined', pick: rec => top(rec.ranked, 5) },
     { id: 'top10', group: 'size', short: 'Top-10 (baseline)', label: 'Top-10 by Combined (baseline)', pick: rec => top(rec.ranked, 10) },
@@ -24032,6 +24106,24 @@ function _btLabRun(X) {
       pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25, secOf, 3) },
     { id: 'hold65t200MainCap3', group: 'sector', main: true, hindsight: true, why: CAP_WHY, short: 'Hold ≥ 65, above 200-day avg, ≤ 3 per sector · Main Mkt', label: 'Top-10, hold while rank ≤ 25 & score ≥ 65 — buy only above the 200-day average — at most 3 stocks per sector — Main Market only',
       pick: (rec, w) => _btHoldPickGate(rec.ranked, w, 10, 25, 65, gateAt(rec), null, 25, secOf, 3) },
+    { id: 'guruAcq', group: 'guru', main: true, fromI: GI.acq, why: GURU_WHY, short: 'Acquirer\'s Multiple · Main Mkt', label: 'Acquirer\'s Multiple (Tobias Carlisle) — the 10 non-financial stocks with the highest operating income ÷ enterprise value, kept while in the top 25 — Main Market only',
+      pick: fromGate(GI.acq, acqPick) },
+    { id: 'guruMagic', group: 'guru', main: true, fromI: GI.magic, why: GURU_WHY, short: 'Magic Formula · Main Mkt', label: 'Magic Formula (Joel Greenblatt) — non-financials ranked on operating income ÷ EV plus return on capital (proxy), the best 10, kept while in the top 25 — Main Market only',
+      pick: fromGate(GI.magic, magicPick) },
+    { id: 'guruTV', group: 'guru', main: true, fromI: GI.tv, why: GURU_WHY, short: 'Trending Value · Main Mkt', label: 'Trending Value (James O\'Shaughnessy) — among the cheapest 30 % by Value Composite 2, the best 6-month returns; kept while in the cheapest half with a 6-month return in the better half — Main Market only',
+      pick: fromGate(GI.tv, tvPick(null)) },
+    { id: 'guruShy', group: 'guru', main: true, fromI: GI.shy, why: GURU_WHY, short: 'Shareholder yield · Main Mkt', label: 'Shareholder yield (Meb Faber) — the 10 highest dividend yield − share issuance + debt paydown, kept while in the top 25 — Main Market only',
+      pick: fromGate(GI.shy, shyPick) },
+    { id: 'guruCons', group: 'guru', main: true, fromI: GI.cons, why: GURU_WHY, short: 'Conservative Formula · Main Mkt', label: 'Conservative Formula (Pim van Vliet) — the calmer half by 12-month volatility, then the 10 best by 12-1 momentum + net payout yield, kept while in the top 25 — Main Market only',
+      pick: fromGate(GI.cons, consPick) },
+    { id: 'guruGraham', group: 'guru', main: true, fromI: GI.graham, why: GURU_WHY, short: 'Graham defensive · Main Mkt', label: 'Graham defensive (5-year data version) — stocks passing at least 5 of 7 checks, the 10 lowest P/E × P/B, kept while they pass and rank in the top 25 — Main Market only',
+      pick: fromGate(GI.graham, grahamPick) },
+    { id: 'guruCanslim', group: 'guru', main: true, fromI: GI.canslim, why: GURU_WHY, short: 'CAN SLIM · Main Mkt', label: 'CAN SLIM (William O\'Neil, data version) — quarterly EPS +20 %, annual EPS up 3 years, no dilution, within 15 % of the 52-week high; the 10 strongest 12-month returns; cash while TASI is below its 200-day average — Main Market only',
+      pick: fromGate(GI.canslim, canslimPick) },
+    { id: 'tvCard', group: 'guru', hindsight: true, fromI: GI.tvAll, why: TVC_WHY, short: 'Trending Value, buy only above 200-day avg', label: 'Trending Value as a card rule — the rule above, new buys only above the 200-day average (all markets)',
+      pick: fromGate(GI.tvAll, tvPick(gateAt)) },
+    { id: 'tvCardMain', group: 'guru', main: true, hindsight: true, fromI: GI.tv, why: TVC_WHY, short: 'Trending Value, above 200-day avg · Main Mkt', label: 'Trending Value as a card rule — new buys only above the 200-day average — Main Market only',
+      pick: fromGate(GI.tv, tvPick(gateAt)) },
   ];
   const run = d => {
     const sres = _btSimulate(P, i => (d.main ? mainOnly(recs[i]) : recs[i]), pret, d.pick, 1, costPerSide);
@@ -24041,15 +24133,22 @@ function _btLabRun(X) {
     for (let i = 0; i < nComplete; i++) if (Number.isFinite(sres.rets[i]) && Number.isFinite(ewRets[i])) { hn++; if (sres.rets[i] > ewRets[i]) hw++; }
     const inv = sres.holds.filter(x => x > 0);
     const c = [1]; for (const r of sres.rets) c.push(c[c.length - 1] * (1 + (Number.isFinite(r) ? r : 0)));
-    return { id: d.id, label: d.label, short: d.short || d.label, group: d.group, hindsight: !!d.hindsight, why: d.why || null,
+    // guru rows: first month with data (cash before) and the yearly return from then on
+    const extra = {};
+    if (d.fromI != null) {
+      const fi = d.fromI, yF = fi < P ? (days[P] - days[fi]) / 365.25 : 0;
+      extra.from = fi < P ? iso(recs[fi].day) : null;
+      extra.cagrFrom = fi < P && yF > 0 && c[fi] > 0 ? r4(Math.pow(c[P] / c[fi], 1 / yF) - 1) : null;
+    }
+    return { id: d.id, label: d.label, short: d.short || d.label, group: d.group, hindsight: !!d.hindsight, why: d.why || null, ...extra,
       cagr: r4(st.cagr), cum: r4(st.cum), maxDD: r4(st.maxDD), vol: r4(st.vol), hitEW: hn ? r4(hw / hn) : null,
       turnover: r4(avg(sres.turns)), avgHoldings: r4(avg(sres.holds)), minHoldings: inv.length ? Math.min(...inv) : 0,
       cashMonths: sres.cashP, avgInvested: r4(avg(sres.invs || [])), periods: P, h1: half(hv.h1), h2: half(hv.h2), curve: c.map(r4), _rets: sres.rets };
   };
   const V = defs.map(run);
   // Main-Market-only (no Nomu) versions of the two best variants by second-half CAGR (hindsight pick).
-  // The trend-rule and sector-cap variants are left out: their Main-Market versions are permanent members of defs.
-  const best2 = V.slice().filter(v => v.group !== 'trend' && v.group !== 'sector' && v.h2 && v.h2.cagr != null).sort((a, b) => b.h2.cagr - a.h2.cagr).slice(0, 2);
+  // The trend-rule, sector-cap and guru variants are left out: their Main-Market versions are permanent members of defs.
+  const best2 = V.slice().filter(v => v.group !== 'trend' && v.group !== 'sector' && v.group !== 'guru' && v.h2 && v.h2.cagr != null).sort((a, b) => b.h2.cagr - a.h2.cagr).slice(0, 2);
   for (const b of best2) {
     const d = defs.find(x => x.id === b.id);
     V.push(run({ id: d.id + 'Main', group: 'main', main: true, hindsight: true, pick: d.pick,
@@ -24106,6 +24205,7 @@ function _btLabRun(X) {
         (t200From && t200From !== recs[0] ? `Before ${iso(t200From.day)} fewer than half of the stocks had 200 closes in the data (the price history is too short there), so those months follow the same rule without the trend check rather than sitting in cash by accident. ` : '') +
         'The filter was chosen after a study of 20 price signals on this same data — marked hindsight.',
       '200-day + cloud: the trend entry rule above, and a new buy must also close above the Ichimoku cloud — computed from daily closes (the data has no intraday highs/lows): settings 9 / 26 / 52, the cloud drawn 26 sessions ahead, so today\'s cloud comes from the prices of 26 sessions ago; "above" = above the cloud\'s top. Stocks with fewer than 79 closes have no cloud reading and are not bought (on dates where most stocks have one). Chosen after the 2026-12-13 support/resistance and losing-trades studies on this same data — marked hindsight; without the 26-session shift it did not pass.',
+      'Fund-manager rules (information only, Main Market): Acquirer\'s Multiple (operating income ÷ enterprise value, non-financials), Magic Formula (that yield + return on capital ≈ operating income ÷ (total assets − current liabilities)), Trending Value (cheapest 30 % on six value ratios, then the best 6-month return), Shareholder yield (dividend yield − share issuance + debt paydown), Conservative Formula (calmer half, then momentum + net payout yield), Graham defensive (≥ 5 of 7 checks on up to 5 years, lowest P/E × P/B) and CAN SLIM (earnings growth, no dilution, near the 52-week high, strongest 12-month return, cash while TASI is below its 200-day average). Each is the published rule as written, with statements known at each date, 10 slots of 1/10 kept while in the rule\'s top 25, and no 200-day check (the two Trending Value card rows add it). A row starts in the first month where at least half of the stocks have its figures; before that it waits in cash ("from"). Never used by the score or the 📋 Strategy card.',
       'Sector cap (≤ 3 per sector): the hold rule above, but a sector may hold at most 3 of the 10 positions. Holdings the rule keeps are never sold because of the cap; when a slot is free, a stock whose sector already has 3 positions is skipped and the next-ranked stock that qualifies (top 25, above its 200-day average) is bought instead; if none is left the slot waits in cash. Sectors are the dashboard\'s own sector names. Not used by the 📋 Strategy card — shown for comparison.',
       'Momentum = total return from 12 months ago to 1 month ago; as a score component it is the stock\'s percentile among all stocks priced that month (0–100, the same rule as the live Combined score). Stocks listed less than a year have none: they count as the middle (neutral) in the blend and are left out of the momentum part of the Combined score (the other weights scale up), as on the live dashboard.',
       `Overfitting: ${V.length} variants were tried on ~${(years || 0).toFixed(1)} years (${P} months), so the best one is partly luck. Variants marked hindsight were suggested by this same data. Prefer ideas that make economic sense AND beat the baseline in both halves; a monthly-difference t below ~2 is within luck.`,
@@ -24455,6 +24555,7 @@ function _btSelfChecks(X) {
         const cmp = [['combined', r.c, h.combined], ['pe', r.pe, h.pe], ['price', r.px, h.price], ['beta', r.bt, _betaVsTasi(h)]];
         ['fundamental', 'technical', 'buffett', 'peg', 'dcfScore', 'momentum'].forEach((nm, q) => cmp.push([nm, r.comps[q], [h.fundamental, h.technical, h.buffett, h.pegScore, dS, h.momScore != null ? h.momScore : null][q]]));
         for (const key of _OPP_KEYS) cmp.push(['f.' + key, r.f[key], f[key]]);
+        { const gC = _guruFactors(h); for (const key of _GURU_KEYS) cmp.push(['g.' + key, r.g ? r.g[key] : null, gC[key]]); }   // guru lab rows' inputs
         stocks++;
         for (const [nm, a, b] of cmp) {
           fields++;
@@ -25141,6 +25242,7 @@ function _btLabHTML(res) {
   sayV('Buy only when the price is above its 200-day average?', 'hold65t200', also(['top10t200', 'hold65t200x', 'hold65t200Main']));
   sayV('Buy only above the 200-day average AND above the cloud?', 'hold65t200cMain', also(['hold65t200Main', 'hold65t200c', 'hold65t200']));
   sayV('At most 3 stocks from one sector?', 'hold65t200Cap3', also(['hold65t200MainCap3', 'hold65t200', 'hold65t200Main']));
+  sayV('Published fund-manager rules (information only)?', 'guruTV', also(['guruAcq', 'guruMagic', 'guruShy', 'guruCons', 'guruGraham', 'guruCanslim', 'tvCardMain']));
   if (L.momMode === 'undo') sayV('Would the same weights do better WITHOUT momentum?', 'techMom', also(['mom', 'blend']));
   else sayV(L.momMode === 'default' ? 'Add 12-1 momentum (Classic weights, Technical → momentum)?' : 'Add 12-1 momentum (Technical → momentum)?', 'techMom', also(['mom', 'blend']));
   const both = L.variants.filter(v => v.tag === 'both');
@@ -25150,7 +25252,7 @@ function _btLabHTML(res) {
   h += `<div class="bt-box"><div class="bt-note xn2" style="margin:0 0 4px"><b>Baseline</b> — Top-10 by Combined, monthly: ${yr(base)} (1st half ${_btP(base && base.h1 && base.h1.cagr)}, 2nd half ${_btP(base && base.h2 && base.h2.cagr)}). ${bothTxt}</div><ul style="margin:0 0 0 16px;font-size:10px;color:var(--tx2);line-height:1.6">${ans.join('')}</ul></div>`;
   // (b) table
   const ids = (L.order || L.variants.map(v => v.id)).filter(id => V[id]);
-  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${nm(v)}${v.hindsight ? ' ' + hChip : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td class="bt-hide-m">${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td class="bt-hide-m">${v.cashMonths || 0}${typeof v.avgInvested === 'number' && v.avgInvested < 0.95 ? `<span class="bt-small"> ·${Math.round((1 - v.avgInvested) * 100)}%</span>` : ''}</td></tr>`;
+  const row = v => `<tr${v === base ? ' style="background:var(--adm)"' : ''}><td>${nm(v)}${v.hindsight ? ' ' + hChip : ''}${v.group === 'guru' && v.why ? `<div class="bt-small xn">${escapeHTML(v.why)}${v.from ? ` · from ${escapeHTML(v.from)}` : ''}</div>` : ''}</td>${cell(v.cagr)}<td>${dd(v.maxDD)}</td>${cell(v.h1 && v.h1.cagr)}${cell(v.h2 && v.h2.cagr)}<td>${pc0(v.turnover).replace('+', '')}</td><td class="bt-hide-m">${v.avgHoldings != null ? (v.avgHoldings >= 9.95 ? Math.round(v.avgHoldings) : v.avgHoldings.toFixed(1)) : '—'}</td><td class="bt-hide-m">${v.cashMonths || 0}${typeof v.avgInvested === 'number' && v.avgInvested < 0.95 ? `<span class="bt-small"> ·${Math.round((1 - v.avgInvested) * 100)}%</span>` : ''}</td></tr>`;
   const ref = r => r ? `<tr class="bt-bench"><td>${escapeHTML(r.label)}</td>${cell(r.cagr)}<td>${dd(r.maxDD)}</td>${cell(r.h1 && r.h1.cagr)}${cell(r.h2 && r.h2.cagr)}<td>—</td><td class="bt-hide-m">—</td><td class="bt-hide-m">—</td></tr>` : '';
   h += `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Rule</th><th ${T('bt_cagr')}>CAGR</th><th ${T('bt_maxdd')}>Max DD</th><th ${T('bt_half')}>1st half</th><th ${T('bt_half')}>2nd half</th><th ${T('bt_turnover')}>Turn.</th><th class="bt-hide-m" ${T('bt_held')}>Held</th><th class="bt-hide-m" ${T('bt_cashm')}>Cash</th></tr></thead><tbody>
     ${ids.map(id => row(V[id])).join('')}${ref(L.refs && L.refs.ew)}${ref(L.refs && L.refs.tasi)}</tbody></table></div>
