@@ -35,6 +35,7 @@ const ctx = vm.createContext({ console, Math, Number, JSON, Date, Object, Array,
 let src = '';
 src += block('const _ALLOC_SLEEVES = [', /\n\];/);
 src += line(/const _ALLOC_WEEKS = [^\n]+/);
+src += line(/const _ALLOC_GOLD_ETF = [^\n]+/);
 src += line(/const _BTC_ETF = \{[\s\S]*?\};/);
 src += line(/const _AM_KIND = \{[\s\S]*?\n\};/);
 src += line(/const _CLOUD_T = [^\n]+/);
@@ -63,6 +64,7 @@ const X = ctx;
 eq([{ type: 'tasi', ticker: '2222.SR' }, { type: 'manual', unit: 'gram' }, { type: 'yahoo', ticker: 'IBIT' }, { type: 'yahoo', ticker: 'SPY' },
     { type: 'manual', unit: 'unit', name: 'Money market fund' }, { type: 'manual', unit: 'unit', name: 'Bitcoin fund' }, null].map(X._pv3SleeveOf),
   ['stocks', 'gold', 'btc', 'etf', 'funds', 'btc', 'funds'], 'sleeve of each asset type (spot-bitcoin ETF / a holding named bitcoin → bitcoin)');
+eq([{ type: 'yahoo', ticker: 'GLD' }, { type: 'yahoo', ticker: 'iau' }, { type: 'yahoo', ticker: 'SLV' }].map(X._pv3SleeveOf), ['gold', 'gold', 'etf'], 'a physical-gold ETF is in the gold sleeve; silver is not');
 
 // ════════ 5/25 band rule ════════
 {
