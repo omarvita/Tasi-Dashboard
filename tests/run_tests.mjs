@@ -1457,6 +1457,8 @@ await import('./ohlcv.test.mjs');
 await import('./tasi_candles.test.mjs');
 await import('./rates.test.mjs');
 await import('./ui_state.test.mjs');
+// ⚖ portfolio pack: sleeve bands (5/25, trade to the edge), new-money planner, weekly risk shares, bitcoin cap, alloc Drive merge
+await import('./portfolio_alloc.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
