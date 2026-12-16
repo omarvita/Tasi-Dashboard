@@ -142,6 +142,8 @@ const slots = (buys, keep, extra) => Object.assign({ n: 10, cashSlots: 0, buys: 
   const p = X._allocPlan({ amount: 30000, values: { stocks: 70000 }, targets: {}, slots: slots(['A', 'B']) });
   eq(p.lines.map(l => [l.kind, Math.round(l.amt)]), [['slot', 10000], ['slot', 10000], ['cash', 10000]], 'no targets: two slots of (70,000 + 30,000) ÷ 10, the rest cash');
   eq(p.why, ['notargets'], 'reason: no targets');
+  const q = X._allocPlan({ amount: 30020, values: { stocks: 70000 }, targets: {}, slots: slots(['A', 'B', 'C', 'D']) });
+  eq(q.lines.map(l => [l.kind, Math.round(l.amt)]), [['slot', 10002], ['slot', 10002], ['slot', 10002], ['cash', 14]], 'a leftover under 5 % of a slot does not start a fourth position');
 }
 {
   // card slots waiting in cash for an uptrend → stocks below target get only top-ups of kept positions below one slot
