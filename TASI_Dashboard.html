@@ -10702,6 +10702,313 @@ function _buffettBook(d){
   return out;
 }
 
+// ── GURU CHECKS — fund-manager strategy metrics (owner 2026-12-16; definitions fixed in scripts/lab/guru_prereg.md) ──
+// INFORMATION ONLY unless a pre-registered lab test passed (see scripts/lab/guru_results.md). Every helper works on a LIVE
+// stock and on a backtest CLONE (_btStockAt: statements already filtered to those published by t, price / market cap at t,
+// closes ≤ t, dividends with an ex-date ≤ t) — point-in-time by construction: nothing here reads a date-free store except
+// the split/bonus events, which a clone only uses up to its own date. Missing data → null (n/a), never a guess.
+//   Non-financial = sector not Banking / Financial Services / Insurance / REITs.
+//   EV  = market cap + short-term debt + long-term debt + minority interest − cash, from the NEWEST balance sheet with total
+//         assets (a null debt / minority / cash line there counts as 0); EV ≤ 0 → not eligible (null).
+//   TTM = the dashboard's period rules (deriveMetricsFromStatements → _ttm): 4 consecutive quarters, half-year filers via the
+//         half-year handling, else the latest annual figure.
+//   Share counts are put on ONE basis with the dashboard's share-factor timeline (_shareFactorTimeline: listed splits /
+//         bonus issues removed, restated counts not adjusted twice).
+const _GURU_FIN = new Set(['Banking', 'Financial Services', 'Insurance', 'REITs']);
+function _guruIsFin(d) { return !!d && _GURU_FIN.has(d.sector); }
+const _guruNum = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+// Cross-sectional percentile (0…1) of each value among the finite values: (number below + ½ × number equal) ÷ n — ties
+// share one value (averaged); null / non-finite entries stay null; input order kept. (= _btPctRanks)
+function _guruPct(values) { return _btPctRanks(values); }
+function _guruMetrics(d) { return _hasStmtData(d) ? _stmtMetricsFor(d) : null; }
+// TTM of a flow line ('is' | 'cf', field name or row getter) with the dashboard's period rules; null without statements.
+function _guruTTM(d, key, field) { const m = _guruMetrics(d); return m && typeof m._ttm === 'function' ? m._ttm(key, field) : null; }
+// Share-count points (quarterly + annual balance sheets, annual wins a same-date tie) and the share-factor timeline built
+// with the split / bonus events listed up to the stock's date (a clone: its rebalance date; live: all). Memoized per
+// statements object + events version + date. → { pts: [{ pMs, sh, r }] ascending, tl (null = no material change), last }
+const _guruShMemo = new WeakMap();
+function _guruShares(d) {
+  const raw = d && d.rawTwelveData;
+  const empty = { pts: [], tl: null, last: null };
+  if (!raw) return empty;
+  const tMs = d._bt ? d._bt.tMs : Infinity;
+  const ver = (typeof _corpEvVer !== 'undefined' ? _corpEvVer : 0) + '|' + tMs + '|' + ['annual', 'quarterly'].map(k => ((raw[k] && raw[k].bs) || []).length).join(',');
+  const qb = raw.quarterly && raw.quarterly.bs, ab = raw.annual && raw.annual.bs;
+  const hit = _guruShMemo.get(raw);
+  if (hit && hit.ver === ver && hit.qb === qb && hit.ab === ab) return hit.S;
+  const byP = new Map();
+  for (const [rows, pri] of [[raw.quarterly && raw.quarterly.bs, 0], [raw.annual && raw.annual.bs, 1]]) for (const r of rows || []) {
+    const pMs = _rowTime(r), sh = _num(r && r.ordinary_shares_number);
+    if (pMs == null || !(sh > 0)) continue;
+    const cur = byP.get(pMs); if (!cur || pri > cur.pri) byP.set(pMs, { pMs, sh, r, pri });
+  }
+  const pts = [...byP.values()].sort((a, b) => a.pMs - b.pMs);
+  const ev = (typeof _corpEv !== 'undefined' && d.ticker && _corpEv[d.ticker] && Array.isArray(_corpEv[d.ticker].s)) ? _corpEv[d.ticker].s : [];
+  const splits = ev.filter(s => _btMs(Number(s[0])) <= tMs);
+  const tl = _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits);
+  const S = { pts, tl, last: pts.length ? pts[pts.length - 1] : null };
+  _guruShMemo.set(raw, { ver, qb, ab, S });
+  return S;
+}
+// Share factor at a period end (1 without a timeline = no material share-count change).
+function _guruF(S, pMs) { return S && S.tl ? _shareFactorAt(S.tl, pMs) : 1; }
+// The row of `rows` (any order) about a year before t1: the latest with period end ≤ t1 − 330 days and ≥ t1 − 460 days.
+function _guruYearAgo(rows, t1, getT) {
+  let best = null, bt = -Infinity;
+  for (const r of rows || []) { const t = getT(r); if (t == null || t > t1 - 330 * 864e5 || t < t1 - 460 * 864e5) continue; if (t > bt) { best = r; bt = t; } }
+  return best;
+}
+// Enterprise value and earnings yields. → { cap, debt, mi, cash, ev, evRaw, opTTM, ebitdaTTM, evy, evEbitda, ebitdaEv, bsDate } | null
+//   evy = TTM operating income ÷ EV (Acquirer's Multiple inverted); ebitdaEv = TTM EBITDA ÷ EV; evEbitda = EV ÷ EBITDA (EBITDA > 0).
+function _guruEV(d) {
+  if (!_hasStmtData(d) || !(d.mktCap > 0)) return null;
+  const raw = d.rawTwelveData;
+  const bs = _newestBS(raw.annual, raw.quarterly, r => _num(r && r.total_assets) > 0);
+  if (!bs) return null;
+  const z = v => { const x = _num(v); return x == null ? 0 : x; };
+  const cap = d.mktCap, debt = z(bs.short_term_debt) + z(bs.long_term_debt), mi = z(bs.minority_interest), cash = z(bs.cash_and_equivalents);
+  const evRaw = cap + debt + mi - cash, ev = evRaw > 0 ? evRaw : null;
+  const opTTM = _guruTTM(d, 'is', 'operating_income'), ebitdaTTM = _guruTTM(d, 'is', 'ebitda');
+  return { cap, debt, mi, cash, ev, evRaw, opTTM, ebitdaTTM,
+    evy: ev && opTTM != null ? opTTM / ev : null,
+    ebitdaEv: ev && ebitdaTTM != null ? ebitdaTTM / ev : null,
+    evEbitda: ev && ebitdaTTM > 0 ? ev / ebitdaTTM : null,
+    bsDate: bs.fiscal_date ?? bs.date ?? null };
+}
+// Net share change over 12 months, anchored on the NEWEST share count: shares(p1) ÷ shares(p0) − 1 on the share-factor
+// timeline's basis (listed splits / bonus issues removed), p0 = the count about a year earlier (330–460 days). A rise
+// ≥ 15 % left after that is explained either by new money (equity grew by ≥ 30 % of what the new shares imply beyond
+// retained profit — a rights issue / placement: COUNTED) or not (an unlisted bonus issue: n/a, issWhy 'bonus').
+// → { iss, issWhy, p0, p1 } (iss null when there is no count a year earlier)
+function _guruShareChange(d) {
+  const S = _guruShares(d), out = { iss: null, issWhy: null, p0: null, p1: null };
+  const p1 = S.last; if (!p1) { out.issWhy = 'no share count'; return out; }
+  const p0 = _guruYearAgo(S.pts, p1.pMs, p => p.pMs);
+  if (!p0) { out.issWhy = 'no share count a year earlier'; return out; }
+  out.p0 = p0.pMs; out.p1 = p1.pMs;
+  const iss = _guruF(S, p1.pMs) / _guruF(S, p0.pMs) - 1;
+  if (iss >= 0.15) {
+    const e1 = _num(p1.r && p1.r.total_equity), e0 = _num(p0.r && p0.r.total_equity);
+    const ni = _guruTTM(d, 'is', _rowNIc), dv = _guruTTM(d, 'cf', r => { const v = _num(r && r.dividends_paid); return v == null ? 0 : Math.abs(v); });
+    const kept = (ni == null ? 0 : ni) - (dv == null ? 0 : dv);
+    const raised = (e1 != null && e0 > 0) ? (e1 - e0) - kept : null;
+    if (raised == null || raised < 0.3 * iss * e0) { out.issWhy = raised == null ? 'unexplained rise (no equity to test)' : 'bonus'; return out; }
+    out.issWhy = 'new shares sold';
+  }
+  out.iss = iss;
+  return out;
+}
+// Shareholder yield. → { dy, iss, issWhy, debtPay, shy, npy } | null
+//   dy      the dashboard's 12-month dividend yield (d.dy: dividend events with an ex-date in the last 365 days ÷ price)
+//   iss     net share change over 12 months (_guruShareChange; null = unknown → counted as 0 in shy / npy)
+//   debtPay (total debt a year earlier − total debt now) ÷ market cap, total debt = short + long-term debt of the newest
+//           balance sheet with total assets and of the one about a year before it (null lines → 0; none → 0 in shy)
+//   shy = dy − iss + debtPay · npy (net payout yield) = dy − iss. null without a dividend yield.
+function _guruShy(d) {
+  if (!_hasStmtData(d)) return null;
+  const dy = _guruNum(d.dy), cap = d.mktCap > 0 ? d.mktCap : null;
+  const sc = _guruShareChange(d);
+  const raw = d.rawTwelveData;
+  const rows = [].concat((raw.quarterly && raw.quarterly.bs) || [], (raw.annual && raw.annual.bs) || []).filter(r => _num(r && r.total_assets) > 0);
+  const b1 = _newestBS(raw.annual, raw.quarterly, r => _num(r && r.total_assets) > 0);
+  const b0 = b1 ? _guruYearAgo(rows, _rowTime(b1), _rowTime) : null;
+  const z = v => { const x = _num(v); return x == null ? 0 : x; };
+  const debtOf = r => z(r.short_term_debt) + z(r.long_term_debt);
+  const debtPay = (b1 && b0 && cap) ? (debtOf(b0) - debtOf(b1)) / cap : null;
+  const iss0 = sc.iss == null ? 0 : sc.iss, dp0 = debtPay == null ? 0 : debtPay;
+  return { dy, iss: sc.iss, issWhy: sc.issWhy, debtPay, shy: dy == null ? null : dy - iss0 + dp0, npy: dy == null ? null : dy - iss0 };
+}
+// EPS on one share basis: net income to ordinary shareholders (_rowNIc) ÷ (share factor at that period end × the newest
+// share count) — bonus issues / splits removed, rights issues kept. Without any share count: net income (scale-free).
+function _guruEps(row, S) {
+  const ni = _rowNIc(row), t = _rowTime(row);
+  if (ni == null || t == null) return null;
+  const base = S && S.last ? S.last.sh : 1;
+  return ni / (_guruF(S, t) * base);
+}
+// Standardized unexpected earnings. SUE = (EPS of the newest quarter − EPS of the same quarter a year earlier) ÷ standard
+// deviation (n − 1) of the last up-to-8 such year-on-year changes, the newest included; needs ≥ 4 changes and a change
+// for the newest quarter. Half-year filers (_isSemiAnnualRows): the same with half-years.
+// → { sue, n, latestKey, semi, chg0, sd } (sue null when n/a)
+function _guruSUE(d) {
+  const Q = d && d.rawTwelveData && d.rawTwelveData.quarterly;
+  const rows = ((Q && Q.is) || []).filter(r => _rowTime(r) != null).slice().sort((a, b) => _rowTime(b) - _rowTime(a));
+  const out = { sue: null, n: 0, latestKey: rows.length ? String(rows[0].fiscal_date ?? rows[0].date).slice(0, 10) : null, semi: _isSemiAnnualRows(rows), chg0: null, sd: null };
+  if (rows.length < 5) return out;
+  const S = _guruShares(d), ch = [];
+  for (let i = 0; i < rows.length && ch.length < 8; i++) {
+    const j = _sameQtrLastYearIdx(rows, i);
+    const a = j >= 0 ? _guruEps(rows[i], S) : null, b = j >= 0 ? _guruEps(rows[j], S) : null;
+    if (a == null || b == null) { if (i === 0) return out; continue; }
+    ch.push(a - b);
+  }
+  out.n = ch.length; out.chg0 = ch.length ? ch[0] : null;
+  if (ch.length < 4) return out;
+  const m = ch.reduce((s, x) => s + x, 0) / ch.length;
+  const sd = Math.sqrt(ch.reduce((s, x) => s + (x - m) * (x - m), 0) / (ch.length - 1));
+  out.sd = sd;
+  if (sd > 0) out.sue = ch[0] / sd;
+  return out;
+}
+// Return on capital (Magic Formula proxy — PP&E is not fetched): TTM operating income ÷ (net working capital + (total
+// assets − current assets)) from the newest balance sheet that has all three lines. Non-financials only.
+// → { roc, op, nwc, fixed, capital, bsDate } | null
+function _guruROC(d) {
+  if (!_hasStmtData(d) || _guruIsFin(d)) return null;
+  const raw = d.rawTwelveData;
+  const bs = _newestBS(raw.annual, raw.quarterly, r => _num(r && r.total_assets) > 0 && _num(r && r.current_assets) != null && _num(r && r.current_liabilities) != null);
+  if (!bs) return null;
+  const ta = _num(bs.total_assets), ca = _num(bs.current_assets), cl = _num(bs.current_liabilities);
+  const op = _guruTTM(d, 'is', 'operating_income'), nwc = ca - cl, fixed = ta - ca, capital = nwc + fixed;
+  return { roc: op != null && capital > 0 ? op / capital : null, op, nwc, fixed, capital, bsDate: bs.fiscal_date ?? bs.date ?? null };
+}
+// 12-month volatility: annualized (√252) standard deviation of the daily returns of the REPAIRED close series
+// (_oppSeries(d).c — the series the 200-day trend and the backtest use) over the last 365 days; needs ≥ 120 returns.
+function _guruVol12(d) {
+  const S = _oppSeries(d); if (!S) return null;
+  const { c, ts, n } = S, i12 = _btIdxAt(ts, _btMs(ts[n - 1]) - 365 * _BT_DAY);
+  if (i12 < 0) return null;
+  const r = [];
+  for (let j = i12 + 1; j < n; j++) if (c[j] > 0 && c[j - 1] > 0) r.push(c[j] / c[j - 1] - 1);
+  if (r.length < 120) return null;
+  const m = r.reduce((a, b) => a + b, 0) / r.length;
+  return Math.sqrt(r.reduce((a, b) => a + (b - m) * (b - m), 0) / (r.length - 1) * 252);
+}
+// 6-month total return: repaired total-return series, last close ÷ the close 126 sessions earlier − 1.
+function _guruRet6(d) {
+  const S = _oppSeries(d); if (!S || S.n < 127) return null;
+  const a = S.tr[S.n - 127], z = S.tr[S.n - 1];
+  return a > 0 && z > 0 ? z / a - 1 : null;
+}
+// 12-month total return (CAN SLIM relative strength): last close ÷ the close a year earlier (≤ 10 days before) − 1.
+function _guruRS12(d) {
+  const S = _oppSeries(d); if (!S) return null;
+  const { ts, tr, n } = S, yr = _btMs(ts[n - 1]) - 365 * _BT_DAY, i = _btIdxAt(ts, yr);
+  return (i >= 0 && yr - _btMs(ts[i]) <= 10 * _BT_DAY && tr[i] > 0 && tr[n - 1] > 0) ? tr[n - 1] / tr[i] - 1 : null;
+}
+// Price vs the 52-week high of the repaired closes (price included): price ÷ highest − 1 (0 = at the high).
+function _guruFromHigh(d) {
+  const S = _oppSeries(d); if (!S) return null;
+  const { c, ts, n } = S, px = d.price > 0 ? d.price : c[n - 1], yr = _btMs(ts[n - 1]) - 365 * _BT_DAY;
+  let hi = px > 0 ? px : -Infinity;
+  for (let j = n - 1; j >= 0 && _btMs(ts[j]) > yr; j--) if (c[j] > hi) hi = c[j];
+  return px > 0 && hi > 0 ? px / hi - 1 : null;
+}
+// Value Composite 2 (O'Shaughnessy) — the six ratios, each "higher = cheaper": ey = TTM common net income ÷ market cap,
+// bp = common equity (newest balance sheet) ÷ market cap, sp = TTM revenue ÷ market cap, ebitdaEv = TTM EBITDA ÷ EV,
+// ocfp = TTM operating cash flow ÷ market cap, shy = shareholder yield. n = how many are known (the composite needs ≥ 4).
+function _guruVC2Parts(d) {
+  const out = { ey: null, bp: null, sp: null, ebitdaEv: null, ocfp: null, shy: null, n: 0 };
+  if (!_hasStmtData(d) || !(d.mktCap > 0)) return out;
+  const cap = d.mktCap, m = _guruMetrics(d), raw = d.rawTwelveData;
+  if (m && m.ttmNIc != null) out.ey = m.ttmNIc / cap;
+  const bsE = _newestBS(raw.annual, raw.quarterly, r => _num(r && r.total_equity) != null);
+  const eq = bsE ? _rowEqC(bsE) : null; if (eq != null) out.bp = eq / cap;
+  if (m && m.ttmRev != null) out.sp = m.ttmRev / cap;
+  const E = _guruEV(d); if (E && E.ebitdaEv != null) out.ebitdaEv = E.ebitdaEv;
+  const ocf = _guruTTM(d, 'cf', 'operating_activities'); if (ocf != null) out.ocfp = ocf / cap;
+  const Y = _guruShy(d); if (Y && Y.shy != null) out.shy = Y.shy;
+  for (const k of ['ey', 'bp', 'sp', 'ebitdaEv', 'ocfp', 'shy']) out[k] = _guruNum(out[k]);
+  out.n = ['ey', 'bp', 'sp', 'ebitdaEv', 'ocfp', 'shy'].filter(k => out[k] != null).length;
+  return out;
+}
+// Graham, defensive investor (5-year data version): seven checks on the annual statements (newest ≤ 5 fiscal years,
+// _bookYears) → { checks: [{ k, label, pass: true | false | null, val, need }], count (passes), avail (checks with an
+// answer), pe3, pb, pePb (P/E × P/B, the ranking value — lower = better) }. EPS on one share basis (_guruEps).
+//   profit  net income > 0 in every available year (≥ 3 years)      · div     dividends paid in every available year (≥ 3)
+//   growth  EPS up ≥ ⅓ × (years spanned ÷ 10), oldest → newest (≥ 3) · pe3     price ÷ 3-year average EPS ≤ 15
+//   pePb    that P/E × P/B ≤ 22.5                                    · cr      current ratio ≥ 2
+//   ltd     long-term debt ≤ net current assets (current assets − current liabilities)
+function _guruGraham(d) {
+  const Y = _bookYears(d), S = _guruShares(d), checks = [];
+  const C = (k, label, pass, val, need) => checks.push({ k, label, pass, val, need });
+  const pc = x => (x * 100).toFixed(0) + '%';
+  const ni = Y.filter(x => _rowNIc(x.is) != null);
+  if (ni.length < 3) C('profit', 'Profit every year', null, `${ni.length} yr`, '≥ 3 years of net income');
+  else { const loss = ni.filter(x => _rowNIc(x.is) <= 0).length; C('profit', 'Profit every year', loss === 0, loss ? `${loss} loss yr of ${ni.length}` : `${ni.length}/${ni.length} years`, 'no loss year'); }
+  const dvY = Y.filter(x => x.cf);
+  if (dvY.length < 3) C('div', 'Dividend every year', null, `${dvY.length} yr`, '≥ 3 years of cash-flow statements');
+  else { const miss = dvY.filter(x => !(Math.abs(_num(x.cf.dividends_paid) || 0) > 0)).length; C('div', 'Dividend every year', miss === 0, miss ? `none in ${miss} of ${dvY.length} yrs` : `${dvY.length}/${dvY.length} years`, 'a dividend every year'); }
+  const eps = ni.map(x => ({ y: x.y, e: _guruEps(x.is, S), t: _rowTime(x.is) })).filter(x => x.e != null);
+  if (eps.length < 3) C('growth', 'EPS growth ≥ ⅓ (pro-rata)', null, `${eps.length} yr`, '≥ 3 years of EPS');
+  else {
+    const nw = eps[0], od = eps[eps.length - 1], span = (nw.t - od.t) / (365.25 * 864e5), need = span / 30;   // ⅓ per 10 years, pro-rata
+    if (!(od.e > 0)) C('growth', 'EPS growth ≥ ⅓ (pro-rata)', false, `from a loss (${od.y})`, `≥ +${pc(need)} over ${span.toFixed(1)} yrs`);
+    else { const g = nw.e / od.e - 1; C('growth', 'EPS growth ≥ ⅓ (pro-rata)', g >= need, `${g >= 0 ? '+' : ''}${pc(g)} ${od.y}→${nw.y}`, `≥ +${pc(need)}`); }
+  }
+  let pe3 = null;
+  const e3 = ni.slice(0, 3);
+  if (e3.length < 3 || !(d.mktCap > 0)) C('pe3', 'P/E (3-yr avg EPS) ≤ 15', null, e3.length < 3 ? `${e3.length} yr` : 'no price', '≤ 15');
+  else {
+    const avgAdj = e3.reduce((s, x) => s + _rowNIc(x.is) / _guruF(S, _rowTime(x.is)), 0) / 3;   // average net income on today's share basis
+    if (!(avgAdj > 0)) C('pe3', 'P/E (3-yr avg EPS) ≤ 15', false, 'avg loss', '≤ 15');
+    else { pe3 = d.mktCap / avgAdj; C('pe3', 'P/E (3-yr avg EPS) ≤ 15', pe3 <= 15, pe3.toFixed(1) + '×', '≤ 15'); }
+  }
+  const pb = _guruNum(d.pb);
+  let pePb = null;
+  if (pe3 != null && pb != null && pb > 0) { pePb = pe3 * pb; C('pePb', 'P/E × P/B ≤ 22.5', pePb <= 22.5, pePb.toFixed(1), '≤ 22.5'); }
+  else if (d.negEquity || (checks.find(c => c.k === 'pe3') || {}).pass === false) C('pePb', 'P/E × P/B ≤ 22.5', false, d.negEquity ? 'neg. equity' : 'no positive P/E', '≤ 22.5');
+  else C('pePb', 'P/E × P/B ≤ 22.5', null, 'n/a', '≤ 22.5');
+  const raw = d && d.rawTwelveData;
+  const bc = raw ? _newestBS(raw.annual, raw.quarterly, r => _num(r && r.current_assets) != null && _num(r && r.current_liabilities) > 0) : null;
+  if (!bc) { C('cr', 'Current ratio ≥ 2', null, 'n/a', '≥ 2'); C('ltd', 'LT debt ≤ net current assets', null, 'n/a', '≤ net current assets'); }
+  else {
+    const ca = _num(bc.current_assets), cl = _num(bc.current_liabilities), ltd = _num(bc.long_term_debt) || 0, nca = ca - cl;
+    C('cr', 'Current ratio ≥ 2', ca / cl >= 2, (ca / cl).toFixed(2), '≥ 2');
+    C('ltd', 'LT debt ≤ net current assets', ltd <= nca, `${(ltd / 1e6).toFixed(0)} vs ${(nca / 1e6).toFixed(0)} M`, '≤ net current assets');
+  }
+  return { checks, count: checks.filter(c => c.pass === true).length, avail: checks.filter(c => c.pass != null).length, pe3, pb, pePb };
+}
+// CAN SLIM (data version): four checks → { checks: [{ k, label, pass, val, need }], count, avail, pass (all four true),
+// rs12 (12-month total return — the ranking value), fromHigh }. EPS on one share basis (_guruEps).
+//   qEps    newest quarter's EPS ≥ +20 % vs the same quarter a year earlier (a loss a year earlier → fails)
+//   aEps    annual EPS up in each of the last 3 years (needs 4 fiscal years)
+//   shares  share count not up > 5 % over 12 months (_guruShareChange; bonus issues removed)
+//   high    price within 15 % of its 52-week high
+// The market condition (TASI above its 200-day average) is applied by the strategy, not here.
+function _guruCanslim(d) {
+  const S = _guruShares(d), checks = [];
+  const C = (k, label, pass, val, need) => checks.push({ k, label, pass, val, need });
+  const pc = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(0) + '%';
+  const Q = d && d.rawTwelveData && d.rawTwelveData.quarterly;
+  const rows = ((Q && Q.is) || []).filter(r => _rowTime(r) != null).slice().sort((a, b) => _rowTime(b) - _rowTime(a));
+  const j = rows.length ? _sameQtrLastYearIdx(rows, 0) : -1;
+  const e0 = j >= 0 ? _guruEps(rows[0], S) : null, e1 = j >= 0 ? _guruEps(rows[j], S) : null;
+  if (e0 == null || e1 == null) C('qEps', 'Quarter EPS ≥ +20% y/y', null, 'n/a', '≥ +20%');
+  else if (!(e1 > 0)) C('qEps', 'Quarter EPS ≥ +20% y/y', false, 'loss a year earlier', '≥ +20%');
+  else C('qEps', 'Quarter EPS ≥ +20% y/y', e0 / e1 - 1 >= 0.2, pc(e0 / e1 - 1), '≥ +20%');
+  const A = _bookYears(d).map(x => ({ y: x.y, e: _guruEps(x.is, S) })).filter(x => x.e != null);
+  if (A.length < 4) C('aEps', 'Annual EPS up 3 years', null, `${A.length} yr`, '4 fiscal years');
+  else { let up = 0; for (let i = 0; i < 3; i++) if (A[i].e > A[i + 1].e) up++; C('aEps', 'Annual EPS up 3 years', up === 3, `up ${up} of 3 (${A[3].y}–${A[0].y})`, 'up each year'); }
+  const sc = _guruShareChange(d);
+  if (sc.iss == null) C('shares', 'Shares not up > 5% (12 m)', null, sc.issWhy || 'n/a', '≤ +5%');
+  else C('shares', 'Shares not up > 5% (12 m)', sc.iss <= 0.05, pc(sc.iss), '≤ +5%');
+  const fh = _guruFromHigh(d);
+  if (fh == null) C('high', 'Within 15% of 52-week high', null, 'n/a', '≥ −15%');
+  else C('high', 'Within 15% of 52-week high', fh >= -0.15, pc(fh), '≥ −15%');
+  const avail = checks.filter(c => c.pass != null).length, count = checks.filter(c => c.pass === true).length;
+  return { checks, count, avail, pass: count === 4, rs12: _guruRS12(d), fromHigh: fh };
+}
+// The six ratios behind every guru lab row, as one flat object of numbers (null = n/a) — stored on each backtest row (r.g)
+// and re-derived from data cut at the date by the look-ahead self-check (_GURU_KEYS). fin: 1 = financial sector.
+const _GURU_KEYS = ['fin', 'evy', 'ebitdaEv', 'roc', 'shy', 'npy', 'vol', 'ret6', 'rs12', 'ey', 'bp', 'sp', 'ocfp', 'vcN', 'grN', 'grAv', 'pePb', 'cs', 'csAv'];
+function _guruFactors(h) {
+  const g = {}; for (const k of _GURU_KEYS) g[k] = null;
+  if (!h) return g;
+  g.fin = _guruIsFin(h) ? 1 : 0;
+  const t = (k, fn) => { try { const v = fn(); g[k] = _guruNum(v); } catch (e) { g[k] = null; } };
+  const E = (() => { try { return _guruEV(h); } catch (e) { return null; } })();
+  t('evy', () => g.fin ? null : E && E.evy);
+  t('roc', () => { const r = _guruROC(h); return r && r.roc; });
+  const Y = (() => { try { return _guruShy(h); } catch (e) { return null; } })();
+  t('shy', () => Y && Y.shy); t('npy', () => Y && Y.npy);
+  t('vol', () => _guruVol12(h)); t('ret6', () => _guruRet6(h)); t('rs12', () => _guruRS12(h));
+  try { const V = _guruVC2Parts(h); for (const k of ['ey', 'bp', 'sp', 'ebitdaEv', 'ocfp']) g[k] = _guruNum(V[k]); g.vcN = V.n; } catch (e) {}
+  try { const G = _guruGraham(h); g.grN = G.count; g.grAv = G.avail; g.pePb = _guruNum(G.pePb); } catch (e) {}
+  try { const Cs = _guruCanslim(h); g.csAv = Cs.avail; g.cs = Cs.avail === 4 ? (Cs.pass ? 1 : 0) : null; } catch (e) {}
+  return g;
+}
+
 // ── Debt capacity: net debt / EBITDA and interest cover (non-financial companies) ──
 // Net debt = long-term + short-term debt − cash, from the most recent balance sheet (quarterly
 // or annual). EBITDA / operating income / interest: TTM when the last 4 quarterly rows are
@@ -11887,6 +12194,18 @@ function deriveMetricsFromStatements(annual, quarterly){
   out.eps=ttmEPS; out.ttmRev=ttmRev; out.ttmNI=ttmNI; out.ttmNIc=ttmNIc;
   // Dividends paid in the latest fiscal year (cash-flow statement) — the yield fallback for stocks without dividend events.
   out.divPaid=_num(aCF?.[0]?.dividends_paid);
+  // Generic TTM of ANY flow line with exactly the period rules above (guru checks, 2026-12-16): 4 consecutive quarters
+  // with every value present → their sum; half-year filers → the half-year handling (saVal); else the latest annual row.
+  // key 'is' | 'cf'; field = a field name or a row → number getter. NON-enumerable, so nothing that copies or compares
+  // this object (Object.assign, JSON, tests) sees it — every existing output is unchanged.
+  Object.defineProperty(out, '_ttm', { enumerable: false, value: (key, field) => {
+    const qRows = key === 'cf' ? qCF : qIS, q4 = key === 'cf' ? qCF4 : qIS4, aRows = key === 'cf' ? aCF : aIS;
+    const get = typeof field === 'function' ? field : (r => _num(r?.[field]));
+    if (q4) { let s = 0, ok = true; for (const r of qRows.slice(0, 4)) { const v = get(r); if (v == null) { ok = false; break; } s += v; } if (ok) return s; }
+    else if (semiAnnual) { const v = saVal(qRows, get); if (v != null) return v; }
+    const a = Array.isArray(aRows) && aRows.length ? get(aRows[0]) : null;
+    return a == null ? null : a;
+  } });
   return out;
 }
 
