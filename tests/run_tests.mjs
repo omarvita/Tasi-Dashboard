@@ -1459,6 +1459,8 @@ await import('./rates.test.mjs');
 await import('./ui_state.test.mjs');
 // guru checks (fund-manager strategy metrics, point-in-time): EV / EVY, shareholder yield, SUE, ROC, Graham, CAN SLIM
 await import('./guru.test.mjs');
+// guru checks VIEW (information only): stock-page 🧭 Guru tab rows, lab-result wording, screener guru screen ≡ lab-row picks, UI state
+await import('./guru_view.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
