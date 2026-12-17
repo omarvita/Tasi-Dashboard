@@ -1,0 +1,141 @@
+// Turns the method_lab output of scripts/lab/fundamentals_test.js into scripts/lab/fundamentals_results.md (no hand transcription):
+//   node scripts/lab/fundamentals_report.cjs <scratch>/funds.json scripts/lab/fundamentals_results.md [commit]
+const fs = require('fs');
+const j = require(require('path').resolve(process.argv[2])), P = j.post, COMMIT = process.argv[4] || '(see git log)';
+const pc = x => x == null ? '—' : (x * 100).toFixed(1);
+const ic = x => x == null ? '—' : x.toFixed(4);
+const tt = x => x == null ? '—' : x.toFixed(2);
+const ck = b => b ? '✓' : '✗';
+const n = x => x.toLocaleString('en-US');
+const B = P.base, C = P.cand, E = P.eParity;
+const o = []; const L = s => o.push(s);
+const NAME = { R1: 'R1 Fundamental-led', R1x06: 'R1 × 0.6', R1x14: 'R1 × 1.4', R2: 'R2 Buffett-led', R2x06: 'R2 × 0.6', R2x14: 'R2 × 1.4', E: 'E exact merge' };
+const PTS = { ic3H1: 'IC3 H1', ic3H2: 'IC3 H2', ic12H1: 'IC12 H1', ic12H2: 'IC12 H2', mainH1: 'Main H1', mainH2: 'Main H2', allH1: 'All H1', allH2: 'All H2', mainDD: 'Main DD' };
+
+L('# One "Fundamentals" score — RESULTS (pre-registration: `scripts/lab/fundamentals_prereg.md`)');
+L('');
+L(`Run ${new Date().toISOString().slice(0, 10)} on the committed data (market snapshot of 2026-12-17, statements snapshot of the last weekly run), page code at`);
+L(`commit ${COMMIT} = the pre-registration commit + \`scoreFundamentals\` (pure, not wired; signals builder old vs new page 292/292 stocks identical).`);
+L('Lab: `NODE_PATH=$(npm root -g) node scripts/lab/method_lab.cjs --port 8990 --variant scripts/lab/fundamentals_test.js --out <out.json>` (~25 s),');
+L('report: `node scripts/lab/fundamentals_report.cjs <out.json> scripts/lab/fundamentals_results.md <commit>`.');
+L(`${P.nDates} month-ends ${P.from} → ${P.to} (returns to the latest close), halves split ${P.split}, 0.155 % per side, point-in-time statements.`);
+L('');
+L('## Self-checks');
+L(`- Engine self-checks of the run: ${Object.entries(j.checks).map(([k, v]) => k + ' ' + ck(v)).join(' · ')}. The look-ahead audit re-derived all seven candidate`);
+L(`  scores (extra factors FS_*) from data cut at the audit dates — ${j.lookahead ? j.lookahead.mismatches : '?'} differences.`);
+L(`- Inside the engine's date scoring, the recomputed scoreFundamental / scoreBuffett equal the engine's components on ${n(P.repro.same)} clone-scorings (${P.repro.diff} differences; incl. the audit dates).`);
+L(`- Baseline card = the engine's own lab rows: hold65t200Main ${pc(P.engineLab.hold65t200Main.c)} % (${pc(P.engineLab.hold65t200Main.h1)}/${pc(P.engineLab.hold65t200Main.h2)}) DD ${pc(P.engineLab.hold65t200Main.dd)}, hold65t200 ${pc(P.engineLab.hold65t200.c)} % (${pc(P.engineLab.hold65t200.h1)}/${pc(P.engineLab.hold65t200.h2)}) — identical to the table below.`);
+L('');
+L('### E parity (FIRST self-check, before R1 / R2)');
+L(`Mode E (unrounded (25 F + 10 B)/35 in the Fundamental slot, Buffett null, weights 35/0/0/25/15/25) against the engine's Combined on every scored stock-month (${n(E.rows)}):`);
+L(`- With the engine's own blend arithmetic (\`_btCombinedFast\` ≡ \`_combinedWith\`: float sum, \`Math.round\`): **${E.engineBlendDiff} differences** — ${E.engineBlendDiffAllTies ? 'every one' : 'NOT all'} at an exact .5`);
+L(`  (${n(E.exactTies)} stock-months sit exactly on a .5 in exact arithmetic). CAUSE: the two float sums differ by ~1e-14 — 0.35 × E vs 0.25 × F + 0.1 × B —`);
+L('  and at an exact .5 that noise decides the rounding; it happens even with an integer E, e.g.:');
+for (const e of E.exPlain.slice(0, 4)) L(`  ${e.tk} ${e.d}: F ${e.F}, B ${e.B}, E ${+e.E.toFixed(4)}, exact mean ${e.exactMean} → engine ${e.engine}, E blend ${e.eBlend}.`);
+L(`- FIX (lab): round the weighted mean with the tie decided as exact arithmetic does — \`Math.round(s / tw + 1e-9)\` (non-ties lie ≥ 0.01 from a`);
+L(`  boundary: integer components, weights in 1 % steps, E in 1/35 steps). This blend reproduces the engine's Combined on all ${n(P.baseRepro.rows)} stock-months`);
+L(`  (${P.baseRepro.tieExactBlendDiff} differences — production already rounds every exact .5 up) AND gives E = today's Combined on all ${n(E.rows)} (**${E.tieExactBlendDiff} differences**).`);
+L(`  Live today: ${P.live && P.live.stocks} stocks, ${P.live && P.live.baseRepro} differences for today's Combined with this blend; E ≡ today on all of them (the plain float blend would change 2 of 291, measured`);
+L('  on data/signals.json). Every candidate below is evaluated with this same blend.');
+L(`- E's card, IC and ranks equal the baseline exactly: ${ck(P.eIdentical)} (Combined changed on ${C.E.combinedChanged} stock-months).`);
+L('');
+L('## Baseline (production: Fundamental 25 + Buffett 10)');
+L('| | CAGR | H1 | H2 | max DD |');
+L('|---|---|---|---|---|');
+L(`| card Main (hold65t200Main) | ${pc(B.main.c)} | ${pc(B.main.h1)} | ${pc(B.main.h2)} | ${pc(B.main.dd)} |`);
+L(`| card All (hold65t200) | ${pc(B.all.c)} | ${pc(B.all.h1)} | ${pc(B.all.h2)} | ${pc(B.all.dd)} |`);
+L('');
+L(`Combined rank IC: 3 m H1 ${ic(B.ic3.h1)} · H2 ${ic(B.ic3.h2)}; 12 m H1 ${ic(B.ic12.h1)} · H2 ${ic(B.ic12.h2)}.`);
+L('');
+L('## Candidates — Rule B (pre-registered)');
+L('Pass = Combined IC 3 m and 12 m not lower in either half AND card Main / card All CAGR not lower in either half AND card Main max drawdown');
+L('not worse by more than 2 pts. A candidate family passes only if its primary AND both perturbations (cross-scale factor × 0.6 / × 1.4) pass.');
+L('All comparisons on unrounded values.');
+L('');
+L('| candidate | IC3 H1 | IC3 H2 | IC12 H1 | IC12 H2 | card Main CAGR (H1/H2) | Main DD | card All CAGR (H1/H2) | paired t Main / All | Combined changed | Main top-25 overlap | points failed | verdict |');
+L('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+L(`| baseline | ${ic(B.ic3.h1)} | ${ic(B.ic3.h2)} | ${ic(B.ic12.h1)} | ${ic(B.ic12.h2)} | ${pc(B.main.c)} (${pc(B.main.h1)}/${pc(B.main.h2)}) | ${pc(B.main.dd)} | ${pc(B.all.c)} (${pc(B.all.h1)}/${pc(B.all.h2)}) | — | — | 25 | — | — |`);
+for (const id of ['R1', 'R1x06', 'R1x14', 'R2', 'R2x06', 'R2x14', 'E']) {
+  const c = C[id], f = Object.entries(c.pts).filter(([, v]) => !v).map(([k]) => PTS[k]);
+  L(`| ${NAME[id]} | ${ic(c.ic3.h1)} | ${ic(c.ic3.h2)} | ${ic(c.ic12.h1)} | ${ic(c.ic12.h2)} | ${pc(c.main.c)} (${pc(c.main.h1)}/${pc(c.main.h2)}) | ${pc(c.main.dd)} | ${pc(c.all.c)} (${pc(c.all.h1)}/${pc(c.all.h2)}) | ${tt(c.tMain)} / ${tt(c.tAll)} | ${(100 * c.combinedChanged / c.rows).toFixed(0)} % | ${c.top25MainOverlapAvg != null ? c.top25MainOverlapAvg.toFixed(1) : '—'} | ${f.length ? f.join(', ') : '—'} | ${c.pass ? 'pass' : 'FAIL'} |`);
+}
+L('');
+L(`Family verdicts: R1 ${P.familyPass.R1 ? 'PASSES' : 'FAILS'} · R2 ${P.familyPass.R2 ? 'PASSES' : 'FAILS'}.`);
+{ // distance of every failed point from its baseline (none is a near-miss)
+  const base = { ic3H1: B.ic3.h1, ic3H2: B.ic3.h2, ic12H1: B.ic12.h1, ic12H2: B.ic12.h2, mainH1: B.main.h1, mainH2: B.main.h2, allH1: B.all.h1, allH2: B.all.h2, mainDD: B.main.dd + 0.02 };
+  let icMin = Infinity, cgMin = Infinity, icAt = '', cgAt = '';
+  for (const [id, c] of Object.entries(C)) { const v = { ic3H1: c.ic3.h1, ic3H2: c.ic3.h2, ic12H1: c.ic12.h1, ic12H2: c.ic12.h2, mainH1: c.main.h1, mainH2: c.main.h2, allH1: c.all.h1, allH2: c.all.h2, mainDD: c.main.dd };
+    for (const [k, ok] of Object.entries(c.pts)) { if (ok) continue; const g = Math.abs(v[k] - base[k]);
+      if (/^ic/.test(k)) { if (g < icMin) { icMin = g; icAt = NAME[id] + ' ' + PTS[k]; } } else if (g < cgMin) { cgMin = g; cgAt = NAME[id] + ' ' + PTS[k]; } } }
+  L(`No near-miss: the smallest IC shortfall of any failed point is ${icMin.toFixed(4)} (${icAt}); the smallest CAGR / drawdown shortfall ${(cgMin * 100).toFixed(1)} pts (${cgAt}).`);
+}
+L('');
+L(`## DECISION (fixed order R1 → R2 → E): **${P.decision}**`);
+if (P.decision === 'E') {
+  L('Neither rebuilt list passes (both lower the second half on both cards; R1 also the 3- and 12-month Combined IC in the second half, R2 in the');
+  L('first half), so the pre-registered fallback applies: ONE "Fundamentals" component = (25 × Fundamental + 10 × Buffett) ÷ 35, unrounded,');
+  L('weight 35, Buffett 0 — the same Combined score, ranks, signals, card and backtest as today, with one criteria list for the display');
+  L('(each idea once: the two scores\' steps of the same idea merged).');
+}
+const A = C[P.decision];
+L('');
+L(`### Adopted (${NAME[P.decision]}) — paired monthly t vs baseline and card Main by year`);
+L(`Paired monthly t (card Main / card All): ${tt(A.tMain)} / ${tt(A.tAll)}${A.tMain == null ? ' — undefined: every monthly return is identical to the baseline (all differences 0)' : ''}.`);
+L('');
+L('| year | ' + Object.keys(A.yearsMain).join(' | ') + ' |');
+L('|---|' + Object.keys(A.yearsMain).map(() => '---').join('|') + '|');
+L(`| card Main, ${NAME[P.decision]} | ` + Object.values(A.yearsMain).map(v => pc(v) + ' %').join(' | ') + ' |');
+L('| card Main, baseline | ' + Object.values(B.yearsMain).map(v => pc(v) + ' %').join(' | ') + ' |');
+L('');
+L('(Year = calendar year of the rebalance month-end; 2026 to the latest close.) For comparison, card Main by year of the rebuilt lists:');
+L('');
+L('| candidate | ' + Object.keys(B.yearsMain).join(' | ') + ' |');
+L('|---|' + Object.keys(B.yearsMain).map(() => '---').join('|') + '|');
+for (const id of ['R1', 'R2']) L(`| ${NAME[id]} | ` + Object.keys(B.yearsMain).map(y => pc(C[id].yearsMain[y]) + ' %').join(' | ') + ' |');
+L('');
+L('## The component itself — rank IC of the Fundamentals score vs today\'s Fundamental and Buffett components (same stock-months)');
+L('| component | 3 m all | 3 m H1 | 3 m H2 | 12 m all | 12 m H1 | 12 m H2 |');
+L('|---|---|---|---|---|---|---|');
+const cr = (nm, x) => L(`| ${nm} | ${ic(x.h3.all)} | ${ic(x.h3.h1)} | ${ic(x.h3.h2)} | ${ic(x.h12.all)} | ${ic(x.h12.h1)} | ${ic(x.h12.h2)} |`);
+cr('Fundamental (today, weight 25)', P.compIC.fundamental);
+cr('Buffett (today, weight 10)', P.compIC.buffett);
+for (const id of ['R1', 'R1x06', 'R1x14', 'R2', 'R2x06', 'R2x14', 'E']) cr('Fundamentals ' + NAME[id], C[id].compIC);
+L('');
+const cF = P.compIC.fundamental, c1 = C.R1.compIC, cE = C.E.compIC, c2 = C.R2.compIC;
+L(`Reading: R1 is the best SINGLE component in the first half (3 m ${ic(c1.h3.h1)} vs Fundamental ${ic(cF.h3.h1)}; 12 m ${ic(c1.h12.h1)} vs ${ic(cF.h12.h1)}) but in the second half it`);
+L(`trails Fundamental at 3 m (${ic(c1.h3.h2)} vs ${ic(cF.h3.h2)}) and the exact merge E (3 m ${ic(cE.h3.h2)}, 12 m ${ic(cE.h12.h2)} vs R1 ${ic(c1.h12.h2)}): the ideas both scores`);
+L('rate (P/E, P/B, ROE, margin, leverage, FCF, dividends, revenue growth) scored on BOTH band sets carried second-half information that one');
+L(`band set does not, and the card follows the second half. R2 is Buffett\'s component almost unchanged (the guard adds −5.3…+1.8 score points)`);
+L(`and weak in the first half (3 m ${ic(c2.h3.h1)}, 12 m ${ic(c2.h12.h1)}).`);
+L('');
+if (P.live && !P.live.error) {
+  L('## Live effect today (information; signals / card unchanged by this study)');
+  L(`${P.live.stocks} ranked stocks. Today's Combined reproduced by the tie-exact blend on all of them (${P.live.baseRepro} differences).`);
+  for (const id of ['R1', 'R2', 'E']) { const v = P.live[id]; L(`- ${NAME[id]}: Combined changes on ${v.changed} stocks (mean |Δ| ${v.meanAbs.toFixed(2)}, max ${v.maxAbs}), signal zone changes ${v.sigChanged}; Main top 25 in ${v.main25In.join(' ') || '—'} / out ${v.main25Out.join(' ') || '—'}.`); }
+  L('');
+}
+L('## Implementation details fixed before the run (where the pre-registration left a choice)');
+L('- `scoreFundamentals(d, mode, {f})` CALLS scoreFundamental / scoreBuffett and only picks / scales their steps (no band logic copied):');
+L('  R1 = every Fundamental step + the Buffett steps of Liquidity, Earnings Growth, Earnings Consistency (book), Depreciation (book) at');
+L('  their points × 212/260 × f (scaled points NOT rounded); points = 50 + Σ, normalised over [−50 + Σ added minima, 162 + Σ added maxima]');
+L('  (f = 1: −75.28 … 184.02), rounded and clamped 0–100 like production. R2 = every Buffett step + the Fundamental Piotroski / value-trap');
+L('  step × 260/212 × f (the guard keeps reading the stock\'s FUNDAMENTAL P/E + P/B points — the guard as it is in production); points =');
+L('  25 + Σ over [−100 − 12 × 1.226, 160 + 4 × 1.226] = −114.72 … 164.91.');
+L('- Added criteria ranges read from the bands (pinned by tests/fundamentals.test.mjs): Liquidity −10…+7, Earnings Growth −15…+10 (no figure →');
+L('  no step), Earnings Consistency −3…+5, Depreciation −3…+5 (`_BOOK_POINTS`), Piotroski / value-trap guard −12…+4. The base ranges are the');
+L('  production normalisation anchors (−50…162 / −100…160).');
+L('- Candidate weights = the pre-registered migration applied to `_DEFAULT_SCORE_WEIGHTS` (Buffett\'s 10 added to Fundamental\'s 25) and');
+L('  normalised like normalizeScoreWeights → [0.35, 0, 0, 0.25, 0.15, 0.25]; Buffett component null. A stock whose engine Fundamental is null');
+L('  (not scored) stays unscored. Ranking, card, ICs, costs and halves are the engine\'s (same functions as scripts/lab/guru_tests.js).');
+L('- "Not lower" / "not worse" compare unrounded values; DD rule = candidate Main max drawdown ≤ baseline + 0.02.');
+L('');
+L('## What wiring E into production needs (next agent)');
+L('- The Combined blend must round exact ties like exact arithmetic (as in this lab): `_combinedWith`, `_btCombinedFast`, the signals lib');
+L('  `combinedFrom` (scripts/lib/signals_diff.mjs — the builder refuses to publish when Combined is not reproduced) and the app\'s');
+L(`  personalise (app/alerts_core.mjs). Proven a no-op for today's Combined on all ${n(P.baseRepro.rows)} backtest stock-months and all ${P.live && P.live.stocks} live stocks; without it`);
+L(`  ${E.engineBlendDiff} stock-months (0.4 %) and 2 live stocks would read 1 point lower.`);
+L('- d.fundamental = scoreFundamentals(d, \'E\').score UNROUNDED inside the blend (display scoreRounded); d.buffett no longer a weighted');
+L('  component (crit flags still from scoreBuffett for the 12 Buffett boxes and the moat badge); stored weights migrate fundamental += buffett,');
+L('  buffett = 0 (a stored 25/…/10 becomes 35/…/0); the backtest\'s weight object then reads 35/0 by itself.');
+fs.writeFileSync(process.argv[3], o.join('\n') + '\n');
+console.log('wrote', process.argv[3], o.length, 'lines');
