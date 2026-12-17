@@ -244,7 +244,8 @@ const line = (s, re) => s.lines.find(l => re.test(l.label));
   eq(co.lines.slice(0, 4).map(l => l.label), ['12-month volatility', 'In the lower-volatility half?', '12-1 momentum (12 months to 1 month ago)', 'Net payout yield (dividends − new shares)'], 'Conservative Formula: volatility half, momentum, payout');
   // Already in the dashboard
   const ins = sec(V, 'inscore');
-  eq(ins.lines.map(l => l.link && l.link.tab), ['buffett', 'overview', 'breakdown'], 'links to the Buffett tab, Piotroski (Overview) and PEG (Score Breakdown) — no duplication');
+  eq(ins.lines.map(l => l.link && l.link.tab), ['buffett', 'piotroski', 'breakdown'], 'links to the quality checklist (buffett → Fundamentals tab), Piotroski (Fundamentals tab) and PEG (Score Breakdown) — no duplication');
+  ok(/Buffett part 55\/100/.test(ins.lines[0].val) && /Fundamentals score/.test(ins.lines[0].sub) && /Fundamentals score/.test(ins.lines[1].sub), 'the Buffett line names it as a part of the Fundamentals score');
   eq(line(sec(view(S.BANK, null), 'inscore'), /Piotroski/).val, 'n/a — banks / insurers', 'bank → Piotroski n/a');
   // no statements → n/a almost everywhere
   const Nb = view(S.BARE, null);
@@ -362,14 +363,16 @@ const line = (s, re) => s.lines.find(l => re.test(l.label));
   eq([sv.guruSel, sv.activeMarket, sv.mv], ['cons', 'NOMU', 2], 'saveUIState writes guruSel additively (old fields unchanged)');
 }
 
-// ════════ 9) Stock-modal tab registration ════════
+// ════════ 9) Stock-modal tab registration (2026-12-17: the guru checks live in the Fundamentals tab, #fu-guru) ════════
 {
   const shell = extractFunction('_renderModalShell');
-  ok(/id="tab-buffett"[^\n]*\n\s*<div class="tab" id="tab-guru" onclick="switchTab\('guru'\)"[^>]*>🧭 Guru<\/div>\n\s*<div class="tab" id="tab-chart"/.test(shell), 'the stock page has a "🧭 Guru" tab between Buffett and Chart');
-  const sw = extractFunction('switchTab'), br = sw.slice(sw.indexOf('else if(tab==="guru")'));
+  ok(!/id="tab-guru"/.test(shell) && !/id="tab-buffett"/.test(shell) && /id="tab-annual"[^\n]*\n\s*<div class="tab" id="tab-fundamentals" onclick="switchTab\('fundamentals'\)"[^>]*>Fundamentals<\/div>\n\s*<div class="tab" id="tab-chart"/.test(shell), 'no Guru / Buffett tabs: ONE Fundamentals tab between Annual and Chart');
+  const sw = extractFunction('switchTab'), br = sw.slice(sw.indexOf('else if(tab==="fundamentals")'));
   const branch = br.slice(0, br.indexOf('else if(tab==="chart")'));
-  ok(branch.includes('_guruTabHTML(d)') && branch.includes('delete d._htmlCache.guru') && !/_htmlCache\[tab\]\s*=/.test(branch), 'switchTab renders the Guru tab fresh every time (never cached)');
-  ok(/document\.addEventListener\('tasi:backtest', \(\) => \{\s*try \{\s*if \(window\._curTab !== 'guru'\) return;/.test(html), 'an open Guru tab is redrawn when the backtest results arrive');
+  ok(branch.includes('buildFundamentals(d)') && branch.includes('delete d._htmlCache.guru') && !/_htmlCache\[tab\]\s*=/.test(branch), 'switchTab renders the Fundamentals tab (with the guru checks) fresh every time (never cached)');
+  const bf = extractFunction('buildFundamentals');
+  ok(/_guruTabHTML\(d\)/.test(bf) && /<details class="fu-sec" id="fu-guru">[\s\S]*<div id="fu-guru-body">\$\{guru\}<\/div><\/details>/.test(bf), 'the guru checks = one collapsible section (#fu-guru) of the Fundamentals tab');
+  ok(/document\.addEventListener\('tasi:backtest', \(\) => \{\s*try \{\s*if \(window\._curTab !== 'fundamentals'\) return;[\s\S]*?getElementById\('fu-guru-body'\)[\s\S]*?body\.innerHTML = _guruTabHTML\(d\);/.test(html), 'an open Fundamentals tab redraws its guru checks in place when the backtest results arrive');
 }
 
 console.log(`guru view tests: ${passed} passed, ${failed} failed`);

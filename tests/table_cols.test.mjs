@@ -23,12 +23,12 @@ function extractFunction(name) {
   throw new Error(`unbalanced braces extracting ${name}`);
 }
 const ctx = vm.createContext({ console });
-for (const re of [/^const TABLE_COLS = \[[\s\S]*?\n\];/m, /^const TABLE_COLS_KEY = [^;\n]+;/m, /^const TABLE_COLS_DEFAULT_HIDDEN = [^;\n]+;/m]) {
+for (const re of [/^const TABLE_COLS = \[[\s\S]*?\n\];/m, /^const TABLE_COLS_KEY = [^;\n]+;/m, /^const TABLE_COLS_DEFAULT_HIDDEN = [^;\n]+;/m, /^const TABLE_COLS_LEGACY = [^;\n]+;/m]) {
   const m = html.match(re); if (!m) throw new Error(`${re} not found in TASI_Dashboard.html`);
   vm.runInContext(m[0].replace(/^const /, 'globalThis.'), ctx);
 }
-for (const fn of ['_parseTableCols', '_tableColsCss']) vm.runInContext(extractFunction(fn), ctx);
-const { _parseTableCols, _tableColsCss, TABLE_COLS, TABLE_COLS_KEY, TABLE_COLS_DEFAULT_HIDDEN } = ctx;
+for (const fn of ['_parseTableCols', '_tableColsCss', '_tableColsStored']) vm.runInContext(extractFunction(fn), ctx);
+const { _parseTableCols, _tableColsCss, _tableColsStored, TABLE_COLS, TABLE_COLS_KEY, TABLE_COLS_DEFAULT_HIDDEN, TABLE_COLS_LEGACY } = ctx;
 
 let passed = 0, failed = 0;
 function eq(actual, expected, label) {
@@ -48,14 +48,14 @@ eq(TABLE_COLS.every(c => typeof c.label === 'string' && c.label.length > 0), tru
 
 // ════════ _parseTableCols — stored value → hidden keys ════════
 eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['pe', 'te'] }), KEYS), ['pe', 'te'], 'saved format {v:1,hidden} round-trips');
-eq(_parseTableCols({ v: 1, hidden: ['bu'] }, KEYS), ['bu'], 'an already-parsed object is accepted');
+eq(_parseTableCols({ v: 1, hidden: ['fs'] }, KEYS), ['fs'], 'an already-parsed object is accepted');
 eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['pe', 'zz', 'tk', 'co', 'momentum'] }), KEYS), ['pe'], 'unknown keys (removed/renamed columns, ticker, company) are ignored');
 // A preference saved by an older version (before the Momentum / Rank columns existed) only lists what
 // was hidden then — the new columns are not in it, so they start visible.
 const oldKeys = KEYS.filter(k => k !== 'mo' && k !== 'rk');
-const oldSaved = JSON.stringify({ v: 1, hidden: oldKeys.filter(k => k === 'te' || k === 'bu') });
+const oldSaved = JSON.stringify({ v: 1, hidden: oldKeys.filter(k => k === 'te' || k === 'pe') });
 const parsedOld = _parseTableCols(oldSaved, KEYS);
-eq(parsedOld, ['te', 'bu'], 'an older preference keeps what it hid');
+eq(parsedOld, ['pe', 'te'], 'an older preference keeps what it hid');
 eq(parsedOld.includes('mo') || parsedOld.includes('rk'), false, 'columns added later default to visible');
 // …and a future column the current version does not know is simply dropped
 eq(_parseTableCols(JSON.stringify({ v: 2, hidden: ['pe', 'roic'] }), KEYS), ['pe'], 'a newer version\'s extra column key is ignored, the rest still applies');
@@ -111,7 +111,7 @@ eq(/d\.liveRank/.test(rowTpl) || /d\.liveRank/.test(rt), true, 'rank cell reads 
 eq(KEYS.includes('trd'), true, 'Trend column is in the ⚙ Columns chooser (key trd)');
 eq(TABLE_COLS.find(c => c.k === 'trd').card, 'trend line', 'phone cards show the trend (own line)');
 // an older saved preference (before the Trend column) does not hide it
-eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['te', 'bu'] }), KEYS).includes('trd'), false, 'Trend column starts visible for an older saved preference');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['te', 'pe'] }), KEYS).includes('trd'), false, 'Trend column starts visible for an older saved preference');
 eq(_tableColsCss(['trd']), '#scr-tbl .col-trd{display:none!important}', 'hiding Trend → one rule (cards and ⊞ All Columns included)');
 eq(/data-sk="trendPct"/.test(thead) && /onclick="sk\('trendPct'\)"/.test(thead), true, 'Trend header sorts by trendPct');
 eq(/<option value="trendPct">/.test(html), true, 'sort menu offers Trend (phone cards have no headers)');
@@ -129,9 +129,35 @@ eq(/td\.col-trd \{ grid-row:4; grid-column:1\/-1;/.test(html), true, 'phone card
 eq(/body\.mob-full \.col-tr, body\.mob-full \.col-trd,/.test(html), true, '⊞ All Columns shows the Trend column');
 {
   const csv = extractFunction('exportCSV');
-  eq(/,Rank,Trend vs 200-day avg'/.test(csv) && /_trend200\(d\)/.test(csv), true, 'CSV export: Trend vs 200-day avg column (last)');
+  eq(/,Rank,Trend vs 200-day avg,Fundamentals'/.test(csv) && /_trend200\(d\)/.test(csv), true, 'CSV export: Trend vs 200-day avg column, then Fundamentals (last, added 2026-12-17)');
+  eq(/,Fundamental,Technical,Buffett,Combined,/.test(csv), true, 'CSV export keeps the Fundamental / Buffett part columns where they were (older sheets still read)');
+  eq(/_fundsShown\(d\)/.test(csv) && /_fundsShown\(d\)/.test(extractFunction('exportJSONFlat')) && /fundamentals:/.test(extractFunction('exportJSONFlat')) && /\tFundamentals'/.test(extractFunction('exportTSV')), true, 'CSV / JSON / TSV exports add the one Fundamentals score (the value on screen)');
 }
 eq(/trend_col:\s*'Trend: price vs its 200-day average/.test(html), true, 'Trend column tooltip text (TIPS.trend_col)');
+
+// ════════ ONE Fundamentals column (2026-12-17: the Fundamental and Buffett score columns → 'fs') ════════
+eq(KEYS.includes('fs') && !KEYS.includes('fu') && !KEYS.includes('bu'), true, 'the chooser has ONE Fundamentals column (fs) — no separate Fundamental (fu) / Buffett (bu) columns');
+eq(TABLE_COLS.find(c => c.k === 'fs').label, 'Fundamentals score', 'chooser label');
+eq(JSON.stringify(TABLE_COLS_LEGACY), JSON.stringify({ fs: ['fu', 'bu'] }), 'fs replaces fu + bu');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['fu', 'bu'] }), KEYS), ['fs'], 'a saved preference that hid BOTH old score columns hides the Fundamentals column');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['pe', 'bu', 'te', 'fu'] }), KEYS), ['pe', 'te', 'fs'], '… together with the other hidden columns');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['fu'] }), KEYS), [], 'only one of them hidden → Fundamentals stays visible (the user still wanted the other)');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['bu', 'te'] }), KEYS), ['te'], '… (Buffett only hidden) → visible');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: ['fs', 'fu', 'bu'] }), KEYS), ['fs'], 'a list saved by this version (fs + the old keys) → fs once');
+eq(_tableColsStored(['pe', 'fs']), ['pe', 'fs', 'fu', 'bu'], 'saving: a hidden Fundamentals column also writes the old keys (additive — an older copy of the page keeps hiding its two columns)');
+eq(_tableColsStored(['pe']), ['pe'], 'saving: Fundamentals visible → the old keys are not written');
+eq(_parseTableCols(JSON.stringify({ v: 1, hidden: _tableColsStored(['fs', 'rk']) }), KEYS), ['fs', 'rk'], 'save → load round-trip');
+eq(/data-sk="fundsScore"/.test(thead) && /onclick="sk\('fundsScore'\)"/.test(thead) && />Fundamentals <span class="tha">/.test(thead), true, 'Fundamentals header sorts by fundsScore');
+eq(/<option value="fundsScore">Sort: Fundamentals<\/option>/.test(html) && !/<option value="buffett">|<option value="fundamental">/.test(html), true, 'sort menu: Sort: Fundamentals (no separate Fundamental / Buffett sorts)');
+{
+  const m = html.match(/^const VALID_SORT_KEYS = new Set\((\[[^\]]*\])\)/m);
+  const keys = m ? JSON.parse(m[1].replace(/'/g, '"')) : [];
+  eq([keys.includes('fundsScore'), keys.includes('fundamental'), keys.includes('buffett')], [true, false, false], 'fundsScore sort survives a reload (VALID_SORT_KEYS); the old keys are migrated, not kept');
+  eq(/s\.sortKey==='fundamental'\|\|s\.sortKey==='buffett'\)\?'fundsScore'/.test(extractFunction('restoreUIState')), true, 'a saved Fundamental / Buffett sort comes back as the Fundamentals sort');
+}
+eq(/if\(sortKey==='fundsScore'\)\{ for\(const d of filtData\)\{ try\{ d\.fundsScore=_fundsScore\(d\);/.test(extractFunction('applySort')), true, 'd.fundsScore (the one Fundamentals score) is refreshed before sorting on it');
+eq(/<td class="col-fs" title="[\s\S]*?\}\)\(\)\}">\$\{unscored\?'<span class="nav">—<\/span>':bar\(_fundsShown\(d\)\?\?50\)\}<\/td>/.test(rowTpl), true, 'row cell shows the rounded Fundamentals score (bar), — when unscored');
+eq(/\.col-co,\.col-pe,\.col-eg,\.col-fs,\.col-te,\.col-vw,\.col-sig \{ display:none !important; \}/.test(html) && /body\.mob-full \.col-fs, body\.mob-full \.col-te,/.test(html), true, 'phone cards hide it like the old score columns; ⊞ All Columns shows it');
 
 console.log(`table columns tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
