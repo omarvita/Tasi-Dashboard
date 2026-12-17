@@ -74,7 +74,8 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_btTasiTrendAt', '_btBreadth200At', '_btExpPctileAt', '_btMktPESeries', '_btMarketIndicators', '_btMarketOverlay',
   '_btMktExpandingScores', '_btMktRows',
   '_combinedOrder', '_liveRankList', '_liveRankRefresh', '_liveRankOf',
-  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratPct', '_stratStatus', '_stratEntryOk', '_stratEvaluate', '_stratLabel'];
+  '_stratCfgNorm', '_stratCfg', '_stratCfgSave', '_stratPct', '_stratStatus', '_stratEntryOk', '_stratEvaluate', '_stratLabel',
+  '_fundsW', '_fundsScoreOf', '_fundsScore'];
 for (const re of [/^const _STRAT_LS_KEY = [^\n]+;$/m, /^const _STRAT_TREND_MODES = [^\n]+;$/m, /^const _CLOUD_T = [^\n]+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const re of [/^const _betaCache = new Map\(\);$/m, /^const DCF_VER = \d+;$/m]) { const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx); }
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
@@ -810,6 +811,7 @@ const DAY = 864e5;
   vm.runInContext('SCORE_WEIGHTS.momentum = 20; SCORE_WEIGHTS.technical = 0;', ctx);
   const so = G('_stockOpportunity')(Object.assign({}, top, { combined: 80, sector: 'Industrial' }), null, { vals: {} });
   ok(so.reasons.some(r => /Made of: .*Momentum 96 \(20%\)/.test(r)), 'radar "Made of" line lists Momentum with its weight');
+  ok(so.reasons.some(r => /Made of: Fundamentals 60 \(65%\) · PEG 60 \(15%\)/.test(r)) && !so.reasons.some(r => /Made of: .*Buffett/.test(r)), 'radar "Made of": ONE Fundamentals component (Fundamental 30 % + Buffett 35 % = 65 %), no separate Buffett');
   vm.runInContext('SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 }; allData = undefined;', ctx);
 }
 

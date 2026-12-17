@@ -1465,6 +1465,8 @@ await import('./portfolio_alloc.test.mjs');
 await import('./guru_view.test.mjs');
 // one "Fundamentals" score lab candidate (not wired): R1 / R2 / E lists from the two production scores, ranges, today's Combined
 await import('./fundamentals.test.mjs');
+// ONE Fundamentals component on screen (2026-12-17): score = E at default weights / the user's ratio, tab, card, column, slider
+await import('./fundamentals_view.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
