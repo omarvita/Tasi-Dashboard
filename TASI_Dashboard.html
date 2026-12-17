@@ -12879,6 +12879,106 @@ function scoreBuffett(d){
   return{buffett:Math.min(100,Math.max(0,normalized)),criteria:crit,steps};
 }
 
+// ── ONE "FUNDAMENTALS" SCORE — lab candidate (owner 2026-12-17: "combine Buffett and fundamentals criteria into one criteria
+// list without reducing the yearly gain"; binding pre-registration scripts/lab/fundamentals_prereg.md). NOT WIRED: nothing
+// reads it yet — the Combined score still blends scoreFundamental (weight 25) and scoreBuffett (10). It CALLS the two
+// production scores and only picks / scales their steps, so the bands and every guard (normalized P/E of cyclicals, the
+// cheap-credit withholding, bank / insurer / REIT / negative-equity rules, the value-trap guard) can never drift from them.
+//   'R1' Fundamental-led: every scoreFundamental step as it is + the four ideas it lacks, from scoreBuffett — Liquidity
+//        (current ratio), Earnings Growth, Earnings Consistency (book), Depreciation < 10 % of gross profit (book) — at their
+//        Buffett points × 212/260 × f. Points = 50 + Σ, normalised over [−50 + Σ added minima, 162 + Σ added maxima].
+//   'R2' Buffett-led: every scoreBuffett step as it is + the Piotroski F-score bonus / value-trap guard of scoreFundamental
+//        (the guard still reads the stock's Fundamental P/E + P/B points, as in production) × 260/212 × f.
+//        Points = 25 + Σ, normalised over [−100 + added minimum, 160 + added maximum].
+//   'E'  exact merge: score = (25 × Fundamental + 10 × Buffett) ÷ 35, NOT rounded (scoreRounded = Math.round(score)); with
+//        weight 35 and Buffett 0 it gives today's Combined score. Its list merges each idea's two steps into one, in
+//        Fundamental points (Fundamental + k × Buffett, k = 0.4 × 212/260 — the 10 : 25 weights and the two scales); points /
+//        min / max describe that single list: (points − min)/(max − min) × 100 = the blend before the two scores' own rounding.
+//   212 / 260 = the two scores' points ranges (162 − (−50) and 160 − (−100)); f = the lab's perturbation (0.6 / 1.4), default 1.
+// Theoretical points range of each ADDED criterion, read from the bands (tests/fundamentals.test.mjs pins them):
+//   Liquidity −10…+7 (no current ratio → 0) · Earnings Growth −15…+10 (no figure → no step) · Earnings Consistency (book)
+//   −3…+5 and Depreciation (book) −3…+5 (_BOOK_POINTS, n/a → 0) · Piotroski / value-trap guard −12…+4 (n/a → 0 or no step).
+//   The base ranges −50…162 / −100…160 are the two scores' own normalisation anchors; a total outside them is clamped to
+//   0 / 100, as in production. In score points (×100/range): R1 adds Liquidity −3.1…+2.2, Earnings Growth −4.7…+3.1,
+//   each book rule −0.9…+1.6; R2 adds the guard −5.3…+1.8.
+// opt: { f, fRes, bRes } (already computed scoreFundamental / scoreBuffett results — never modified).
+// Returns { mode, score, scoreRounded, points, start, min, max, scale, steps, crit, F, B }; steps = ONE list, each idea once:
+//   { key, label, raw, delta, why, detail, src 'F'|'B', group, orig?/scale? (scaled steps), vt? (value-trap), parts? (E) },
+//   group ∈ valuation | profitability | balance | cash | payout | growth | quality. crit = scoreBuffett's criterion flags
+//   (the 12 Buffett checklist boxes and the moat badge read them).
+const _FUNDS_F = { start: 50, lo: -50, hi: 162 }, _FUNDS_B = { start: 25, lo: -100, hi: 160 };
+const _FUNDS_ADD = { liq: [-10, 7], eg: [-15, 10], pio: [-12, 4] };   // + the scored book rules from _BOOK_POINTS
+const _FUNDS_R1_ADD = ['liq', 'eg', 'cons', 'dep'], _FUNDS_R2_ADD = ['pio'];
+const _FUNDS_GROUP = { pe: 'valuation', pb: 'valuation', roe: 'profitability', npm: 'profitability', lev: 'balance', liq: 'balance',
+  fcf: 'cash', div: 'payout', rg: 'growth', eg: 'growth', pio: 'quality', cons: 'quality', dep: 'quality' };
+// Step label (either score) → idea key: the same idea scored by both has ONE key (P/E Ratio ≡ P/E Ratio (Price Discipline) …).
+function _fundsIdea(label){
+  const L = String(label || '');
+  if (/^P\/E Ratio/.test(L)) return 'pe';
+  if (/^P\/B Ratio/.test(L)) return 'pb';
+  if (/^ROE/.test(L)) return 'roe';
+  if (/^Net (Profit )?Margin/.test(L)) return 'npm';
+  if (/^(Leverage|Debt)/.test(L)) return 'lev';            // Leverage · Debt/Equity · Leverage (D/E + capacity) · Debt / Equity Ratio · Debt capacity
+  if (/^Liquidity/.test(L)) return 'liq';
+  if (/^Free Cashflow/.test(L)) return 'fcf';
+  if (/^Dividend/.test(L)) return 'div';                   // Dividend Yield · Dividend & Capital Return
+  if (/^Revenue Growth/.test(L)) return 'rg';              // Revenue Growth · Revenue Growth Trend
+  if (/^Earnings Growth/.test(L)) return 'eg';
+  if (/^Earnings Consistency/.test(L)) return 'cons';
+  if (/^Depreciation/.test(L)) return 'dep';
+  if (/^(Piotroski|Value-trap)/.test(L)) return 'pio';
+  return 'x:' + L;                                          // a step added later (e.g. another scored book rule)
+}
+function _fundsAddRange(key){
+  if (_FUNDS_ADD[key]) return _FUNDS_ADD[key];
+  const P = _BOOK_POINTS[key];
+  if (P) { const v = Object.values(P); return [Math.min(0, ...v), Math.max(0, ...v)]; }
+  return [0, 0];
+}
+function scoreFundamentals(d, mode, opt){
+  if (mode !== 'R1' && mode !== 'R2' && mode !== 'E') throw new Error('scoreFundamentals: mode must be R1, R2 or E');
+  opt = opt || {};
+  const fR = opt.fRes || scoreFundamental(d), bR = opt.bRes || scoreBuffett(d);
+  const f = (typeof opt.f === 'number' && Number.isFinite(opt.f)) ? opt.f : 1;
+  const rF = _FUNDS_F.hi - _FUNDS_F.lo, rB = _FUNDS_B.hi - _FUNDS_B.lo;   // 212, 260
+  const step = (s, src, x) => {
+    const key = _fundsIdea(s.label);
+    const o = { key, label: s.label, raw: s.raw, delta: x === 1 ? s.delta : s.delta * x, why: s.why, detail: s.detail || '', src, group: _FUNDS_GROUP[key] || 'quality' };
+    if (x !== 1) { o.orig = s.delta; o.scale = x; }
+    if (s.vt) o.vt = true;
+    return o;
+  };
+  const total = (start, steps) => steps.reduce((t, s) => t + s.delta, start);
+  const norm = (pts, lo, hi) => Math.min(100, Math.max(0, Math.round((pts - lo) / (hi - lo) * 100)));
+  const out = { mode, crit: bR.criteria, F: fR.score, B: bR.buffett };
+  if (mode === 'R1' || mode === 'R2') {
+    const R1 = mode === 'R1', base = R1 ? _FUNDS_F : _FUNDS_B, x = (R1 ? rF / rB : rB / rF) * f;
+    const keys = R1 ? _FUNDS_R1_ADD : _FUNDS_R2_ADD;
+    const steps = (R1 ? fR.steps : bR.steps).map(s => step(s, R1 ? 'F' : 'B', 1))
+      .concat((R1 ? bR.steps : fR.steps).filter(s => keys.includes(_fundsIdea(s.label))).map(s => step(s, R1 ? 'B' : 'F', x)));
+    let lo = base.lo, hi = base.hi;
+    for (const k of keys) { const r = _fundsAddRange(k); lo += x * r[0]; hi += x * r[1]; }
+    const points = total(base.start, steps), score = norm(points, lo, hi);
+    return Object.assign(out, { score, scoreRounded: score, points, start: base.start, min: lo, max: hi, scale: x, steps });
+  }
+  // E — one list: each idea's Fundamental step + k × its Buffett step (Fundamental points)
+  const k = (10 / 25) * (rF / rB), ideas = new Map();
+  const put = (s, src, x) => {
+    const st = step(s, src, x);
+    let e = ideas.get(st.key);
+    if (!e) { e = { key: st.key, label: st.label, raw: st.raw, delta: 0, why: st.why, detail: st.detail, src, group: st.group, parts: [] }; ideas.set(st.key, e); }
+    e.delta += st.delta;
+    e.parts.push({ src, label: s.label, raw: s.raw, delta: s.delta, scale: x, why: s.why, detail: s.detail || '' });
+    if (s.vt) e.vt = true;
+  };
+  for (const s of fR.steps) put(s, 'F', 1);
+  for (const s of bR.steps) put(s, 'B', k);
+  const steps = [...ideas.values()], start = _FUNDS_F.start + k * _FUNDS_B.start;
+  const score = (25 * fR.score + 10 * bR.buffett) / 35;
+  return Object.assign(out, { score, scoreRounded: Math.round(score), points: total(start, steps), start,
+    min: _FUNDS_F.lo + k * _FUNDS_B.lo, max: _FUNDS_F.hi + k * _FUNDS_B.hi, scale: k, steps });
+}
+
 function scoreTechnicalWithSteps(closes){
   const steps=[];let p=50;
   if(!closes||closes.length<20)return{score:50,steps:[{label:"Insufficient data",raw:"<20 days",delta:0,why:"Need at least 20 trading days"}]};

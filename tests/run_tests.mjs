@@ -1463,6 +1463,8 @@ await import('./guru.test.mjs');
 await import('./portfolio_alloc.test.mjs');
 // guru checks VIEW (information only): stock-page 🧭 Guru tab rows, lab-result wording, screener guru screen ≡ lab-row picks, UI state
 await import('./guru_view.test.mjs');
+// one "Fundamentals" score lab candidate (not wired): R1 / R2 / E lists from the two production scores, ranges, today's Combined
+await import('./fundamentals.test.mjs');
 
 // ════════ Data job: one-time daily backfill (Yahoo coarsens range=max to monthly bars) ════════
 {
