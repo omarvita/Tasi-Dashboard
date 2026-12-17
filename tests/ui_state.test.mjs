@@ -17,13 +17,17 @@ const run = (stored, extra = '') => {
   vm.runInContext("let watchlistFilterOn = false; let _uiRestored = false; function _fltPaint(){}" + html.match(/const VALID_SORT_KEYS = [^\n]+/)[0], ctx);
   for (const f of ['restoreUIState', 'saveUIState', '_fltCount']) vm.runInContext(fn(f), ctx);
   vm.runInContext('restoreUIState();' + extra, ctx);
-  return { m: vm.runInContext('activeMarket', ctx), n: vm.runInContext('_fltCount()', ctx), saved: store.TASI_ui_state && JSON.parse(store.TASI_ui_state) };
+  return { m: vm.runInContext('activeMarket', ctx), n: vm.runInContext('_fltCount()', ctx), sk: vm.runInContext('sortKey', ctx), asc: vm.runInContext('sortAsc', ctx), saved: store.TASI_ui_state && JSON.parse(store.TASI_ui_state) };
 };
 eq(run(null).m, 'TASI', 'fresh device → TASI Main');
 eq(run(null).n, 0, 'default TASI Main is not counted as a filter');
 eq(run({ activeMarket: 'All' }).m, 'TASI', 'state saved before the change with All (the old default) → TASI Main');
 eq(run({ activeMarket: 'NOMU' }).m, 'NOMU', 'old state with a deliberate NOMU choice is kept');
 eq([run({ activeMarket: 'All', mv: 2 }).m, run({ activeMarket: 'All', mv: 2 }).n], ['All', 1], 'All chosen after the change (mv 2) is kept and counted');
+// 2026-12-17: the Fundamental and Buffett columns became ONE Fundamentals column — their saved sorts come back as its sort
+eq([run({ activeMarket: 'TASI', mv: 2, sortKey: 'buffett', sortAsc: false }).sk, run({ activeMarket: 'TASI', mv: 2, sortKey: 'fundamental', sortAsc: true }).sk, run({ activeMarket: 'TASI', mv: 2, sortKey: 'fundamental', sortAsc: true }).asc],
+   ['fundsScore', 'fundsScore', true], 'a saved Buffett / Fundamental sort → the Fundamentals sort (direction kept)');
+eq([run({ activeMarket: 'TASI', mv: 2, sortKey: 'fundsScore' }).sk, run({ activeMarket: 'TASI', mv: 2, sortKey: 'bogus' }).sk], ['fundsScore', 'combined'], 'the Fundamentals sort is restored; an unknown key → the default');
 const s = run(null, "activeMarket='All'; saveUIState();").saved;
 eq([s.activeMarket, s.mv], ['All', 2], 'saveUIState writes mv 2 so a later All sticks');
 // the old bug: a save BEFORE restore (init's setSector) must not overwrite the stored choice
