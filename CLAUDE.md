@@ -190,3 +190,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   combinations on 50 years monthly (prereg first), none passes both eras → 🥇 card recommends steady buying to the target share + three readings with
   what followed them; the old gold score is no longer shown in the radar. Android app + end-to-end phone test (see Layout). Also: alerts now see gold
   held in grams (`_appMyList`). Tests: gold_eval, android_app.
+- 2026-12-22 v20261222g `openModal` draws the overview at once (`_modalReady`) instead of after the extras download. Phone-test lessons: the virtual phone
+  updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
