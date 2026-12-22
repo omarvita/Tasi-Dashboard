@@ -27,6 +27,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
+import { updateGoldLong, formatGoldLong, parseCpiCsv, CPI_URL } from './lib/gold_long.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, newCandidates, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
@@ -1183,6 +1184,17 @@ mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
 console.log(`Wrote data/market_snapshot.json (${(JSON.stringify(snapshot).length / 1048576).toFixed(2)} MB${wr.encrypted ? `, encrypted ${(wr.bytes / 1048576).toFixed(2)} MB` : ''})`);
+
+// ── Monthly gold since 1968 + US consumer prices (scripts/lib/gold_long.mjs) for the page's gold evaluator — grows by one line a month; never fatal ──
+try {
+  const p = join(ROOT, 'data', 'gold_long.json');
+  if (existsSync(p)) {
+    const prev = JSON.parse(readFileSync(p, 'utf8')), today = new Date().toISOString().slice(0, 10), lastCpi = prev.cpi[prev.cpi.length - 1][0];
+    const behind = (Date.parse(today) - Date.parse(lastCpi + '-01')) / 864e5 > 40;   // a new month is published around the 12th
+    const txt = behind ? await fetchText(CPI_URL) : null, r = updateGoldLong(prev, { daily: gold, cpi: txt ? parseCpiCsv(txt) : null, nowISO: today });
+    if (r.added || r.cpiAdded) { writeFileSync(p, formatGoldLong(r.file)); console.log(`Gold history: +${r.added} month(s), consumer prices +${r.cpiAdded}`); }
+  }
+} catch (e) { console.warn(`Gold history: ${e.message} — kept as it was`); }
 
 // ── Daily OHLCV history (scripts/lib/ohlcv.mjs): one file per stock in data/ohlcv/ + data/ohlcv/index.json ──
 // Yahoo's chart endpoint (the spark closes above carry no open / high / low / volume). Each stock is BACKFILLED ONCE (5 years;
