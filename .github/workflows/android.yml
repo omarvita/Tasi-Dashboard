@@ -29,13 +29,14 @@ jobs:
         with: { node-version: 24 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
-      - name: Build (version 1 and 2 of the test app, unit tests, and the real app unsigned)
+      - name: Build (version 1 and 2 of the test app, unit tests, and the real app)
+        shell: bash   # with pipefail: a failed signature stops the job
         run: |
           node scripts/build_android_js.mjs && npm install --no-save --no-package-lock --silent sharp@0.34.3 &
           cd android && gradle assembleDebug testDebugUnitTest assembleRelease && cp app/build/outputs/apk/debug/app-debug.apk ../v1.apk
           # the real app, signed the way a release is, with a throw-away key: twice, to prove that both carry the same signature
-          export ANDROID_KEY=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -outform DER 2>/dev/null | base64 -w0)
-          for i in 1 2; do ci/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk ../real$i.apk | tee ../sig$i; sleep 1; done; cmp ../sig1 ../sig2; unset ANDROID_KEY
+          export ANDROID_KEY=$(node ci/test_key.mjs)
+          for i in 1 2; do ci/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk ../real$i.apk | tee ../sig$i; sleep 1; done; grep -qi 'sha-256' ../sig1; cmp ../sig1 ../sig2; ls -l ../real1.apk ../real2.apk; unset ANDROID_KEY
           APP_VERSION_CODE=2 APP_VERSION_NAME=0.2 gradle assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ../v2.apk
           wait
       - name: Allow the emulator to use the machine's virtualisation
@@ -81,6 +82,7 @@ jobs:
         run: node scripts/build_android_js.mjs && cd android && gradle assembleRelease
       - if: steps.key.outputs.ok
         name: Sign it
+        shell: bash
         env: { ANDROID_KEY: '${{ secrets.ANDROID_KEY }}' }
         run: android/ci/sign.sh android/app/build/outputs/apk/release/app-release-unsigned.apk TASI.apk
       - if: steps.key.outputs.ok

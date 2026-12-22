@@ -84,7 +84,7 @@ try {
 
   // the REAL app (release build, signed, live website and live market prices), as the owner installs it — without any portfolio
   if (process.env.PART === 'real') {
-    const r1 = await adb('install', process.env.REAL1), r2 = await adb('install', '-r', process.env.REAL2); ok(/Success/.test(r1), 'the real, signed app installs', r1); ok(/Success/.test(r2), 'a second signed build is accepted as its update', r2); await open(); await tapText(/^Allow$/, 25);
+    const r1 = await adb('install', process.env.REAL1), r2 = await adb('install', '-r', process.env.REAL2); ok(/Success/.test(r1), 'the real, signed app installs', r1); ok(/Success/.test(r2), 'a second signed build is accepted as its update', r2); if (!/Success/.test(r1)) throw new Error('not installed'); await open(); await tapText(/^Allow$/, 25);
     const live = await until(async () => { const v = await cdp('location.host+" "+(typeof allData!=="undefined"?allData.filter(d=>d.price>0).length:0)'); return /^omarvita\.github\.io (2\d\d|3\d\d)/.test(v || '') ? v : null; }, 90, 3000); ok(live, 'it opens the live dashboard with prices', await cdp('location.href').catch(e => e.message)); await shot('8_real');
     await sh(`am start -n ${PKG}/.StatusActivity`); await tapText(/^Check now$/, 15); const t = await until(async () => (await nodes()).map(q => q.text).find(x => /Last check .*(First check done|nothing new|new alert)/s.test(x)), 60, 2000); ok(t, 'its own check works against the live website', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
   }
