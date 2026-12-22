@@ -1,4 +1,5 @@
-// One-off data collector for the gold study (2026-12-22): runs on a GitHub runner (the sandbox reaches none of these hosts) and writes
+// One-off data collector for the gold study (2026-12-22): ran on a GitHub runner (workflow gold-data.yml, removed afterwards — see commit 738f71e; the
+// sandbox reaches none of these hosts) and writes
 // scripts/lab/gold_macro.json — public monthly series only. Each source may fail on its own; the log says what arrived.
 //   { fetched, wb: { gold, silver, platinum, oil: [[ym, v]] }, usdNeer / usdReer: [[ym, v]] (BIS narrow, monthly average), ff: [[ym, %]] (BIS US policy
 //     rate, month end), real10: [[ym, %]] (US Treasury 10-year real yield, month end), cot: [[date, ncLong, ncShort, oi]] (CFTC legacy, gold futures, weekly) }
