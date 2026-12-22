@@ -28,6 +28,9 @@ jobs:
         run: |
           node scripts/build_android_js.mjs && npm install --no-save --no-package-lock --silent sharp@0.34.3 &
           cd android && gradle assembleDebug testDebugUnitTest assembleRelease && cp app/build/outputs/apk/debug/app-debug.apk ../v1.apk
+          # the real app, signed the way a release is, with a throw-away key: twice, to prove that both carry the same signature
+          export ANDROID_KEY=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -outform DER 2>/dev/null | base64 -w0)
+          for i in 1 2; do ci/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk ../real$i.apk | tee ../sig$i; sleep 1; done; cmp ../sig1 ../sig2; unset ANDROID_KEY
           APP_VERSION_CODE=2 APP_VERSION_NAME=0.2 gradle assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ../v2.apk
           wait
       - name: Allow the emulator to use the machine's virtualisation
@@ -36,7 +39,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Test on a virtual phone
         uses: reactivecircus/android-emulator-runner@v2
-        env: { APK1: v1.apk, APK2: v2.apk }
+        env: { APK1: v1.apk, APK2: v2.apk, REAL: real2.apk }
         with:
           api-level: 34
           target: google_apis

@@ -60,7 +60,7 @@ try {
   await sh('input keyevent KEYCODE_HOME'); await sleep(1000); await sh('am force-stop com.android.chrome');
   const up = JSON.parse(JSON.stringify(feed0)); up.generated = feed0.generated + (feed0.generated > 1e12 ? 36e5 : 3600); up.generatedISO = new Date().toISOString(); up.stocks['2222.SR'].q = '2026-12-31'; const c = up.stocks['1120.SR'].comp; for (const k of Object.keys(c)) if (c[k] != null) c[k] = 5; feed = up; px = 24.5;
   const plan = notificationPlan(computeAlerts(compactSignals(feed0), up, (S || {}).prefs || {}, { nowMs: Date.now() }).alerts, `http://localhost:${PORT}/`); console.log('  the dashboard\'s own rules expect:', JSON.stringify(plan.map(p => p.title)));
-  await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); await until(async () => { const p = await sh(`pidof ${PKG}`); if (!p) return true; await sh(`kill -9 ${p}`); return null; }, 10, 700); await sleep(1500); ok((await sh(`pidof ${PKG}`)) === '', 'the app is really closed (no process left)', await sh(`pidof ${PKG}`));
+  await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); const alive = () => sh(`pidof ${PKG} || echo none`); await until(async () => { const p = await alive(); if (p === 'none') return true; await sh(`kill -9 ${p}`); return null; }, 10, 700); await sleep(1500); ok((await alive()) === 'none', 'the app is really closed (no process left)', await alive());
   const J = await jobs(); ok(J.length > 0, 'a repeating check is scheduled', (await sh(`dumpsys jobscheduler | grep ${PKG} | head -5`)));
   for (const j of J) console.log('  timer:', await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`));
   const got = await until(async () => { const a = await notes(); return a.length >= plan.length + 1 ? a : null; }, 60) || await notes(); console.log('  notifications:', JSON.stringify(got));
@@ -76,6 +76,13 @@ try {
   await adb('reverse', '--remove-all'); await sh('am force-stop com.android.chrome'); await open(); const off = await until(async () => { const v = await cdp('typeof allData!=="undefined"&&allData.length'); return v > 200 ? v : null; }, 60, 2500); ok(off, 'without the server the dashboard still opens with its last data', off); await shot('7_offline');
 
   await adb('reboot'); await sleep(8000); await run('adb', ['wait-for-device'], { timeout: 120000 }).catch(() => {}); await until(async () => (await sh('getprop sys.boot_completed')) === '1', 120, 2000); const J2 = await until(async () => { const j = await jobs(); return j.length ? j : null; }, 60, 2500); ok(J2, 'after a restart of the phone the check is still scheduled');
+
+  // the REAL app (release build, signed, live website and live market prices), as the owner installs it — without any portfolio
+  if (process.env.REAL) {
+    await adb('uninstall', PKG); ok(/Success/.test(await adb('install', process.env.REAL)), 'the real, signed app installs'); await sh('settings put global auto_time 1'); await sh('am force-stop com.android.chrome'); await open(); await tapText(/^Allow$/, 25);
+    const live = await until(async () => { const v = await cdp('location.host+" "+(typeof allData!=="undefined"?allData.filter(d=>d.price>0).length:0)'); return /^omarvita\.github\.io (2\d\d|3\d\d)/.test(v || '') ? v : null; }, 90, 3000); ok(live, 'it opens the live dashboard with prices', await cdp('location.href').catch(e => e.message)); await shot('8_real');
+    await sh(`am start -n ${PKG}/.StatusActivity`); await tapText(/^Check now$/, 15); const t = await until(async () => (await nodes()).map(q => q.text).find(x => /Last check .*(First check done|nothing new|new alert)/s.test(x)), 60, 2000); ok(t, 'its own check works against the live website', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
+  }
 } catch (e) { ok(false, 'the test itself stopped', e.stack); }
 const crash = (await adb('logcat', '-d', '-b', 'crash')); ok(!crash.includes(PKG), 'no crash of the app', crash.slice(0, 1500)); writeFileSync(join(OUT, 'logcat.txt'), await adb('logcat', '-d'));
 console.log(`TEST RESULT ${n - bad} of ${n} passed · asked for scores ${asked.feed}×, prices ${asked.px}×`); srv.close(); process.exit(bad ? 1 : 0);
