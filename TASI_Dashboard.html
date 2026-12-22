@@ -6408,6 +6408,8 @@ function _monthReview(iso) {
   return t - a.getTime() <= 6 * 864e5 ? { now: true, next: a.toISOString().slice(0, 10) } : { now: false, next: first(y, m + 1).toISOString().slice(0, 10) };
 }
 // 📅 This month (owner 2026-12-22): ONE list of what to sell, buy and rebalance — the 📋 Strategy card and ⚖ Allocation in plain lines.
+var _pv3TodayTxt = [];
+function _plainTxt(h) { return String(h == null ? '' : h).replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' })[k]).replace(/\s+/g, ' ').trim(); }
 function _pv3TodayHTML() {
   let S = null; try { S = _pv3StrategyState(); } catch (e) { return ''; }
   if (!S || !S.n || !(S.stocks.length || S.buys.length)) return '';
@@ -6416,7 +6418,8 @@ function _pv3TodayHTML() {
   let A = null; try { A = _pv3AllocHasTargets() ? _pv3AllocState() : null; } catch (e) { A = null; }
   // one slot = the stock budget ÷ the card's positions (with an allocation target), else the average size of the stocks held now
   const inCard = S.stocks.filter(x => mv[x.id] > 0), slot = A && A.eff.stocks > 0 && A.total > 0 ? A.eff.stocks / 100 * A.total / S.cfg.slots : inCard.length ? inCard.reduce((t, x) => t + mv[x.id], 0) / inCard.length : null;
-  const L = [], row = (icon, txt, amt, sub) => L.push(`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--b1)"><span>${icon}</span><div style="flex:1;min-width:0;${T};color:var(--tx)">${txt}${sub ? `<div style="font-size:9.5px;color:var(--tx3)">${sub}</div>` : ''}</div>${amt ? `<div style="${T};text-align:right;white-space:nowrap;color:var(--tx2)">${amt}</div>` : ''}</div>`);
+  _pv3TodayTxt = [];   // the same lines as plain text, WITHOUT amounts, for the Android app's home-screen widget
+  const L = [], row = (icon, txt, amt, sub) => _pv3TodayTxt.push(icon + ' ' + _plainTxt(txt) + (/⚠ check the earnings/.test(sub || '') ? ' ⚠ check earnings first' : '')) && L.push(`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--b1)"><span>${icon}</span><div style="flex:1;min-width:0;${T};color:var(--tx)">${txt}${sub ? `<div style="font-size:9.5px;color:var(--tx3)">${sub}</div>` : ''}</div>${amt ? `<div style="${T};text-align:right;white-space:nowrap;color:var(--tx2)">${amt}</div>` : ''}</div>`);
   const nameOf = (t, n) => `<b>${tk(t)}</b>${n ? ' ' + escapeHTML(String(n).split(' ').slice(0, 4).join(' ')) : ''}`, warn = d => { let o = null; try { o = d && _oneOffEarnings(d); } catch (e) {} return o ? `<span style="color:var(--red)">⚠ check the earnings first: ${escapeHTML(o.short)}</span>` : ''; };
   for (const s of S.sell) row('🔴', `Sell ${nameOf(s.ticker, s.name)}`, mv[s.id] > 0 ? `≈ ${F(mv[s.id])} SAR` : '', escapeHTML(_stratLabel(s, S.cfg)).replace(/^⚠ Sell signal — /, ''));
   for (const b of S.free > 0 ? S.buys : []) row('🟢', `Buy ${nameOf(b.tk, b.d && b.d.name)}`, slot ? `≈ ${F(slot)} SAR` : 'one slot', [`rank #${b.rank}, score ${b.c}`, warn(b.d)].filter(Boolean).join(' · '));
@@ -28580,7 +28583,7 @@ function _appMyList() {
   Object.values(A).forEach(function (a) {
     if (!a || !(a.holding && a.holding.qty > 0)) return;
     if (a.ticker && /\.SR$/i.test(a.ticker)) tks.add(String(a.ticker).toUpperCase());
-    if (a.type === 'gold') gold = true;
+    if (a.type === 'gold' || a.unit === 'gram') gold = true;
     if (typeof _isSpotBitcoinETF === 'function' && _isSpotBitcoinETF(a.ticker, a.name)) btc = true;
   });
   return { myTickers: Array.from(tks).filter(function (t) { return /\.SR$/.test(t); }), myAssets: { gold: gold, btc: btc } };
@@ -28854,6 +28857,7 @@ async function _appRenderSettings() {
     const idle = r[0] === 'cloudUp' && !(P && P.trendMode === 'entryCloud') ? ' <span style="color:var(--tx3)">— not active now: your Strategy card uses ' + (P && P.trendMode === 'off' ? 'no trend check' : 'the 200-day rule only') + '</span>' : '';
     return '<label style="font-size:10px;color:var(--tx2);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ' + (R[r[0]] ? 'checked ' : '') + 'onchange="_appRule(\'' + r[0] + '\',this.checked)"> <span>' + r[1] + idle + '</span></label>';
   }).join('') + '</div>';
+  h += _andHTML(on);
   h += _pushHTML(pushSt, esc);
   if (log.length) {
     h += '<div style="font-family:var(--mono);font-size:9px;color:var(--acc);margin-top:8px">RECENT ALERTS</div><div style="max-height:220px;overflow:auto">' + log.slice(0, 20).map(function (a) {
@@ -28903,6 +28907,72 @@ async function _appCheckNow() {
   _appRenderSettings();
 }
 async function _appTest() { try { await _appAsk('test'); } catch (e) { if (_appReg) _appReg.showNotification('TASI alerts are on', { body: 'This is how alerts will look.', icon: 'icons/icon-192.png' }); } }
+
+// ── 🤖 Android app (android/) ──
+// The app opens this page in Chrome with #app=<random word> (the part after # never leaves the phone). The page then hands it — on this phone only,
+// through an Android intent addressed to that one app — the alert list, weights, rules, price alerts and the month's actions (no amounts, no
+// quantities). It needs a tap (Chrome's rule), so it goes with your next tap after something changed.
+var _andTok = null, _andNext = null, _andBusy = false, _andLast = 0;
+const _AND_PKG = 'com.omarvita.tasi', _AND_REPO = 'https://github.com/omarvita/Tasi-Dashboard/';
+function _andInit() {
+  try {
+    const m = /^#app=([\w-]{16,64})$/.exec(location.hash || '');
+    if (m) { sessionStorage.setItem('tasi_and', m[1]); history.replaceState(null, '', location.pathname + location.search); }
+    _andTok = sessionStorage.getItem('tasi_and') || null;
+  } catch (e) { _andTok = null; }
+}
+_andInit();
+window.addEventListener('hashchange', _andInit);
+function _andIntent(path) { return 'intent://' + path + '#Intent;scheme=tasiapp;package=' + _AND_PKG + ';end'; }
+function _andGo(path) { const a = document.createElement('a'); a.href = _andIntent(path); document.body.appendChild(a); a.click(); a.remove(); }
+// Pure: what the app receives. price = the 🔔 price alerts, month = lines of 📅 This month (null = leave out).
+function _andPack(tok, P, alerts, month) {
+  const price = {};
+  for (const [k, a] of Object.entries(alerts || {})) if (a && +a.target > 0 && /^\d{4}\.SR$/i.test(k)) price[k.toUpperCase()] = { target: +a.target, dir: a.dir === 'above' ? 'above' : 'below' };
+  return { v: 1, k: tok, prefs: { myTickers: P.myTickers || [], myAssets: P.myAssets || {}, weights: P.weights || null, trendMode: P.trendMode || 'entry', mainOnly: !!P.mainOnly, rules: P.rules || {} }, price: price, month: month || null };
+}
+function _andB64(o) { const b = new TextEncoder().encode(JSON.stringify(o)); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function _andHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + '.' + s.length; }
+async function _andPrepare() {   // builds the next message when something changed since the last one; never while scores are still loading
+  if (!_andTok || !_appReadyDone || _andBusy || (typeof _provisional === 'function' && _provisional())) return;
+  _andBusy = true;
+  try {
+    const m = await _appMod(), P = await m.setPrefs(_appPrefsPatch()); let month = null;
+    if (!localStorage.getItem('TASI_pw_hash')) try {   // with a dashboard password the widget stays empty
+      const h = _pv3TodayHTML(), R = _monthReview(_pv3LocalISO()); if (h) month = { when: R.now ? 'review now' : 'review ' + R.next, lines: _pv3TodayTxt.slice(0, 20) };
+    } catch (e) {}
+    const o = _andPack(_andTok, P, priceAlerts, month), id = _andHash(JSON.stringify(o));
+    _andNext = id === localStorage.getItem('tasi_and_sent') ? null : { id: id, d: _andB64(o) };
+  } catch (e) { console.warn('[Android]', e); } finally { _andBusy = false; }
+}
+function _andSend(force) {
+  if (!_andTok || !_andNext || (!force && Date.now() - _andLast < 60e3)) return false;
+  const n = _andNext; _andNext = null; _andLast = Date.now();
+  try { localStorage.setItem('tasi_and_sent', n.id); } catch (e) {}
+  _andGo('sync?d=' + n.d); return true;
+}
+setInterval(_andPrepare, 5000);
+document.addEventListener('click', function () { if (_andTok && _andNext) setTimeout(function () { _andSend(false); }, 400); }, true);
+async function _andResend() { try { localStorage.removeItem('tasi_and_sent'); } catch (e) {} await _andPrepare(); if (!_andSend(true)) showToast('Still loading — try again in a few seconds'); }
+// The app's signing key: Android installs an update only when it carries the same signature. Made here, pasted once into GitHub, stored nowhere else.
+async function _andMakeKey() {
+  const box = document.getElementById('and-key'); if (!box) return;
+  if (box.value && !confirm('Make another key? If the first one is already saved on GitHub, keep that one: an app signed with a new key has to be uninstalled and installed again.')) return;
+  try {
+    const k = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+    const b = new Uint8Array(await crypto.subtle.exportKey('pkcs8', k.privateKey)); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    box.value = btoa(s); box.style.display = ''; const st = document.getElementById('and-steps'); if (st) st.style.display = '';
+  } catch (e) { showToast('This browser cannot make the key: ' + (e && e.message || e)); }
+}
+function _andHTML(alertsOn) {
+  const btn = (cls, on, txt) => '<button class="sp-btn' + (cls ? ' ' + cls : '') + '" onclick="' + on + '">' + txt + '</button>', row = a => '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">' + a + '</div>', ln = (p, t) => '<a href="' + _AND_REPO + p + '" target="_blank" rel="noopener" style="color:var(--acc)">' + t + '</a>';
+  let h = '<div id="and-sec" style="margin:10px 0 6px;padding:8px 10px;border:1px solid var(--b2);border-radius:6px;box-sizing:border-box"><div style="font-weight:600;color:var(--tx);margin-bottom:3px">🤖 Android app</div>';
+  if (_andTok) return h + '<div>✅ Opened from the Android app. It checks about every two hours by itself, also your price alerts.</div>' + row(btn('', "_andGo('status')", '🔔 Alerts status') + btn('sp-btn-sec', '_andResend()', 'Send my list again')) + (alertsOn ? '<div style="color:var(--amb)">You would get every alert twice: tap “🔕 Turn off alerts” above and let the app do it.</div>' : '') + '</div>';
+  return h + '<div class="xn2" style="color:var(--tx3)">Same dashboard, plus alerts checked about every two hours while everything is closed, price alerts that work in the background, and a home-screen widget with this month\'s actions. Your list stays on the phone.</div>'
+    + row(btn('sp-btn-sec', '_andMakeKey()', '🔑 First time: make the app\'s key'))
+    + '<textarea id="and-key" readonly rows="3" spellcheck="false" aria-label="ANDROID_KEY secret text" style="display:none;width:100%;box-sizing:border-box;margin:6px 0 2px;font-family:var(--mono);font-size:9px;background:var(--bg3);color:var(--tx);border:1px solid var(--b2);border-radius:4px;padding:6px;word-break:break-all"></textarea>'
+    + '<div id="and-steps" style="display:none"><div style="color:var(--tx3);font-size:9px">Private to you: paste it only into the GitHub secret. It is not kept here.</div><ol style="margin:6px 0 4px;padding-left:18px;line-height:1.6"><li>' + btn('sp-btn-sec', "_pushCopy('and-key')", '📋 Copy the key') + '</li><li>' + ln('settings/secrets/actions/new', 'Open GitHub → new secret') + '. Name: <b>ANDROID_KEY</b>. Paste the key as the value, save.</li><li>' + ln('actions/workflows/android.yml', 'Open the Android app job') + ' → <b>Run workflow</b> (branch main). It takes about 8 minutes.</li><li>On this phone: ' + ln('releases/latest/download/TASI.apk', 'download TASI.apk') + ', open it and allow the installation.</li></ol></div></div>';
+}
 
 // ── 🔔 Server push (reliable alerts) ──
 // Android/Chrome does not reliably run the Periodic Background Sync above, so the SERVER wakes the phone: after each data
@@ -29091,8 +29161,8 @@ async function _pushCopy(id) {
   let el = document.getElementById(id);
   if (!el) { _pushOpen = true; await _appRenderSettings(); el = document.getElementById(id); if (!el) return; }
   const txt = el.value;
-  try { await navigator.clipboard.writeText(txt); showToast('📋 Copied — paste it as the GitHub secret TASI_PUSH'); return; } catch (e) {}
-  try { el.focus(); el.select(); if (document.execCommand('copy')) { showToast('📋 Copied — paste it as the GitHub secret TASI_PUSH'); return; } } catch (e) {}
+  try { await navigator.clipboard.writeText(txt); showToast('📋 Copied — paste it as the GitHub secret ' + (id === 'and-key' ? 'ANDROID_KEY' : 'TASI_PUSH')); return; } catch (e) {}
+  try { el.focus(); el.select(); if (document.execCommand('copy')) { showToast('📋 Copied — paste it as the GitHub secret ' + (id === 'and-key' ? 'ANDROID_KEY' : 'TASI_PUSH')); return; } } catch (e) {}
   showToast('Select the text and copy it by hand');
 }
 function _pushCombineUI() {

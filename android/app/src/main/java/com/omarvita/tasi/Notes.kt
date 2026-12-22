@@ -1,0 +1,20 @@
+package com.omarvita.tasi
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+
+object Notes {
+    private const val CH = "alerts"
+    fun allowed(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    fun show(c: Context, title: String, body: String, tag: String, url: String) {
+        val m = c.getSystemService(NotificationManager::class.java)
+        m.createNotificationChannel(NotificationChannel(CH, "Stock alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        val tap = PendingIntent.getActivity(c, tag.hashCode(), Intent(Intent.ACTION_VIEW, Uri.parse(url), c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        m.notify(tag, 1, NotificationCompat.Builder(c, CH).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true).build())
+    }
+}
