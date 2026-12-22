@@ -52,7 +52,13 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
     `_portV3MergeData`; `_portV3TimeSeries`; radar `_pv3RadarRank`; Strategy card `_stratEvaluate`; allocation `_alloc*` / `_pv3Alloc*`)
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
-  - app: `_app*`, `_push*`; Drive: `gd*`, `_gdPutJSON`; tabs `_PTABS`; small print = CSS class `.xn` (one line, tap to expand) / `.xn2`
+  - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI, grown by the market job: `scripts/lib/gold_long.mjs`)
+  - app: `_app*`, `_push*`; Android hand-over `_and*` (list → app through an intent, `#app=<token>`); Drive: `gd*`, `_gdPutJSON`; tabs `_PTABS`; small print = CSS class `.xn` (one line, tap to expand) / `.xn2`
+- `android/` native app (Kotlin): opens the page in Chrome (Trusted Web Activity / custom tab → same storage + Google sign-in), WorkManager check
+  every ~2 h runs the page's OWN alert code (`scripts/build_android_js.mjs` → assets/alerts.js) in Android's JavaScript sandbox, price alerts from one
+  whole-market request, month widget, status page. `.github/workflows/android.yml` builds it and runs `android/ci/phone_test.mjs` on a virtual phone
+  (pictures come back as `PIC` lines in the job log: artifact storage is blocked in the sandbox, and so is dl.google.com → no local build). Release:
+  run it by hand on main with secret `ANDROID_KEY` → signed TASI.apk under Releases. A new SIGNALS_SCHEMA needs a new app build.
 - `docs/guide.html` user guide · `sw.js`, `manifest.webmanifest`, `app/alerts*.mjs` installable app and alerts.
 
 ## Data jobs (GitHub Actions → `data/` on main)
@@ -89,12 +95,12 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing rules, equal weights and a searched split (weights2, on the completed data).
+  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; then 19 methods + 2 combinations on 50 years, gold2_results.md), equal weights and a searched split (weights2, on the completed data).
 
 ## Owner decisions
 Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
 are; no price backfill for the 45 discovered stocks. Statements weekly. Wants fewer tabs, short text, automatic everything. Data
-encryption is built but NOT switched on; a native Android app is a possible later step (plan in HISTORY.md).
+encryption is built but NOT switched on. Android app: built on request 2026-12-22 (`android/`); the owner adds `ANDROID_KEY` to publish it.
 
 ## DATA ENCRYPTION (dormant)
 `scripts/lib/data_crypto.mjs` + page `_fetchDataJSON`: snapshots are encrypted only when repository secret `DATA_KEY` AND variable
@@ -180,3 +186,7 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
   Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
   signals.yml also checks out `ref: main` for every trigger (a hand-started run collided with the automatic one → issue #5).
+- 2026-12-22 v20261222f Owner: "develop an Android app and test it" + "search all methods to time gold and backtest them". Gold: 19 methods and 2
+  combinations on 50 years monthly (prereg first), none passes both eras → 🥇 card recommends steady buying to the target share + three readings with
+  what followed them; the old gold score is no longer shown in the radar. Android app + end-to-end phone test (see Layout). Also: alerts now see gold
+  held in grams (`_appMyList`). Tests: gold_eval, android_app.
