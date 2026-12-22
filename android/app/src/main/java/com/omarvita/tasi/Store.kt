@@ -25,6 +25,13 @@ object Store {
     fun linked(c: Context) = p(c).getBoolean("linked", false)
     fun setLinked(c: Context, b: Boolean) = p(c).edit().putBoolean("linked", b).apply()
 
+    /** Newest published version of this app (0 = not looked up yet), when it was looked up, and the version already announced. */
+    fun latest(c: Context) = p(c).getInt("latest", 0)
+    fun latestAt(c: Context) = p(c).getLong("latestAt", 0)
+    fun setLatest(c: Context, n: Int) = p(c).edit().putInt("latest", n).putLong("latestAt", System.currentTimeMillis()).apply()
+    fun announced(c: Context) = p(c).getInt("announced", 0)
+    fun setAnnounced(c: Context, n: Int) = p(c).edit().putInt("announced", n).apply()
+
     /** How often the permission question was really answered with no (an interrupted question does not count). */
     fun refused(c: Context) = p(c).getInt("refused", 0)
     fun addRefused(c: Context) = p(c).edit().putInt("refused", refused(c) + 1).apply()

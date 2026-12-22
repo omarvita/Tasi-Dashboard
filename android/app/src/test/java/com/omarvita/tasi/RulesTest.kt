@@ -17,6 +17,7 @@ class RulesTest {
         assertTrue(PriceRule.hit(30.0, 30.0, "above")); assertFalse(PriceRule.hit(29.9, 30.0, "above"))
         assertFalse(PriceRule.hit(0.0, 30.0, "below")); assertFalse(PriceRule.hit(30.0, Double.NaN, "below"))
     }
+    @Test fun releaseNumber() { assertEquals(14, Release.number("android-v1.14")); assertEquals(0, Release.number("v1.14")); assertEquals(0, Release.number("")); assertEquals(0, Release.number("android-v1.x")) }
     @Test fun numbersAndWidgetText() {
         assertEquals("25", PriceRule.txt(25.0)); assertEquals("24.5", PriceRule.txt(24.5)); assertEquals("0.07", PriceRule.txt(0.07))
         val l = listOf("a", "b", "c", "d", "e"); assertEquals("a\nb\nc\nd\ne", MonthWidget.text(l, 5)); assertEquals("a\nb\n… and 3 more", MonthWidget.text(l, 3)); assertEquals("a\n… and 4 more", MonthWidget.text(l, 1))

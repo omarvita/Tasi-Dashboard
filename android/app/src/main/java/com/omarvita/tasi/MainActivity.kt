@@ -39,6 +39,6 @@ class MainActivity : LauncherActivity() {
     override fun getLaunchingUrl(): Uri {
         val u = intent?.data; val base = getString(R.string.base_url)
         if (u != null && u.toString().startsWith(base)) return u
-        return Uri.parse("${base}TASI_Dashboard.html?source=android#app=${Store.token(this)}")
+        return Uri.parse("${base}TASI_Dashboard.html?source=android#app=${Store.token(this)}&v=${Checker.version(this)}")
     }
 }
