@@ -76,6 +76,15 @@ res.real.late = { rules: { r: { cagr: 0.087, h1: 0.124, h2: 0.057, maxDD: 0.24 }
 const txt = G('_btRealTxt')(res, 'r');
 eq([/about <b>9% a year<\/b>/.test(txt), /later half 6%/.test(txt), /SAMA rate paid 5%/.test(txt), /fall about 47%/.test(txt)], [true, true, true, true], 'realistic sentence: later statements, cash and crash in whole numbers');
 eq([G('_btRealTxt')({}, 'r'), G('_btCrash')({})], ['', null], 'older results without the realistic pass → nothing shown');
+
+// ── review #3 batch B: password can be removed; Drive safety gates in the source ──
+{ const store = { TASI_pw_hash: 'h' }, asked = []; const c2 = vm.createContext({ document: { getElementById: () => null }, prompt: () => '', confirm: q => { asked.push(q); return true; },
+    localStorage: { getItem: k => store[k] ?? null, removeItem: k => delete store[k], setItem: (k, v) => { store[k] = v; } }, sessionStorage: { removeItem: () => {}, setItem: () => {} }, _sha256: async x => 'H' + x });
+  vm.runInContext(grab('setDashboardPassword'), c2); await vm.runInContext('setDashboardPassword()', c2);
+  eq([store.TASI_pw_hash === undefined, asked.length], [true, 1], 'an empty new password removes the password after one confirmation (it used to throw)'); }
+{ const L = grab('gdLoadStatementsBulk'), U = grab('_portV3GdSave');
+  eq([/if \(!sr\.ok\) throw/.test(L), L.indexOf('if (unread)') < L.indexOf('_stmtDupeIdsToDelete =')], [true, true], 'Drive statements: a failed search or an unread copy stops saving and deleting');
+  eq(U.indexOf('_pv3GdRevNow()') > 0 && U.indexOf('_pv3GdRevNow()') < U.indexOf('new FormData'), true, 'Drive portfolio: the file version is checked before every upload'); }
 console.log(`earnings quality / review 3A tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
 export default { pass, fail };
