@@ -43,6 +43,7 @@ const APK = process.env.APK1, APK2 = process.env.APK2, open = () => sh(`monkey -
 try {
   console.log('phone:', await sh('getprop ro.build.version.release'), '· Chrome', (await sh('dumpsys package com.android.chrome | grep -m1 versionName')).trim(), '· WebView', (await sh('dumpsys webviewupdate | grep -m1 "Current WebView"')).trim());
   await sh('echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'); await sh('am set-debug-app --persistent com.android.chrome'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  if (process.env.PART !== 'real') {
   await sh(`am start -a android.intent.action.VIEW -d http://localhost:${PORT}/__seed com.android.chrome`); await sleep(9000);
   ok(/Success/.test(await adb('install', '-r', APK)), 'the app installs'); await adb('logcat', '-c');
 
@@ -66,7 +67,9 @@ try {
   const got = await until(async () => { const a = await notes(); return a.length >= plan.length + 1 ? a : null; }, 60) || await notes(); console.log('  notifications:', JSON.stringify(got));
   ok(plan.length > 0 && plan.every(p => got.some(g => g.title === p.title)), 'alerts arrive while the app is closed, the same ones the dashboard\'s rules give', JSON.stringify(got)); ok(got.some(g => /Price alert/.test(g.title) && /24\.5/.test(g.text)), 'the price alert arrives while the app is closed', await status());
   await sh('cmd statusbar expand-notifications'); await sleep(2000); await shot('3_alerts'); const hit = await tapText(/Price alert|24\.5/, 10); ok(hit, 'the notification can be tapped');
-  const url = await until(async () => { const u = await cdp('location.href'); return u && /stock=2222/.test(u) ? u : null; }, 40); ok(url, 'tapping it opens that stock', await cdp('location.href').catch(e => e.message)); await until(async () => cdp('!_provisional()'), 60, 2500); await sleep(3000); await shot('4_stock');
+  const front = async () => ((await sh('dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity"')).match(/u0 ([\w.]+)\//) || [])[1] || '', url = await until(async () => { const u = await cdp('location.href'); return u && /stock=2222/.test(u) ? u : null; }, 40); ok(url, 'tapping it opens that stock\'s address', await cdp('location.href').catch(e => e.message));
+  const seen = await until(async () => { const f = await front(); console.log('  in front:', f || '?'); return (await cdp('!_provisional() && document.body.innerText.includes("2222")')) === true ? f : null; }, 60, 5000); await sleep(4000); await shot('4_stock');
+  if (!ok(seen && /chrome/.test(await front()), 'and it stays open, with the stock on the screen', await front())) { console.log((await adb('logcat', '-d', '-b', 'crash')).slice(-2500)); console.log((await sh('logcat -d | grep -a -E "ActivityTaskManager|am_kill|am_proc_died|lowmemorykiller|am_crash|Process com.android.chrome|has died|CustomTab" | tail -45')).slice(-9000)); }
   for (const j of await jobs()) await sh(`date @${Math.floor(Date.now() / 1000) + 6 * 3600}`) && await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`); await sleep(6000); ok(!(await notes()).some(g => /Price alert/.test(g.title)), 'the same price alert is not repeated', JSON.stringify(await notes()));
 
   await sh(`am start -n ${PKG}/.StatusActivity`); await sleep(2500); await shot('5_status'); ok((await nodes()).some(q => /Notifications are allowed/.test(q.text) && /2 stocks, 1 price alert/.test(q.text)), 'the status page tells the truth', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
@@ -77,9 +80,11 @@ try {
 
   await adb('reboot'); await sleep(8000); await run('adb', ['wait-for-device'], { timeout: 120000 }).catch(() => {}); await until(async () => (await sh('getprop sys.boot_completed')) === '1', 120, 2000); const J2 = await until(async () => { const j = await jobs(); return j.length ? j : null; }, 60, 2500); ok(J2, 'after a restart of the phone the check is still scheduled');
 
+  }
+
   // the REAL app (release build, signed, live website and live market prices), as the owner installs it — without any portfolio
-  if (process.env.REAL) {
-    await adb('uninstall', PKG); ok(/Success/.test(await adb('install', process.env.REAL)), 'the real, signed app installs'); await sh('settings put global auto_time 1'); await sh('am force-stop com.android.chrome'); await open(); await tapText(/^Allow$/, 25);
+  if (process.env.PART === 'real') {
+    const r1 = await adb('install', process.env.REAL1), r2 = await adb('install', '-r', process.env.REAL2); ok(/Success/.test(r1), 'the real, signed app installs', r1); ok(/Success/.test(r2), 'a second signed build is accepted as its update', r2); await open(); await tapText(/^Allow$/, 25);
     const live = await until(async () => { const v = await cdp('location.host+" "+(typeof allData!=="undefined"?allData.filter(d=>d.price>0).length:0)'); return /^omarvita\.github\.io (2\d\d|3\d\d)/.test(v || '') ? v : null; }, 90, 3000); ok(live, 'it opens the live dashboard with prices', await cdp('location.href').catch(e => e.message)); await shot('8_real');
     await sh(`am start -n ${PKG}/.StatusActivity`); await tapText(/^Check now$/, 15); const t = await until(async () => (await nodes()).map(q => q.text).find(x => /Last check .*(First check done|nothing new|new alert)/s.test(x)), 60, 2000); ok(t, 'its own check works against the live website', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
   }
