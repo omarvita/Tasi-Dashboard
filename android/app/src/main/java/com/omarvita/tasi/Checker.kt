@@ -28,6 +28,8 @@ object Checker {
         val out = JSONObject(rules(c, feed, if (snap.exists()) snap.readText() else "", (sync?.optJSONObject("prefs") ?: JSONObject()).toString(), Store.log(c).toString(), base))
         if (!out.isNull("unsupported")) return done(c, "The app needs an update to read the newest scores file.")
         val notes = out.getJSONArray("notes")
+        // Notifications switched off: remember nothing, so these alerts come as soon as they are allowed instead of being lost.
+        if (notes.length() > 0 && !Notes.allowed(c)) { MonthWidget.update(c); return done(c, "${out.getJSONArray("alerts").length()} new alerts are waiting: notifications are switched off.") }
         for (i in 0 until notes.length()) notes.getJSONObject(i).let { Notes.show(c, it.getString("title"), it.getString("body"), it.getString("tag"), it.getString("url")) }
         out.optJSONObject("snap")?.let { s -> val t = java.io.File(c.filesDir, "snap.tmp"); t.writeText(s.toString()); t.renameTo(snap) }
         Store.addLog(c, out.getJSONArray("alerts"))
@@ -67,7 +69,7 @@ object Checker {
         for (tk in al.keys()) {
             val a = al.getJSONObject(tk); val target = a.optDouble("target"); val dir = a.optString("dir"); val key = "$tk|$dir|$target"; valid.add(key)
             val p = px[tk] ?: continue
-            if (!PriceRule.hit(p, target, dir) || key in fired) continue
+            if (!PriceRule.hit(p, target, dir) || key in fired || !Notes.allowed(c)) continue
             val msg = "${tk.removeSuffix(".SR")} is at ${PriceRule.txt(p)} SAR — ${if (dir == "above") "above" else "below"} your ${PriceRule.txt(target)}"
             Notes.show(c, "🔔 Price alert", msg, "price-$tk", base + "TASI_Dashboard.html?source=alert#stock=" + android.net.Uri.encode(tk))
             fired.add(key); n++

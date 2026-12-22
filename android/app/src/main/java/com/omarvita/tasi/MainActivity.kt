@@ -18,7 +18,7 @@ import com.google.androidbrowserhelper.trusted.TwaLauncher
 class MainActivity : LauncherActivity() {
     private val chrome = "com.android.chrome"
     private fun hasChrome() = runCatching { packageManager.getApplicationInfo(chrome, 0).enabled }.getOrDefault(false)
-    private fun mayAsk() = Build.VERSION.SDK_INT >= 33 && !Store.asked(this) && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    private fun mayAsk() = Build.VERSION.SDK_INT >= 33 && Store.refused(this) < 2 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     override fun shouldLaunchImmediately() = !mayAsk()
     override fun onCreate(b: Bundle?) {
         val ask = mayAsk()
@@ -26,7 +26,7 @@ class MainActivity : LauncherActivity() {
         CheckWorker.schedule(this)
         if (ask) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) { super.onRequestPermissionsResult(code, p, r); Store.setAsked(this); launchTwa() }
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) { super.onRequestPermissionsResult(code, p, r); if (r.isNotEmpty() && r[0] != PackageManager.PERMISSION_GRANTED) Store.addRefused(this); launchTwa() }
     override fun createTwaLauncher(): TwaLauncher = if (hasChrome()) TwaLauncher(this, chrome) else super.createTwaLauncher()
     override fun launchTwa() {
         if (Store.linked(this)) { super.launchTwa(); return }
