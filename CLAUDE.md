@@ -203,3 +203,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   (cert SHA-256 ED:AE:7F:21:82:99:A9:AB:D3:82:C8:5A:CE:79:3D:15:9E:B7:D1:7B:E3:9E:40:FC:C5:C9:FB:2E:5C:DF:27:2D).
 - 2026-12-23 Owner asked to make "200-day + cloud" the default rule: NOT changed. Lab 16.8 vs 11.4 %, but realistic 9.9 (20.2 / 2.0) vs 9.2 (14.1 / 5.2), monthly t 1.44,
   4 of 57 months make the whole gap (June 2022 alone 9.5 pts); its real plus is the smaller fall (13 vs 25 %). Selectable on his card; tracked live (`mainCloud`).
+- 2026-12-23 App 1.19 published (update notice, full-screen mode, version in the hand-over link). Phone-test lessons: `continue-on-error` shows a failed first try as
+  "success" (read `outcome` / the log); killing Chrome alone leaves the TWA's own window → use `am force-stop` for both; judge by the window on the screen.
+  OPEN, owner: create the public repo `omarvita.github.io` → then add `.nojekyll` + `.well-known/assetlinks.json` (package com.omarvita.tasi, fingerprint above).
