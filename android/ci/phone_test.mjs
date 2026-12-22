@@ -41,11 +41,13 @@ const notes = async () => { const t = await sh('dumpsys notification --noredact'
 setTimeout(async () => { ok(false, 'time is up: the test hung (see the last line above)'); await Promise.race([shot('9_hung'), sleep(15000)]); process.exit(1); }, 7 * 60e3).unref();
 const gms = async () => (await sh('logcat -d | grep -a "com.google.android.gms.*has died" | tail -1')).slice(0, 18) ? '(Google services restarted at ' + (await sh('logcat -d | grep -a "com.google.android.gms.*has died" | tail -1')).slice(6, 14) + ')' : '';
 const again = async f => { if (!/chrome/.test(await sh('ps -A | grep com.android.chrome'))) { console.log('  Chrome was closed', await gms(), '— opening again'); await f(); return true; } return false; };
-const APK = process.env.APK1, APK2 = process.env.APK2, open = () => sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+const APK = process.env.APK1, APK2 = process.env.APK2, open = () => sh(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${PKG}/.MainActivity`);
 
 try {
   console.log('phone:', await sh('getprop ro.build.version.release'), '· Chrome', (await sh('dumpsys package com.android.chrome | grep -m1 versionName')).trim(), '· WebView', (await sh('dumpsys webviewupdate | grep -m1 "Current WebView"')).trim());
   await sh('echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'); await sh('am set-debug-app --persistent com.android.chrome'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  await sh('settings put global hide_error_dialogs 1');   // the slow virtual phone's own "isn't responding" windows
+  await until(async () => parseFloat((await sh('cat /proc/loadavg')).split(' ')[0]) < 6, 60, 3000); console.log('  load at the start:', await sh('cat /proc/loadavg'));
   if (process.env.PART !== 'real') {
   await sh(`am start -a android.intent.action.VIEW -d http://localhost:${PORT}/__seed com.android.chrome`); await sleep(9000);
   ok(/Success/.test(await adb('install', '-r', APK)), 'the app installs'); await adb('logcat', '-c');
@@ -66,10 +68,12 @@ try {
   await sh('input keyevent KEYCODE_HOME'); await sleep(1000); await sh('am force-stop com.android.chrome');
   const up = JSON.parse(JSON.stringify(feed0)); up.generated = feed0.generated + (feed0.generated > 1e12 ? 36e5 : 3600); up.generatedISO = new Date().toISOString(); up.stocks['2222.SR'].q = '2026-12-31'; const c = up.stocks['1120.SR'].comp; for (const k of Object.keys(c)) if (c[k] != null) c[k] = 5; feed = up; px = 24.5;
   const plan = notificationPlan(computeAlerts(compactSignals(feed0), up, (S || {}).prefs || {}, { nowMs: Date.now() }).alerts, `http://localhost:${PORT}/`); console.log('  the dashboard\'s own rules expect:', JSON.stringify(plan.map(p => p.title)));
-  await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); const alive = () => sh(`pidof ${PKG} || echo none`); await until(async () => { const p = await alive(); if (p === 'none') return true; await sh(`kill -9 ${p}`); return null; }, 10, 700); await sleep(1500); ok((await alive()) === 'none', 'the app is really closed (no process left)', await alive());
+  await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); const pid = () => sh(`pidof ${PKG} || echo none`), windows = async () => ((await sh('dumpsys activity activities')).match(new RegExp(`ActivityRecord\\{[^}]*${PKG.replace(/\./g, '\\.')}/`, 'g')) || []).length;
+  // closed = the running process was killed and no window of the app or of Chrome is left (Android may start an empty process again for its timers)
+  const close = async () => { const p = await pid(); if (p !== 'none') await sh(`kill -9 ${p}`); await sleep(1200); return (await pid()) !== p || p === 'none' ? await windows() : 'still ' + p; }; const c1 = await close(); ok(c1 === 0, 'the app is closed: process killed, no window left', c1);
   const J = await jobs(); ok(J.length > 0, 'a repeating check is scheduled', (await sh(`dumpsys jobscheduler | grep ${PKG} | head -5`)));
   await sh(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`); await sleep(1500); for (const j of await jobs()) await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`); ok(await until(async () => /waiting: notifications are switched off/.test(await status()), 40), 'notifications switched off: the alerts wait, and the app says so', await status()); ok((await notes()).length === 0, 'and nothing is shown meanwhile');
-  await sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`); await sh(`date @${Math.floor(Date.now() / 1000) + 6 * 3600}`); await sh(`kill -9 $(pidof ${PKG})`); await sleep(1500); ok((await alive()) === 'none', 'closed again');
+  await sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`); await sh(`date @${Math.floor(Date.now() / 1000) + 6 * 3600}`); const c2 = await close(); ok(c2 === 0, 'closed again', c2);
   for (const j of await jobs()) console.log('  timer:', await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`));
   const got = await until(async () => { const a = await notes(); return a.length >= plan.length + 1 ? a : null; }, 60) || await notes(); console.log('  notifications:', JSON.stringify(got));
   ok(plan.length > 0 && plan.every(p => got.some(g => g.title === p.title)), 'alerts arrive while the app is closed, the same ones the dashboard\'s rules give', JSON.stringify(got)); ok(got.some(g => /Price alert/.test(g.title) && /24\.5/.test(g.text)), 'the price alert arrives while the app is closed', await status());
@@ -92,7 +96,7 @@ try {
   // the REAL app (release build, signed, live website and live market prices), as the owner installs it — without any portfolio
   if (process.env.PART === 'real') {
     const r1 = await adb('install', process.env.REAL1), r2 = await adb('install', '-r', process.env.REAL2); ok(/Success/.test(r1), 'the real, signed app installs', r1); ok(/Success/.test(r2), 'a second signed build is accepted as its update', r2); if (!/Success/.test(r1)) throw new Error('not installed'); await open(); await tapText(/^Allow$/, 25);
-    const live = await until(async () => { const v = await cdp('location.host+" "+(typeof allData!=="undefined"?allData.filter(d=>d.price>0).length:0)'); return /^omarvita\.github\.io (2\d\d|3\d\d)/.test(v || '') ? v : null; }, 90, 3000); ok(live, 'it opens the live dashboard with prices', await cdp('location.href').catch(e => e.message)); await shot('8_real');
+    const live = await until(async () => { if (await again(open)) return null; const v = await cdp('location.host+" "+(typeof allData!=="undefined"?allData.filter(d=>d.price>0).length:0)'); return /^omarvita\.github\.io (2\d\d|3\d\d)/.test(v || '') ? v : null; }, 120, 3000); ok(live, 'it opens the live dashboard with prices', await cdp('location.href').catch(e => e.message)); await shot('8_real');
     await sh(`am start -n ${PKG}/.StatusActivity`); await tapText(/^Check now$/, 15); const t = await until(async () => (await nodes()).map(q => q.text).find(x => /Last check .*(First check done|nothing new|new alert)/s.test(x)), 60, 2000); ok(t, 'its own check works against the live website', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
   }
 } catch (e) { ok(false, 'the test itself stopped', e.stack); }
