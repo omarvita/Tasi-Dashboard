@@ -49,13 +49,14 @@ try {
   await sh('settings put global hide_error_dialogs 1');   // the slow virtual phone's own "isn't responding" windows
   await until(async () => parseFloat((await sh('cat /proc/loadavg')).split(' ')[0]) < 6, 60, 3000); console.log('  load at the start:', await sh('cat /proc/loadavg'));
   if (process.env.PART !== 'real') {
-  await sh(`am start -a android.intent.action.VIEW -d http://localhost:${PORT}/__seed com.android.chrome`); await sleep(9000);
+  const seed = async () => { await sh(`am start -a android.intent.action.VIEW -d http://localhost:${PORT}/__seed com.android.chrome`); await sleep(9000); }; await seed();
   ok(/Success/.test(await adb('install', '-r', APK)), 'the app installs'); await adb('logcat', '-c');
 
   // the virtual phone updates its own Google services after the start; that closes Chrome and any open question → open the app again, as a person would
   await open(); let allow = await tapText(/^Allow$/, 20); if (!allow) { console.log('  no question on the first start; on the screen:', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean).slice(0, 12)), await gms()); await sh('input keyevent KEYCODE_HOME'); await sh('am force-stop com.android.chrome'); await open(); allow = await tapText(/^Allow$/, 20); }
   ok(!!allow, 'the app asks for permission to notify (again, if the question was interrupted)'); if (!allow) await sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
-  ok(await until(async () => { await again(open); return (await cdp('document.title')) !== null; }, 50, 3000), 'the dashboard opens in Chrome'); await sleep(2500); await shot('1_open');
+  const opened = () => until(async () => { await again(open); return (await cdp('document.title')) !== null; }, 50, 3000); ok(await opened(), 'the dashboard opens in Chrome');
+  if ((await until(() => cdp('typeof portfolioV3!=="undefined"&&portfolioV3?String(Object.keys(portfolioV3.assets||{}).length):null'), 20)) !== '2') { console.log('  Chrome was closed before it had saved the made-up portfolio', await gms(), '— planted again'); await seed(); await sh('am force-stop com.android.chrome'); await open(); await opened(); } await sleep(2500); await shot('1_open');
   const next = await until(async () => !(await again(open)) && (await cdp('!!(typeof _andNext!=="undefined"&&_andNext)')) === true, 150, 3000); ok(next, 'the dashboard finished loading and prepared the list', await cdp('JSON.stringify([_andTok&&_andTok.length,_appReadyDone,_provisional(),location.href])').catch(e => e.message));
   await shot('2_loaded'); await sh('input tap 540 1200'); const S = await until(sync, 25);
   ok(S && S.prefs.myTickers.includes('2222.SR') && S.prefs.myTickers.includes('1120.SR'), 'one tap hands the list to the app', JSON.stringify(S)); ok(S && S.price['2222.SR'] && S.price['2222.SR'].target === 25, 'the price alert arrives too'); ok(S && S.month && S.month.lines.length > 0 && !/SAR/.test(S.month.lines.join()), 'the month list arrives, without amounts', JSON.stringify(S && S.month)); ok(S && !('k' in S), 'the secret word is not stored with the list');
@@ -66,13 +67,14 @@ try {
 
   // everything closed → the server's file and a price change → the phone's own timer runs the check
   await sh('input keyevent KEYCODE_HOME'); await sleep(1000); await sh('am force-stop com.android.chrome');
+  await sh(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`); await sleep(1500);   // before the change: Android's own timer may run the check at any moment from here on
   const up = JSON.parse(JSON.stringify(feed0)); up.generated = feed0.generated + (feed0.generated > 1e12 ? 36e5 : 3600); up.generatedISO = new Date().toISOString(); up.stocks['2222.SR'].q = '2026-12-31'; const c = up.stocks['1120.SR'].comp; for (const k of Object.keys(c)) if (c[k] != null) c[k] = 5; feed = up; px = 24.5;
   const plan = notificationPlan(computeAlerts(compactSignals(feed0), up, (S || {}).prefs || {}, { nowMs: Date.now() }).alerts, `http://localhost:${PORT}/`); console.log('  the dashboard\'s own rules expect:', JSON.stringify(plan.map(p => p.title)));
   await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); const pid = () => sh(`pidof ${PKG} || echo none`), windows = async () => ((await sh('dumpsys activity activities')).match(new RegExp(`ActivityRecord\\{[^}]*${PKG.replace(/\./g, '\\.')}/`, 'g')) || []).length;
   // closed = the running process was killed and no window of the app or of Chrome is left (Android may start an empty process again for its timers)
   const close = async () => { const p = await pid(); if (p !== 'none') await sh(`kill -9 ${p}`); await sleep(1200); return (await pid()) !== p || p === 'none' ? await windows() : 'still ' + p; }; const c1 = await close(); ok(c1 === 0, 'the app is closed: process killed, no window left', c1);
   const J = await jobs(); ok(J.length > 0, 'a repeating check is scheduled', (await sh(`dumpsys jobscheduler | grep ${PKG} | head -5`)));
-  await sh(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`); await sleep(1500); for (const j of await jobs()) await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`); ok(await until(async () => /waiting: notifications are switched off/.test(await status()), 40), 'notifications switched off: the alerts wait, and the app says so', await status()); ok((await notes()).length === 0, 'and nothing is shown meanwhile');
+  for (const j of await jobs()) await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`); ok(await until(async () => /waiting: notifications are switched off/.test(await status()), 40), 'notifications switched off: the alerts wait, and the app says so', await status()); ok((await notes()).length === 0, 'and nothing is shown meanwhile');
   await sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`); await sh(`date @${Math.floor(Date.now() / 1000) + 6 * 3600}`); const c2 = await close(); ok(c2 === 0, 'closed again', c2);
   for (const j of await jobs()) console.log('  timer:', await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`));
   const got = await until(async () => { const a = await notes(); return a.length >= plan.length + 1 ? a : null; }, 60) || await notes(); console.log('  notifications:', JSON.stringify(got));
