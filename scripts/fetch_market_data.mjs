@@ -1061,10 +1061,10 @@ const nFresh = Object.keys(freshCloses).length;
 if (nFresh < tickers.length * 0.3) console.warn(`Closes sparse this run (${nFresh}/${tickers.length} from Yahoo) — the rest carried from the previous snapshot`);
 const mergedCloses = mergeClosesMap(prevSnap?.closes, freshCloses, tickers, { maxYears: STOCK_HIST_YEARS });
 console.log(describeMerge(mergedCloses.stats));
-// Days Yahoo's spark feed dropped for one stock could be put back from the daily OHLCV files (they have them, with volume). OFF unless
-// CLOSES_REFILL=1: it failed its pre-registered backtest (scripts/lab/closes_refill_results.md) — owner decision. Counted in the log.
+// Days Yahoo's spark feed dropped for one stock are put back from the daily OHLCV files (they have them, with volume). Its backtest came out
+// lower (scripts/lab/closes_refill_results.md); the owner chose the more complete data (2026-12-22). CLOSES_REFILL=0 switches it off.
 const refilled = fillClosesFromOhlcv(mergedCloses.closes, tk => { const p = join(ROOT, 'data', 'ohlcv', `${tk.slice(0, 4)}.json`); return existsSync(p) ? readPrevSnapshot(p) : null; });
-const REFILL = process.env.CLOSES_REFILL === '1', closes = REFILL ? refilled.closes : mergedCloses.closes;
+const REFILL = process.env.CLOSES_REFILL !== '0', closes = REFILL ? refilled.closes : mergedCloses.closes;
 if (refilled.stats.days) console.log(`Closes: ${refilled.stats.days} missing trading days of ${refilled.stats.stocks} stocks ${REFILL ? 'refilled from data/ohlcv' : 'exist in data/ohlcv (refill is off)'}${refilled.stats.basis ? ` (${refilled.stats.basis} refused: neighbouring days disagree)` : ''}`);
 if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   // Only today's price is available: append it to the saved history (same day → replace).
