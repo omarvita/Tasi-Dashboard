@@ -179,3 +179,4 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   `_pv3VsRule` / `_pv3StockTWR`, `_pv3MissingBonus` (asset field `bonusSkip`, additive), `_inst*` (localStorage `tasi_last_list`: last final table
   page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
   Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
+  signals.yml also checks out `ref: main` for every trigger (a hand-started run collided with the automatic one → issue #5).
