@@ -16,6 +16,7 @@ class WidgetTestActivity : Activity() {
         host = AppWidgetHost(this, 77); val m = AppWidgetManager.getInstance(this); val id = host.allocateAppWidgetId()
         check(m.bindAppWidgetIdIfAllowed(id, ComponentName(this, MonthWidget::class.java))) { "widget not allowed" }
         val d = resources.displayMetrics.density
+        m.updateAppWidgetOptions(id, Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 190) })
         val v = host.createView(applicationContext, id, m.getAppWidgetInfo(id))
         setContentView(FrameLayout(this).apply { addView(v, FrameLayout.LayoutParams((360 * d).toInt(), (190 * d).toInt(), Gravity.CENTER)) })
         MonthWidget.update(this)

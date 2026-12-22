@@ -15,6 +15,7 @@ object Notes {
         val m = c.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel(CH, "Stock alerts", NotificationManager.IMPORTANCE_DEFAULT))
         val tap = PendingIntent.getActivity(c, tag.hashCode(), Intent(Intent.ACTION_VIEW, Uri.parse(url), c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        m.notify(tag, 1, NotificationCompat.Builder(c, CH).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true).build())
+        // its own group each: Android otherwise folds them into one bundle whose tap only opens the start page
+        m.notify(tag, 1, NotificationCompat.Builder(c, CH).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true).setGroup(tag).build())
     }
 }

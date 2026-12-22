@@ -15,6 +15,7 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.6.2")
+    implementation("androidx.browser:browser:1.8.0")   // the helper above brings a newer one
     implementation("androidx.work:work-runtime:2.10.1")
     implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("androidx.core:core:1.16.0")

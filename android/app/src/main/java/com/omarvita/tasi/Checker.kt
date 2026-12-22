@@ -10,6 +10,16 @@ import java.util.concurrent.TimeUnit
 
 /** One check: the public scores file → the dashboard's own alert rules → notifications; then the price alerts. */
 object Checker {
+    private val TASI = Regex("""TADAWUL:(\d{4})""")
+
+    /** Full screen needs the site's consent file to name this app AND the signature it was built with. */
+    private fun checkLink(c: Context) = runCatching {
+        val u = URL(c.getString(R.string.base_url)); val txt = get("${u.protocol}://${u.authority}/.well-known/assetlinks.json")
+        val sig = c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!.apkContentsSigners[0].toByteArray()
+        val fp = java.security.MessageDigest.getInstance("SHA-256").digest(sig).joinToString(":") { "%02X".format(it) }
+        txt.contains("\"${c.packageName}\"") && txt.uppercase().contains(fp)
+    }.getOrDefault(false)
+
     fun run(c: Context): String {
         val base = c.getString(R.string.base_url)
         val sync = Store.sync(c)
@@ -22,6 +32,7 @@ object Checker {
         out.optJSONObject("snap")?.let { s -> val t = java.io.File(c.filesDir, "snap.tmp"); t.writeText(s.toString()); t.renameTo(snap) }
         Store.addLog(c, out.getJSONArray("alerts"))
         val (n, priceTxt) = runCatching { prices(c, sync, base) }.getOrElse { Pair(0, "price alerts could not be checked (${it.message})") }
+        Store.setLinked(c, checkLink(c))
         MonthWidget.update(c)
         val k = out.getJSONArray("alerts").length() + n
         return done(c, (if (out.getBoolean("first")) "First check done — alerts start from the next change." else if (k == 0) "Checked, nothing new." else "$k new alert${if (k == 1) "" else "s"}.") + (if (priceTxt.isEmpty()) "" else " $priceTxt"))
@@ -51,13 +62,13 @@ object Checker {
         val body = """{"columns":["name","close"],"range":[0,600]}"""
         val rows = JSONObject(post(c.getString(R.string.price_url), body)).getJSONArray("data")
         val px = HashMap<String, Double>()
-        for (i in 0 until rows.length()) { val d = rows.getJSONObject(i).getJSONArray("d"); if (!d.isNull(1)) px[d.getString(0) + ".SR"] = d.getDouble(1) }
+        for (i in 0 until rows.length()) { val r = rows.getJSONObject(i); val d = r.getJSONArray("d"); if (!d.isNull(1)) TASI.matchEntire(r.optString("s"))?.let { m -> px[m.groupValues[1] + ".SR"] = d.getDouble(1) } }
         val fired = Store.fired(c); val valid = HashSet<String>(); val log = JSONArray(); var n = 0
         for (tk in al.keys()) {
             val a = al.getJSONObject(tk); val target = a.optDouble("target"); val dir = a.optString("dir"); val key = "$tk|$dir|$target"; valid.add(key)
             val p = px[tk] ?: continue
             if (!PriceRule.hit(p, target, dir) || key in fired) continue
-            val msg = "${tk.removeSuffix(".SR")} is at $p SAR — ${if (dir == "above") "above" else "below"} your $target"
+            val msg = "${tk.removeSuffix(".SR")} is at ${PriceRule.txt(p)} SAR — ${if (dir == "above") "above" else "below"} your ${PriceRule.txt(target)}"
             Notes.show(c, "🔔 Price alert", msg, "price-$tk", base + "TASI_Dashboard.html?source=alert#stock=" + android.net.Uri.encode(tk))
             fired.add(key); n++
             log.put(JSONObject().put("tk", tk).put("type", "price").put("msg", msg).put("t", java.time.Instant.now().toString()))
@@ -73,5 +84,6 @@ object Checker {
 }
 
 object PriceRule {
+    fun txt(x: Double): String = java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
     fun hit(price: Double, target: Double, dir: String) = price > 0 && target > 0 && (if (dir == "above") price >= target else price <= target)
 }
