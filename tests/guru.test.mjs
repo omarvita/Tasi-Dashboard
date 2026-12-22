@@ -47,7 +47,7 @@ for (const re of [/^const _btCleanMemo = new WeakMap\(\);$/m, /^const WEIGHT_KEY
                   /^const _GURU_FIN = [^\n]+;$/m, /^const _guruNum = [^\n]+;$/m, /^const _guruShMemo = new WeakMap\(\);$/m, /^const _GURU_KEYS = [^\n]+;$/m]) {
   const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx);
 }
-const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
+const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', '_ttmCommonNI', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_isSemiAnnualRows', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
@@ -57,6 +57,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_btPctRanks', '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_parseScoreWeights',
   '_guruIsFin', '_guruPct', '_guruMetrics', '_guruTTM', '_guruShares', '_guruF', '_guruYearAgo', '_guruEV', '_guruShareChange', '_guruShy', '_guruEps', '_guruSUE', '_guruROC',
   '_guruVol12', '_guruRet6', '_guruRS12', '_guruFromHigh', '_guruVC2Parts', '_guruGraham', '_guruCanslim', '_guruFactors'];
+vm.runInContext('var _btLagAddMs = 0;', ctx);
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 

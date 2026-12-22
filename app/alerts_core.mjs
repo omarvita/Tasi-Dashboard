@@ -21,7 +21,8 @@ export const DEFAULT_RULES = Object.freeze({
   trendUp: true,        // a top-25 stock moved back above its 200-day average (Strategy card: new buy candidate)
   myTrendDown: false,   // one of my stocks fell below its 200-day average (a sell signal only in "buy and keep only in an uptrend")
   cloudUp: true,        // a top-25 stock above its 200-day average moved above its cloud — only with the card's "200-day + cloud" setting
-  assets: true,         // gold / Bitcoin radar zone changed
+  assetZones: false,    // gold / Bitcoin price reading changed — OFF by default since 2026-12-22: timing them did not beat holding
+                        // (the old key `assets`, on by default and stored on devices, is no longer read)
 });
 // The Strategy card's trend setting (tasi_strategy_cfg.trend), mirrored into prefs.trendMode by the page:
 // 'entry' (default) | 'entryCloud' ("200-day + cloud": a buy must also be above the Ichimoku cloud) | 'entryExit' | 'off'.
@@ -83,7 +84,7 @@ export function wanted(e, mine, rules, assets, trendMode) {
     case 'fv': return R.myFv && own;
     case 'trend': return (R.trendUp && e.dir === 'up') || (R.myTrendDown && own && e.dir === 'down');
     case 'cloud': return !!R.cloudUp && e.dir === 'up' && trendMode === 'entryCloud';
-    case 'zone': return !!R.assets && !!(assets && assets[e.asset] === true);
+    case 'zone': return !!R.assetZones && !!(assets && assets[e.asset] === true);
     default: return false;   // init / reset / new: housekeeping, never notified
   }
 }
