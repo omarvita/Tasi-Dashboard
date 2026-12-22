@@ -111,7 +111,7 @@ window.__summ = function (res, keys) {
     const origF = _oppFactors;
     window._oppFactors = function (h) { const f = origF(h); f.dcfScore = f.fvUpside != null ? dcfUpsideToScore(f.fvUpside) : null; f.momScore = (typeof h.momScore === 'number' && Number.isFinite(h.momScore)) ? h.momScore : null;
       if (window.__extraFactors) for (const [k, fn] of Object.entries(window.__extraFactors)) { try { const v = fn(h); f[k] = (typeof v === 'number' && Number.isFinite(v)) ? v : null; } catch (e) { f[k] = null; } } return f; };
-    const origL = _btLabRun; window._btLabRun = function (X) { window.__X = X; return origL(X); };
+    const origL = _btLabRun; window._btLabRun = function (X) { if (!X._real) window.__X = X; return origL(X); };
     const res = await _btRun({ env: 'exp', auditDates: AUDIT }, () => {});
     window._oppFactors = origF; window._btLabRun = origL;
     const keys = ['combined', 'fundamental', 'buffett', 'peg', 'dcfScore', 'momScore', 'piotroski'].concat(window.__extraFactors ? Object.keys(window.__extraFactors) : []);

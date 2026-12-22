@@ -142,6 +142,12 @@ try {
     let last = -1;
     // auditDates: the look-ahead self-check re-scores EVERY rebalance date (the browser run does 6)
     const r = await _btRun({ env: 'headless', auditDates: 999 }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
+    // second pass: the card's rules with every statement a month later (realistic figures, res.real.late)
+    if (r.real && !r.real.error) { try {
+      const late = await _btRun({ realOnly: true, lagAddDays: _BT_REAL.lagAddDays, splitISO: r.real.split });
+      r.real.late = { lagAddDays: _BT_REAL.lagAddDays, start: late.start, rules: late.rules };
+      console.log('[BT] later-statements pass done');
+    } catch (e) { console.log('[BT] ⚠ later-statements pass failed: ' + (e && e.message)); } }
     return JSON.stringify(r);
   });
   const res = JSON.parse(json);
@@ -159,6 +165,9 @@ try {
     const L = res.lab, V = Object.fromEntries(L.variants.map(v => [v.id, v]));
     log(`  Strategy lab (ranked by 2nd-half CAGR; halves ${L.h1Range.join('→')} | ${L.h2Range.join('→')}):`);
     for (const id of L.order) { const v = V[id]; log(`    ${(v.label + (v.hindsight ? ' [H]' : '')).slice(0, 58).padEnd(58)} CAGR ${pc(v.cagr).padStart(7)} · DD ${pc(v.maxDD).padStart(6)} · 1st ${pc(v.h1?.cagr).padStart(7)} · 2nd ${pc(v.h2?.cagr).padStart(7)} · turn ${pc(v.turnover).padStart(6)} · held ${String(v.avgHoldings).padStart(5)} · cash ${v.cashMonths}`); }
+    if (res.real && res.real.rules) for (const [id, v] of Object.entries(res.real.rules)) { const l = res.real.late?.rules?.[id];
+      log(`  Realistic ${id.padEnd(18)} next day + ${(res.real.cost * 100).toFixed(1)}%: ${pc(v.cagr)} (${pc(v.h1)} / ${pc(v.h2)}) · statements +${res.real.late?.lagAddDays ?? '—'}d: ${pc(l?.cagr)} (${pc(l?.h1)} / ${pc(l?.h2)}) DD ${pc(l?.maxDD)}`); }
+    if (res.real) log(`  Realistic: beta ${res.real.beta} · cash ${JSON.stringify(res.real.cash)}${res.real.error ? ' · ⚠ ' + res.real.error : ''}`);
     const C = L.checks;
     log(`  Self-checks: IC ${C.ic.compared} values max diff ${C.ic.maxDiff} · dividends ${C.dividends.compared} stock-months max diff ${C.dividends.maxDiff} · look-ahead ${C.lookahead.stocks} stock-dates / ${C.lookahead.fields} values, ${C.lookahead.mismatches} differences · beta (point-in-time, repaired) ${C.beta ? `${C.beta.compared} stock-months, ${C.beta.mismatches} differences (later-price repair would change ${C.beta.avoided})` : '—'} · Combined ${C.combined.mismatches} mismatches · momentum ${C.momentum.withMomentum} scores, ${C.momentum.mismatches} mismatches`);
     const W = res.weights;

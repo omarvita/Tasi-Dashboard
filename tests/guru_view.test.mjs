@@ -55,7 +55,7 @@ for (const re of [/^const _btCleanMemo = new WeakMap\(\);$/m, /^const WEIGHT_KEY
                   /^const _GURU_TOP = [^\n]+;$/m, /^const _GURU_SCREENS = \[[\s\S]*?\n\];$/m, /^const _GURU_SCREEN_KEYS = [^\n]+;$/m, /^const _guruUniMemo = new Map\(\);$/m, /^const _GURU_MON = [^\n]+;$/m]) {
   const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx);
 }
-const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements',
+const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_commonDeductionTTM', '_quoteCommonEq', '_rowMinority', '_newestBS', '_semiStyle', '_ttmCommonNI', 'deriveMetricsFromStatements',
   '_hasStmtData', '_stmtMetricsFor', '_dyFromEvents', '_dyEventsFor', '_syncStmtMetrics', '_quoteCap', '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_isSemiAnnualRows', '_ttmSum', '_cagrRows',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
@@ -69,6 +69,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_combinedOrder', '_btGv', '_btGuruOrder', '_btGuruHold', '_btHoldPickGate', '_btTVPick', '_trend200Of', '_btTasiAbove200At', 'escapeHTML', '_jsArg',
   '_guruRow', '_guruSortRows', '_guruOrders', '_guruScreenPass', '_guruUniverseOf', '_guruUniverse', '_guruScreenSet', '_guruLabRes', '_guruMon', '_guruLabTxt',
   '_guruTasiUp', '_guruEpsYoY', '_guruPeriodTxt', '_guruView', '_guruBothHalves', '_guruTabHTML'];
+vm.runInContext('var _btLagAddMs = 0;', ctx);
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 

@@ -58,7 +58,7 @@ vm.runInContext('globalThis.__setNormMed = o => { sectorMedianNormPE = o; };', c
 for (const m of html.matchAll(/^const _MKT_(?:Q_LAG|A_LAG|STALE)_MS = [^;\n]+;/gm)) vm.runInContext(m[0], ctx);
 { const m = html.match(/const _STMT_FLOW_FIELDS = \{[\s\S]*?\};/); if (m) vm.runInContext(m[0].replace('const ', 'globalThis.'), ctx); }
 { for (const m of html.matchAll(/^const STMT_(?:QTR|ANNUAL)_MAX\s*=\s*\d+;/gm)) vm.runInContext(m[0], ctx); }
-for (const fn of ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', 'deriveMetricsFromStatements', 'scorePEG', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
+for (const fn of ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_rowMinority', '_newestBS', '_semiStyle', '_ttmCommonNI', 'deriveMetricsFromStatements', 'scorePEG', '_gdpAnnualAt', 'gdpAt', '_gdpQAt', 'gdpForBuffett', '_gdpInfoTxt', '_gdpYears', '_gdpRebuildAnnual', 'applyGdpFromSnapshot', '_cycleMetrics', 'scoreFundamental', 'scoreBuffett', '_mktScorePart', '_computeOverallScore', '_computeTrendScore', '_pctileVerdict', '_asof', '_stmtTimeline',
                   '_totalReturnCloses', '_mergeDivLists', '_periodReturns', '_shareFactorTimeline', '_shareFactorAt', 'scoreTechnicalWithSteps',
                   // statement helpers / Piotroski / debt capacity / normalized earnings / DCF engine
                   '_rowTime', '_yearsBetween', '_sameQtrLastYearIdx', '_ttmSum', '_cagrRows', '_histGrowth', '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit',
@@ -77,7 +77,7 @@ for (const re of [/^const _AT_YR = [^;\n]+;/m, /^const _AT_ZONES = \{[\s\S]*?\n\
   vm.runInContext(m[0], ctx);
 }
 for (const fn of ['dcfUpsideToScore', '_atZone', '_atClamp', '_atPct', '_atNormSeries', '_atCadence', '_atMonthly', '_atStates', '_atScore', '_atStats',
-                  '_atEvidence', '_assetTiming', '_atCompute', '_pv3FundTiming', '_pv3StockOppFallback', '_pv3RadarRank',
+                  '_atEvidence', '_assetTiming', '_atCompute', '_pv3FundTiming', '_pv3StockOppFallback', '_radarNoTiming', '_pv3RadarRank',
                   // non-equity models (gold, bitcoin)
                   '_isSpotBitcoinETF', '_btcEtfFee', '_atDespike', '_atStaleNote', '_atCachedRun', '_btcHalvingInfo', '_btcPhase',
                   '_goldStates', '_goldScore', '_goldTiming', '_goldCompute', '_btcStates', '_btcScore', '_btcTiming', '_btcCompute']) {
@@ -1408,11 +1408,12 @@ const pioStock = (over = {}) => ({
   const items = [{ id: 'G', kind: 'gold', wPct: 10, target: null, res: rA }, { id: 'B', kind: 'crypto', wPct: 5, target: null, res: rBear },
                  { id: 'S', kind: 'stock', wPct: 30, target: null, res: { score: 66, upside: 0.1 } }];
   const rkN = _pv3RadarRank(items);
-  eq([rkN.ordered.map(x => x.id).join(''), rkN.best.id], ['BSG', 'B'], 'radar: gold / bitcoin models rank against stocks on the same scale');
+  eq([rkN.ordered.map(x => x.id).join(''), rkN.best.id, rkN.untimed.map(x => x.id).sort().join('')], ['SGB', 'S', 'BG'], 'radar: gold / bitcoin have no proven timing → listed after the stocks, never the best / next pick');
 }
 
 // ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
 await import('./backtest.test.mjs');
+await import('./earnings_quality.test.mjs');
 // gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
 await import('./asset_backtest.test.mjs');
 // the owner's RSI Full Forecast strategy (issue #2): Pine-script parity, next-day execution, costs, grid, verdict

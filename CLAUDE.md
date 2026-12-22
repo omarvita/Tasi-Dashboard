@@ -79,7 +79,9 @@ follows it with 100,000 SAR; next rebalance = first after-close build of each mo
 ### Changing a score or rule
 Write the exact rule and pass test into `scripts/lab/<name>_prereg.md` and commit it BEFORE the first run; test with
 `scripts/lab/method_lab.cjs` (~35 s; reproduce the baseline exactly first); results next to it. 57 months cannot separate rules that differ
-by less than ~2–3 points a year.
+by less than ~2–3 points a year (fixing ONE company's earnings moved a half by 2.2). **Rules are frozen until 2027-12-22**: correctness fixes only;
+log every study in `scripts/lab/LEDGER.md`. Quote the *realistic* return to the owner (`backtest.json` `real.late`: next-day close, 0.4 %/side,
+statements +30 days), never the headline alone.
 - **New alpha idea:** Combined IC (3 m, 12 m) and card Main + card All CAGR not lower in either half, drawdown ≤ +2 pts, robust to ± parameters.
 - **Correctness fix** (a wrong or misleading input; owner approved 2026-12-22): non-inferiority — card Main and card All not lower by more
   than 1 pt in either half, paired t > −1, no IC cell lower by more than 0.01.
@@ -102,21 +104,21 @@ encryption is built but NOT switched on; a native Android app is a possible late
 Status: [ ] open · [x] done. Reports (session scratch, may be gone): scratchpad review6/{code,portfolio,pipeline,method,ux}/REPORT.md.
 Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op −98 m / equity −214 m; 4020 Q1-2026 NI 476 m / op −46 m.
 ### A — could mislead a decision now
-- [ ] A1 EARNINGS QUALITY: ranks/buys on one-off or non-operating profit — 2110 Saudi Cable Main #17 BUY 73 (NI capped at 10 % of
+- [x] A1 EARNINGS QUALITY (v20261222a: gate and shipping FAILED the pre-registered test → red warning only, `_oneOffEarnings`; scripts/lab/earnings_quality_results.md): ranks/buys on one-off or non-operating profit — 2110 Saudi Cable Main #17 BUY 73 (NI capped at 10 % of
   revenue → 43 SELL; the profit-spike note cannot fire because its multi-year average NI is negative), 4020 Al Akaria #8 77 (without the
   Q1 gain 63), 4030 Bahri (7.4× average profit; shipping not in `_CYCLICAL_SCORE` — as cyclical FV +47 % → −20 %). Proposed gate: no
   cheap-P/E / PEG / fair-value credit when NI > revenue, equity < 0 or profit mostly non-operating; shipping cyclical. Test as a
   CORRECTNESS fix — reviewer proposes a "do no harm" standard instead of "not lower by any amount" (the one-off guard missed by −0.0005 IC
   while two book rules were adopted on +0.001) — owner decision.
-- [ ] A2 SEC P/E bug: `_rowNIc` 80 % filter rejects Yahoo's common NI in weak quarters and the EPS × shares fallback switches off once 3 of
+- [x] A2 SEC P/E bug (v20261222a: `_ttmCommonNI`; SEC 77 → 67): `_rowNIc` 80 % filter rejects Yahoo's common NI in weak quarters and the EPS × shares fallback switches off once 3 of
   4 quarters have it → P/E 5.9 (≈ 15 correct), P/E and ROE on different earnings (11.2 vs 4.4 bn); corrected Combined 76 → 64, FV +57 → −32 %.
-- [ ] A3 Radar vs Strategy card: `_pv3RadarRank` (~5484) can make a Nomu stock (card: outside, Main-only) "best buy-timing" / "Next SAR";
+- [x] A3 Radar vs Strategy card (v20261222a: `cardNo` / `oneOff` in `_pv3RadarRank`): `_pv3RadarRank` (~5484) can make a Nomu stock (card: outside, Main-only) "best buy-timing" / "Next SAR";
   the Wait list does not exclude stocks the card says to sell (Aramco row "⏳ Wait … a buy" + "⚠ Sell signal").
-- [ ] A4 Loading state: seed / provisional scores shown as final STRONG BUY lists for ~20 s on a slow phone (3040 #1, then 1010/1030/1060
+- [x] A4 Loading state (v20261222a: `_provisional`, `_loadStep`, body.prov): seed / provisional scores shown as final STRONG BUY lists for ~20 s on a slow phone (3040 #1, then 1010/1030/1060
   with "Prices loaded 100%"); the amber "scores may change" line is hidden meanwhile.
-- [ ] A5 Gold/BTC zone chips (BTC "Strong buy 80, +50 %", Gold "Avoid 20") contradict "no timing evidence"; a BTC ETF can become best /
+- [x] A5 Gold/BTC zone chips (v20261222a: `_radarNoTiming` → "Steady share"; alert rule `assetZones` off by default) (BTC "Strong buy 80, +50 %", Gold "Avoid 20") contradict "no timing evidence"; a BTC ETF can become best /
   Next SAR; zone alerts on by default.
-- [ ] A6 Return / crash honesty: shown 12.3–12.5 %/yr; with 0.4 %/side + next-day close 10.0 %, + statements 30 days later 7.5 % (2nd half
+- [x] A6 Return / crash honesty (v20261222a: `res.real`, `_btRealTxt`, guide §21, LEDGER.md, freeze): shown 12.3–12.5 %/yr; with 0.4 %/side + next-day close 10.0 %, + statements 30 days later 7.5 % (2nd half
   3.5 %) vs cash ~4.9 %; live statements reach 89 % of Main stocks only by day ~64 (backtest assumes 45 → a one-month-later lag gives
   8.4 %); beta 0.94 → a 2008-style crash ≈ −45 % vs playbook "10–20 %"; Live tab compares falls with a frozen 13 % (latest backtest 21 %);
   ~450 rule variants + ~21,000 weight sets tried on the same 57 months (the 2nd half is not "unseen"); 200-day rule = moderate evidence
@@ -167,3 +169,4 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
 - 2026-12-22 Notes split: full history archived verbatim in docs/dev/HISTORY.md; `tests/run_parallel.sh` added.
+- 2026-12-22 v20261222a Batch A of review #3 (see the ticked items). Parity: only 5110 moved materially; paper byte-identical.

@@ -1,0 +1,14 @@
+# Ledger of everything tried on the backtest
+
+Why: every rule tried on the same months raises the chance that the best one is luck. Add a line for EVERY study, adopted or not.
+Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (full review #3); details are there.
+
+| Until | What | Tried | Adopted |
+|---|---|---|---|
+| 2026-12-22 | rule and factor variants (stocks) | ~450 | hold 25/65, 200-day entry, cons + dep book rules, normalized earnings, 12-1 momentum |
+| 2026-12-22 | score-weight sets | ~21,000 (+ 3,003 in every weekly backtest) | 25/0/10/25/15/25 |
+| 2026-12-22 | gold / bitcoin timing | 17 rules × 144 sets × 2, 81 × 2 RSI sets | none |
+| 2026-12-22 | earnings_quality_prereg.md (SEC P/E fix, earnings gate ×3, shipping) | 5 | SEC P/E fix only |
+
+**Rules are frozen until 2027-12-22** (owner approved with "do all", 2026-12-22): only correctness fixes (non-inferiority test) until then.
+The live record is the only unseen test. When the freeze ends, a new alpha rule needs a paired t of at least 2.5.

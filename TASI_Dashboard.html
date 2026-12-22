@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261218a'; // bump this string on every deploy that matters
+  var V='20261222a'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -125,6 +125,8 @@ tr.data-row:hover td{background:rgba(255,255,255,.025);cursor:pointer}
 .bfill{height:4px;border-radius:2px}
 .bn{font-family:var(--mono);font-size:10px;font-weight:500;min-width:20px;text-align:right}
 /* BADGES */
+/* scores still loading (_provisional): signals must not look final */
+body.prov #scr-tbl .badge{opacity:.35;filter:grayscale(1)}
 .badge{display:inline-block;font-family:var(--mono);font-size:8px;font-weight:600;padding:1px 4px;border-radius:3px;letter-spacing:.03em;text-transform:uppercase}
 .b-buy{background:var(--gdim);color:var(--green);border:1px solid #166534}
 .b-hold{background:var(--adim);color:var(--amb);border:1px solid #92400e}
@@ -659,7 +661,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261218a · One Fundamentals score: the Fundamental and Buffett criteria are now one list (each criterion once) in a single Fundamentals tab, which also holds the quality checklist, book checks, Piotroski and the guru checks; Score Breakdown, the screener and Settings show one Fundamentals. Tested: rebuilt single lists lowered the yearly gain, so the score is exactly the old 25% + 10% blend — no score, rank or signal changed · v20261216a · Fund-manager strategies: new 🧭 Guru tab on each stock (Graham, Greenblatt, Carlisle, O'Shaughnessy, Faber, CAN SLIM, Zweig, Robeco rules, information only, with each rule's TASI backtest result) and a Guru screen in ⚙ Filters. Portfolio: ⚖ Allocation & rebalancing (targets, bands, where new money goes, bitcoin risk cap) and 🧩 Risk share. Tested on TASI: none beat your Strategy card, so scores and the card are unchanged · v20261215e · Stock chart zoom: pinch to zoom in/out, drag sideways to move through time, double-tap to reset (mouse wheel / drag on a computer). Averages, Bollinger, RSI and MACD now start at the left edge of any zoomed view</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222a · Honest numbers and safer signals: the backtest now also shows what you should realistically plan with (about 9% a year, not 12%) and what a crash could cost. Saudi Electricity's P/E was wrong (5.9, now about 15): score 77 → 67. New red warning when a company's profit does not come from its business. The radar no longer picks Nomu stocks, stocks to sell, gold or bitcoin as the best buy; gold, bitcoin and funds show “Steady share”. Signals are greyed out until all data has loaded · v20261218a · One Fundamentals score: the Fundamental and Buffett criteria are now one list (each criterion once) in a single Fundamentals tab, which also holds the quality checklist, book checks, Piotroski and the guru checks; Score Breakdown, the screener and Settings show one Fundamentals. Tested: rebuilt single lists lowered the yearly gain, so the score is exactly the old 25% + 10% blend — no score, rank or signal changed · v20261216a · Fund-manager strategies: new 🧭 Guru tab on each stock (Graham, Greenblatt, Carlisle, O'Shaughnessy, Faber, CAN SLIM, Zweig, Robeco rules, information only, with each rule's TASI backtest result) and a Guru screen in ⚙ Filters. Portfolio: ⚖ Allocation & rebalancing (targets, bands, where new money goes, bitcoin risk cap) and 🧩 Risk share. Tested on TASI: none beat your Strategy card, so scores and the card are unchanged</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -707,7 +709,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
     <div class="mc"><div class="mc-l">Avg Score</div><div class="mc-v" id="m-a">—</div></div>
     <div class="mc"><div class="mc-l">Prices Loaded</div><div class="mc-v" id="m-pl">0%</div></div>
   </div>
-  <div id="score-settling" hidden style="font-family:var(--mono);font-size:10px;color:var(--amb);background:var(--adim);border:1px solid #92400e;border-radius:6px;padding:5px 10px;margin:0 0 8px">⏳ Fair values are still being calculated — scores, ranks and signals may change for a few more seconds.</div>
+  <div id="score-settling" style="font-family:var(--mono);font-size:10px;color:var(--amb);background:var(--adim);border:1px solid #92400e;border-radius:6px;padding:5px 10px;margin:0 0 8px">⏳ Loading today’s prices and company statements — scores, ranks and signals are provisional. Wait for this line to disappear before acting on them.</div>
 
   <!-- ONE market line (owner 2026-12-15 "clean the dashboard"): TASI level · change · YTD (tap → TASI chart) · stocks up / down ·
        market P/E (tap → valuation tools). The other read-outs moved to the top of the valuation tools (#mkt-more). -->
@@ -5467,12 +5469,25 @@ function _pv3StockOppFallback(d, timing) {
 // points of it, the one furthest below its target allocation wins. Holdings scored from their own
 // history win over market-proxy funds (a proxy is picked only when nothing else is in a buy zone).
 // Cash-like / low-volatility funds and holdings without a score are never "best" (listed last).
+// Gold, bitcoin, ETFs and funds: a buy-timing score is only a signal when its backtest beat simply holding (verdict 'good').
+// Gold and bitcoin timing lost to holding, ETF / fund timing was never tested → no buy / sell chip, never the "best" or
+// "next SAR" pick; they are held at a planned share (⚖ Allocation). Review 2026-12-22: the radar said "Strong buy 80 · +50 %"
+// for bitcoin while its own backtest said "no timing evidence".
+function _radarNoTiming(it) {
+  const r = it && it.res;
+  if (!r || r.score == null || r.cashLike || r.lowVol || it.kind === 'stock') return false;
+  const k = r.modelFallback ? null : r.model === 'gold' ? 'gold' : r.model === 'bitcoin' ? 'btc' : null;
+  let tone = null;
+  try { const A = window._btResults && window._btResults.assets; tone = k && A && A[k] && A[k].verdict ? A[k].verdict.tone : null; } catch (e) { tone = null; }
+  return tone !== 'good';
+}
 const _RADAR_TIE = 5;
 function _pv3RadarRank(items) {
-  const isRank = it => it.res && it.res.score != null && !it.res.cashLike && !it.res.lowVol;
+  const untimed = items.filter(_radarNoTiming);
+  const isRank = it => it.res && it.res.score != null && !it.res.cashLike && !it.res.lowVol && !untimed.includes(it);
   const ranked = items.filter(isRank).sort((x, y) => y.res.score - x.res.score || ((y.res.upside ?? -9) - (x.res.upside ?? -9)));
   const steady = items.filter(it => it.res && (it.res.cashLike || it.res.lowVol));
-  const rest = items.filter(it => !isRank(it) && !steady.includes(it));
+  const rest = items.filter(it => !isRank(it) && !steady.includes(it) && !untimed.includes(it));
   // A holding scored from its OWN history beats a market-proxy fund for "best" (proxy only when nothing else is in a buy zone).
   const own = ranked.filter(it => !it.res.proxy);
   // a stock in a Buy zone that is still below its 200-day average waits (res.wait) — not a "buy now" pick.
@@ -5481,11 +5496,15 @@ function _pv3RadarRank(items) {
   // said Accumulate/buy-more while the card said sell).
   let strat = null; try { strat = typeof _pv3StrategyState === 'function' ? _pv3StrategyState() : null; } catch (e) { strat = null; }
   const zoneBuy = it => it.res.signal ? it.res.score >= 65 : it.res.score >= 60;
-  const cardSell = it => !!(it.res.signal && strat && strat.byId && strat.byId.get(it.id) && strat.byId.get(it.id).status === 'sell');
-  const buyNow = it => zoneBuy(it) && !it.res.wait && !cardSell(it);
+  // Review 2026-12-22: the same for a stock OUTSIDE the card's rule (Nomu while the card is Main Market only) or a duplicate.
+  const cardNo = it => { const s = it.kind === 'stock' && strat && strat.byId ? strat.byId.get(it.id) : null; return !!s && (s.status === 'sell' || s.status === 'outside' || s.status === 'dup'); };
+  // … and one whose profit is not from the business (res.oneOff, _oneOffEarnings): it keeps its score but is not the headline pick.
+  const oneOff = it => !!(it.kind === 'stock' && it.res.oneOff);
+  const buyNow = it => zoneBuy(it) && !it.res.wait && !cardNo(it) && !oneOff(it);
   const inZone = (own.some(buyNow) ? own : ranked).filter(buyNow);
-  const waiting = ranked.filter(it => zoneBuy(it) && it.res.wait);
-  const best = inZone[0] || ranked[0] || null;
+  const waiting = ranked.filter(it => zoneBuy(it) && it.res.wait && !cardNo(it));
+  const checkFirst = ranked.filter(it => zoneBuy(it) && !cardNo(it) && oneOff(it));
+  const best = inZone[0] || ranked.find(it => !cardNo(it) && !oneOff(it)) || null;
   let next = null, nextWhy = '';
   if (inZone.length) {
     const top = inZone[0].res.score;
@@ -5496,7 +5515,7 @@ function _pv3RadarRank(items) {
                                                  : `within ${_RADAR_TIE} points of the top score and furthest below its target allocation`)
                        : 'highest buy-timing score';
   }
-  return { ordered: [...ranked, ...steady, ...rest], best, next, nextWhy, cash: steady.filter(it => it.res.cashLike), steady, anyBuy: inZone.length > 0, waiting };
+  return { ordered: [...ranked, ...untimed, ...steady, ...rest], untimed, best, next, nextWhy, cash: steady.filter(it => it.res.cashLike), steady, anyBuy: inZone.length > 0, waiting, checkFirst };
 }
 
 // Saudi market Valuation Score / Trend Gauge (Market Valuation panel) — the proxy for equity funds
@@ -5641,6 +5660,8 @@ function _pv3RadarHTML() {
   try { items = _pv3RadarItems(); } catch (e) { console.warn('[Radar]', e); return ''; }
   if (!items.length) return '';
   const rk = _pv3RadarRank(items);
+  // 📋 Strategy status per stock holding — the SAME evaluation as the Strategy card (_pv3StrategyState)
+  let strat = null; try { strat = _pv3StrategyState(); } catch (e) { strat = null; }
   const pctTxt = x => x == null || !isFinite(x) ? '—' : _atPct(x, Math.abs(x) < 0.1 ? 1 : 0);
   const nm = it => (it.kind === 'stock' ? (it.a.ticker || '').replace('.SR', '') + ' · ' : '') + it.name;
   // Stocks speak the dashboard's signal words (Strong Buy / Buy / Hold / Sell, Combined 75/65/45); gold, bitcoin,
@@ -5652,14 +5673,18 @@ function _pv3RadarHTML() {
   const mTag = res => { if (!res.modelTag) return null; const m = MODEL[res.model]; return { icon: m ? m[0] : '⚙', col: m && !res.modelFallback ? m[1] : 'var(--tx3)' }; };
   const badge = k => { const b = BADGE[k] || BADGE.fund; return `<span style="font-size:8px;padding:1px 4px;background:${b[2]};color:${b[1]};border-radius:3px;font-family:var(--mono);font-weight:600;flex-shrink:0">${b[0]}</span>`; };
   const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid ${col};color:${col};white-space:nowrap">${txt}</span>`;
-  const chip = res => res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
+  const cardOf = it => { const s = it.kind === 'stock' && strat && strat.byId ? strat.byId.get(it.id) : null; return s ? s.status : null; };
+  const chip = (res, it) => it && rk.untimed.includes(it) ? pill('Steady share', 'var(--tx2)')
+    : it && cardOf(it) === 'sell' ? pill('📋 Sell · ' + res.score, 'var(--amb)')
+    : it && cardOf(it) === 'outside' && res.score != null ? pill('Outside your rule · ' + res.score, 'var(--tx3)')
+    : res.cashLike ? pill('Cash-like', 'var(--blue)') : res.lowVol ? pill('Low-volatility', 'var(--blue)')
     : res.score == null ? pill('No signal', 'var(--tx3)') : pill(escapeHTML(zl(res).short || '') + ' ' + res.score + (res.proxy ? '*' : ''), zl(res).col || 'var(--tx3)');
   const upTxt = res => res.upside == null ? '' : `<span style="font-family:var(--mono);font-size:9px;color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${res.cashLike || res.lowVol ? '≈' + pctTxt(res.upside).replace('+', '') + '/yr' : '<span style="color:var(--tx3)">est.</span> ' + pctTxt(res.upside)}</span>`;
   const T = 'font-family:var(--mono);font-size:9px;line-height:1.5';
 
   // ── Headline: answer the owner's question directly ──
   let head;
-  if (rk.best && rk.best.res.score >= 60 && !rk.best.res.wait) {
+  if (rk.best && rk.anyBuy) {
     const b = rk.best.res;
     head = `🎯 Best buy-timing right now: <b>${escapeHTML(nm(rk.best))}</b> — ${b.score}/100, <span style="color:${zl(b).col}">${escapeHTML(zl(b).label)}</span>${b.upside != null ? `, upside ${pctTxt(b.upside)}<span class="xn" style="color:var(--tx3)">upside basis: ${escapeHTML(b.upsideBasis)}</span>` : ''}${b.proxy ? ' <span style="color:var(--tx3)">(* based on the Saudi market\'s valuation — the fund has too little NAV history of its own)</span>' : ''}.${b.spike && b.spike.ratio ? `<span class="xn" style="color:#f5a623">⚠ profit ${b.spike.ratio.toFixed(1)}× its ${b.spike.years}-yr average — check that it can last before adding (note only, not in the score).</span>` : ''}`;
   } else {
@@ -5668,6 +5693,7 @@ function _pv3RadarHTML() {
       ? `🎯 <b>No holding is a buy right now</b> — the best-scored ${rk.waiting.length === 1 ? 'one is' : 'ones are'} still below ${rk.waiting.length === 1 ? 'its' : 'their'} 200-day average (see ⏳ below). Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until the trend turns.`
       : `🎯 <b>None of your holdings is in a buy zone right now</b>${rk.best ? ` <span style="color:var(--tx3)">(highest: ${escapeHTML(nm(rk.best))}, ${rk.best.res.score}/100 — ${escapeHTML(zl(rk.best.res).label || '')})</span>` : ''}. Consider keeping new money in cash${cf ? ` or adding to <b>${escapeHTML(cf.name)}</b>${cf.res.upside != null ? ` (≈ ${(cf.res.upside * 100).toFixed(1)}%/yr)` : ''}` : ''} until something reaches a Buy zone.`;
   }
+  if (rk.checkFirst.length) head += `<br><span style="color:var(--red)">⚠ Check the earnings first: <b>${rk.checkFirst.map(it => escapeHTML(nm(it)) + ` <span style="font-weight:400">(${it.res.score}, ${escapeHTML(it.res.oneOff.short)})</span>`).join(', ')}</b></span><span class="xn" style="color:var(--tx3)">${rk.checkFirst.length === 1 ? 'It scores as a Buy, but the profit behind that score does' : 'They score as Buys, but the profits behind those scores do'} not come from the normal business — not picked as the best buy or for new money.</span>`;
   // Buy-zone stocks still below their 200-day average (trend entry rule — same reading as the Strategy card)
   if (rk.waiting.length) head += `<br><span style="color:var(--amb)">⏳ Wait: <b>${rk.waiting.map(it => `${escapeHTML(nm(it))} <span style="font-weight:400">(${escapeHTML(zl(it.res).short || '')} ${it.res.score}, ${it.res.wait.cloud ? (it.res.wait.pct != null ? _stratPct(it.res.wait.pct) + ' vs the cloud' : 'no cloud reading') : _stratPct(it.res.wait.pct) + ' vs its 200-day average'})</span>`).join(', ')}</b></span><span class="xn" style="color:var(--tx3)">${rk.waiting.length === 1 ? 'It scores as a Buy but is' : 'They score as Buys but are'} still below the 200-day average${rk.waiting.some(it => it.res.wait.cloud) ? ' or (your 📋 rule: 200-day + cloud) below the cloud' : ''}; in the backtest good-value stocks bought while still falling did worse than ones bought after the price was back above it.</span>`;
   // ── Market risk dial (_pv3MarketDial — shared with the 📋 Strategy card) ──
@@ -5685,7 +5711,7 @@ function _pv3RadarHTML() {
     }
   } catch (e) {}
   // Cheap vs their own history but still falling (falling-knife cap) — worth watching, not buying yet
-  const watch = rk.ordered.filter(it => it.res.knife && it.res.value >= 70);
+  const watch = rk.ordered.filter(it => it.res.knife && it.res.value >= 70 && !rk.untimed.includes(it));
   if (watch.length) head += `<br><span style="color:var(--tx2)">👀 Watch: <b>${watch.map(it => escapeHTML(nm(it)) + (it.res.proxy ? ' <span style="font-weight:400;color:var(--tx3)">(via the Saudi market)</span>' : '')).join(', ')}</b></span><span class="xn" style="color:var(--tx3)">Cheap vs ${watch.length === 1 ? 'its' : 'their'} own history but still falling; the score rises once the price stabilises.</span>`;
   let nextLine = '';
   if (rk.next) {
@@ -5696,8 +5722,6 @@ function _pv3RadarHTML() {
     nextLine = `💵 Next SAR → ${cf ? `<b>${escapeHTML(cf.name)}</b> <span style="color:var(--tx3)">(cash-like) until a holding reaches a Buy zone</span>` : '<span style="color:var(--tx3)">keep it as cash until a holding reaches a Buy zone</span>'}.`;
   }
 
-  // 📋 Strategy status per stock holding — the SAME evaluation as the Strategy card (_pv3StrategyState)
-  let strat = null; try { strat = _pv3StrategyState(); } catch (e) { strat = null; }
   // Review 2026-12-05: for the STOCK part of the money the Strategy card's equal-slot rule comes first — free slots are
   // filled with new positions before adding to an existing holding (which already has its 1/N slot).
   if (strat && strat.buys && strat.buys.length && (!rk.next || rk.next.kind === 'stock')) {
@@ -5725,9 +5749,12 @@ function _pv3RadarHTML() {
     ? `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — above its 200-day average but ${res.wait.top > 0 ? `below the cloud (${_stratPct(res.wait.pct)}) · a buy once it closes above ≈ ${res.wait.top.toFixed(2)} SAR` : 'no cloud reading yet'} (your 📋 rule: 200-day + cloud)</div>`
     : `<div style="${T};margin-top:2px;color:var(--amb);overflow-wrap:anywhere">⏳ Wait — below its 200-day average (${_stratPct(res.wait.pct)})${res.wait.sma > 0 ? ` · a buy once it closes back above ≈ ${res.wait.sma.toFixed(2)} SAR` : ''}</div>`;
   // ── One expandable row per holding ──
+  const noTimeTxt = res => res.model === 'gold' || res.model === 'bitcoin'
+    ? `Keep your planned share — timing ${res.model === 'gold' ? 'gold' : 'bitcoin'} earned less than simply holding it in the backtest, so this is not a buy or sell signal`
+    : 'Keep your planned share — this price reading was never tested as a timing rule, so it is not a buy or sell signal';
   const rowsHtml = rk.ordered.map(it => {
-    const res = it.res;
-    const top = (res.reasons || []).slice(0, 2);
+    const res = it.res, untimed = rk.untimed.includes(it), noCard = ['sell', 'outside', 'dup'].includes(cardOf(it));
+    const top = untimed ? [`${noTimeTxt(res)}. Tap for its price reading.`] : (res.reasons || []).slice(0, 2);
     const comp = (res.components || []).map(c => `<tr style="border-bottom:1px solid var(--b1)">
         <td style="${T};padding:3px 4px;color:var(--tx2);white-space:normal;overflow-wrap:anywhere;vertical-align:top"${c.note ? ` data-tip="${escapeHTML(c.note)}"` : ''}>${escapeHTML(c.label)}${c.note ? ' <span style="color:var(--tx3)">ⓘ</span>' : ''}</td>
         <td style="${T};padding:3px 4px;text-align:right;white-space:normal;overflow-wrap:anywhere;vertical-align:top">${escapeHTML(String(c.value ?? '—'))}</td>
@@ -5747,6 +5774,7 @@ function _pv3RadarHTML() {
       </div>` : '';
     const mt = mTag(res);
     const body = `<div style="padding:4px 2px 8px">
+        ${untimed ? `<div style="${T};color:var(--tx2);margin:0 0 6px;overflow-wrap:anywhere"><b>${escapeHTML(noTimeTxt(res))}</b> (⚖ Allocation sets the share). Its price reading, for information:</div>` : ''}
         ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
         ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}${it.kind === 'stock' && res.trend && res.trend.above != null ? `<li ${TIPS.trend200 ? `data-tip="${TIPS.trend200}"` : ''}>${res.trend.above ? '📈' : '📉'} Price ${_stratPct(res.trend.pct)} vs its 200-day average (${res.trend.sma.toFixed(2)} SAR) — ${res.trend.above ? (res.wait && res.wait.cloud ? 'above it, but not above the cloud: your 📋 rule (200-day + cloud) waits' : 'in an uptrend: OK to buy under the trend rule') : res.wait ? 'still below it: wait until the price is back above (trend entry rule)' : 'below it'}</li>` : ''}</ul>` : ''}
         ${res.upside != null ? `<div style="${T};color:var(--tx2);margin-bottom:6px">Upside estimate: <b style="color:${res.upside >= 0 ? 'var(--green)' : 'var(--red)'}">${pctTxt(res.upside)}</b> <span style="color:var(--tx3)">— ${escapeHTML(res.upsideBasis || '')}</span></div>` : ''}
@@ -5763,10 +5791,10 @@ function _pv3RadarHTML() {
         <div style="display:flex;align-items:center;gap:6px;min-width:0">
           ${badge(it.kind)}
           <span style="font-family:var(--mono);font-size:10px;color:var(--tx);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHTML(nm(it))}</span>
-          ${upTxt(res)}${chip(res)}<span style="color:var(--tx3);font-size:10px">›</span>
+          ${untimed || noCard ? '' : upTxt(res)}${chip(res, it)}<span style="color:var(--tx3);font-size:10px">›</span>
         </div>
         ${mt ? `<div style="${T};margin-top:2px;color:${mt.col};overflow-wrap:anywhere">${mt.icon} ${escapeHTML(res.modelTag)}${res.model === 'bitcoin' && it.a.ticker ? ` <span style="color:var(--tx3)">· ${escapeHTML(String(it.a.ticker))} analysed through bitcoin's own history</span>` : ''}</div>` : ''}
-        ${waitLine(res)}
+        ${noCard ? '' : waitLine(res)}
         ${stratLine(it)}
         ${top.length ? `<div class="rr-sum" style="${T};color:var(--tx3);margin-top:3px;overflow-wrap:anywhere">${top.map(x => `<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">• ${escapeHTML(x)}</div>`).join('')}</div>` : ''}
       </summary>${body}</details>`;
@@ -5780,7 +5808,7 @@ function _pv3RadarHTML() {
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere">${head}</div>
     ${nextLine ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--tx);line-height:1.55;margin-top:4px;overflow-wrap:anywhere">${nextLine}</div>` : ''}
     <div style="margin-top:8px">${rowsHtml}</div>
-    <div class="xn" style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Stocks: the dashboard signal — Combined ≥75 Strong Buy · 65–74 Buy · 45–64 Hold · &lt;45 Sell. Gold, bitcoin, ETFs and funds: buy-timing score ≥75 strong buy · 60–74 buy · 40–59 hold · 25–39 expensive · &lt;25 avoid${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from past prices — each holding's own, bitcoin's for bitcoin ETFs — plus the screener's scores for stocks; gold and bitcoin have their own asset-class models — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
+    <div class="xn" style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Stocks: the dashboard signal — Combined ≥75 Strong Buy · 65–74 Buy · 45–64 Hold · &lt;45 Sell. Gold, bitcoin, ETFs and funds are held at a steady planned share: timing them lost to holding, or was never tested, so they get no buy or sell signal${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from past prices — each holding's own, bitcoin's for bitcoin ETFs — plus the screener's scores for stocks; gold and bitcoin have their own asset-class models — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
   </div>`;
 }
 
@@ -6068,7 +6096,7 @@ function _pv3StratSig() {
   const cfg = _stratCfg(), L = _liveRankRefresh();
   const held = _pv3StratHoldings();
   const heldTk = new Set(held.map(h => h.ticker));
-  let s = `${JSON.stringify(cfg)}|${L.length}|${held.map(h => h.id + ':' + h.kind).join(',')}|`;
+  let s = `${_provisional()}|${JSON.stringify(cfg)}|${L.length}|${held.map(h => h.id + ':' + h.kind).join(',')}|`;
   const lim = Math.min(L.length, cfg.keepRank + cfg.slots + 5);
   const tr = r => { if (cfg.trend === 'off') return ''; let t = null, c = ''; try { t = _trend200(r.d); } catch (e) {}
     if (cfg.trend === 'entryCloud') { try { const k = _cloud(r.d); c = k && k.above != null ? (k.above ? 'C' : 'c') : 'x'; } catch (e) {} }
@@ -6153,7 +6181,7 @@ function _pv3StrategyHTML() {
   const scoreCell = (c, rank) => `<span style="font-family:var(--mono);font-size:10px;font-weight:600;color:${c >= cfg.keepScore ? 'var(--green)' : c >= 45 ? 'var(--amb)' : 'var(--red)'}">${c}</span><div style="font-family:var(--mono);font-size:8px;color:var(--tx3)">#${rank}</div>`;
   // info-only notes under a row: profit spike, thin trading (review 2026-12-05 — not in any score or rule)
   const spk = d => { const t = d ? _spikeShort(d) : '', l = d ? _liqShort(d) : '';
-    return (t ? `<div class="xn" style="color:#f5a623">${escapeHTML(t)}</div>` : '') + (l ? `<div class="xn" style="color:var(--tx3)">${escapeHTML(l)}</div>` : ''); };
+    return (t ? `<div class="xn" style="color:${/^⚠ Check/.test(t) ? 'var(--red)' : '#f5a623'}">${escapeHTML(t)}</div>` : '') + (l ? `<div class="xn" style="color:var(--tx3)">${escapeHTML(l)}</div>` : ''); };
   const dOf = tk => (typeof allData !== 'undefined' && allData.find(x => x && x.ticker === tk)) || null;
   const stockRows = S.stocks.map(s => row(nameCell(s.ticker, s.name, nomu(s) ? ' <span style="font-size:8px;color:var(--tx3)">Nomu</span>' : ''), scoreCell(s.c, s.rank),
     escapeHTML(_stratLabel(s, cfg)) + spk(dOf(s.ticker)), s.status === 'keep' ? 'var(--green)' : 'var(--amb)')).join('');
@@ -6203,7 +6231,8 @@ function _pv3StrategyHTML() {
         Compare: ${pl && pl.h1 && pl.h2 ? `the same rule ${escapeHTML(E.plainTxt || 'without the trend check')} ${pct(pl.cagr)}/yr (${pct(pl.h1.cagr)} · ${pct(pl.h2.cagr)}), worst fall ${dd(pl.maxDD)} · ` : ''}Top-10 sold monthly ${b ? `${pct(b.cagr)}/yr (${pct(b.h1 && b.h1.cagr)} · ${pct(b.h2 && b.h2.cagr)}), worst fall ${dd(b.maxDD)}, ~${Math.round((b.turnover || 0) * 100)}% traded` : '—'} · average stock ${ew ? pct(ew.cagr) : '—'}/yr · TASI + dividends ${ta ? pct(ta.cagr) : '—'}/yr.
         ${cfg.mainOnly ? (mainLead ? `<br>The same rule including Nomu stocks: ${pct(E.v.cagr)}/yr (${pct(E.v.h1.cagr)} · ${pct(E.v.h2.cagr)}), worst fall ${dd(E.v.maxDD)} — ${E.vMain.cagr < E.v.cagr - 0.01 ? 'the Main-Market-only rule earned clearly less' : E.vMain.cagr > E.v.cagr + 0.01 ? 'the Main-Market-only rule earned more' : 'about the same as Main Market only'}.` : '<br>The Main-Market-only version of this rule is not in these results — the numbers above include Nomu stocks.') : ''}
         ${E.mine ? `<br><span style="color:var(--tx3)">Results for your weights ${escapeHTML(wk || '')}.</span>` : `<br><span style="color:var(--amb)">These results use the weights ${escapeHTML(wk || '?')}, not yours (${escapeHTML((typeof _btMyWKey === 'function' && _btMyWKey()) || '?')}) — open the Backtest to run it with yours.</span>`}</div>
-      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future; the 2nd half is the closest thing to an unseen test.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''}${cloudMode ? ' The cloud check was chosen after testing 13 support/resistance tools and 7 rule fixes on this same data; its edge over the 200-day rule alone is not yet clearly more than luck — the weekly backtest keeps scoring both.' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts — the 📈 Live record below does exactly that for the default rule. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
+      ${(() => { try { const t = _btRealTxt(R, v.id); return t ? `<div style="${TS};color:var(--amb);margin-top:4px;overflow-wrap:anywhere">⚖ ${t}</div>` : ''; } catch (e) { return ''; } })()}
+      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px;overflow-wrap:anywhere">⚠ Honest note: the 25 / 65 thresholds and the momentum weight were picked AFTER seeing these same ~${per.years ? Number(per.years).toFixed(1) : '3.6'} years, so expect less in future. Both halves were used to choose the rules (about 450 rule versions and 21,000 weight mixes were tried on them), so neither is an unseen test — only the 📈 live record is.${trendOn ? ' The 200-day trend check was chosen after testing 20 price signals on this same data; in a sharp rebound it buys a little later (only once the price is back above its average).' : ''}${cloudMode ? ' The cloud check was chosen after testing 13 support/resistance tools and 7 rule fixes on this same data; its edge over the 200-day rule alone is not yet clearly more than luck — the weekly backtest keeps scoring both.' : ''} Only today's listed stocks were tested (survivorship bias). Consider paper-tracking the signals for a few months before moving large amounts — the 📈 Live record below does exactly that for the default rule. <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">Strategy lab</a></div>
     </div>`;
   } else if (E) {
     evHtml = `<div style="${TS};color:var(--tx3);margin-top:6px">📊 The loaded backtest results have no line for this rule${trendOn ? ' (with the trend check)' : ''} yet — <a href="#" onclick="event.preventDefault();showBacktestPanel('lab')" style="color:var(--acc)">open the Backtest</a>.</div>`;
@@ -6237,6 +6266,7 @@ function _pv3StrategyHTML() {
       <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">live rank of ${S.n} scored stocks</span>
     </div>
     <div class="xn" style="${TS};color:var(--tx2);overflow-wrap:anywhere">Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.${cfg.trend === 'entry' ? ` <span ${T('trend200')}>📈 <b>Buy only in an uptrend</b>: a new buy must be in the top ${cfg.keepRank} AND above its 200-day average — otherwise that slot waits in cash.</span>` : cfg.trend === 'entryExit' ? ` <span ${T('trend200')}>📈📉 <b>Buy and keep only in an uptrend</b>: new buys must be in the top ${cfg.keepRank} and above their 200-day average, and a holding that falls below it gets a sell signal.</span>` : cfg.trend === 'entryCloud' ? ` <span ${T('trend200')}>📈☁ <b>Buy only above the 200-day average and the cloud</b>: a new buy must be in the top ${cfg.keepRank}, above its 200-day average AND above the Ichimoku cloud — otherwise that slot waits in cash.</span>` : ' <span style="color:var(--tx3)">Trend check off.</span>'}</div>
+    ${_provisional() ? `<div style="${TS};color:var(--amb);background:var(--adim);border-radius:4px;padding:4px 6px;margin-top:5px">⏳ ${escapeHTML(_provisional())} — the list below is provisional. Do not act on it yet.</div>` : ''}
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;margin-top:5px;overflow-wrap:anywhere">${head}</div>
     ${dialHtml}
     <div style="margin-top:6px"><div style="${TS};color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;font-size:8px">Your stocks</div>
@@ -6264,7 +6294,7 @@ function _pv3TodayHTML() {
   if (S.cashSlots) parts.push(`<span style="color:var(--amb)">⏳ ${S.cashSlots} slot${S.cashSlots > 1 ? 's' : ''} wait in cash for an uptrend</span>`);
   if (!parts.length) return '';
   return `<div id="pv3-today" class="mi" role="button" tabindex="0" style="padding:9px 12px;margin-bottom:12px;border-left:3px solid var(--blue);cursor:pointer" onclick="_pv3GoStrategy()" onkeydown="if(event.key==='Enter')_pv3GoStrategy()">
-    <div style="font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--tx);overflow-wrap:anywhere"><b style="color:var(--blue)">📋 Today</b> · ${parts.join(' · ')} <span style="color:var(--acc);white-space:nowrap">→ Strategy card</span></div></div>`;
+    <div style="font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--tx);overflow-wrap:anywhere"><b style="color:var(--blue)">📋 Today</b> · ${_provisional() ? '<span style="color:var(--amb)">⏳ still loading — wait before acting</span> · ' : ''}${parts.join(' · ')} <span style="color:var(--acc);white-space:nowrap">→ Strategy card</span></div></div>`;
 }
 function _pv3GoStrategy() {
   try { if (document.getElementById('pv3-pane-radar')) _ptabShow('pv3', 'radar'); else showPortfolioPanel('radar'); } catch (e) {}
@@ -8402,7 +8432,8 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // read on the REPAIRED price series (_betaCloses: Yahoo bad ticks / unapplied splits fixed). v4 (2026-12-05): bonus-proof
 // EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
 // equity deducted, newest balance sheet, no net-cash credit for banks/insurers. v5 (2026-12-06): SEC and the banks value
-// ordinary shareholders' equity from Yahoo's book value per share when it is confirmed (_quoteCommonEq).
+// ordinary shareholders' equity from Yahoo's book value per share when it is confirmed (_quoteCommonEq). v6 (2026-12-22): SEC's EPS
+// on earnings to ordinary shareholders (_ttmCommonNI).
 const DCF_VER = 6;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
@@ -10977,10 +11008,6 @@ const _DE_TOLERANCE = {
 // peaks and troughs, so for these we score on a THROUGH-CYCLE median of the last few
 // annual years where statement history allows. Kept in sync with the DCF cyclical set.
 const _CYCLICAL_SCORE = new Set(['Petrochemicals','Chemicals','Materials','Building Materials','Energy']);
-// Cyclical companies inside a sector that is not: marine shipping (profits follow freight rates — review 2026-12-22, lab test
-// scripts/lab/earnings_quality_results.md). Sector tables (Transportation) stay as they are.
-const _CYCLICAL_TICKERS = new Set(['4030.SR']);
-function _isCyclical(d){ return !!d && (_CYCLICAL_SCORE.has(d.sector) || _CYCLICAL_TICKERS.has(d.ticker)); }
 
 // Through-cycle ROE / net margin from up to 5 annual statements (median across the years).
 // Returns {roe, npm, years} or null. No estimates — every input is a reported annual figure.
@@ -11174,14 +11201,14 @@ function _histGrowth(annual){
 function _peUnreliable(d, peUsed, nrm){
   if (peUsed != null && peUsed > 0 && peUsed < 3)
     return `P/E ${peUsed.toFixed(1)}× is implausibly low — almost always a one-off gain (asset sale, share distribution) or a data error, not a bargain`;
-  if (_isCyclical(d) && !nrm)
+  if (_CYCLICAL_SCORE.has(d?.sector) && !nrm)
     return `single-year P/E of a commodity-cyclical (${d.sector}) — fewer than 3 years of statements to average earnings over, so this year may be a cycle peak`;
   return null;
 }
 // Commodity-cyclical with no through-cycle history (fewer than 2 annual years for _cycleMetrics):
 // one year's ROE / margin may be a cycle peak — same reasoning as _peUnreliable.
 function _cycProfitUnreliable(d, cyc){
-  return (_isCyclical(d) && !cyc)
+  return (_CYCLICAL_SCORE.has(d?.sector) && !cyc)
     ? `single-year profitability of a commodity-cyclical (${d.sector}) — not enough years of statements to judge it across the cycle, so this year may be a peak`
     : null;
 }
@@ -11196,23 +11223,23 @@ function _withholdCheapCredit(steps, label, reason){
   s.detail = `Withheld +${removed} points: ${reason}. This reading is not reliable evidence on its own, so it is scored neutral (a poor reading would still count against the stock). ` + (s.detail || '');
   return removed;
 }
-// ── EARNINGS THAT ARE NOT FROM THE BUSINESS (review 2026-12-22; rule fixed before testing: scripts/lab/earnings_quality_prereg.md) ──
+// ── EARNINGS THAT ARE NOT FROM THE BUSINESS — WARNING ONLY, never used in a score, rank or signal (review 2026-12-22) ──
+// Tested as a scoring rule with a pass mark fixed beforehand (scripts/lab/earnings_quality_results.md): better ranking and a
+// smaller worst fall, but the Main-Market card lost 2.0 points a year in the second half (limit 1.0) → shown, not scored.
 // A low P/E, a high ROE or fast profit growth says nothing when the profit is a debt write-off, a sale or a revaluation. Flagged
 // for non-financial companies with a positive last-12-month profit when (a) equity of ordinary shareholders ≤ 0, (b) profit >
 // revenue, or (c) more than _NONOP_MAX of the profit did not come from operations — net income − operating income over the
 // quarters that report both (≥ 3 of the last 4), else the newest annual report. (b) and (c) are the normal pattern of holding
 // companies with steady associate income: not flagged when the median year of the last 5 (profitable, ≥ 2) had ≥ _NONOP_USUAL.
-// Flagged → no positive points for P/E, ROE, margin, earnings growth and PEG, and no P/E method in the fair value; penalties
-// stay. Returns { kind:'equity'|'revenue'|'nonop', share, why, short } or null. Pure — reads reported statement figures only.
-var _NONOP_MAX = 0.5;
-const _NONOP_USUAL = 0.4;
+// Returns { kind:'equity'|'revenue'|'nonop', share, why, short } or null. Pure — reads reported statement figures only.
+const _NONOP_MAX = 0.5, _NONOP_USUAL = 0.4;
 const _oneOffMemo = new WeakMap();
 function _oneOffEarnings(d){
   const raw = d && d.rawTwelveData;
   if (!raw || d.sector === 'Banking' || d.sector === 'Insurance' || d.sector === 'REITs' || d.sector === 'Financial Services' || d.isReit) return null;
   let m = null; try { m = _stmtMetricsFor(d); } catch (e) { m = null; }
   if (!m || !(m.ttmNI > 0)) return null;
-  const hit = _oneOffMemo.get(raw); if (hit && hit.m === m && hit.x === _NONOP_MAX) return hit.v;
+  const hit = _oneOffMemo.get(raw); if (hit && hit.m === m) return hit.v;
   let v = null;
   const sorted = a => (Array.isArray(a) ? a : []).filter(r => _rowTime(r) != null).slice().sort((x, y) => _rowTime(y) - _rowTime(x));
   const both = r => _num(r.net_income) != null && _num(r.operating_income) != null;
@@ -11230,7 +11257,7 @@ function _oneOffEarnings(d){
         why:`${share >= 1 ? 'all' : Math.round(share * 100) + '%'} of the last 12 months\u2019 profit came from outside its operations (asset sale, revaluation, debt settlement or similar), and that is not its usual pattern` };
     }
   }
-  _oneOffMemo.set(raw, { m, x:_NONOP_MAX, v });
+  _oneOffMemo.set(raw, { m, v });
   return v;
 }
 function _normalizedEarnings(d){
@@ -12402,10 +12429,10 @@ function scoreFundamental(d){
 
   const pe=d.pe,pb=d.pb,roe=d.roe,npm=d.npm,de=d.de,dy=d.dy,fcf=d.fcf,rg=d.rg,eg=d.eg;
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → use latest TTM).
-  const _cyc = _isCyclical(d) ? _cycleMetrics(d) : null;
+  const _cyc = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
   // Cyclicals: P/E is scored on NORMALIZED earnings (3–5-yr average annual net income) so a
   // peak-cycle earnings spike doesn't read as "very cheap" (nor a trough as "very expensive").
-  const _nrm0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
+  const _nrm0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
   // Used only when it yields a verdict (a normalized P/E, or a through-cycle loss); without a
   // price/share count the TTM P/E is scored as for any other stock.
   const _nrm = (_nrm0 && (_nrm0.lossMaking || _nrm0.pe != null)) ? _nrm0 : null;
@@ -12446,8 +12473,7 @@ function scoreFundamental(d){
     }
   } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
   else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
-  const _eqF = _oneOffEarnings(d);   // profit that is not from the business earns no cheap-P/E, ROE or margin points
-  { const _pr = _peUnreliable(d, peS, _nrm) || (_eqF && _eqF.why); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
+  { const _pr = _peUnreliable(d, peS, _nrm); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
 
   // Negative (or zero) common equity: no P/B — and never a "below book" bargain (it used to be scored on seed values).
   if(pb==null && d.negEquity) add("P/B Ratio","neg. equity",0,"Negative book value — no P/B credit","Liabilities exceed assets on the latest balance sheet, so there is no positive book value to compare the price with. No P/B points are given; the leverage criterion scores the negative equity as its worst band.");
@@ -12488,7 +12514,7 @@ function scoreFundamental(d){
     else if(npmEff>0)add("Net Margin",N,-3,"Thin net margins below 8%","Low pricing power. Small revenue declines or cost increases wipe out most profit. Only acceptable if compensated by high asset turnover (revenue/assets above 1.5x). Supermarkets, distributors, and commodity processors often operate here — the business model depends on volume, not margin."+_nc);
     else add("Net Margin",N,-14,"Negative net margins — operating at a loss","Revenue does not cover operating costs. The business model is broken at current scale or pricing. Before writing it off check: is this a temporary commodity cycle downturn (will recover when petrochem or cement prices recover) or a permanent structural problem (pricing power permanently lost to competition)?"+_nc);
   }
-  { const _cr = _cycProfitUnreliable(d, _cyc) || (_eqF && _eqF.why); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
+  { const _cr = _cycProfitUnreliable(d, _cyc); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
 
   // Debt capacity (net debt/EBITDA + interest cover) from statements; banks/insurers n/a.
   const _lev = (d.sector==='Banking'||d.sector==='Insurance') ? null : _leverageCapacity(_debtMetrics(d), d.sector);
@@ -12622,7 +12648,7 @@ function scoreBuffett(d){
   // the Fundamental score), so a leveraged utility isn't flagged like a leveraged retailer.
   const npmT=isReit?0.35:0.12,deT=(isReit?120:70)*(_DE_TOLERANCE[d.sector]||1),dyT=isReit?0.045:0.025,pbT=isReit?1.3:2.5;
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → latest TTM).
-  const _cycB = _isCyclical(d) ? _cycleMetrics(d) : null;
+  const _cycB = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
   // Negative equity: no meaningful ROE (n/a, also through the cycle) — scored like missing ROE.
   const roeEff = d.negEquity ? null : ((_cycB && _cycB.roe!=null) ? _cycB.roe : roe);
   const npmEff = (_cycB && _cycB.npm!=null) ? _cycB.npm : npm;
@@ -12696,8 +12722,7 @@ function scoreBuffett(d){
       "Buffett has never invested in a company with negative margins hoping for a turnaround. He says 'when a management with a reputation for brilliance tackles a business with a reputation for poor economics, the business's reputation remains intact.' A structurally loss-making business rarely recovers."+_ncB,
       "goodMargins");
   }
-  const _eqB = _oneOffEarnings(d);   // same rule as the Fundamental part
-  { const _cr = _cycProfitUnreliable(d, _cycB) || (_eqB && _eqB.why);
+  { const _cr = _cycProfitUnreliable(d, _cycB);
     if (_cr) {
       const r1 = _withholdCheapCredit(steps, "ROE (Return on Equity)", _cr); if (r1) { p -= r1; crit.highROE = false; }
       const r2 = _withholdCheapCredit(steps, "Net Profit Margin", _cr);      if (r2) { p -= r2; crit.goodMargins = false; }
@@ -12757,7 +12782,7 @@ function scoreBuffett(d){
   // ── P/E: price discipline ──
   // Cyclicals: judged on the NORMALIZED P/E (3–5-yr average annual earnings) — the same
   // through-cycle view as ROE/margins above; everyone else on the TTM P/E.
-  const _nB0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
+  const _nB0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
   const _nB = (_nB0 && (_nB0.lossMaking || _nB0.pe != null)) ? _nB0 : null;
   const peB = _nB ? (_nB.lossMaking ? null : _nB.pe) : pe;
   const _pbT = _nB ? ` (${_nB.years}y norm.)` : '';
@@ -12792,7 +12817,7 @@ function scoreBuffett(d){
       "P/E above 50 is speculative territory. Even Buffett's best investments (See's Candies, Coca-Cola) were bought at reasonable multiples. At P/E 50+, you need 25%+ annual earnings growth for a decade just to justify the price. Very few companies achieve this. 'Risk comes from not knowing what you're doing.'"+_pbN,
       "reasonablePE");
   }
-  { const _pr = _peUnreliable(d, peB, _nB) || (_eqB && _eqB.why); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
+  { const _pr = _peUnreliable(d, peB, _nB); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
 
   // ── P/B ──
   crit.belowBook=pb!=null?pb<pbT:(d.negEquity?false:null);   // no P/B → n/a; negative equity → fail
@@ -12950,7 +12975,6 @@ function scoreBuffett(d){
 
   // Growth criteria = the points (a keyed step above may have set them from its own delta; "Missing" → n/a)
   crit.revenueGrowth=rg==null?null:rg>0.03; crit.earningsGrowth=eg==null?null:eg>0.03;
-  if (_eqB) { const r3 = _withholdCheapCredit(steps, "Earnings Growth", _eqB.why); if (r3) { p -= r3; crit.earningsGrowth = false; } }
 
   // ── Book rules scored in _BOOK_POINTS (earnings consistency, depreciation; _buffettBook) ──
   // Profit every year AND net income up in most of the last 3–5 fiscal years: +5; profit every year but not rising: 0;
@@ -13315,12 +13339,11 @@ function scorePEG(pe,eg,annIS,sector){
 // through-cycle P/E as the Fundamental/Buffett scores — so a peak-cycle P/E can't produce an
 // "exceptional" PEG; through-cycle loss-makers are neutral. The 2-yr-CAGR guard still applies.
 function scorePEGFor(d){
-  const n0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
+  const n0 = _CYCLICAL_SCORE.has(d?.sector) ? _normalizedEarnings(d) : null;
   if (n0 && n0.lossMaking) return { score:50, peg:null, steps:[{ label:"PEG Ratio", raw:"N/A", delta:0, why:`Cyclical — ${n0.years}-yr average earnings ≤ 0, no meaningful through-cycle P/E for PEG; scored neutral` }] };
   const useN = n0 && n0.pe != null;
   const _nrmV = (n0 && (n0.lossMaking || n0.pe != null)) ? n0 : null;
-  const _eq = _oneOffEarnings(d);
-  const _pr = _peUnreliable(d, useN ? n0.pe : d.pe, _nrmV) || (_eq && _eq.why);
+  const _pr = _peUnreliable(d, useN ? n0.pe : d.pe, _nrmV);
   const r = scorePEG(useN ? n0.pe : d.pe, d.eg, d.rawTwelveData?.annual?.is, d.sector);
   if (_pr && r && r.score > 50) return { score:50, peg:r.peg, steps:[{ label:"PEG Ratio", raw:r.peg!=null?String(r.peg):"N/A", delta:0, why:`Scored neutral — ${_pr}` }] };
   if (useN && r.steps?.[0]) r.steps[0] = { ...r.steps[0], why: r.steps[0].why + ` · uses the ${n0.years}-yr normalized P/E ${n0.pe.toFixed(1)}x (cyclical)` };
@@ -14148,10 +14171,13 @@ function _spikeTip(s){
   return `Possible earnings trap — last 12 months' profit ${bn(s.ttm)} is ${s.ratio.toFixed(1)}× the company's ${s.years}-year average (${s.from}–${s.to}: ${bn(s.avg)} a year). ${_profitSpikeWhy(s)} In the 2024–26 backtest, stocks with profit ≥ ${_PROFIT_SPIKE_X}× their average did about 14% worse over the next 12 months than stocks with the same score; among top-ranked stocks it was a coin flip, because real fast growers look the same. This note is NOT used in the score, rank or signal — check whether the profit can last.`;
 }
 function _spikeChip(d, sz){
-  let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
-  if (!s || !s.flag) return '';
   const big = sz === 'lg';
   const css = big ? 'font-size:8px;padding:1px 6px;margin-left:6px' : 'font-size:8px;padding:0 3px;margin-left:3px';
+  // Profit that is not from the business (one-off gain / negative equity) is the stronger warning — shown instead of the spike note.
+  let o = null; try { o = _oneOffEarnings(d); } catch (e) { o = null; }
+  if (o) return `<span class="spike-chip" title="${escapeHTML(_oneOffTip(o))}" style="display:inline-block;font-family:var(--mono);${css};background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:3px;vertical-align:middle;cursor:help;white-space:nowrap">${big ? '⚠ ' + escapeHTML(o.short) : '⚠ 1-off'}</span>`;
+  let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
+  if (!s || !s.flag) return '';
   return `<span class="spike-chip" title="${escapeHTML(_spikeTip(s))}" style="display:inline-block;font-family:var(--mono);${css};background:#3a2a00;color:#f5a623;border:1px solid #7a5a10;border-radius:3px;vertical-align:middle;cursor:help;white-space:nowrap">⚠ ${big ? 'profit spike ' + s.ratio.toFixed(1) + '×' : 'spike'}</span>`;
 }
 // ── AUTOMATIC DATA CHECKS on new statements — INFORMATION ONLY ──
@@ -14296,7 +14322,10 @@ function _liqShort(d){
   const L = _liqInfo(d);
   return L && L.thin ? `💧 thinly traded — avg daily traded value (3 months) about SAR ${_liqTxt(L.val)}; large orders can move the price (note only)` : '';
 }
+function _oneOffTip(o){ return `Check the earnings: ${o.why}. The low P/E, ROE and growth of this stock rest on that profit, so its score and rank can be too high. Warning only — the score is not changed.`; }
 function _spikeShort(d){
+  let o = null; try { o = _oneOffEarnings(d); } catch (e) { o = null; }
+  if (o) return `⚠ Check the earnings first — ${o.why}. Its score may be too high (warning only, not in the score)`;
   let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
   return s && s.flag ? `⚠ profit ${s.ratio.toFixed(1)}× its ${s.years}-yr average — check it can last (note only, not in the score)` : '';
 }
@@ -16027,7 +16056,7 @@ function buildOverview(d){
     <div class="mi"><div class="mil" ${T('pe')}>P/E Ratio${d.pe!=null&&sectorMedianPE[d.sector]?`<span style="font-size:8px;color:var(--tx3);margin-left:3px">sector med ${sectorMedianPE[d.sector].toFixed(1)}x</span>`:''}
     </div><div class="miv">${d.pe!=null?d.pe.toFixed(1):"—"}</div></div>
     ${(()=>{ // Cyclicals: P/E on 3–5-yr average earnings — what the scores and P/E fair value use
-      const n=_isCyclical(d) ? _normalizedEarnings(d):null;
+      const n=_CYCLICAL_SCORE.has(d.sector)?_normalizedEarnings(d):null;
       if(!n) return '';
       const med=sectorMedianNormPE[d.sector];
       const v=n.lossMaking?'<span style="color:var(--red)">loss</span>':n.pe!=null?n.pe.toFixed(1):'—';
@@ -17653,13 +17682,12 @@ async function buildDCF(d, _opts={}) {
   // Cyclicals (_CYCLICAL_SCORE): the P/E method values NORMALIZED EPS (3–5-yr average annual
   // earnings ÷ current shares), not the peak/trough TTM EPS — the same through-cycle earnings
   // the scores use. Through-cycle loss-makers get no P/E fair value. Others: TTM EPS as before.
-  const _nrmV0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
+  const _nrmV0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
   const _nrmV = (_nrmV0 && (_nrmV0.lossMaking || _nrmV0.eps > 0)) ? _nrmV0 : null;
   const ttmEPS = d.eps || (d.price && d.pe ? d.price / d.pe : null);
   const stockEPS = _nrmV ? (_nrmV.lossMaking ? null : _nrmV.eps) : ttmEPS;
   const stockPE = _nrmV ? (_nrmV.lossMaking ? null : (d.price > 0 && stockEPS > 0 ? d.price / stockEPS : null)) : d.pe;
-  const _eqV = _oneOffEarnings(d);   // profit that is not from the business: no P/E method (a multiple of a one-off gain is not a value)
-  const peFairValue = (!_eqV && stockEPS && stockEPS > 0 && effectiveSectorPE) ? stockEPS * effectiveSectorPE : null;
+  const peFairValue = (stockEPS && stockEPS > 0 && effectiveSectorPE) ? stockEPS * effectiveSectorPE : null;
   const pePremium = stockPE ? (stockPE - effectiveSectorPE) / effectiveSectorPE : null;
   const peUpside = (peFairValue && d.price) ? (peFairValue - d.price) / d.price : null;
 
@@ -17767,11 +17795,6 @@ async function buildDCF(d, _opts={}) {
     // Combined score moved with it, re-sort + re-rank). Skip when called in bulk (noHtml) — the
     // caller refreshes once at the end.
     if (!noHtml) requestAnimationFrame(() => { try { if (_rescored) scheduleRender(); else renderTable(); } catch(e){} });
-  }
-  else if (_eqV) {   // nothing left but the P/E method → no fair value (an earlier P/E estimate must not stay)
-    d.dcfPS = null; d.dcfUpside = null; d.dcfMethod = null;
-    const _resc = _dcfRescore(d);
-    if (!noHtml) requestAnimationFrame(() => { try { if (_resc) scheduleRender(); else renderTable(); } catch(e){} });
   }
   if (noHtml) return '';
 
@@ -20196,6 +20219,7 @@ async function loadRepoSnapshot() {
     }
     return applied;
   } catch(e) { console.warn('[Snapshot] load failed', e); return 0; }
+  finally { _loadStep('prices', true); }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -20256,6 +20280,7 @@ async function loadRepoStatements() {
     _scheduleFairValues();
     return applied;
   } catch(e) { console.warn('[Statements] snapshot load failed', e); return 0; }
+  finally { _loadStep('stmts', true); }
 }
 
 // Settings line under the statement buttons: statements arrive automatically from the server job
@@ -20665,7 +20690,7 @@ async function refreshAll(forceRefresh=false){
         _quoteCap(_obj, q.marketCap, false);
         if (_hasStmtData(_obj)) { try { recomputeAllScores(_obj); } catch(e) {} }
         // Quick P/E-relative fair value — shows in main table without needing full DCF
-        if (!allData[idx].dcfPS && livePE > 0 && price > 0 && !_oneOffEarnings(allData[idx])) {
+        if (!allData[idx].dcfPS && livePE > 0 && price > 0) {
           const _SFVPE = {'Banking':11,'Insurance':13,'Energy':18,'Petrochemicals':14,'Chemicals':13,'Materials':13,'Building Materials':14,'Real Estate':17,'REITs':16,'Telecom':20,'Technology':22,'Healthcare':22,'Consumer':18,'Utilities':16,'Transportation':14,'Industrial':16};
           const sFVPE = _SFVPE[allData[idx].sector] || 15;
           allData[idx].dcfPS = +(price / livePE * sFVPE).toFixed(2);
@@ -21114,10 +21139,23 @@ function _scheduleFairValues(delay) {
 }
 // Review 2026-12-05: on a slow phone the first scores appear before the fair values are calculated (Fair value
 // is 15% of Combined), so ranks/signals can still move for several seconds — say so instead of looking final.
-function _scoreSettling(on) {
-  const el = document.getElementById('score-settling'); if (!el) return;
-  el.hidden = !on;
+// Review 2026-12-22: the same line now covers the WHOLE load. Until the server's prices and statements are in, the table is
+// scored on built-in estimates — on slow mobile data that looked like a final "STRONG BUY" list for ~20 seconds. While
+// provisional: the amber line shows, the signal chips are greyed out and the Strategy card says to wait.
+var _loadSt = { prices: false, stmts: false, fv: false };   // var: read by functions that may run before this line
+function _provisional() {
+  const L = _loadSt || {};
+  return !L.prices ? 'Loading today\u2019s prices and company statements' : !L.stmts ? 'Prices are in, company statements are still loading' : L.fv ? 'Fair values are still being calculated' : '';
 }
+function _loadStep(k, v) {
+  if (!_loadSt || _loadSt[k] === v) return;
+  _loadSt[k] = v;
+  const m = _provisional(), el = document.getElementById('score-settling');
+  if (el) { el.hidden = !m; if (m) el.textContent = `⏳ ${m} — scores, ranks and signals are provisional. Wait for this line to disappear before acting on them.`; }
+  try { document.body.classList.toggle('prov', !!m); } catch (e) {}
+}
+function _scoreSettling(on) { _loadStep('fv', !!on); }
+setTimeout(() => { _loadStep('prices', true); _loadStep('stmts', true); }, 90000);   // never stuck (offline, blocked files)
 // Sector P/E medians of a stock list → { pe: {sector: median TTM P/E}, norm: {cyclical sector:
 // median normalized P/E} }. Pure — the live table passes allData; the backtest passes its
 // point-in-time clones so a stock is compared with its peers AS THEY WERE at that date.
@@ -21140,7 +21178,7 @@ function _sectorMedians(list) {
   // cyclical's normalized P/E is compared like-for-like (a TTM median moves with the cycle).
   const byN = {};
   (list || []).forEach(d => {
-    if (!_isCyclical(d) || d._delisted) return;
+    if (!_CYCLICAL_SCORE.has(d.sector) || d._delisted) return;
     const n = _normalizedEarnings(d);
     if (n && n.pe > 0 && n.pe < 100) (byN[d.sector] = byN[d.sector] || []).push(n.pe);
   });
@@ -24434,6 +24472,7 @@ function _priceRepairNoteHTML(d, withinDays) {
 // identical quarters by the data provider waits for its pair (see splitPub below). Rows come back newest first (what every live
 // consumer assumes); undated rows are dropped (publication date unknown). Rows are shared, not
 // copied — no scoring code mutates statement rows.
+var _btLagAddMs = 0;   // extra publication delay of the "realistic" backtest pass (_btRun opts.lagAddDays) — 0 everywhere else
 function _btFilterStmts(raw, tMs) {
   const out = {};
   if (!raw) return out;
@@ -24449,7 +24488,7 @@ function _btFilterStmts(raw, tMs) {
   }
   if (!yeMonths.size) yeMonths.add('12');
   Object.defineProperty(out, '_yeMonths', { value: [...yeMonths], enumerable: false });
-  const lagOf = (key, r) => key === 'annual' || yeMonths.has(String(r.fiscal_date ?? r.date).slice(5, 7)) ? _MKT_A_LAG_MS : _MKT_Q_LAG_MS;
+  const lagOf = (key, r) => (key === 'annual' || yeMonths.has(String(r.fiscal_date ?? r.date).slice(5, 7)) ? _MKT_A_LAG_MS : _MKT_Q_LAG_MS) + _btLagAddMs;
   // HALF-YEAR FIGURES SPLIT INTO TWO "QUARTERS" (found 2026-12-06): for companies that reported semi-annually (Nomu
   // listings before their move to the Main Market, new listings' pre-IPO years) the data providers fill BOTH quarters of
   // a half-year with the SAME figures — income and cash flow = half of the half-year each, the balance sheet copied
@@ -25302,6 +25341,8 @@ async function _btRun(opts, onProgress) {
   if (_btRun._busy) throw new Error('A backtest is already running');
   _btRun._busy = true;
   try {
+    _btLagAddMs = (opts && opts.lagAddDays > 0 ? opts.lagAddDays : 0) * _BT_DAY;
+    if (opts && opts.realOnly) return await _btRunInner(opts, onProgress);   // "statements a month later" pass — only its own figures
     const r = await _btRunInner(opts || {}, onProgress);
     // Gold / bitcoin radar-model backtest (public snapshot prices) → additive field `assets`
     try { if (onProgress) onProgress(1, 'Gold & bitcoin timing models…'); } catch (e) {}
@@ -25309,7 +25350,7 @@ async function _btRun(opts, onProgress) {
     try { const a = _btAssetModels(); if (a) r.assets = a; } catch (e) { console.warn('[BT] gold/bitcoin model backtest', e); }
     window._btResults = r; try { document.dispatchEvent(new Event('tasi:backtest')); } catch (e) {} return r;
   }
-  finally { _btRun._busy = false; }
+  finally { _btRun._busy = false; _btLagAddMs = 0; }
 }
 async function _btRunInner(opts, onProgress) {
   const o = Object.assign({ topN: 10, quarterlyEvery: 3, costPerSide: 0.00155, buyThreshold: 65, minCoverage: 0.6, minIcStocks: 20, dcf: true, env: 'browser', tmTop: 20, auditDates: 6 }, opts);
@@ -25518,6 +25559,10 @@ async function _btRunInner(opts, onProgress) {
     if (rows.length >= o.minIcStocks) { samples.push({ bench: b3, rows }); sDates.push(iso(rec.day)); }
   });
   const tGS = Date.now();
+  if (o.realOnly) {   // the "statements a month later" pass: only the card's rules with realistic execution
+    return _btRealRun({ recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK, iso, tk, splitISO: o.splitISO || null, nIS: null,
+      bench3: bench.map(b => b[3]), minN: o.minIcStocks, sectorK: k => (bases[k] && bases[k].d && bases[k].d.sector) || null, tasiUp: rec => _btTasiAbove200At(tasiT, tasiC, tOf(rec.day)) }, bases, null);
+  }
   const gs = samples.length >= 6 ? _btGridSearch(samples, curW, WEIGHT_KEYS.length) : null;
   const gsMs = Date.now() - tGS;
   const wObj = a => a ? Object.fromEntries(WEIGHT_KEYS.map((k, i) => [k, r4(a[i] || 0)])) : null;
@@ -25532,14 +25577,18 @@ async function _btRunInner(opts, onProgress) {
   // 9b) Strategy lab (res.lab, additive) + self-checks of the evaluation itself
   prog(0.95, 'Strategy lab & self-checks…');
   await breathe();
-  let lab;
+  let lab, labX = null;
   try {
-    lab = _btLabRun({ recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK,
+    labX = { recs, P, pret, fwd, curveDays, years, nComplete, ewRets, tasiRets, costPerSide: o.costPerSide, curW, isNomuK: _isNomuK,
                       iso, tk, splitISO: weights ? weights.oosRange[0] : null, nIS: gs ? gs.nIS : null, bench3: bench.map(b => b[3]), minN: o.minIcStocks,
                       sectorK: k => (bases[k] && bases[k].d && bases[k].d.sector) || null,
-                      tasiUp: rec => _btTasiAbove200At(tasiT, tasiC, tOf(rec.day)) });   // CAN SLIM's market test (guru row)
+                      tasiUp: rec => _btTasiAbove200At(tasiT, tasiC, tOf(rec.day)) };   // CAN SLIM's market test (guru row)
+    lab = _btLabRun(labX);
     lab.checks = _btSelfChecks({ recs, fwd, pret, icRaw, factorIC, bases, ME, tOf, iso, curW, P, minN: o.minIcStocks, dcf: o.dcf, auditDates: o.auditDates });
   } catch (e) { lab = { error: String((e && e.message) || e) }; }
+  // 9b') What following the card would realistically have earned (res.real, additive)
+  let real = null;
+  try { if (lab && !lab.error) real = _btRealRun(labX, bases, lab); } catch (e) { real = { error: String((e && e.message) || e) }; }
   // 9c) Market filters — should the market's condition decide WHEN to hold stocks? (res.marketOverlay)
   let marketOverlay = null;
   try {
@@ -25589,11 +25638,67 @@ async function _btRunInner(opts, onProgress) {
               priceGapDays: Math.round(_BT_MAX_GAP_MS / _BT_DAY), minIcStocks: o.minIcStocks, dcf: !!o.dcf, minCoverage: o.minCoverage,
               momentum: { score: '100 × percentile of 12-1 total return among the stocks priced on each date', minStocks: _MOM_MIN_N } },
     universe: { dates: recs.map(r => iso(r.day)), priced: recs.map(r => r.rows.length), scored: recs.map(r => r.ranked.length) },
-    strategies, curves, quintiles, spread12, buckets, factorIC, weights, lab, marketOverlay,
+    strategies, curves, quintiles, spread12, buckets, factorIC, weights, lab, real, marketOverlay,
     timeMachine: { cols: tmCols, dates: tm }, dataFixes, caveats,
   };
   prog(1, `Done in ${((Date.now() - T0) / 1000).toFixed(1)} s`);
   return res;
+}
+
+// ── Realistic version of the card's rules (res.real; review 2026-12-22) ────────────────────
+// The lab trades at the signal's own close, pays 0.155 % per side and knows every report 45 / 90 days after the period ends. An
+// investor following the card trades the NEXT day, pays the bid–ask spread too, and gets many reports later. Same scores, rules
+// and code (_btLabRun), only the execution changes: next session's close, _BT_REAL.cost per side. The server adds `late`: the same
+// with every statement _BT_REAL.lagAddDays days later (a second pass of _btRun, opts.realOnly).
+//   { cost, start, split, rules:{ id:{ cagr, h1, h2, maxDD } }, beta (card Main vs TASI, monthly), cash:{ cagr, h1, h2 } (SAMA repo),
+//     late:{ lagAddDays, start, rules } }
+const _BT_REAL = { cost: 0.004, lagAddDays: 30, ids: ['hold65t200Main', 'hold65t200', 'hold65t200cMain', 'hold65t200c', 'hold65'] };
+function _btRealRun(X, bases, lab) {
+  const { recs, P, iso, curveDays } = X, r4 = x => (typeof x === 'number' && Number.isFinite(x)) ? Math.round(x * 1e4) / 1e4 : null;
+  const memo = new Map();
+  const after = (k, day) => {   // total-return level at the first close AFTER that day
+    const key = k + ':' + day; if (memo.has(key)) return memo.get(key);
+    const ts = bases[k].d.timestamps; let lo = 0, hi = ts.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (Math.floor(_btMs(ts[m]) / _BT_DAY) > day) hi = m; else lo = m + 1; }
+    const v = lo < ts.length && bases[k].tr[lo] > 0 ? bases[k].tr[lo] : null; memo.set(key, v); return v;
+  };
+  const last = k => { const tr = bases[k].tr; for (let q = tr.length - 1; q >= 0; q--) if (tr[q] > 0) return tr[q]; return null; };
+  const pret = (k, i) => { const a = after(k, recs[i].day), z = i + 1 < P ? after(k, recs[i + 1].day) : last(k); return a > 0 && z > 0 ? z / a - 1 : null; };
+  const L = _btLabRun(Object.assign({}, X, { pret, costPerSide: _BT_REAL.cost, _real: true }));
+  const rules = {};
+  for (const id of _BT_REAL.ids) { const v = L.variants.find(x => x.id === id); if (v) rules[id] = { cagr: v.cagr, h1: v.h1 ? v.h1.cagr : null, h2: v.h2 ? v.h2.cagr : null, maxDD: v.maxDD }; }
+  const out = { cost: _BT_REAL.cost, start: iso(recs[0].day), split: L.split || null, rules };
+  // beta of the published card (Main) vs TASI, monthly
+  const c = lab && (lab.variants.find(x => x.id === 'hold65t200Main') || {}).curve;
+  if (Array.isArray(c) && X.tasiRets) {
+    const a = [], b = []; for (let i = 0; i < P; i++) { const r = c[i] > 0 ? c[i + 1] / c[i] - 1 : NaN, t = X.tasiRets[i]; if (Number.isFinite(r) && Number.isFinite(t)) { a.push(r); b.push(t); } }
+    const m = v => v.reduce((x, y) => x + y, 0) / v.length, ma = m(a), mb = m(b); let cv = 0, vr = 0; for (let i = 0; i < a.length; i++) { cv += (a[i] - ma) * (b[i] - mb); vr += (b[i] - mb) ** 2; }
+    if (a.length >= 24 && vr > 0) out.beta = r4(cv / vr);
+  }
+  // money left at the SAMA policy rate over the same months
+  try {
+    const st = (typeof _rates !== 'undefined' && _rates && _rates.steps) || [];
+    const at = day => { const d = iso(day); let v = null; for (const [x, r] of st) if (x <= d) v = r; return v; };
+    const grow = (d0, d1) => { let g = 1; for (let d = d0; d < d1; d++) { const r = at(d); if (r == null) return null; g *= Math.pow(1 + r / 100, 1 / 365.25); } return Math.pow(g, 365.25 / (d1 - d0)) - 1; };
+    const d0 = recs[0].day, dE = curveDays[curveDays.length - 1], sp = out.split ? Math.round(Date.parse(out.split + 'T00:00:00Z') / _BT_DAY) : null;
+    if (st.length) out.cash = { cagr: r4(grow(d0, dE)), h1: sp ? r4(grow(d0, sp)) : null, h2: sp ? r4(grow(sp, dE)) : null };
+  } catch (e) {}
+  return out;
+}
+// The figure to PLAN with for a lab rule: the server's "later statements" pass when it is there, else next-day trading and costs.
+function _btRealOf(res, id) {
+  const R = res && res.real; if (!R || !R.rules) return null;
+  const L = R.late && R.late.rules && R.late.rules[id], N = R.rules[id], v = L || N;
+  return v && typeof v.cagr === 'number' ? Object.assign({ late: !!L, cost: R.cost, beta: R.beta, cash: R.cash }, v) : null;
+}
+// What a fall of the whole market like 2006 / 2008 (TASI −50 % or more) would do to the card, from its beta. null without a beta.
+function _btCrash(res) { const b = res && res.real && res.real.beta; return b > 0 ? Math.min(0.9, b * 0.5) : null; }
+// One plain sentence for the card, the Live tab and the Summary tab ('' without data). Whole numbers on purpose: correcting the
+// earnings of ONE company (SEC, 2026-12-22) moved the later half by 2 points a year.
+function _btRealTxt(res, id) {
+  const r = _btRealOf(res, id); if (!r) return '';
+  const p = x => x == null ? '—' : `${x < 0 ? '−' : ''}${Math.abs(Math.round(x * 100))}%`, cr = _btCrash(res);
+  return `Plan with about <b>${p(r.cagr)} a year</b> (later half ${p(r.h2)}): the same rule bought a day after the signal, ${(r.cost * 100).toFixed(1)}% cost per trade${r.late ? ', company reports a month later' : ''}.${r.cash && r.cash.cagr != null ? ` Cash at the SAMA rate paid ${p(r.cash.cagr)}.` : ''} One stock more or less moves these figures by 1–2 points.${cr ? ` In a crash like 2008 (market −50%) expect to fall about ${p(cr)}.` : ''}`;
 }
 
 // ── Strategy lab ────────────────────────────────────────────────────────────────────────────
@@ -25813,7 +25918,7 @@ function _btLabRun(X) {
     objective,
     notes: [
       `Every variant uses the same point-in-time scores, month-end dates, total returns (dividends reinvested) and ${(costPerSide * 100).toFixed(3)}% cost per buy/sell as the main strategies. Cash earns 0% (a deposit would add up to ~0.45% per month in cash).`,
-      `Halves: one continuous run, reported separately before and from ${iso(recs[s].day)} — the date where the weight search's out-of-sample part begins. Ranked by the SECOND half: the later months are the closest thing to an unseen test.`,
+      `Halves: one continuous run, reported separately before and from ${iso(recs[s].day)} — the date where the weight search's out-of-sample part begins. Ranked by the SECOND half. Both halves were used when choosing rules, so neither is an unseen test — only the live record is.`,
       'Hold-until-not-viable: a holding is kept (not trimmed back to equal weight) while it stays in the top 25 with a score ≥ 60 (or 65); only the ones that drop out are sold, and the money goes equally into the best-ranked stocks not held, back to 10.',
       'Trend entry rule (200-day average): a stock is bought only while its month-end close is above the average of its last 200 closes (cleaned prices, known that day; stocks with fewer than 200 closes are not bought). Each position is one slot = 1/10 of the portfolio (reset to 1/10 every month); a slot with no qualifying stock waits in cash. The hold rules buy only among the top 25 (a stock bought must be one the rule may keep — what the 📋 Strategy card suggests); the Top-10 version takes the 10 best-ranked stocks in an uptrend wherever they rank. "Buy only" keeps the normal keep rule; "buy & keep" also sells a holding that falls below its average. ' +
         (t200From && t200From !== recs[0] ? `Before ${iso(t200From.day)} fewer than half of the stocks had 200 closes in the data (the price history is too short there), so those months follow the same rule without the trend check rather than sitting in cash by accident. ` : '') +
@@ -26332,7 +26437,8 @@ function _stockOpportunity(d, bt, universe) {
   // and signal stay exactly the dashboard's (the signals feed checks the zones against signalOf).
   let trend = null; try { trend = _trend200(d); } catch (e) { trend = null; }
   const wait = (zone === 'strong' || zone === 'accumulate') && trend && trend.above === false ? { pct: trend.pct, sma: trend.sma } : null;
-  return { score: c, zone, signal: sig, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: 'dashboard Combined score', trap, trend, wait, spike: spike && spike.flag ? spike : null };
+  let oneOff = null; try { oneOff = _oneOffEarnings(d); } catch (e) { oneOff = null; }   // profit not from the business — warning only
+  return { score: c, zone, signal: sig, upside: up, upsideBasis, reasons, evidence, factors: f, weightsBasis: 'dashboard Combined score', trap, trend, wait, oneOff, spike: spike && spike.flag ? spike : null };
 }
 
 // ── 🧪 BACKTEST PANEL (UI) ───────────────────────────────────────────────────────────────────
@@ -26679,10 +26785,11 @@ function _btPanelHTML(res) {
   const verdict = (top.cagr != null && ew.cagr != null)
     ? `Buying the dashboard's Top-${res.params?.topN || 10} by Combined score each month would have returned <b style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}/yr</b> after costs, vs <b style="color:${_btCol(ew.cagr)}">${_btP(ew.cagr)}/yr</b> for the average stock and <b style="color:${_btCol(ta.cagr)}">${_btP(ta.cagr)}/yr</b> for TASI incl. ~3.5% dividends. It beat the average stock in ${hitN} of ${months} months. ${top.cagr > ew.cagr ? 'A real but modest edge on a short, survivor-only sample — see the caveats.' : 'No edge over simply holding every stock.'}`
     : 'Not enough data for a summary.';
-  h += `<div class="bt-note xn2">${verdict}</div>
+  h += `${(() => { const t = _btRealTxt(res, 'hold65t200Main'); return t ? `<div class="bt-note">📋 <b>The Strategy card's rule</b> (keep good stocks, buy only in an uptrend). ${t}</div>` : ''; })()}<div class="bt-note xn2">Simple version, without the card's rules: ${verdict}</div>
   <div class="bt-cards">
     <div class="bt-card" ${T('bt_period')}><div class="bt-cl">Period</div><div class="bt-cv" style="font-size:13px">${escapeHTML(P.start || '—')}<br>→ ${escapeHTML(P.end || '—')}</div><div class="bt-cs">${P.rebalances || 0} monthly rebalances · ${(P.years || 0).toFixed(1)} yrs</div></div>
-    <div class="bt-card" ${T('bt_cagr')}><div class="bt-cl">Top-${res.params?.topN || 10} strategy</div><div class="bt-cv" style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(top.cum)} · max DD −${_btP(top.maxDD, 1, false)}</div></div>
+    ${(() => { const v = res.lab && (res.lab.variants || []).find(x => x.id === 'hold65t200Main'), r = _btRealOf(res, 'hold65t200Main'); return v && v.cagr != null ? `<div class="bt-card" ${T('hold_viable')}><div class="bt-cl">📋 Strategy card rule · Main Market</div><div class="bt-cv" style="color:${_btCol(v.cagr)}">${_btP(v.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">${r ? `<b>plan with about ${Math.round(r.cagr * 100)}%/yr</b> · ` : ''}max DD −${_btP(v.maxDD, 1, false)}</div></div>` : ''; })()}
+    <div class="bt-card" ${T('bt_cagr')}><div class="bt-cl">Top-${res.params?.topN || 10}, sold every month (not the card's rule)</div><div class="bt-cv" style="color:${_btCol(top.cagr)}">${_btP(top.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(top.cum)} · max DD −${_btP(top.maxDD, 1, false)}</div></div>
     <div class="bt-card" ${T('bt_ew')}><div class="bt-cl">Average stock (equal-wt)</div><div class="bt-cv" style="color:${_btCol(ew.cagr)}">${_btP(ew.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(ew.cum)} · max DD −${_btP(ew.maxDD, 1, false)}</div></div>
     <div class="bt-card" ${T('bt_tasi')}><div class="bt-cl">TASI + dividends</div><div class="bt-cv" style="color:${_btCol(ta.cagr)}">${_btP(ta.cagr)}<span style="font-size:9px;color:var(--tx3)">/yr</span></div><div class="bt-cs">total ${_btP(ta.cum)} · max DD −${_btP(ta.maxDD, 1, false)}</div></div>
     <div class="bt-card" ${T('bt_hit')}><div class="bt-cl">Hit rate vs average</div><div class="bt-cv">${_btP(top.hitEW, 0, false)}</div><div class="bt-cs">${hitN} of ${months} months · vs TASI ${_btP(top.hitTASI, 0, false)}</div></div>
@@ -26828,7 +26935,7 @@ function _btTimeMachineHTML(res, i) {
 // ── Strategy lab section (res.lab, see _btLabRun) ──────────────────────────────────────────
 Object.assign(TIPS, {
   bt_lab:    'The same point-in-time scores, month-end dates, total returns and 0.155% costs as the strategies on the Summary tab — only the rule for what to buy and when to sell changes. Each rule is one continuous run; its return is also shown separately for the first and second half of the period.',
-  bt_half:   'Compound yearly return within each half of the backtest. The split date is where the weight search\'s out-of-sample part begins. A real edge should show up in BOTH halves; the table is ranked by the second half because those later months are the closest thing to an unseen test.',
+  bt_half:   'Compound yearly return within each half of the backtest. The split date is where the weight search\'s out-of-sample part begins. A real edge should show up in BOTH halves; the table is ranked by the second half but both halves were used when choosing the rules, so neither is an unseen test — only the live record is.',
   bt_cashm:  'Months in which the rule held no stock at all (no stock met the condition), so the money sat in cash earning nothing.',
   bt_held:   'Average number of stocks held per month (months in cash count as 0).',
   bt_hind:   'Hindsight: this idea was suggested by the same data it is tested on (for example 12-1 momentum looked strongest in the factor table on the Signals & weights tab, or a rule was picked because it did best). Its numbers flatter it — expect less in future.',
@@ -27241,8 +27348,8 @@ function _paperLiveInner() {
     <div class="bt-card" ${T('paper_live')}><div class="bt-cl">Main Market rule</div><div class="bt-cv" style="color:${_btCol(s.ret)}">${pc(s.ret)}</div><div class="bt-cs">${sar(s.value)} SAR on ${escapeHTML(s.date)} · ${Math.round(s.days)} days</div></div>
     <div class="bt-card" ${T('paper_tasi')}><div class="bt-cl">TASI + dividends</div><div class="bt-cv" style="color:${_btCol(s.tasiTR)}">${s.tasiTR != null ? pc(s.tasiTR) : '—'}</div><div class="bt-cs">index ${pc(s.tasiRet)} + ~${_btP(s.tasiY, 1, false)}/yr dividends · rule ${s.excess != null ? (s.excess >= 0 ? 'ahead by ' : 'behind by ') + _btP(Math.abs(s.excess), 1, false) : '—'}</div></div>
     <div class="bt-card" ${T('paper_ann')}><div class="bt-cl">Annualised</div>${ann}</div>
-    <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)}) — recorded at the start` : 'no backtest line recorded'}${lx ? `<br>latest backtest: ${pc(lx.cagr)}/yr${lx.h2 != null ? ` (2nd half ${pc(lx.h2)})` : ''}` : ''}</div></div>
-    <div class="bt-card"><div class="bt-cl">Worst fall</div><div class="bt-cv">${s.maxDD > 0 ? '−' + _btP(s.maxDD, 1, false) : '0%'}</div><div class="bt-cs">from a peak, daily values${ex && ex.maxDD != null ? ` · backtest −${_btP(ex.maxDD, 0, false)}` : ''}</div></div>
+    <div class="bt-card" ${T('paper_exp')}><div class="bt-cl">Backtest expected</div><div class="bt-cv" style="color:${_btCol(s.expRet)}">${ex ? pc(s.expRet) : '—'}</div><div class="bt-cs">${ex ? `by now, at ${pc(ex.cagr)}/yr (2nd half ${pc(ex.h2)}) — recorded at the start` : 'no backtest line recorded'}${lx ? `<br>latest backtest: ${pc(lx.cagr)}/yr${lx.h2 != null ? ` (2nd half ${pc(lx.h2)})` : ''}` : ''}${(() => { const r = _btRealOf(window._btResults, 'hold65t200Main'); return r ? `<br><b>plan with about ${Math.round(r.cagr * 100)}%/yr</b>` : ''; })()}</div></div>
+    <div class="bt-card"><div class="bt-cl">Worst fall</div><div class="bt-cv">${s.maxDD > 0 ? '−' + _btP(s.maxDD, 1, false) : '0%'}</div><div class="bt-cs">from a peak, daily values${(() => { const R0 = window._btResults, v = R0 && R0.lab && (R0.lab.variants || []).find(x => x.id === 'hold65t200Main'), m = v && typeof v.maxDD === 'number' ? v.maxDD : ex && ex.maxDD, cr = _btCrash(R0); return (m != null ? ` · backtest −${_btP(m, 0, false)}` : '') + (cr ? ` · a 2008-style crash ≈ −${Math.round(cr * 100)}%` : ''); })()}</div></div>
     <div class="bt-card"><div class="bt-cl">All stocks (comparison)</div><div class="bt-cv" style="color:${_btCol(a && a.ret)}">${a ? pc(a.ret) : '—'}</div><div class="bt-cs">same rule incl. Nomu · overall rank</div></div>
     <div class="bt-card" ${T('paper_cloud')}><div class="bt-cl">Main + cloud (option)</div>${cl ? `<div class="bt-cv" style="color:${_btCol(cl.ret)}">${pc(cl.ret)}</div><div class="bt-cs">since ${escapeHTML(cl.start)} (started later) · TASI ${pc(cl.tasiRet)} over the same days</div>` : `<div class="bt-cv" style="font-size:13px;color:var(--tx3)">not started</div><div class="bt-cs">starts with the next server update</div>`}</div>
   </div>`;
@@ -28435,7 +28542,7 @@ const _APP_RULES = [
   ['trendUp', '📈 A top-25 stock moved back above its 200-day average (a buy candidate under the uptrend rule)'],
   ['myTrendDown', '📉 Fell below its 200-day average — my stocks'],
   ['cloudUp', '☁ A top-25 stock above its 200-day average moved above its cloud (only with the Strategy card\'s "200-day + cloud" setting)'],
-  ['assets', 'Gold / Bitcoin radar zone changed']];
+  ['assetZones', 'Gold / Bitcoin price reading changed (information only — timing them did not beat holding)']];
 // Dates in the alerts list in the dashboard's usual YYYY-MM-DD form (+ HH:MM for the last check), this device's clock.
 function _appWhen(t, dateOnly) {
   const d = new Date(t); if (!isFinite(d)) return '';
