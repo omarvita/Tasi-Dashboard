@@ -10,7 +10,7 @@ import { computeAlerts, notificationPlan, compactSignals } from '../../app/alert
 const run = promisify(execFile), ROOT = process.cwd(), PKG = 'com.omarvita.tasi', PORT = 8099, OUT = process.env.OUT || 'shots', sleep = ms => new Promise(r => setTimeout(r, ms));
 mkdirSync(OUT, { recursive: true });
 let bad = 0, n = 0; const t0 = Date.now(), ok = (c, m, x) => { n++; if (!c) bad++; console.log(`TEST ${c ? 'ok  ' : 'FAIL'} ${Math.round((Date.now() - t0) / 1000)}s ${m}${x !== undefined && !c ? ' — ' + String(x).slice(0, 600) : ''}`); return c; };
-const adb = async (...a) => { try { const r = await run('adb', a, { maxBuffer: 1 << 28, timeout: 90000 }); return r.stdout.trim(); } catch (e) { return `${e.stdout || ''}${e.stderr || e.message}`.trim(); } };
+const adb = async (...a) => { try { const r = await run('adb', a, { maxBuffer: 1 << 28, timeout: 45000 }); return r.stdout.trim(); } catch (e) { return `${e.stdout || ''}${e.stderr || e.message}`.trim(); } };
 const sh = c => adb('shell', c), until = async (f, sec, step = 1500) => { const e = Date.now() + sec * 1000; for (;;) { const v = await f().catch(() => null); if (v) return v; if (Date.now() > e) return null; await sleep(step); } };
 
 // ── the "server": this checkout, a scores file that can change, and a market price list ──
@@ -38,6 +38,7 @@ const cdp = async (expr) => {   // evaluates in the dashboard page open in Chrom
 const prefs = async () => (await sh(`run-as ${PKG} cat shared_prefs/tasi.xml`)).replace(/&quot;/g, '"').replace(/&amp;/g, '&'), sync = async () => { const m = (await prefs()).match(/<string name="sync">([\s\S]*?)<\/string>/); return m ? JSON.parse(m[1]) : null; }, status = async () => ((await prefs()).match(/<string name="status">([^<]*)/) || [])[1] || '';
 const jobs = async () => [...(await sh('dumpsys jobscheduler')).matchAll(new RegExp(`JOB (?:([\\w.@]+):)?#?u\\d+a\\d+/(\\d+):[^\\n]*${PKG.replace(/\./g, '\\.')}`, 'g'))].map(m => ({ ns: m[1] || null, id: m[2] })).filter((j, i, a) => a.findIndex(k => k.id === j.id && k.ns === j.ns) === i);
 const notes = async () => { const t = await sh('dumpsys notification --noredact'), o = []; for (const b of t.split(/NotificationRecord\(/).slice(1)) if (b.startsWith('0x') && b.slice(0, 300).includes(PKG)) o.push({ title: (b.match(/android\.title=\w+ \((.*)\)/) || [])[1], text: (b.match(/android\.text=\w+ \((.*)\)/) || [])[1] }); return o.filter((a, i) => a.title && o.findIndex(q => q.title === a.title && q.text === a.text) === i); };
+setTimeout(async () => { ok(false, 'time is up: the test hung (see the last line above)'); await Promise.race([shot('9_hung'), sleep(15000)]); process.exit(1); }, 7 * 60e3).unref();
 const APK = process.env.APK1, APK2 = process.env.APK2, open = () => sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
 
 try {
