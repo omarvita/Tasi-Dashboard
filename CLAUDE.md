@@ -248,6 +248,73 @@ Ask the owner to paste the video's criteria list (or a screenshot) to cover anyt
 - divPay FIRST REAL RUN (market data 2026-12-06 02:36): stocks 0 / pairs 0 / v7 0 / calendarEvents 36 requests 0 dates → Yahoo has NO dividend
   payment dates for .SR stocks; auto dividends use the estimate (own median lag, else ex + 21 d, `payEst`).
 
+## FULL REVIEW #3 — 2026-12-22 (5 reviewers: code, portfolio/privacy, pipeline, method, UX) — awaiting the owner's choice
+Status: [ ] open · [x] done. Reports (session scratch, may be gone): scratchpad review6/{code,portfolio,pipeline,method,ux}/REPORT.md.
+Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op −98 m / equity −214 m; 4020 Q1-2026 NI 476 m / op −46 m.
+### A — could mislead a decision now
+- [ ] A1 EARNINGS QUALITY: ranks/buys on one-off or non-operating profit — 2110 Saudi Cable Main #17 BUY 73 (NI capped at 10 % of
+  revenue → 43 SELL; the profit-spike note cannot fire because its multi-year average NI is negative), 4020 Al Akaria #8 77 (without the
+  Q1 gain 63), 4030 Bahri (7.4× average profit; shipping not in `_CYCLICAL_SCORE` — as cyclical FV +47 % → −20 %). Proposed gate: no
+  cheap-P/E / PEG / fair-value credit when NI > revenue, equity < 0 or profit mostly non-operating; shipping cyclical. Test as a
+  CORRECTNESS fix — reviewer proposes a "do no harm" standard instead of "not lower by any amount" (the one-off guard missed by −0.0005 IC
+  while two book rules were adopted on +0.001) — owner decision.
+- [ ] A2 SEC P/E bug: `_rowNIc` 80 % filter rejects Yahoo's common NI in weak quarters and the EPS × shares fallback switches off once 3 of
+  4 quarters have it → P/E 5.9 (≈ 15 correct), P/E and ROE on different earnings (11.2 vs 4.4 bn); corrected Combined 76 → 64, FV +57 → −32 %.
+- [ ] A3 Radar vs Strategy card: `_pv3RadarRank` (~5484) can make a Nomu stock (card: outside, Main-only) "best buy-timing" / "Next SAR";
+  the Wait list does not exclude stocks the card says to sell (Aramco row "⏳ Wait … a buy" + "⚠ Sell signal").
+- [ ] A4 Loading state: seed / provisional scores shown as final STRONG BUY lists for ~20 s on a slow phone (3040 #1, then 1010/1030/1060
+  with "Prices loaded 100%"); the amber "scores may change" line is hidden meanwhile.
+- [ ] A5 Gold/BTC zone chips (BTC "Strong buy 80, +50 %", Gold "Avoid 20") contradict "no timing evidence"; a BTC ETF can become best /
+  Next SAR; zone alerts on by default.
+- [ ] A6 Return / crash honesty: shown 12.3–12.5 %/yr; with 0.4 %/side + next-day close 10.0 %, + statements 30 days later 7.5 % (2nd half
+  3.5 %) vs cash ~4.9 %; live statements reach 89 % of Main stocks only by day ~64 (backtest assumes 45 → a one-month-later lag gives
+  8.4 %); beta 0.94 → a 2008-style crash ≈ −45 % vs playbook "10–20 %"; Live tab compares falls with a frozen 13 % (latest backtest 21 %);
+  ~450 rule variants + ~21,000 weight sets tried on the same 57 months (the 2nd half is not "unseen"); 200-day rule = moderate evidence
+  (beat 399/400 random filters; monthly t 1.51), cloud weak (t 1.22). Proposed: a "realistic" backtest line, longer statement lag, honest
+  wording, a ledger of rules tried, freeze the rules for 12–24 months.
+### B — portfolio data safety + code bugs
+- [ ] B1 Drive statements bulk: a failed download still marks it loaded (~8846–8852, 8897) → the next write replaces the file (250 → 1
+  stock in a fake-Drive test); a failed search counts as "no file" → duplicate file.
+- [ ] B2 Dividends after a bonus issue / split understated (auto pass ~28270, Fill All ~7188): Yahoo's amounts restated on today's share
+  basis × historical shares (1010 4-for-3 → 25 % low).
+- [ ] B3 Gold never priced monthly in the performance history (all of its gain in the current month; a test: max DD 5.3 vs 20.8 %, TWR 5.67 vs
+  7.18 %); the 8 %-off-close trade check works per STOCK (~2645) — make it per trade.
+- [ ] B4 ETF outside the 20-ticker list never priced (no manual price button; the form says auto-priced).
+- [ ] B5 Two devices: a later upload drops the other's new trade until it re-merges (check the Drive version before uploading); duplicate
+  TASI_portfolio_v3.json → an arbitrary one is read (~1661).
+- [ ] B6 Removing the dashboard password throws (`const confirm = prompt(...)` ~984 shadows `confirm()` used ~977) → cannot be removed.
+- [ ] B7 LOW: asset ticker unescaped in holdings / closed tables (~10075/10099/10139); closed-positions % counts DRIP as money in; the
+  push-expired issue title shows the device name; TIPS de_ratio / fcf defined twice; dead ids fmp-key-input / port-search-results.
+### C — data jobs
+- [ ] C1 Stock discovery silently OFF since 2026-12-09 (StockAnalysis list page fails, 56 runs; universe `checked` 2026-12-08; Settings still
+  says listings join by themselves) — log status + rows, fallback, warning after 3 days.
+- [ ] C2 SAMA repo shown as a cut to 4.50 % (TradingView value stamped with the fetch day) while BIS shows a hike to 4.75 % on 2026-12-10
+  (`_repoNow` ~22294) — display only.
+- [ ] C3 ~3.5 % of real trading days missing from snapshot closes (Yahoo drops single-stock days, merge discards) — refill from data/ohlcv
+  (would move price-based scores slightly).
+- [ ] C4 OHLCV top-up marks illiquid stocks done before the close → 1–2 days behind (ohlcv.mjs ~213/379; 9626 9634 9604); suspended stocks
+  never flagged (2210 since 2026-04-29, 9616 since 2025-09-30 — still scored and ranked) — use zero volume.
+- [ ] C5 Data jobs do not check out `ref: main` (only signals does) → stale base + failed push (6 Dec backtest, issue #4).
+- [ ] C6 OWNER ACTION: secret TASI_PUSH not set → server push inactive.
+### D — phone data, UX, guide, notes
+- [ ] D1 ~1,850–2,140 CORS-proxy requests on the first open each day (Yahoo quotes + 10-year history for 292 stocks, redundant with the
+  snapshot; a working proxy could overwrite cleaned closes via preferNew); 6.15 MB snapshot re-downloaded every 15 min (no ETag); OHLCV
+  files cached twice (sw.js + page cache); the weekly Drive copy keeps all files in memory.
+- [ ] D2 Built-in old tables shown as facts (dividend safety/consistency from an 18-stock list; Vision 2030 35/100 outside a 28-stock list;
+  Chart tab fixed macro text "SAMA 5.5 %, TASI 10,000–12,500"); Chart tab "Technically Bullish 71" vs Technical 50 / below the 200-day.
+- [ ] D3 Deposit advice contradiction: risk dial "buy in stages" vs planner "invest promptly".
+- [ ] D4 Backtest Summary leads with an old +4.5 % strategy (the card's rule only in Lab); 73 of 107 main-screen tap targets < 32 px, 7–8 px
+  labels; Radar tab ~1,300 words; price alerts only fire while the app is open; guide: statements "daily", 4 non-existent stock tabs,
+  "push not supported", Fair Value card weight.
+- [ ] D5 CLAUDE.md 244 KB (~60k tokens every session) → keep ~40 KB (rules, layout, current sections, last 10 entries), move the history
+  to docs/dev/; three conflicting "Tests:" lines at the top.
+### Verified sound
+Combined ranks stocks (3 m IC 0.14, adj. t 3.9, both halves; Main top 25 +7.1 %/yr vs −6.6 % established Main, −19.0 % bottom 25);
+headline portfolio numbers exact (XIRR/CAGR to 0.000 bp; Σ total-return bars = card); allocation planner 20,000 random plans, no rule
+broken; no holding reaches a third party (third-party calls carry whole-market ticker lists only); repo + last 300 commits clean; no page
+errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resolve, no duplicate functions); all tests pass (3,227
+assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
+
 ## Full code review — 2026-11-30 (4 parallel reviewers, main @ 313eb4c)
 Status: [x] fixed · [ ] open. Fix in this order (batches).
 
