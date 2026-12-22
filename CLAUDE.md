@@ -59,7 +59,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
 | Workflow | When | Writes |
 |---|---|---|
 | market-data (`fetch_market_data.mjs`) | several times per trading day | market_snapshot.json (quotes, closes, TASI, gold GC=F, BTC, events, GDP, rates), universe.json (stock discovery), ohlcv/*.json |
-| statements-data (`fetch_statements.mjs`) | Sunday 03:00 UTC, + pushes to its libs | statements_snapshot.json (Yahoo, then StockAnalysis supplement, then data checks) |
+| statements-data (`fetch_statements.mjs`) | Sunday 03:00 UTC, + pushes to its own code | statements_snapshot.json (Yahoo, then StockAnalysis supplement, then data checks), statement_dates.json (day each period was first seen, since 2026-12-22 — for a later backtest with real publication dates) |
 | signals (`build_signals.mjs`) | after either of the above | signals.json (scores, ranks, events), paper.json (live record), server push |
 | backtest (`run_backtest.mjs`) | after statements, Saturday 14:00 UTC | backtest.json |
 - Pure libs with full schemas in their headers: `scripts/lib/{closes_merge,dividends,ohlcv,rates,universe,sa_supplement,stmt_checks,signals_diff,paper,webpush,data_crypto}.mjs`.
@@ -138,15 +138,15 @@ Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op
 - [x] B7 LOW: asset ticker unescaped in holdings / closed tables (~10075/10099/10139); closed-positions % counts DRIP as money in; the
   push-expired issue title shows the device name; TIPS de_ratio / fcf defined twice; dead ids fmp-key-input / port-search-results.
 ### C — data jobs
-- [ ] C1 Stock discovery silently OFF since 2026-12-09 (StockAnalysis list page fails, 56 runs; universe `checked` 2026-12-08; Settings still
+- [x] (confirmed one by one via `newCandidates` when the StockAnalysis list fails; amber line in Settings after 5 days; ::warning:: after 3) C1 Stock discovery silently OFF since 2026-12-09 (StockAnalysis list page fails, 56 runs; universe `checked` 2026-12-08; Settings still
   says listings join by themselves) — log status + rows, fallback, warning after 3 days.
-- [ ] C2 SAMA repo shown as a cut to 4.50 % (TradingView value stamped with the fetch day) while BIS shows a hike to 4.75 % on 2026-12-10
+- [x] (`now.chg`: TradingView only after an observed change) C2 SAMA repo shown as a cut to 4.50 % (TradingView value stamped with the fetch day) while BIS shows a hike to 4.75 % on 2026-12-10
   (`_repoNow` ~22294) — display only.
-- [ ] C3 ~3.5 % of real trading days missing from snapshot closes (Yahoo drops single-stock days, merge discards) — refill from data/ohlcv
+- [x] (built (`fillClosesFromOhlcv`) but FAILED its pre-registered test → off, `CLOSES_REFILL=1`; OWNER DECISION open, scripts/lab/closes_refill_results.md) C3 ~3.5 % of real trading days missing from snapshot closes (Yahoo drops single-stock days, merge discards) — refill from data/ohlcv
   (would move price-based scores slightly).
-- [ ] C4 OHLCV top-up marks illiquid stocks done before the close → 1–2 days behind (ohlcv.mjs ~213/379; 9626 9634 9604); suspended stocks
+- [x] (`top` = settled trading day; suspended = v 0 and av 0 → `delisted`) C4 OHLCV top-up marks illiquid stocks done before the close → 1–2 days behind (ohlcv.mjs ~213/379; 9626 9634 9604); suspended stocks
   never flagged (2210 since 2026-04-29, 9616 since 2025-09-30 — still scored and ranked) — use zero volume.
-- [ ] C5 Data jobs do not check out `ref: main` (only signals does) → stale base + failed push (6 Dec backtest, issue #4).
+- [x] (all three) C5 Data jobs do not check out `ref: main` (only signals does) → stale base + failed push (6 Dec backtest, issue #4).
 - [ ] C6 OWNER ACTION: secret TASI_PUSH not set → server push inactive.
 ### D — phone data, UX, guide, notes
 - [ ] D1 ~1,850–2,140 CORS-proxy requests on the first open each day (Yahoo quotes + 10-year history for 292 stocks, redundant with the
@@ -172,3 +172,4 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-22 v20261222a Batch A of review #3 (see the ticked items). Parity: only 5110 moved materially; paper byte-identical.
 - 2026-12-22 v20261222b Batch B. `_pv3SplitsFor` / `_pv3SplitFactor` (dividends + month-end marks on the share basis of the day), `_pv3GdRev` (Drive
   version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
+- 2026-12-22 v20261222c Batch C (data jobs). New: `scripts/lib/stmt_dates.mjs`, `tests/data_jobs.test.mjs`. All data workflows check out `ref: main`.

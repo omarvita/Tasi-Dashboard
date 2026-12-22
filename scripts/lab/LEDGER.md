@@ -8,6 +8,7 @@ Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (fu
 | 2026-12-22 | rule and factor variants (stocks) | ~450 | hold 25/65, 200-day entry, cons + dep book rules, normalized earnings, 12-1 momentum |
 | 2026-12-22 | score-weight sets | ~21,000 (+ 3,003 in every weekly backtest) | 25/0/10/25/15/25 |
 | 2026-12-22 | gold / bitcoin timing | 17 rules × 144 sets × 2, 81 × 2 RSI sets | none |
+| 2026-12-22 | closes_refill_prereg.md (put back 6,158 missing trading days) | 1 | none (failed: Main later half −2.1 pts) |
 | 2026-12-22 | earnings_quality_prereg.md (SEC P/E fix, earnings gate ×3, shipping) | 5 | SEC P/E fix only |
 
 **Rules are frozen until 2027-12-22** (owner approved with "do all", 2026-12-22): only correctness fixes (non-inferiority test) until then.
