@@ -25,8 +25,9 @@ object Store {
     fun linked(c: Context) = p(c).getBoolean("linked", false)
     fun setLinked(c: Context, b: Boolean) = p(c).edit().putBoolean("linked", b).apply()
 
-    fun asked(c: Context) = p(c).getBoolean("asked", false)
-    fun setAsked(c: Context) = p(c).edit().putBoolean("asked", true).apply()
+    /** How often the permission question was really answered with no (an interrupted question does not count). */
+    fun refused(c: Context) = p(c).getInt("refused", 0)
+    fun addRefused(c: Context) = p(c).edit().putInt("refused", refused(c) + 1).apply()
 
     fun status(c: Context): String = p(c).getString("status", "") ?: ""
     fun statusAt(c: Context) = p(c).getLong("statusAt", 0)

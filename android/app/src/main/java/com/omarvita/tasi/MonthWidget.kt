@@ -30,7 +30,7 @@ class MonthWidget : AppWidgetProvider() {
                 val v = RemoteViews(c.packageName, R.layout.widget)
                 v.setTextViewText(R.id.w_title, "📅 This month" + (o?.optString("when")?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""))
                 v.setTextViewText(R.id.w_lines, if (lines.isEmpty()) "Open the dashboard once to fill this." else text(lines, fit(m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))))
-                v.setTextViewText(R.id.w_foot, if (Store.syncAt(c) > 0) "As of " + SimpleDateFormat("d MMM HH:mm", Locale.ENGLISH).format(Date(Store.syncAt(c))) else "")
+                v.setTextViewText(R.id.w_foot, if (!Notes.allowed(c)) "🔕 Alerts are switched off for this app" else if (Store.syncAt(c) > 0) "As of " + SimpleDateFormat("d MMM HH:mm", Locale.ENGLISH).format(Date(Store.syncAt(c))) else "")
                 v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 7, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 m.updateAppWidget(id, v)
             }
