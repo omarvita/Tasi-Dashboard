@@ -27,9 +27,9 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
-import { mergeClosesMap, mergeExternalSeries, describeMerge } from './lib/closes_merge.mjs';
+import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
-import { discover, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
+import { discover, newCandidates, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
 import { updateOhlcv, describeOhlcv, formatOhlcvFile, formatOhlcvIndex, ohlcvFileName, BUDGET_MS as OHLCV_BUDGET_MS, MAX_BACKFILL as OHLCV_MAX_BACKFILL, tasiScanBody, tasiBarFromScan, mergeTasiBar, TASI_OHLCV_FILE } from './lib/ohlcv.mjs';
 import { buildRatesBlock, describeRates, parseUstCsv, parseBisCsv, ustUrl, bisRepoUrl, ustYearsToFetch, repoStartISO, TV_SYMBOL_URL, TV_REPO_SYMBOL } from './lib/rates.mjs';
 
@@ -651,13 +651,15 @@ async function fetchText(url, init = {}, tries = 2) {
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(url, { ...init, headers: { ...UA, ...(init.headers || {}) }, signal: AbortSignal.timeout(30000) });
+      fetchText.last[url] = `HTTP ${r.status}`;
       if (r.ok) return await r.text();
       if (r.status === 404 || r.status === 403) return null;
-    } catch (e) { /* retry */ }
+    } catch (e) { fetchText.last[url] = e.name === 'TimeoutError' ? 'timeout' : String(e.message || e).slice(0, 80); }
     await sleep(2000 * (i + 1));
   }
   return null;
 }
+fetchText.last = {};   // url → why the last request failed / its status (for the logs)
 async function updateUniverse(pageTickers) {
   const prev = readUniverse();
   if (process.env.UNIVERSE_DISCOVER === '0') { console.log('Stock list: discovery off (UNIVERSE_DISCOVER=0)'); return prev; }
@@ -674,9 +676,27 @@ async function updateUniverse(pageTickers) {
     let tv = null; try { tv = tvTxt ? parseTradingView(JSON.parse(tvTxt)) : null; } catch (e) { tv = null; }
     const sa = saTxt ? parseStockAnalysisList(saTxt) : null;
     const today = new Date().toISOString().slice(0, 10);
-    const { uni, report: R } = discover({ base: new Set(pageTickers), prev, tv, sa, today, nomu: process.env.UNIVERSE_NOMU === '1' });
+    // StockAnalysis's LIST page unavailable (every run since 2026-12-09, unnoticed) → the few new TradingView stocks are confirmed one by one
+    // on their own StockAnalysis page, or by live Yahoo prices. Without the list nothing is ever marked as gone.
+    let confirmed = null;
+    if (tv && !(sa && sa.size >= 200)) {
+      console.warn(`Stock list: StockAnalysis list page unusable — ${fetchText.last[SA_LIST_URL] || '?'}, ${saTxt ? saTxt.length : 0} bytes, ${sa ? sa.size : 0} stocks read`);
+      const known = new Set([...pageTickers, ...Object.keys(prev?.stocks || {})]);
+      confirmed = new Set();
+      for (const r of newCandidates(tv, known).slice(0, 12)) {
+        const page = await fetchText(`https://stockanalysis.com/quote/tadawul/${r.code}/`, {}, 1);
+        let how = page && page.length > 5000 && page.includes(r.code) ? 'its StockAnalysis page' : null;
+        if (!how) { try { const j = await fetchJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${r.code}.SR?range=5d&interval=1d`, UA, 1); if (j?.chart?.result?.[0]?.meta?.regularMarketPrice > 0) how = 'live Yahoo prices'; } catch (e) {} }
+        console.log(`  ? ${r.code} ${r.name}: ${how ? 'confirmed by ' + how : 'not confirmed — not added'}`);
+        if (how) confirmed.add(r.code);
+        await sleep(1500);
+      }
+    }
+    const { uni, report: R } = discover({ base: new Set(pageTickers), prev, tv, sa, today, nomu: process.env.UNIVERSE_NOMU === '1', confirmed });
     const src = `TradingView ${R.tvOk ? tv.filter(r => r.type === 'stock').length + ' stocks' : 'UNAVAILABLE'} · StockAnalysis ${R.saOk ? sa.size + ' stocks' : 'UNAVAILABLE'}`;
-    if (!R.tvOk || !R.saOk) console.warn(`Stock list: ${src} — no new stocks checked this run (both sources are needed); previous list kept`);
+    const ageD = uni.checked ? Math.round((Date.parse(today) - Date.parse(uni.checked)) / 864e5) : null;
+    if (!R.tvOk || !(R.saOk || R.viaPages)) console.warn(`${ageD == null || ageD >= 3 ? '::warning::' : ''}Stock list: ${src} — no new stocks checked this run; previous list kept (last checked ${uni.checked || 'never'})`);
+    else if (!R.saOk) console.log(`Stock list: ${src} — new stocks confirmed one by one instead · ${R.added.length} new this run · ${Object.keys(uni.stocks).length} discovered in total`);
     else console.log(`Stock list: ${src} · ${Object.keys(uni.stocks).length} discovered in total · ${R.added.length} new this run · ` +
       `${R.nomuSkipped} Nomu listings not added (Main Market only)${R.unconfirmed.length ? ` · ${R.unconfirmed.length} on TradingView only (not added): ${R.unconfirmed.join(' ')}` : ''}`);
     if (R.tooMany) console.warn(`Stock list: ${R.tooMany} new stocks in one run — more than expected, NOTHING added (check the sources)`);
@@ -1039,8 +1059,12 @@ if (carried) console.warn(`Carried fundamentals forward from previous snapshot f
 const nFresh = Object.keys(freshCloses).length;
 if (nFresh < tickers.length * 0.3) console.warn(`Closes sparse this run (${nFresh}/${tickers.length} from Yahoo) — the rest carried from the previous snapshot`);
 const mergedCloses = mergeClosesMap(prevSnap?.closes, freshCloses, tickers, { maxYears: STOCK_HIST_YEARS });
-const closes = mergedCloses.closes;
 console.log(describeMerge(mergedCloses.stats));
+// Days Yahoo's spark feed dropped for one stock could be put back from the daily OHLCV files (they have them, with volume). OFF unless
+// CLOSES_REFILL=1: it failed its pre-registered backtest (scripts/lab/closes_refill_results.md) — owner decision. Counted in the log.
+const refilled = fillClosesFromOhlcv(mergedCloses.closes, tk => { const p = join(ROOT, 'data', 'ohlcv', `${tk.slice(0, 4)}.json`); return existsSync(p) ? readPrevSnapshot(p) : null; });
+const REFILL = process.env.CLOSES_REFILL === '1', closes = REFILL ? refilled.closes : mergedCloses.closes;
+if (refilled.stats.days) console.log(`Closes: ${refilled.stats.days} missing trading days of ${refilled.stats.stocks} stocks ${REFILL ? 'refilled from data/ohlcv' : 'exist in data/ohlcv (refill is off)'}${refilled.stats.basis ? ` (${refilled.stats.basis} refused: neighbouring days disagree)` : ''}`);
 if (tasi?.quoteOnly && prevSnap?.tasi?.timestamps?.length) {
   // Only today's price is available: append it to the saved history (same day → replace).
   const u = unionByDay(prevSnap.tasi, { timestamps: [tasi.time], closes: [tasi.price] });
@@ -1095,8 +1119,11 @@ for (const t of Object.keys(quotes)) {
 for (const t of tickers) if (seen[t] == null) seen[t] = now; // start the clock at first observation
 for (const t of Object.keys(seen)) if (!tickers.includes(t)) delete seen[t]; // dropped from universe
 const DELIST_MS = 35 * 24 * 36e5;
-const delisted = tickers.filter(t => seen[t] != null && now - seen[t] > DELIST_MS);
-if (delisted.length) console.warn(`Possibly delisted/suspended (${delisted.length}): ${delisted.join(', ')}`);
+// Suspended: Yahoo keeps quoting a suspended stock at its last price — but with no volume today AND a 3-month average volume of 0
+// (review 2026-12-22: 2 stocks without a single trade for 8 and 15 months were still scored and ranked). Comes back by itself with the first trade.
+const suspended = tickers.filter(t => quotes[t] && quotes[t].v === 0 && quotes[t].av === 0);
+const delisted = tickers.filter(t => (seen[t] != null && now - seen[t] > DELIST_MS) || suspended.includes(t));
+if (delisted.length) console.warn(`Possibly delisted/suspended (${delisted.length}): ${delisted.join(', ')}${suspended.length ? ` — no trade for 3 months: ${suspended.join(', ')}` : ''}`);
 
 // Dividends + splits (once a day; carried forward otherwise / on failure). Never fatal.
 let events = prevSnap?.events || null;

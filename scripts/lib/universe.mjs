@@ -163,13 +163,16 @@ export function checkSectors({ sectors, names, tv }) {
 // base: Set of 'dddd.SR' already in the page; prev: previous file or null; tv: parseTradingView(...) or null;
 // sa: parseStockAnalysisList(...) or null; today 'YYYY-MM-DD'; opts.nomu adds Nomu (9xxx) listings too.
 // → { uni, report: { added, gone, back, nomuSkipped, unconfirmed, notListed, tvOk, saOk, tooMany, changed, resectored } }
-export function discover({ base, prev, tv, sa, today, nomu = false }) {
+// TradingView stocks nobody knows yet (Main Market only) — the ones to confirm one by one when the StockAnalysis list is unavailable.
+export function newCandidates(tv, known) { return (Array.isArray(tv) ? tv : []).filter(r => isListedStock(r) && !/^9/.test(r.code) && !known.has(r.code + '.SR')); }
+
+export function discover({ base, prev, tv, sa, today, nomu = false, confirmed = null }) {
   const baseSet = base instanceof Set ? base : new Set(base || []);
   const prevStocks = (prev && prev.v === UNIVERSE_V && prev.stocks && typeof prev.stocks === 'object') ? prev.stocks : {};
   const tvStocks = Array.isArray(tv) ? tv.filter(isListedStock) : [];
   const tvOk = tvStocks.length >= MIN_ROWS, saOk = !!(sa && sa.size >= MIN_ROWS);
   const tvBy = new Map(tvStocks.map(r => [r.code, r]));
-  const stocks = {}, report = { added: [], gone: [], back: [], nomuSkipped: 0, unconfirmed: [], notListed: [], tvOk, saOk, tooMany: 0, changed: false, resectored: [] };
+  const stocks = {}, report = { added: [], gone: [], back: [], nomuSkipped: 0, unconfirmed: [], notListed: [], tvOk, saOk, tooMany: 0, changed: false, resectored: [], viaPages: !!(tvOk && !saOk && confirmed) };
   // keep every previous entry (never removed) unless the page lists it itself now
   for (const tk of Object.keys(prevStocks).sort()) {
     if (!/^\d{4}\.SR$/.test(tk) || baseSet.has(tk)) continue;
@@ -189,18 +192,19 @@ export function discover({ base, prev, tv, sa, today, nomu = false }) {
   }
   // new candidates — only when both sources answered in full
   const cands = [];
-  if (tvOk && saOk) {
+  if (tvOk && (saOk || confirmed)) {
+    const okd = code => saOk ? sa.has(code) : confirmed.has(code);
     for (const r of tvStocks) {
       const tk = r.code + '.SR';
       if (baseSet.has(tk) || stocks[tk]) continue;
       if (/^9/.test(r.code) && !nomu) { report.nomuSkipped++; continue; }
       const m = mapSector(r);
-      if (!sa.has(r.code) && !m.r) { report.unconfirmed.push(tk); continue; }
-      cands.push({ tk, e: { n: r.name || (sa.get(r.code) || {}).name || r.code, s: m.s, ...(m.r ? { r: true } : {}), ind: r.industry || null, first: today } });
+      if (!okd(r.code) && !(m.r && saOk)) { report.unconfirmed.push(tk); continue; }
+      cands.push({ tk, e: { n: r.name || (saOk && (sa.get(r.code) || {}).name) || r.code, s: m.s, ...(m.r ? { r: true } : {}), ind: r.industry || null, first: today } });
     }
     if (cands.length > MAX_ADDS) report.tooMany = cands.length;
     else for (const c of cands) { stocks[c.tk] = c.e; report.added.push({ tk: c.tk, n: c.e.n, s: c.e.s }); }
-    for (const tk of [...baseSet].sort()) { const code = tk.slice(0, 4); if (!tvBy.has(code) && !sa.has(code)) report.notListed.push(tk); }
+    if (saOk) for (const tk of [...baseSet].sort()) { const code = tk.slice(0, 4); if (!tvBy.has(code) && !sa.has(code)) report.notListed.push(tk); }
   }
   const notListed = {};
   if (tvOk && saOk) for (const tk of report.notListed) notListed[tk] = (prev && prev.notListed && prev.notListed[tk]) || today;
@@ -211,7 +215,7 @@ export function discover({ base, prev, tv, sa, today, nomu = false }) {
   report.changed = !prevCore || JSON.stringify(core) !== JSON.stringify(prevCore);
   const uni = { v: UNIVERSE_V, src: 'TradingView (ksa scanner) + StockAnalysis (Tadawul list)',
     updated: report.changed ? today : (prev && prev.updated) || today,
-    checked: tvOk && saOk ? today : (prev && prev.checked) || null,
+    checked: tvOk && (saOk || confirmed) ? today : (prev && prev.checked) || null,
     counts: { tv: tvOk ? tvStocks.length : (prev && prev.counts && prev.counts.tv) || null, sa: saOk ? sa.size : (prev && prev.counts && prev.counts.sa) || null,
               added: Object.keys(sorted).length, nomuSkipped: tvOk && saOk ? report.nomuSkipped : (prev && prev.counts && prev.counts.nomuSkipped) || 0 },
     stocks: sorted, notListed };

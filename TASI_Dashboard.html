@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261222b'; // bump this string on every deploy that matters
+  var V='20261222c'; // bump this string on every deploy that matters
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -661,7 +661,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222b · Portfolio safety: a failed Google Drive download can no longer overwrite your saved statements, and two phones no longer drop each other's new trades. Dividends before a bonus issue are now recorded at what was really paid (Income tab offers to correct old ones). Gold is priced every month in the Performance tab, so your real worst fall now shows. ETFs outside the price list say so and can be priced by hand. The dashboard password can be removed again · v20261222a · Honest numbers and safer signals: the backtest now also shows what you should realistically plan with (about 9% a year, not 12%) and what a crash could cost. Saudi Electricity's P/E was wrong (5.9, now about 15): score 77 → 67. New red warning when a company's profit does not come from its business. The radar no longer picks Nomu stocks, stocks to sell, gold or bitcoin as the best buy; gold, bitcoin and funds show “Steady share”. Signals are greyed out until all data has loaded · v20261218a · One Fundamentals score: the Fundamental and Buffett criteria are now one list (each criterion once) in a single Fundamentals tab, which also holds the quality checklist, book checks, Piotroski and the guru checks; Score Breakdown, the screener and Settings show one Fundamentals. Tested: rebuilt single lists lowered the yearly gain, so the score is exactly the old 25% + 10% blend — no score, rank or signal changed</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Vision 2030 · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222c · Data fixes behind the scenes: the SAMA rate now shows the December rise to 4.75% (it was shown as a cut), two suspended stocks with no trades for months are no longer ranked, the automatic search for new listings works again without its second source and Settings warns if it stops, and the last day's volume of rarely traded stocks no longer lags · v20261222b · Portfolio safety: a failed Google Drive download can no longer overwrite your saved statements, and two phones no longer drop each other's new trades. Dividends before a bonus issue are now recorded at what was really paid (Income tab offers to correct old ones). Gold is priced every month in the Performance tab, so your real worst fall now shows. ETFs outside the price list say so and can be priced by hand. The dashboard password can be removed again · v20261222a · Honest numbers and safer signals: the backtest now also shows what you should realistically plan with (about 9% a year, not 12%) and what a crash could cost. Saudi Electricity's P/E was wrong (5.9, now about 15): score 77 → 67. New red warning when a company's profit does not come from its business. The radar no longer picks Nomu stocks, stocks to sell, gold or bitcoin as the best buy; gold, bitcoin and funds show “Steady share”. Signals are greyed out until all data has loaded</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -19968,7 +19968,8 @@ function _universeStatusHTML() {
   const n = Object.keys(u.stocks || {}).length, gone = Object.values(u.stocks || {}).filter(e => e && e.gone).length;
   const c = u.counts || {};
   return `<div style="margin-top:4px">🆕 <b>Stock list:</b> ${allData.length} stocks — ${n} of them added automatically from the daily check of the full Tadawul list` +
-    `${u.checked ? ` (last checked ${escapeHTML(_cleanTxt(u.checked, 10))})` : ''}. New Main Market listings join by themselves; ` +
+    `${u.checked ? ` (last checked ${escapeHTML(_cleanTxt(u.checked, 10))})` : ''}. ` +
+    (!(Date.now() - Date.parse(u.checked) < 5 * 864e5) ? '<span style="color:var(--amb)">⚠ The check has not worked for more than 5 days, so a new listing may be missing (add it by hand below if you need it)</span>; ' : 'New Main Market listings join by themselves; ') +
     `${c.nomuSkipped ? `${+c.nomuSkipped} Nomu listings are not added (Main Market focus)` : 'Nomu listings are not added (Main Market focus)'}` +
     `${gone ? `; ${gone} no longer listed` : ''}.</div>`;
 }
@@ -22525,7 +22526,8 @@ function _repoNow() {
   if (!_rates || !_rates.steps || !_rates.steps.length) return null;
   const st = _rates.steps, last = st[st.length - 1], prev = st.length > 1 ? st[st.length - 2] : null;
   const n = _rates.now;
-  if (n && typeof n.v === 'number' && n.v !== last[1] && n.at > (_rates.asOf || last[0])) return { v: n.v, since: null, prev: last[1], src: 'TradingView', at: n.at };
+  // TradingView only when its value was seen to CHANGE after BIS's last step (n.chg) — an unchanged old value is not news
+  if (n && typeof n.v === 'number' && n.v !== last[1] && n.chg && n.chg > last[0]) return { v: n.v, since: null, prev: last[1], src: 'TradingView', at: n.at };
   return { v: last[1], since: last[0], prev: prev ? prev[1] : null, src: 'BIS', at: _rates.asOf };
 }
 const _fmtDay = iso => { try { const d = new Date(iso + 'T12:00:00Z'); return d.getUTCDate() + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()] + ' ' + d.getUTCFullYear(); } catch (e) { return iso; } };
@@ -27501,7 +27503,7 @@ function _paperLiveInner() {
   }).join('');
   h += `<div class="bt-sec">Holdings now — ${s.nPos} of ${R.slots || 10} slots${s.cashSlots ? `, ${s.cashSlots} in cash` : ''}</div>`;
   h += rows ? `<div class="bt-scroll"><table class="bt-t"><thead><tr><th>Stock</th><th>Weight</th><th title="Price gain on the shares held (cost incl. fees; resizing trims or tops up the cost)">Gain</th><th class="bt-hide-m">Value SAR</th><th>Held since</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="bt-note">No stocks held.</div>';
-  h += `<div class="bt-small" style="margin-top:4px">${s.cashSlots ? `💵 ${s.cashSlots} slot${s.cashSlots === 1 ? '' : 's'} in cash (${sar(s.cash)} SAR) — at the last rebalance no other top-${R.buyRank || 25} Main-Market stock was above its 200-day average. ` : `Cash ${sar(s.cash)} SAR. `}Last rebalance <b>${escapeHTML(Tm.lastRebal || '—')}</b> · next: the first update on or after <b>${escapeHTML(nextR || '—')}</b> · dividends received ${sar(s.divs)} SAR · costs paid ${sar(s.fees)} SAR${s.stale ? ` · ⚠ ${s.stale} stock(s) without a current price (valued at the last price)` : ''}.</div>`;
+  h += `<div class="bt-small" style="margin-top:4px">${s.cashSlots ? `💵 ${s.cashSlots} slot${s.cashSlots === 1 ? '' : 's'} in cash (${sar(s.cash)} SAR) — at the last rebalance no other top-${R.buyRank || 25} Main-Market stock was above its 200-day average. ` : `Cash ${sar(s.cash)} SAR. `}Last rebalance <b>${escapeHTML(Tm.lastRebal || '—')}</b> · next: the first update after the 15:30 close on or after <b>${escapeHTML(nextR || '—')}</b> · dividends received ${sar(s.divs)} SAR · costs paid ${sar(s.fees)} SAR${s.stale ? ` · ⚠ ${s.stale} stock(s) without a current price (valued at the last price)` : ''}.</div>`;
   // trade log (newest rebalance first)
   const byDate = new Map(); for (const t of Tm.trades || []) { if (!byDate.has(t[0])) byDate.set(t[0], []); byDate.get(t[0]).push(t); }
   const dates = [...byDate.keys()].sort().reverse();

@@ -1,6 +1,6 @@
 name: Statements snapshot
 
-# DAILY 03:00 UTC (06:00 AST): Yahoo timeseries for every stock, then quarters Yahoo still lacks are
+# WEEKLY, Sunday 03:00 UTC (06:00 AST): Yahoo timeseries for every stock, then quarters Yahoo still lacks are
 # filled from StockAnalysis (verified against Yahoo per field; each stock re-checked at most daily, or
 # every 3 days when nothing new was found) — so new results reach the dashboard within about a day
 # without anyone pressing "Retrieve All Financial Statements". GitHub may start scheduled runs late.
@@ -14,7 +14,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/fetch_statements.mjs'
-      - 'scripts/lib/**'
+      # only what this job uses — every other library change used to start a full download
+      - 'scripts/lib/sa_*.mjs'
+      - 'scripts/lib/stmt_checks.mjs'
       - '.github/workflows/statements-data.yml'
 
 permissions:
@@ -30,7 +32,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
+      # the newest main, not the commit that triggered the run: a run queued behind another one started from old data and its push failed
       - uses: actions/checkout@v5
+        with:
+          ref: main
 
       - uses: actions/setup-node@v5
         with:
@@ -49,6 +54,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/statements_snapshot.json
+          if [ -f data/statement_dates.json ]; then git add data/statement_dates.json; fi
           if git diff --cached --quiet; then
             echo "No changes to commit"
           else

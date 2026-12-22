@@ -25,10 +25,11 @@
 //                                                               StockAnalysis cross-check (additive, INFORMATION ONLY —
 //                                                               schema in scripts/lib/stmt_checks.mjs)
 
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
+import { recordFirstSeen } from './lib/stmt_dates.mjs';
 import { fetchSaPages, supplementPeriod, applyDeferred, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
 import { extractFinancialData } from './lib/sa_parse.mjs';
 import { universeTickers, universeSectors } from './lib/universe.mjs';
@@ -451,6 +452,14 @@ async function runDataChecks() {
     console.log(`  ${t} ${f.verdict.padEnd(10)} ${f.msg}${f.sa != null ? ` — StockAnalysis ${fmtAmt(f.sa)}` : ''}${f.why ? ` (${f.why})` : ''}`);
   return { v: DATA_CHECKS_V, ts: now, stats, flags };
 }
+
+// The day each new period was first seen (scripts/lib/stmt_dates.mjs) — real publication dates for a later backtest. Never fatal.
+try {
+  const p = join(ROOT, 'data', 'statement_dates.json'), prevD = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
+  const { dates, added } = recordFirstSeen(prevD, prevSnap?.statements, statements, new Date().toISOString().slice(0, 10));
+  if (added.length || !prevD) writeFileSync(p, JSON.stringify(dates, null, 1) + '\n');
+  console.log(`Publication dates: ${added.length} new periods first seen today${added.length ? ` (median ${added.map(x => x.days).sort((a, b) => a - b)[added.length >> 1]} days after the period ended)` : ''}`);
+} catch (e) { console.warn(`Publication dates: ${e.message} — skipped`); }
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), statements, carriedSince, supplemented, saCheck, ...(dataChecks ? { dataChecks } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });

@@ -264,6 +264,33 @@ export function fillFromOlderSnapshot(cur, old, acc) {
   return acc;
 }
 // First close day (YYYY-MM-DD) over all stocks of a closes map, and the number of close points.
+// Refill days Yahoo's spark feed dropped for a single stock from the daily OHLCV files (review 2026-12-22: ~2 % of real trading days
+// were missing, and WHICH ones changed from run to run). closes = { tk: { c, t } } (not modified); fileOf(tk) → { t, c, v } or null.
+// A day is added only strictly inside the stored series, with volume > 0 (a zero-volume bar is a placeholder, not a trade), and when
+// the nearest stored day on each side has an OHLCV close within `tol` of the stored one (same split basis, no bad tick).
+// → { closes, stats: { stocks, days, basis } } (basis = days refused because the neighbours disagree)
+export function fillClosesFromOhlcv(closes, fileOf, { tol = 0.02 } = {}) {
+  const out = {}, stats = { stocks: 0, days: 0, basis: 0 };
+  for (const [tk, s] of Object.entries(closes || {})) {
+    out[tk] = s;
+    let f = null; try { f = fileOf(tk); } catch (e) { f = null; }
+    if (!f || !Array.isArray(f.t) || !Array.isArray(f.c) || !Array.isArray(f.v) || !s?.t?.length) continue;
+    const have = dayMap(s), days = [...have.keys()].sort((a, b) => a - b), o = new Map();
+    for (let i = 0; i < f.t.length; i++) if (f.c[i] > 0) o.set(dayOf(f.t[i]), i);
+    const okAt = d => { const i = o.get(d), v = have.get(d)[1]; return i == null ? null : Math.abs(f.c[i] / v - 1) <= tol + ROUND_ABS / v; };
+    let added = 0;
+    for (const [d, i] of o) {
+      if (have.has(d) || !(f.v[i] > 0) || d <= days[0] || d >= days[days.length - 1]) continue;
+      let lo = 0, hi = days.length; while (lo < hi) { const m = (lo + hi) >> 1; if (days[m] < d) lo = m + 1; else hi = m; }
+      const side = (from, step) => { for (let k = from, n = 0; k >= 0 && k < days.length && n < 5; k += step, n++) { const r = okAt(days[k]); if (r != null) return r; } return null; };
+      if (side(lo - 1, -1) !== true || side(lo, 1) !== true) { stats.basis++; continue; }
+      have.set(d, [f.t[i], r2(f.c[i])]); added++;
+    }
+    if (added) { out[tk] = fromMap(have); stats.stocks++; stats.days += added; }
+  }
+  return { closes: out, stats };
+}
+
 export function closesSpan(closes) {
   let first = null, n = 0;
   for (const s of Object.values(closes || {})) {

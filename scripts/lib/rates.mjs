@@ -131,7 +131,12 @@ export function buildRatesBlock(prev, { ust = null, repo = null, tvRepo = null, 
     info.repoChanged = m.changed;
     repoB = { src: REPO_SRC, fetched: nowMs, asOf: m.asOf, steps: m.steps, ...(repoB && repoB.now ? { now: repoB.now } : {}) };
   }
-  if (tvRepo && okPct(tvRepo.v) && repoB) repoB.now = { v: tvRepo.v, at: tvRepo.at, src: 'TradingView' };
+  // `chg` = the day TradingView's value was SEEN to change. Only a change after BIS's last step makes it the newer figure: its page kept the old
+  // rate for weeks after the 2026-12-10 hike, and stamped with the fetch day it was shown as a cut (review 2026-12-22).
+  if (tvRepo && okPct(tvRepo.v) && repoB) {
+    const o = repoB.now, chg = o && typeof o.v === 'number' ? (o.v !== tvRepo.v ? tvRepo.at : o.chg || null) : null;
+    repoB.now = { v: tvRepo.v, at: tvRepo.at, src: 'TradingView', ...(chg ? { chg } : {}) };
+  }
   if (!us10y && !repoB) return { block: null, info };
   return { block: { v: RATES_V, ...(us10y ? { us10y } : {}), ...(repoB ? { repo: repoB } : {}) }, info };
 }
@@ -145,7 +150,7 @@ export function describeRates(block, info) {
   if (rp && rp.steps && rp.steps.length) {
     const s = rp.steps[rp.steps.length - 1];
     parts.push(`SAMA repo ${s[1].toFixed(2)}% since ${s[0]} (BIS data to ${rp.asOf}${info.repoFetched ? '' : ' — fetch failed, carried forward'})` +
-      (rp.now && rp.now.v !== s[1] ? ` · TradingView shows ${rp.now.v.toFixed(2)}% (${rp.now.at}) — BIS not updated yet` : ''));
+      (rp.now && rp.now.v !== s[1] ? ` · TradingView shows ${rp.now.v.toFixed(2)}% (${rp.now.at}) — ${rp.now.chg && rp.now.chg > s[0] ? `newer: it changed on ${rp.now.chg}` : 'older figure, BIS is used'}` : ''));
   }
   return 'Rates: ' + parts.join(' · ');
 }

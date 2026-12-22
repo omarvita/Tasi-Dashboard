@@ -203,14 +203,14 @@ export function latestCloseDays(closes, nowMs = Date.now()) {
 // stock files that exist without an index row). latest = latestCloseDays().
 // → { tasks: [{ tk, kind: 'backfill' | 'topup', range }], skip: { current, today, retry, capped } }. Backfills first.
 export function planOhlcv({ tickers, index, fileRows = {}, latest = { per: {}, market: null }, nowMs = Date.now(), maxBackfill = MAX_BACKFILL }) {
-  const { today, todayISO } = riyadhClock(nowMs), rows = (index && index.v === INDEX_V && index.stocks) || {};
+  const { today, cutoff } = riyadhClock(nowMs), cutISO = dayISO(cutoff), rows = (index && index.v === INDEX_V && index.stocks) || {};
   const back = [], top = [], skip = { current: 0, today: 0, retry: 0, capped: 0 };
   for (const tk of tickers || []) {
     if (!ohlcvCode(tk)) continue;
     const row = rows[tk] || fileRows[tk] || null;
     if (row && row.try > 0 && nowMs - row.try < RETRY_MS) { skip.retry++; continue; }
     if (!row || !row.bf) { back.push({ tk, kind: 'backfill', range: BACKFILL_RANGE }); continue; }
-    if (row.top === todayISO) { skip.today++; continue; }
+    if (row.top >= cutISO) { skip.today++; continue; }   // `top` = the last trading day a top-up settled (review 2026-12-22: it was the run's date → a run before the open blocked the one after the close)
     const lastDay = row.last ? isoDay(row.last) : null;
     const want = latest.per?.[tk] ?? latest.market ?? null;
     if (want != null && lastDay != null && lastDay >= want) { skip.current++; continue; }
@@ -376,7 +376,10 @@ export async function updateOhlcv(opts) {
       wrote.push(tk);
       run.newDays += Math.max(0, next.t.length - prevN);
     }
-    rows[tk] = rowFromSeries(next, { bf, top: todayISO });
+    // settled for this trading day only when the reply reached the stock's last close day — else the next run asks again
+    const want = latest.per?.[tk] ?? latest.market ?? null, lastD = next.t.length ? riyadhDay(next.t[next.t.length - 1]) : null;
+    const topped = want == null || (lastD != null && lastD >= want) ? dayISO(riyadhClock(nowMs).cutoff) : rows[tk]?.top || null;
+    rows[tk] = rowFromSeries(next, { bf, ...(topped ? { top: topped } : {}) });
   }
   run.ms = clock() - t0;
   if (stopped) run.stopped = stopped;

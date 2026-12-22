@@ -54,7 +54,8 @@ const b2 = buildRatesBlock(b1.block, { ust: null, repo: null, tvRepo: null, nowM
 eq([b2.block.us10y, b2.block.repo.steps, b2.info.usFetched], [b1.block.us10y, b1.block.repo.steps, false], 'both fetches failed → previous block carried forward unchanged');
 eq(buildRatesBlock(null, { nowMs: NOW }).block, null, 'nothing fetched, nothing stored → no block');
 const b3 = buildRatesBlock(b1.block, { tvRepo: { v: 4.75, at: '2026-12-20' }, nowMs: NOW });
-eq(/TradingView shows 4\.75% \(2026-12-20\) — BIS not updated yet/.test(describeRates(b3.block, b3.info)), true, 'log flags a TradingView value BIS has not published yet');
+eq(b3.block.repo.now.chg, '2026-12-20', 'TradingView\'s value was seen to change → the change day is kept');
+eq(/TradingView shows 4\.75% \(2026-12-20\) — newer: it changed on 2026-12-20/.test(describeRates(b3.block, b3.info)), true, 'log flags a TradingView value BIS has not published yet');
 eq(/^Rates: US 10-yr 4\.86% \(2026-12-14; 1 days since 2026-12-14, 1 new\) · SAMA repo 4\.50% since 2026-09-16/.test(describeRates(b1.block, b1.info)), true, 'log line');
 // job wiring
 const job = readFileSync(join(ROOT, 'scripts', 'fetch_market_data.mjs'), 'utf8'), wf = readFileSync(join(ROOT, '.github', 'workflows', 'market-data.yml'), 'utf8');

@@ -1414,6 +1414,7 @@ const pioStock = (over = {}) => ({
 // ── backtest / time-machine engine (own file, run in this same CI step; sets exitCode on failure) ──
 await import('./backtest.test.mjs');
 await import('./earnings_quality.test.mjs');
+await import('./data_jobs.test.mjs');
 // gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
 await import('./asset_backtest.test.mjs');
 // the owner's RSI Full Forecast strategy (issue #2): Pine-script parity, next-day execution, costs, grid, verdict

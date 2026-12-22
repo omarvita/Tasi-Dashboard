@@ -212,7 +212,7 @@ const closesTo = iso => Object.fromEntries(TK.map(tk => [tk, { t: tradingDays('2
   // RUN 2b — Wednesday 12:00 Riyadh (intraday) → nothing fetched
   const now2b = atRiyadh('2026-12-16', 12), Y2b = mockYahoo(truthTo('2026-12-16'), now2b);
   const r2b = await updateOhlcv({ tickers: TK, index: r2.index, closes: closesTo('2026-12-16'), ...fs, get: Y2b.get, nowMs: now2b, clock: () => now2b });
-  eq([Y2b.urls.length, r2b.stats.skip.current], [0, 4], 'run 2b: during trading hours nothing is fetched (today\'s bar is not final)');
+  eq([Y2b.urls.length, r2b.stats.skip.current + r2b.stats.skip.today], [0, 4], 'run 2b: during trading hours nothing is fetched (today\'s bar is not final)');
 
   // RUN 3 — Wednesday after the close, Yahoo DOWN → files untouched, stocks marked to retry later
   const now3 = atRiyadh('2026-12-16', 16);
