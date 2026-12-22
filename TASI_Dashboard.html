@@ -8403,7 +8403,7 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
 // equity deducted, newest balance sheet, no net-cash credit for banks/insurers. v5 (2026-12-06): SEC and the banks value
 // ordinary shareholders' equity from Yahoo's book value per share when it is confirmed (_quoteCommonEq).
-const DCF_VER = 5;
+const DCF_VER = 6;
 const _dcfCacheOk = (r, ts) => !!(r && r.dcfPS > 0 && r.ver === DCF_VER && Date.now() - (ts || 0) < GD_DCF_TTL);
 const GD_TREND_TTL =  7 * 24 * 60 * 60 * 1000;  // 7 day TTL for earnings trend
 const GD_OHLCV_TTL =  8 * 60 * 60 * 1000;       // 8 hours TTL for OHLCV chart data
@@ -10977,6 +10977,10 @@ const _DE_TOLERANCE = {
 // peaks and troughs, so for these we score on a THROUGH-CYCLE median of the last few
 // annual years where statement history allows. Kept in sync with the DCF cyclical set.
 const _CYCLICAL_SCORE = new Set(['Petrochemicals','Chemicals','Materials','Building Materials','Energy']);
+// Cyclical companies inside a sector that is not: marine shipping (profits follow freight rates — review 2026-12-22, lab test
+// scripts/lab/earnings_quality_results.md). Sector tables (Transportation) stay as they are.
+const _CYCLICAL_TICKERS = new Set(['4030.SR']);
+function _isCyclical(d){ return !!d && (_CYCLICAL_SCORE.has(d.sector) || _CYCLICAL_TICKERS.has(d.ticker)); }
 
 // Through-cycle ROE / net margin from up to 5 annual statements (median across the years).
 // Returns {roe, npm, years} or null. No estimates — every input is a reported annual figure.
@@ -11170,14 +11174,14 @@ function _histGrowth(annual){
 function _peUnreliable(d, peUsed, nrm){
   if (peUsed != null && peUsed > 0 && peUsed < 3)
     return `P/E ${peUsed.toFixed(1)}× is implausibly low — almost always a one-off gain (asset sale, share distribution) or a data error, not a bargain`;
-  if (_CYCLICAL_SCORE.has(d?.sector) && !nrm)
+  if (_isCyclical(d) && !nrm)
     return `single-year P/E of a commodity-cyclical (${d.sector}) — fewer than 3 years of statements to average earnings over, so this year may be a cycle peak`;
   return null;
 }
 // Commodity-cyclical with no through-cycle history (fewer than 2 annual years for _cycleMetrics):
 // one year's ROE / margin may be a cycle peak — same reasoning as _peUnreliable.
 function _cycProfitUnreliable(d, cyc){
-  return (_CYCLICAL_SCORE.has(d?.sector) && !cyc)
+  return (_isCyclical(d) && !cyc)
     ? `single-year profitability of a commodity-cyclical (${d.sector}) — not enough years of statements to judge it across the cycle, so this year may be a peak`
     : null;
 }
@@ -11191,6 +11195,43 @@ function _withholdCheapCredit(steps, label, reason){
   s.why = `${/P\/E/.test(label) ? 'No cheap-P/E credit' : 'No credit for this'} — ${reason}`;
   s.detail = `Withheld +${removed} points: ${reason}. This reading is not reliable evidence on its own, so it is scored neutral (a poor reading would still count against the stock). ` + (s.detail || '');
   return removed;
+}
+// ── EARNINGS THAT ARE NOT FROM THE BUSINESS (review 2026-12-22; rule fixed before testing: scripts/lab/earnings_quality_prereg.md) ──
+// A low P/E, a high ROE or fast profit growth says nothing when the profit is a debt write-off, a sale or a revaluation. Flagged
+// for non-financial companies with a positive last-12-month profit when (a) equity of ordinary shareholders ≤ 0, (b) profit >
+// revenue, or (c) more than _NONOP_MAX of the profit did not come from operations — net income − operating income over the
+// quarters that report both (≥ 3 of the last 4), else the newest annual report. (b) and (c) are the normal pattern of holding
+// companies with steady associate income: not flagged when the median year of the last 5 (profitable, ≥ 2) had ≥ _NONOP_USUAL.
+// Flagged → no positive points for P/E, ROE, margin, earnings growth and PEG, and no P/E method in the fair value; penalties
+// stay. Returns { kind:'equity'|'revenue'|'nonop', share, why, short } or null. Pure — reads reported statement figures only.
+var _NONOP_MAX = 0.5;
+const _NONOP_USUAL = 0.4;
+const _oneOffMemo = new WeakMap();
+function _oneOffEarnings(d){
+  const raw = d && d.rawTwelveData;
+  if (!raw || d.sector === 'Banking' || d.sector === 'Insurance' || d.sector === 'REITs' || d.sector === 'Financial Services' || d.isReit) return null;
+  let m = null; try { m = _stmtMetricsFor(d); } catch (e) { m = null; }
+  if (!m || !(m.ttmNI > 0)) return null;
+  const hit = _oneOffMemo.get(raw); if (hit && hit.m === m && hit.x === _NONOP_MAX) return hit.v;
+  let v = null;
+  const sorted = a => (Array.isArray(a) ? a : []).filter(r => _rowTime(r) != null).slice().sort((x, y) => _rowTime(y) - _rowTime(x));
+  const both = r => _num(r.net_income) != null && _num(r.operating_income) != null;
+  if (m.negEquity) v = { kind:'equity', share:null, short:'negative equity', why:'the company owes more than it owns (negative equity), so its profit is not a return on shareholders\u2019 money and may come from debt being written off' };
+  else {
+    const A = sorted(raw.annual && raw.annual.is).slice(0, 5), Q = sorted(raw.quarterly && raw.quarterly.is).slice(0, 4);
+    const usual = A.filter(r => both(r) && _num(r.net_income) > 0).map(r => (_num(r.net_income) - _num(r.operating_income)) / _num(r.net_income));
+    if (!(usual.length >= 2 && _median(usual) >= _NONOP_USUAL)) {
+      let share = null;
+      const q = _isQuarterlySeq(Q.map(r => _rowTime(r))) ? Q.filter(both) : [];
+      if (q.length >= 3) share = q.reduce((s, r) => s + _num(r.net_income) - _num(r.operating_income), 0) / m.ttmNI;
+      else if (A[0] && both(A[0]) && _num(A[0].net_income) > 0) share = (_num(A[0].net_income) - _num(A[0].operating_income)) / _num(A[0].net_income);
+      if (m.ttmRev > 0 && m.ttmNI > m.ttmRev) v = { kind:'revenue', share, short:'profit bigger than sales', why:'the last 12 months\u2019 profit is bigger than all its sales \u2014 a one-off gain, not business profit' };
+      else if (share != null && share > _NONOP_MAX) v = { kind:'nonop', share, short: share >= 1 ? 'profit not from operations' : `${Math.round(share * 100)}% of profit not from operations`,
+        why:`${share >= 1 ? 'all' : Math.round(share * 100) + '%'} of the last 12 months\u2019 profit came from outside its operations (asset sale, revaluation, debt settlement or similar), and that is not its usual pattern` };
+    }
+  }
+  _oneOffMemo.set(raw, { m, x:_NONOP_MAX, v });
+  return v;
 }
 function _normalizedEarnings(d){
   const aIS = d?.rawTwelveData?.annual?.is;
@@ -12361,10 +12402,10 @@ function scoreFundamental(d){
 
   const pe=d.pe,pb=d.pb,roe=d.roe,npm=d.npm,de=d.de,dy=d.dy,fcf=d.fcf,rg=d.rg,eg=d.eg;
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → use latest TTM).
-  const _cyc = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
+  const _cyc = _isCyclical(d) ? _cycleMetrics(d) : null;
   // Cyclicals: P/E is scored on NORMALIZED earnings (3–5-yr average annual net income) so a
   // peak-cycle earnings spike doesn't read as "very cheap" (nor a trough as "very expensive").
-  const _nrm0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
+  const _nrm0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
   // Used only when it yields a verdict (a normalized P/E, or a through-cycle loss); without a
   // price/share count the TTM P/E is scored as for any other stock.
   const _nrm = (_nrm0 && (_nrm0.lossMaking || _nrm0.pe != null)) ? _nrm0 : null;
@@ -12405,7 +12446,8 @@ function scoreFundamental(d){
     }
   } else if(pe!=null && Number.isFinite(pe) && pe<=0) add("P/E Ratio",pe.toFixed(1)+' (neg.)',0,"Loss-making — no meaningful P/E","A negative P/E means the company lost money over the last twelve months, so price-to-earnings cannot be used to judge value. Scored neutral here — the losses are already reflected in the ROE and net-margin criteria. Value a loss-maker on book value, cash flow and the credibility of its recovery plan instead.");
   else add("P/E Ratio","N/A",0,"No P/E — loss-making or no earnings data","P/E cannot be calculated — the company may be loss-making or the earnings data is unavailable. Scored neutral rather than guessed. Check Tadawul.com.sa directly for the latest income statement before any investment decision.");
-  { const _pr = _peUnreliable(d, peS, _nrm); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
+  const _eqF = _oneOffEarnings(d);   // profit that is not from the business earns no cheap-P/E, ROE or margin points
+  { const _pr = _peUnreliable(d, peS, _nrm) || (_eqF && _eqF.why); if (_pr) p -= _withholdCheapCredit(steps, "P/E Ratio", _pr); }
 
   // Negative (or zero) common equity: no P/B — and never a "below book" bargain (it used to be scored on seed values).
   if(pb==null && d.negEquity) add("P/B Ratio","neg. equity",0,"Negative book value — no P/B credit","Liabilities exceed assets on the latest balance sheet, so there is no positive book value to compare the price with. No P/B points are given; the leverage criterion scores the negative equity as its worst band.");
@@ -12446,7 +12488,7 @@ function scoreFundamental(d){
     else if(npmEff>0)add("Net Margin",N,-3,"Thin net margins below 8%","Low pricing power. Small revenue declines or cost increases wipe out most profit. Only acceptable if compensated by high asset turnover (revenue/assets above 1.5x). Supermarkets, distributors, and commodity processors often operate here — the business model depends on volume, not margin."+_nc);
     else add("Net Margin",N,-14,"Negative net margins — operating at a loss","Revenue does not cover operating costs. The business model is broken at current scale or pricing. Before writing it off check: is this a temporary commodity cycle downturn (will recover when petrochem or cement prices recover) or a permanent structural problem (pricing power permanently lost to competition)?"+_nc);
   }
-  { const _cr = _cycProfitUnreliable(d, _cyc); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
+  { const _cr = _cycProfitUnreliable(d, _cyc) || (_eqF && _eqF.why); if (_cr) { p -= _withholdCheapCredit(steps, "ROE", _cr); p -= _withholdCheapCredit(steps, "Net Margin", _cr); } }
 
   // Debt capacity (net debt/EBITDA + interest cover) from statements; banks/insurers n/a.
   const _lev = (d.sector==='Banking'||d.sector==='Insurance') ? null : _leverageCapacity(_debtMetrics(d), d.sector);
@@ -12580,7 +12622,7 @@ function scoreBuffett(d){
   // the Fundamental score), so a leveraged utility isn't flagged like a leveraged retailer.
   const npmT=isReit?0.35:0.12,deT=(isReit?120:70)*(_DE_TOLERANCE[d.sector]||1),dyT=isReit?0.045:0.025,pbT=isReit?1.3:2.5;
   // Through-cycle ROE/margin for commodity-cyclical sectors (else null → latest TTM).
-  const _cycB = _CYCLICAL_SCORE.has(d.sector) ? _cycleMetrics(d) : null;
+  const _cycB = _isCyclical(d) ? _cycleMetrics(d) : null;
   // Negative equity: no meaningful ROE (n/a, also through the cycle) — scored like missing ROE.
   const roeEff = d.negEquity ? null : ((_cycB && _cycB.roe!=null) ? _cycB.roe : roe);
   const npmEff = (_cycB && _cycB.npm!=null) ? _cycB.npm : npm;
@@ -12654,7 +12696,8 @@ function scoreBuffett(d){
       "Buffett has never invested in a company with negative margins hoping for a turnaround. He says 'when a management with a reputation for brilliance tackles a business with a reputation for poor economics, the business's reputation remains intact.' A structurally loss-making business rarely recovers."+_ncB,
       "goodMargins");
   }
-  { const _cr = _cycProfitUnreliable(d, _cycB);
+  const _eqB = _oneOffEarnings(d);   // same rule as the Fundamental part
+  { const _cr = _cycProfitUnreliable(d, _cycB) || (_eqB && _eqB.why);
     if (_cr) {
       const r1 = _withholdCheapCredit(steps, "ROE (Return on Equity)", _cr); if (r1) { p -= r1; crit.highROE = false; }
       const r2 = _withholdCheapCredit(steps, "Net Profit Margin", _cr);      if (r2) { p -= r2; crit.goodMargins = false; }
@@ -12714,7 +12757,7 @@ function scoreBuffett(d){
   // ── P/E: price discipline ──
   // Cyclicals: judged on the NORMALIZED P/E (3–5-yr average annual earnings) — the same
   // through-cycle view as ROE/margins above; everyone else on the TTM P/E.
-  const _nB0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
+  const _nB0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
   const _nB = (_nB0 && (_nB0.lossMaking || _nB0.pe != null)) ? _nB0 : null;
   const peB = _nB ? (_nB.lossMaking ? null : _nB.pe) : pe;
   const _pbT = _nB ? ` (${_nB.years}y norm.)` : '';
@@ -12749,7 +12792,7 @@ function scoreBuffett(d){
       "P/E above 50 is speculative territory. Even Buffett's best investments (See's Candies, Coca-Cola) were bought at reasonable multiples. At P/E 50+, you need 25%+ annual earnings growth for a decade just to justify the price. Very few companies achieve this. 'Risk comes from not knowing what you're doing.'"+_pbN,
       "reasonablePE");
   }
-  { const _pr = _peUnreliable(d, peB, _nB); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
+  { const _pr = _peUnreliable(d, peB, _nB) || (_eqB && _eqB.why); if (_pr) { const rm = _withholdCheapCredit(steps, "P/E Ratio (Price Discipline)", _pr); if (rm) { p -= rm; crit.reasonablePE = false; } } }
 
   // ── P/B ──
   crit.belowBook=pb!=null?pb<pbT:(d.negEquity?false:null);   // no P/B → n/a; negative equity → fail
@@ -12907,6 +12950,7 @@ function scoreBuffett(d){
 
   // Growth criteria = the points (a keyed step above may have set them from its own delta; "Missing" → n/a)
   crit.revenueGrowth=rg==null?null:rg>0.03; crit.earningsGrowth=eg==null?null:eg>0.03;
+  if (_eqB) { const r3 = _withholdCheapCredit(steps, "Earnings Growth", _eqB.why); if (r3) { p -= r3; crit.earningsGrowth = false; } }
 
   // ── Book rules scored in _BOOK_POINTS (earnings consistency, depreciation; _buffettBook) ──
   // Profit every year AND net income up in most of the last 3–5 fiscal years: +5; profit every year but not rising: 0;
@@ -13271,11 +13315,12 @@ function scorePEG(pe,eg,annIS,sector){
 // through-cycle P/E as the Fundamental/Buffett scores — so a peak-cycle P/E can't produce an
 // "exceptional" PEG; through-cycle loss-makers are neutral. The 2-yr-CAGR guard still applies.
 function scorePEGFor(d){
-  const n0 = _CYCLICAL_SCORE.has(d?.sector) ? _normalizedEarnings(d) : null;
+  const n0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
   if (n0 && n0.lossMaking) return { score:50, peg:null, steps:[{ label:"PEG Ratio", raw:"N/A", delta:0, why:`Cyclical — ${n0.years}-yr average earnings ≤ 0, no meaningful through-cycle P/E for PEG; scored neutral` }] };
   const useN = n0 && n0.pe != null;
   const _nrmV = (n0 && (n0.lossMaking || n0.pe != null)) ? n0 : null;
-  const _pr = _peUnreliable(d, useN ? n0.pe : d.pe, _nrmV);
+  const _eq = _oneOffEarnings(d);
+  const _pr = _peUnreliable(d, useN ? n0.pe : d.pe, _nrmV) || (_eq && _eq.why);
   const r = scorePEG(useN ? n0.pe : d.pe, d.eg, d.rawTwelveData?.annual?.is, d.sector);
   if (_pr && r && r.score > 50) return { score:50, peg:r.peg, steps:[{ label:"PEG Ratio", raw:r.peg!=null?String(r.peg):"N/A", delta:0, why:`Scored neutral — ${_pr}` }] };
   if (useN && r.steps?.[0]) r.steps[0] = { ...r.steps[0], why: r.steps[0].why + ` · uses the ${n0.years}-yr normalized P/E ${n0.pe.toFixed(1)}x (cyclical)` };
@@ -13319,6 +13364,28 @@ function _rowNIc(r){
   if (nc == null) return ni;
   if (ni == null || ni === 0) return nc;
   return Math.abs(nc - ni) <= 0.8 * Math.abs(ni) ? nc : ni;
+}
+// Last-12-month earnings to ordinary shareholders AS THE COMPANY REPORTS THEM: reported EPS × that quarter's period-end ordinary
+// shares — for rows where Yahoo's common net income is missing (snapshots before 2026-12-05, StockAnalysis periods) or was set
+// aside by _rowNIc's 80 % filter. Used only when EVERY one of the 4 quarters shows net income above it by > 2 % (a steady
+// deduction: bank Tier-1 sukuk profit, SEC's mudaraba). A bonus issue normally cannot fake it (EPS and the share count of a
+// quarter are both pre-bonus) and a one-off EPS error is not four quarters. A quarter keeps Yahoo's common figure when it agrees
+// (within 10 % or 2 % of net income). null → the caller keeps Σ _rowNIc.
+// Fix 2026-12-22: it used to switch off as soon as ONE quarter had Yahoo's figure, while _rowNIc dropped SEC's correct figure in
+// its weak quarters (the mudaraba is larger than the profit) → P/E 5.9 instead of ≈ 15 on earnings of 11.2 instead of 4.4 bn.
+function _ttmCommonNI(last4, qBS){
+  const usable = q => { const n = _num(q?.net_income), c = _num(q?.net_income_common); return c != null && (n == null || n === 0 || _rowNIc(q) === c); };
+  if (last4.every(usable)) return null;
+  const shBy = new Map((Array.isArray(qBS) ? qBS : []).map(r => [String(r?.fiscal_date || '').slice(0, 7), _num(r?.ordinary_shares_number)]));
+  let sum = 0;
+  for (const q of last4) {
+    const e = _num(q.eps), n = _num(q.net_income), sh = shBy.get(String(q.fiscal_date || '').slice(0, 7));
+    if (e == null || n == null || !(sh > 0)) return null;
+    const c = e * sh, y = _num(q.net_income_common);
+    if (!(n - c > 0.02 * Math.abs(n))) return null;
+    sum += (y != null && Math.abs(y - c) <= Math.max(0.1 * Math.abs(c), 0.02 * Math.abs(n))) ? y : c;
+  }
+  return sum;
 }
 // Equity of ordinary shareholders: common equity when present and plausible (≤ total, ≥ 20 % of it), else total equity.
 function _rowEqC(r){
@@ -13517,25 +13584,7 @@ function deriveMetricsFromStatements(annual, quarterly){
     for(const q of last4){ const r=_num(q.revenue), n=_num(q.net_income), c=_rowNIc(q); if(r!=null){rev+=r;revN++;} if(n!=null){ni+=n;niN++;} if(c!=null){nic+=c;nicN++;} }
     if(revN===4 && rev>0) { ttmRev=rev; ttmSource='4Q TTM'; }
     if(niN===4) { ttmNI=ni; if (nicN===4) ttmNIc=nic; }
-    // Rows without Yahoo's common net income (snapshots before 2026-12-05, StockAnalysis periods): earnings to ordinary
-    // shareholders AS THE COMPANY REPORTS THEM = reported EPS × that quarter's period-end ordinary shares — used only when
-    // EVERY one of the 4 quarters shows net income above it by > 2 % (a steady deduction: bank Tier-1 sukuk profit, SEC's
-    // mudaraba). A bonus issue normally cannot fake it (EPS and the share count of the same quarter are both pre-bonus — it
-    // would take EPS restated in all four quarters with unrestated share counts; 1030 has ONE such quarter, 1/1.2, so its
-    // estimate leans a little low until Yahoo's common figure arrives); a one-off EPS error (e.g. one quarter 1000× too
-    // small) is not four quarters. On 2026-12-05 data: 8 banks + SEC (SEC common 4.4 bn vs net income 13.5 bn) — their
-    // P/E equals the old price ÷ ΣEPS reading.
-    if (niN===4 && !last4.some(q => _num(q?.net_income_common) != null)) {
-      const shBy = new Map((Array.isArray(quarterly?.bs) ? quarterly.bs : []).map(r => [String(r?.fiscal_date || '').slice(0, 7), _num(r?.ordinary_shares_number)]));
-      let sc = 0, all = true;
-      for (const q of last4) {
-        const e = _num(q.eps), n = _num(q.net_income), sh = shBy.get(String(q.fiscal_date || '').slice(0, 7));
-        if (e == null || n == null || !(sh > 0)) { all = false; break; }
-        const c = e * sh; if (!(n - c > 0.02 * Math.abs(n))) { all = false; break; }
-        sc += c;
-      }
-      if (all) { ttmNIc = sc; out.nicSrc = 'eps × shares'; }
-    }
+    if (niN===4) { const cn = _ttmCommonNI(last4, quarterly?.bs); if (cn != null) { ttmNIc = cn; out.nicSrc = 'eps × shares'; } }
   }
   if (ttmRev==null && semiAnnual) {
     const r = saVal(qIS,'revenue'), n = saVal(qIS,'net_income');
@@ -15978,7 +16027,7 @@ function buildOverview(d){
     <div class="mi"><div class="mil" ${T('pe')}>P/E Ratio${d.pe!=null&&sectorMedianPE[d.sector]?`<span style="font-size:8px;color:var(--tx3);margin-left:3px">sector med ${sectorMedianPE[d.sector].toFixed(1)}x</span>`:''}
     </div><div class="miv">${d.pe!=null?d.pe.toFixed(1):"—"}</div></div>
     ${(()=>{ // Cyclicals: P/E on 3–5-yr average earnings — what the scores and P/E fair value use
-      const n=_CYCLICAL_SCORE.has(d.sector)?_normalizedEarnings(d):null;
+      const n=_isCyclical(d) ? _normalizedEarnings(d):null;
       if(!n) return '';
       const med=sectorMedianNormPE[d.sector];
       const v=n.lossMaking?'<span style="color:var(--red)">loss</span>':n.pe!=null?n.pe.toFixed(1):'—';
@@ -17604,12 +17653,13 @@ async function buildDCF(d, _opts={}) {
   // Cyclicals (_CYCLICAL_SCORE): the P/E method values NORMALIZED EPS (3–5-yr average annual
   // earnings ÷ current shares), not the peak/trough TTM EPS — the same through-cycle earnings
   // the scores use. Through-cycle loss-makers get no P/E fair value. Others: TTM EPS as before.
-  const _nrmV0 = _CYCLICAL_SCORE.has(d.sector) ? _normalizedEarnings(d) : null;
+  const _nrmV0 = _isCyclical(d) ? _normalizedEarnings(d) : null;
   const _nrmV = (_nrmV0 && (_nrmV0.lossMaking || _nrmV0.eps > 0)) ? _nrmV0 : null;
   const ttmEPS = d.eps || (d.price && d.pe ? d.price / d.pe : null);
   const stockEPS = _nrmV ? (_nrmV.lossMaking ? null : _nrmV.eps) : ttmEPS;
   const stockPE = _nrmV ? (_nrmV.lossMaking ? null : (d.price > 0 && stockEPS > 0 ? d.price / stockEPS : null)) : d.pe;
-  const peFairValue = (stockEPS && stockEPS > 0 && effectiveSectorPE) ? stockEPS * effectiveSectorPE : null;
+  const _eqV = _oneOffEarnings(d);   // profit that is not from the business: no P/E method (a multiple of a one-off gain is not a value)
+  const peFairValue = (!_eqV && stockEPS && stockEPS > 0 && effectiveSectorPE) ? stockEPS * effectiveSectorPE : null;
   const pePremium = stockPE ? (stockPE - effectiveSectorPE) / effectiveSectorPE : null;
   const peUpside = (peFairValue && d.price) ? (peFairValue - d.price) / d.price : null;
 
@@ -17717,6 +17767,11 @@ async function buildDCF(d, _opts={}) {
     // Combined score moved with it, re-sort + re-rank). Skip when called in bulk (noHtml) — the
     // caller refreshes once at the end.
     if (!noHtml) requestAnimationFrame(() => { try { if (_rescored) scheduleRender(); else renderTable(); } catch(e){} });
+  }
+  else if (_eqV) {   // nothing left but the P/E method → no fair value (an earlier P/E estimate must not stay)
+    d.dcfPS = null; d.dcfUpside = null; d.dcfMethod = null;
+    const _resc = _dcfRescore(d);
+    if (!noHtml) requestAnimationFrame(() => { try { if (_resc) scheduleRender(); else renderTable(); } catch(e){} });
   }
   if (noHtml) return '';
 
@@ -20610,7 +20665,7 @@ async function refreshAll(forceRefresh=false){
         _quoteCap(_obj, q.marketCap, false);
         if (_hasStmtData(_obj)) { try { recomputeAllScores(_obj); } catch(e) {} }
         // Quick P/E-relative fair value — shows in main table without needing full DCF
-        if (!allData[idx].dcfPS && livePE > 0 && price > 0) {
+        if (!allData[idx].dcfPS && livePE > 0 && price > 0 && !_oneOffEarnings(allData[idx])) {
           const _SFVPE = {'Banking':11,'Insurance':13,'Energy':18,'Petrochemicals':14,'Chemicals':13,'Materials':13,'Building Materials':14,'Real Estate':17,'REITs':16,'Telecom':20,'Technology':22,'Healthcare':22,'Consumer':18,'Utilities':16,'Transportation':14,'Industrial':16};
           const sFVPE = _SFVPE[allData[idx].sector] || 15;
           allData[idx].dcfPS = +(price / livePE * sFVPE).toFixed(2);
@@ -21085,7 +21140,7 @@ function _sectorMedians(list) {
   // cyclical's normalized P/E is compared like-for-like (a TTM median moves with the cycle).
   const byN = {};
   (list || []).forEach(d => {
-    if (!_CYCLICAL_SCORE.has(d.sector) || d._delisted) return;
+    if (!_isCyclical(d) || d._delisted) return;
     const n = _normalizedEarnings(d);
     if (n && n.pe > 0 && n.pe < 100) (byN[d.sector] = byN[d.sector] || []).push(n.pe);
   });
