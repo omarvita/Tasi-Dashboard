@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { updateGoldLong, formatGoldLong, parseCpiCsv } from '../scripts/lib/gold_long.mjs';
+import { updateGoldLong, formatGoldLong, parseCpiCsv, parseImfGold } from '../scripts/lib/gold_long.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..'), src = fs.readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
 const grab = n => { const i = src.search(new RegExp('(?:async )?function ' + n + '\\(')); let k = src.indexOf('(', i), d = 0; for (; k < src.length; k++) { if (src[k] === '(') d++; else if (src[k] === ')' && --d === 0) break; } d = 0; for (k = src.indexOf('{', k); k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}' && --d === 0) return src.slice(i, k + 1); } };
 let pass = 0, fail = 0; const eq = (a, b, m) => { if (JSON.stringify(a) === JSON.stringify(b)) pass++; else { fail++; console.log(`FAIL ${m}\n   got  ${JSON.stringify(a)}\n   want ${JSON.stringify(b)}`); } }, near = (a, b, e, m) => eq(Math.abs(a - b) <= e, true, `${m} (${a} vs ${b})`);
@@ -22,6 +22,13 @@ eq(E(L, 3630, '2026-12') !== null, true, 'the current month works with today\'s 
   eq([r.added, r.file.g.at(-1), r.cpiAdded, r.file.cpi.at(-1)], [1, ['2026-12', 3600], 1, ['2026-12', 337]], 'a finished month is added, the running one is not; stored prices never change; an impossible CPI value is refused');
   eq(updateGoldLong(L, { daily: { timestamps: days.slice(0, 5).map(x => x[0]), closes: [1, 2, 3, 4, 5] }, nowISO: '2027-01-10' }).added, 0, 'too few days → the month waits');
   eq(JSON.parse(formatGoldLong(r.file)), r.file, 'file format round-trips'); eq([parseCpiCsv('<html>'), parseCpiCsv(null)], [null, null], 'an error page is not a CPI file'); }
+{ const nov = L.g.find(x => x[0] === '2026-11')[1], cbL = { ...cut('2026-10'), cb: L.cb.filter(x => x[0] <= '2026-10') }, e = E(cbL, nov, '2026-11').cb;   // scripts/lab/gold3_results.md
+  near(e.t, 644, 1, 'central banks: tonnes in 12 months'); near(e.pct, 0.0176, 0.0003, 'in percent'); eq([e.since, e.hi.n, e.any.n], [2009, 119, 192], 'months of strong buying, and all months of the same years (the study has 193: the page leaves out the running month)'); near(e.hi.up, 0.55, 0.006, 'after strong buying: higher a year later'); near(e.any.up, 0.64, 0.006, 'any month of those years');
+  eq(E({ ...cbL, cb: cbL.cb.filter(x => x[0] <= '2026-01') }, nov, '2026-11').cb, null, 'holdings more than 8 months old are not shown'); eq(E({ ...cbL, cb: undefined }, nov, '2026-11').cb, null, 'a file without holdings still works');
+  const x = o => o.map(([p, v]) => `<Obs TIME_PERIOD="${p}" OBS_VALUE="${v}" />`).join(''), oz = t => t / 31.1034768 * 1e6, last = L.cb.at(-1), nx = '2026-11';
+  eq(parseImfGold(x([['2026-M11', oz(37200)], ['2026-M10', oz(37170)], ['2026-M09', 5]])), [['2026-10', 37170], [nx, 37200]], 'IMF file read, nonsense refused'); eq(parseImfGold('<html>'), null, 'an error page is not data');
+  const base = { ...L, cb: L.cb.filter(q => q[0] <= '2026-10') }, u = updateGoldLong(base, { cb: [['1990-01', 1], ['2026-10', 37170], [nx, 37200], ['2027-03', 37300]], nowISO: '2026-12-24' });
+  eq([u.cbAdded, u.file.cb.at(-1), u.file.cb.at(-2), u.file.cb.find(q => q[0] === '1990-01')], [1, [nx, 37200], ['2026-10', 37170], L.cb.find(q => q[0] === '1990-01')], 'a new month is added, a recent one revised, old ones stay, no gap'); eq(updateGoldLong(base, { cb: [[nx, 50000]], nowISO: '2026-12-24' }).file, base, 'an impossible jump is refused'); }
 { const h = grab('_goldEvalHTML'); eq([/Do not add gold now/.test(h), /Buy your usual amount/.test(h), /\bsell\b/i.test(h)], [true, true, false], 'advice follows the target share; the card never says sell'); }
 console.log(`gold evaluator tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

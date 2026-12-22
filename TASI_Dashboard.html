@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261222g'; // bump this string on every deploy that matters
+  var V='20261223a'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -675,7 +675,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222g · A stock's page now opens at once, also from an alert: it used to stay empty for up to 15 seconds when outside websites were slow · v20261222f · 🥇 New gold card (Portfolio → Radar): is now a good time to buy gold? 19 methods were tested on 50 years of prices and none picked good months reliably, so it recommends steady monthly buying up to your target share, and shows trend, price after inflation and dips with what really followed them. It replaces the old gold timing score. 🤖 Android app: alerts about every two hours with everything closed, background price alerts and a home-screen widget (set up in ⚙ Settings → 📲 App &amp; alerts) · v20261222e · New: 📅 This month (one list of what to sell, buy and rebalance, with amounts), 🪞 You vs the rule (Performance tab), and a 🎁 warning when bonus shares are missing from your records. Your last final list appears at once while new data loads. Missing trading days are filled in, so the backtest reads a little lower (11%, plan with 9%). Score weights re-tested: no better mix, so they stay</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261223a · 🥇 Gold card: a central banks line (how many tonnes they bought in 12 months). Tested on 50 years, together with gold-fund flows, public debt, money supply and world tension: none came before better gold years reliably, so the line is information, not a signal · v20261222g · A stock's page now opens at once, also from an alert: it used to stay empty for up to 15 seconds when outside websites were slow · v20261222f · 🥇 New gold card (Portfolio → Radar): is now a good time to buy gold? 19 methods were tested on 50 years of prices and none picked good months reliably, so it recommends steady monthly buying up to your target share, and shows trend, price after inflation and dips with what really followed them. It replaces the old gold timing score. 🤖 Android app: alerts about every two hours with everything closed, background price alerts and a home-screen widget (set up in ⚙ Settings → 📲 App &amp; alerts)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -5734,8 +5734,12 @@ function _goldEval(L, px, ym) {
     R.push({ i, ma: s / 10, up: g.get(i) > s / 10, dip: 1 - g.get(i) / hi, q: real.filter(v => v < x).length / (real.length - 1 || 1), f12: f(12), f120: f(120) });
   }
   const t = R[R.length - 1]; if (!t || t.i !== now || R.length < 300) return null;
+  // official gold holdings (IMF, known three months later): 12-month change, and what followed strong buying (above 1 % a year) against any month of those same years
+  let cb = null; if ((L.cb || []).length > 300) { const B = new Map(L.cb.map(([m, v]) => [ix(m), v])), lb = ix(L.cb[L.cb.length - 1][0]), g12 = i => B.get(i) != null && B.get(i - 12) > 0 ? B.get(i) / B.get(i - 12) - 1 : null; R.forEach(r => { r.cb = g12(r.i - 3); });
+    const f = R.find(r => r.cb > 0.01); if (now - lb <= 8 && g12(lb) != null && f) cb = { ym: L.cb[L.cb.length - 1][0], t: B.get(lb) - B.get(lb - 12), pct: g12(lb), since: Math.floor(f.i / 12), from: f.i }; }
   const st = (f, k) => { const v = R.filter(r => r[k] != null && f(r)).map(r => r[k]); return { n: v.length, up: v.length ? v.filter(x => x > 0).length / v.length : null, med: med(v) }; }, third = q => q < 1 / 3 ? 0 : q < 2 / 3 ? 1 : 2;
-  return { px, ym, ma: t.ma, trend: px / t.ma - 1, up: t.up, dip: t.dip, q: t.q, third: third(t.q), rows: { any: st(() => true, 'f12'), trend: st(r => r.up === t.up, 'f12'), dip: st(r => (r.dip >= 0.1) === (t.dip >= 0.1), 'f12'), value: st(r => third(r.q) === third(t.q), 'f120'), cheap: st(r => third(r.q) === 0, 'f120') } };
+  if (cb) { cb.hi = st(r => r.cb > 0.01, 'f12'); cb.any = st(r => r.i >= cb.from, 'f12'); }
+  return { cb, px, ym, ma: t.ma, trend: px / t.ma - 1, up: t.up, dip: t.dip, q: t.q, third: third(t.q), rows: { any: st(() => true, 'f12'), trend: st(r => r.up === t.up, 'f12'), dip: st(r => (r.dip >= 0.1) === (t.dip >= 0.1), 'f12'), value: st(r => third(r.q) === third(t.q), 'f120'), cheap: st(r => third(r.q) === 0, 'f120') } };
 }
 function _goldEvalHTML(where) {
   const g = typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.gold, T = 'font-family:var(--mono);font-size:10.5px;line-height:1.55';
@@ -5750,7 +5754,8 @@ function _goldEvalHTML(where) {
     ${row('Trend:', `${E.up ? '📈' : '📉'} ${s(E.trend)} vs its 10-month average`, `After months like this, gold was higher a year later in ${p(R.trend.up)} of cases (any month: ${p(R.any.up)}). A lean, not a rule.`)}
     ${row('Price after inflation:', `${word} — higher than in ${p(Math.min(0.99, E.q))} of months since 1971`, `From this level the next 10 years brought a middle result of ${s(R.value.med)} in total${E.third ? `, from cheap levels ${s(R.cheap.med)}` : ''}. Only about five separate decades, so a hint.`)}
     ${row('Dip:', `${s(-E.dip)} from its 12-month high`, 'Waiting for dips left 3–5% less gold than buying monthly since 2000. A lower average price is arithmetic, not skill.')}
-    <div class="xn" style="${T};font-size:9.5px;color:var(--tx3)">Tested on 50 years of monthly prices (1975–1999 and 2000–2026 separately, rules fixed beforehand): trend and momentum, dips, real interest rates, inflation, the dollar, gold against silver, platinum, oil and shares, futures speculators, season. None passed in both halves. Percentages update with new data.</div>`);
+    ${E.cb ? row('Central banks:', `${E.cb.t >= 0 ? 'buying' : 'selling'} — ${(E.cb.t >= 0 ? '+' : '−') + Math.abs(Math.round(E.cb.t)).toLocaleString('en-US')} tonnes in 12 months (to ${new Date(E.cb.ym + '-15').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })})`, `${E.cb.pct > 0.01 ? `After strong buying like this, gold was higher a year later in ${p(E.cb.hi.up)} of cases (any month since ${E.cb.since}: ${p(E.cb.any.up)}). ` : ''}Not a signal: they sold while gold rose 187% (2000–2008) and bought while it fell 39% (2011–2015).`) : ''}
+    <div class="xn" style="${T};font-size:9.5px;color:var(--tx3)">Tested on 50 years of monthly prices (1975–1999 and 2000–2026 separately, rules fixed beforehand), 28 methods — trend and momentum, dips, real interest rates, inflation, the dollar, gold against silver, platinum, oil, shares and money supply, futures speculators, gold funds, central banks, public debt, world tension, season. None passed in both halves. Percentages update with new data.</div>`);
 }
 function _goldWanted() { try { if (_pv3AllocHasTargets() && _pv3AllocSettings(portfolioV3).targets.gold > 0) return true; return Object.values((portfolioV3 && portfolioV3.assets) || {}).some(a => a && a.unit === 'gram' && a.holding && a.holding.qty > 1e-9); } catch (e) { return false; } }
 function _pv3AssetBtLine(res, styleT) {
