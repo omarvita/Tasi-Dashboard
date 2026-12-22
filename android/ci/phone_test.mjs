@@ -1,0 +1,81 @@
+// End-to-end test of the Android app on a virtual phone (GitHub runner, android.yml). It serves this checkout to the phone (adb reverse), plants a
+// MADE-UP portfolio in Chrome, then uses the app like a person: allow notifications → dashboard opens → the list reaches the app → the scores
+// file changes while everything is closed → notifications → tap one → update → offline → restart. Small pictures go into the log as text.
+import http from 'node:http';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { join, extname, normalize } from 'node:path';
+import { computeAlerts, notificationPlan, compactSignals } from '../../app/alerts_core.mjs';
+const run = promisify(execFile), ROOT = process.cwd(), PKG = 'com.omarvita.tasi', PORT = 8099, OUT = process.env.OUT || 'shots', sleep = ms => new Promise(r => setTimeout(r, ms));
+mkdirSync(OUT, { recursive: true });
+let bad = 0, n = 0; const t0 = Date.now(), ok = (c, m, x) => { n++; if (!c) bad++; console.log(`TEST ${c ? 'ok  ' : 'FAIL'} ${Math.round((Date.now() - t0) / 1000)}s ${m}${x !== undefined && !c ? ' — ' + String(x).slice(0, 600) : ''}`); return c; };
+const adb = async (...a) => { try { const r = await run('adb', a, { maxBuffer: 1 << 28, timeout: 90000 }); return r.stdout.trim(); } catch (e) { return `${e.stdout || ''}${e.stderr || e.message}`.trim(); } };
+const sh = c => adb('shell', c), until = async (f, sec, step = 1500) => { const e = Date.now() + sec * 1000; for (;;) { const v = await f().catch(() => null); if (v) return v; if (Date.now() > e) return null; await sleep(step); } };
+
+// ── the "server": this checkout, a scores file that can change, and a market price list ──
+const feed0 = JSON.parse(readFileSync(join(ROOT, 'data/signals.json'), 'utf8')); let feed = feed0, px = 27, asked = { feed: 0, px: 0 };
+const PF = { schema: 3, fx: { USDSAR: 3.75 }, savedAt: 1, assets: { A: { name: 'Test A', type: 'tasi', ccy: 'SAR', ticker: '2222.SR', unit: 'share', history: [{ id: 'a', d: '2024-01-15', t: 'buy', u: 100, price: 30 }], dividends: [] }, B: { name: 'Test B', type: 'tasi', ccy: 'SAR', ticker: '1120.SR', unit: 'share', history: [{ id: 'b', d: '2024-01-15', t: 'buy', u: 50, price: 80 }], dividends: [] } } };
+const SEED = `<!doctype html><title>seed</title><script>localStorage.setItem('tasi_disc','1');localStorage.setItem('TASI_portfolio_v3',${JSON.stringify(JSON.stringify(PF))});localStorage.setItem('TASI_alerts',${JSON.stringify(JSON.stringify({ '2222.SR': { target: 25, dir: 'below', ts: 1 } }))});document.title='seeded';document.write('seeded')</script>`;
+const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const srv = http.createServer((q, s) => {
+  const p = new URL(q.url, 'http://x').pathname, send = (b, t) => { s.writeHead(200, { 'Content-Type': t, 'Cache-Control': 'no-cache' }); s.end(b); };
+  if (p === '/__seed') return send(SEED, 'text/html');
+  if (p === '/test-prices') { asked.px++; q.resume(); return send(JSON.stringify({ totalCount: 2, data: [{ s: 'TADAWUL:2222', d: ['2222', px] }, { s: 'TADAWUL:1120', d: ['1120', 90] }] }), 'application/json'); }
+  if (p === '/data/signals.json') { asked.feed++; return send(JSON.stringify(feed), 'application/json'); }
+  const f = join(ROOT, normalize(decodeURIComponent(p))); if (!f.startsWith(ROOT) || !existsSync(f) || !statSync(f).isFile()) { s.writeHead(404); return s.end(); }
+  send(readFileSync(f), TYPES[extname(f)] || 'application/octet-stream');
+}).listen(PORT, '127.0.0.1');
+
+// ── the phone ──
+let sharp = null; try { sharp = (await import('sharp')).default; } catch (e) {}
+const shot = async name => { try { const { stdout } = await run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 1 << 26 }); writeFileSync(join(OUT, name + '.png'), stdout); if (!sharp) return; const j = (await sharp(stdout).resize({ width: 400 }).jpeg({ quality: 62 }).toBuffer()).toString('base64'); for (let i = 0; i < j.length; i += 6000) console.log(`PIC ${name} ${j.slice(i, i + 6000)}`); } catch (e) { console.log(`picture ${name}: ${e.message}`); } };
+const nodes = async () => { await sh('uiautomator dump /sdcard/u.xml'); const x = await sh('cat /sdcard/u.xml'); return [...x.matchAll(/<node [^>]*>/g)].map(m => { const a = k => (m[0].match(new RegExp(` ${k}="([^"]*)"`)) || [])[1] || '', b = a('bounds').match(/\d+/g) || []; return { text: a('text').replace(/&amp;/g, '&'), id: a('resource-id'), x: (+b[0] + +b[2]) >> 1, y: (+b[1] + +b[3]) >> 1 }; }); };
+const tapText = async (re, sec = 15) => { const e = await until(async () => (await nodes()).find(q => re.test(q.text)), sec, 700); if (e) await sh(`input tap ${e.x} ${e.y}`); return e; };
+const cdp = async (expr) => {   // evaluates in the dashboard page open in Chrome
+  await adb('forward', 'tcp:9222', 'localabstract:chrome_devtools_remote'); const tabs = (await (await fetch('http://127.0.0.1:9222/json', { signal: AbortSignal.timeout(4000) })).json()).filter(t => t.type === 'page' && /TASI_Dashboard/.test(t.url)); if (!tabs.length) return null;
+  const ws = new WebSocket(tabs[0].webSocketDebuggerUrl); try { return await new Promise((res, rej) => { const k = setTimeout(() => rej(new Error('devtools timeout')), 8000); ws.onerror = () => rej(new Error('devtools')); ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) { clearTimeout(k); res(d.result.result ? d.result.result.value : null); } }; }); } finally { ws.close(); } };
+const prefs = async () => (await sh(`run-as ${PKG} cat shared_prefs/tasi.xml`)).replace(/&quot;/g, '"').replace(/&amp;/g, '&'), sync = async () => { const m = (await prefs()).match(/<string name="sync">([\s\S]*?)<\/string>/); return m ? JSON.parse(m[1]) : null; }, status = async () => ((await prefs()).match(/<string name="status">([^<]*)/) || [])[1] || '';
+const jobs = async () => [...(await sh('dumpsys jobscheduler')).matchAll(new RegExp(`JOB (?:([\\w.@]+):)?#?u\\d+a\\d+/(\\d+):[^\\n]*${PKG.replace(/\./g, '\\.')}`, 'g'))].map(m => ({ ns: m[1] || null, id: m[2] })).filter((j, i, a) => a.findIndex(k => k.id === j.id && k.ns === j.ns) === i);
+const notes = async () => { const t = await sh('dumpsys notification --noredact'), o = []; for (const b of t.split(/NotificationRecord\(/).slice(1)) if (b.startsWith('0x') && b.slice(0, 300).includes(PKG)) o.push({ title: (b.match(/android\.title=\w+ \((.*)\)/) || [])[1], text: (b.match(/android\.text=\w+ \((.*)\)/) || [])[1] }); return o.filter((a, i) => a.title && o.findIndex(q => q.title === a.title && q.text === a.text) === i); };
+const APK = process.env.APK1, APK2 = process.env.APK2, open = () => sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+
+try {
+  console.log('phone:', await sh('getprop ro.build.version.release'), '· Chrome', (await sh('dumpsys package com.android.chrome | grep -m1 versionName')).trim(), '· WebView', (await sh('dumpsys webviewupdate | grep -m1 "Current WebView"')).trim());
+  await sh('echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'); await sh('am set-debug-app --persistent com.android.chrome'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  await sh(`am start -a android.intent.action.VIEW -d http://localhost:${PORT}/__seed com.android.chrome`); await sleep(9000);
+  ok(/Success/.test(await adb('install', '-r', APK)), 'the app installs'); await adb('logcat', '-c');
+
+  await open(); const allow = await tapText(/^Allow$/, 25); ok(!!allow, 'first start asks once for permission to notify');
+  ok(await until(async () => (await cdp('document.title')) !== null, 40), 'the dashboard opens in Chrome'); await sleep(2500); await shot('1_open');
+  const next = await until(async () => (await cdp('!!(typeof _andNext!=="undefined"&&_andNext)')) === true, 150, 3000); ok(next, 'the dashboard finished loading and prepared the list', await cdp('JSON.stringify([_andTok&&_andTok.length,_appReadyDone,_provisional(),location.href])').catch(e => e.message));
+  await shot('2_loaded'); await sh('input tap 540 1200'); const S = await until(sync, 25);
+  ok(S && S.prefs.myTickers.includes('2222.SR') && S.prefs.myTickers.includes('1120.SR'), 'one tap hands the list to the app', JSON.stringify(S)); ok(S && S.price['2222.SR'] && S.price['2222.SR'].target === 25, 'the price alert arrives too'); ok(S && S.month && S.month.lines.length > 0 && !/SAR/.test(S.month.lines.join()), 'the month list arrives, without amounts', JSON.stringify(S && S.month)); ok(S && !('k' in S), 'the secret word is not stored with the list');
+  const st1 = await until(async () => { const s = await status(); return /First check|nothing new/i.test(s) ? s : null; }, 60); ok(st1, 'the first check runs by itself', await status()); console.log('  status:', st1); ok((await notes()).length === 0, 'no alert on the first check');
+
+  // another app (or a web page) must not be able to plant a list
+  const fake = Buffer.from(JSON.stringify({ v: 1, k: 'x'.repeat(24), prefs: { myTickers: [] } })).toString('base64url'); await sh(`am start -a android.intent.action.VIEW -d 'tasiapp://sync?d=${fake}'`); await sleep(1500); ok(((await sync()) || { prefs: { myTickers: [] } }).prefs.myTickers.length === 2, 'a list without the right word is refused');
+
+  // everything closed → the server's file and a price change → the phone's own timer runs the check
+  await sh('input keyevent KEYCODE_HOME'); await sleep(1000); await sh(`am kill ${PKG}`); await sh('am force-stop com.android.chrome');
+  const up = JSON.parse(JSON.stringify(feed0)); up.generated = feed0.generated + (feed0.generated > 1e12 ? 36e5 : 3600); up.generatedISO = new Date().toISOString(); up.stocks['2222.SR'].q = '2026-12-31'; const c = up.stocks['1120.SR'].comp; for (const k of Object.keys(c)) if (c[k] != null) c[k] = 5; feed = up; px = 24.5;
+  const plan = notificationPlan(computeAlerts(compactSignals(feed0), up, (S || {}).prefs || {}, { nowMs: Date.now() }).alerts, `http://localhost:${PORT}/`); console.log('  the dashboard\'s own rules expect:', JSON.stringify(plan.map(p => p.title)));
+  await adb('root'); await sleep(2500); await adb('wait-for-device'); await adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`); await sh('settings put global auto_time 0'); await sh(`date @${Math.floor(Date.now() / 1000) + 3 * 3600}`); ok((await sh(`pidof ${PKG}`)) === '', 'the app is really closed');
+  const J = await jobs(); ok(J.length > 0, 'a repeating check is scheduled', (await sh(`dumpsys jobscheduler | grep ${PKG} | head -5`)));
+  for (const j of J) console.log('  timer:', await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`));
+  const got = await until(async () => { const a = await notes(); return a.length >= plan.length + 1 ? a : null; }, 60) || await notes(); console.log('  notifications:', JSON.stringify(got));
+  ok(plan.length > 0 && plan.every(p => got.some(g => g.title === p.title)), 'alerts arrive while the app is closed, the same ones the dashboard\'s rules give', JSON.stringify(got)); ok(got.some(g => /Price alert/.test(g.title) && /24\.5/.test(g.text)), 'the price alert arrives while the app is closed', await status());
+  await sh('cmd statusbar expand-notifications'); await sleep(2000); await shot('3_alerts'); const hit = await tapText(/Price alert|24\.5/, 10); ok(hit, 'the notification can be tapped');
+  const url = await until(async () => { const u = await cdp('location.href'); return u && /stock=2222/.test(u) ? u : null; }, 40); ok(url, 'tapping it opens that stock', await cdp('location.href').catch(e => e.message)); await until(async () => cdp('!_provisional()'), 60, 2500); await sleep(3000); await shot('4_stock');
+  for (const j of await jobs()) await sh(`date @${Math.floor(Date.now() / 1000) + 6 * 3600}`) && await sh(`cmd jobscheduler run -f ${j.ns ? '-n ' + j.ns : ''} ${PKG} ${j.id}`); await sleep(6000); ok(!(await notes()).some(g => /Price alert/.test(g.title)), 'the same price alert is not repeated', JSON.stringify(await notes()));
+
+  await sh(`am start -n ${PKG}/.StatusActivity`); await sleep(2500); await shot('5_status'); ok((await nodes()).some(q => /Notifications are allowed/.test(q.text) && /2 stocks, 1 price alert/.test(q.text)), 'the status page tells the truth', JSON.stringify((await nodes()).map(q => q.text).filter(Boolean)));
+  await sh(`appwidget grantbind --package ${PKG} --user 0`); await sh(`am start -n ${PKG}/.WidgetTestActivity`); await sleep(3000); await shot('6_widget'); const W = (await nodes()).map(q => q.text).filter(Boolean); ok(S && S.month && W.some(t => t.includes(S.month.lines[0].slice(0, 12))), 'the widget shows this month\'s actions', JSON.stringify(W));
+
+  const before = await sync(); ok(/Success/.test(await adb('install', '-r', APK2)), 'an update installs over the old version'); ok(JSON.stringify(await sync()) === JSON.stringify(before) && /versionCode=2/.test(await sh(`dumpsys package ${PKG} | grep versionCode`)), 'the update keeps the list');
+  await adb('reverse', '--remove-all'); await sh('am force-stop com.android.chrome'); await open(); const off = await until(async () => { const v = await cdp('typeof allData!=="undefined"&&allData.length'); return v > 200 ? v : null; }, 60, 2500); ok(off, 'without the server the dashboard still opens with its last data', off); await shot('7_offline');
+
+  await adb('reboot'); await sleep(8000); await run('adb', ['wait-for-device'], { timeout: 120000 }).catch(() => {}); await until(async () => (await sh('getprop sys.boot_completed')) === '1', 120, 2000); const J2 = await until(async () => { const j = await jobs(); return j.length ? j : null; }, 60, 2500); ok(J2, 'after a restart of the phone the check is still scheduled');
+} catch (e) { ok(false, 'the test itself stopped', e.stack); }
+const crash = (await adb('logcat', '-d', '-b', 'crash')); ok(!crash.includes(PKG), 'no crash of the app', crash.slice(0, 1500)); writeFileSync(join(OUT, 'logcat.txt'), await adb('logcat', '-d'));
+console.log(`TEST RESULT ${n - bad} of ${n} passed · asked for scores ${asked.feed}×, prices ${asked.px}×`); srv.close(); process.exit(bad ? 1 : 0);

@@ -15,5 +15,9 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.6.2")
+    implementation("androidx.work:work-runtime:2.10.1")
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
+    implementation("androidx.core:core:1.16.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
