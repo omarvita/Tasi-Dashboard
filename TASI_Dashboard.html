@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261222f'; // bump this string on every deploy that matters
+  var V='20261222g'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -675,7 +675,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222f · 🥇 New gold card (Portfolio → Radar): is now a good time to buy gold? 19 methods were tested on 50 years of prices and none picked good months reliably, so it recommends steady monthly buying up to your target share, and shows trend, price after inflation and dips with what really followed them. It replaces the old gold timing score. 🤖 Android app: alerts about every two hours with everything closed, background price alerts and a home-screen widget (set up in ⚙ Settings → 📲 App &amp; alerts) · v20261222e · New: 📅 This month (one list of what to sell, buy and rebalance, with amounts), 🪞 You vs the rule (Performance tab), and a 🎁 warning when bonus shares are missing from your records. Your last final list appears at once while new data loads. Missing trading days are filled in, so the backtest reads a little lower (11%, plan with 9%). Score weights re-tested: no better mix, so they stay · v20261222d · Lighter and clearer on the phone: about 2,000 fewer downloads each time you open it, finger-size buttons, and one rule for new money instead of two that disagreed. Removed outdated content (the Vision 2030 tab and score, old macro text, the “Technically Bullish” verdict). Dividend record is now worked out from real dividends for every stock. The Today line includes rebalancing, and a Guru screen shows each stock's guru rank</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222g · A stock's page now opens at once, also from an alert: it used to stay empty for up to 15 seconds when outside websites were slow · v20261222f · 🥇 New gold card (Portfolio → Radar): is now a good time to buy gold? 19 methods were tested on 50 years of prices and none picked good months reliably, so it recommends steady monthly buying up to your target share, and shows trend, price after inflation and dips with what really followed them. It replaces the old gold timing score. 🤖 Android app: alerts about every two hours with everything closed, background price alerts and a home-screen widget (set up in ⚙ Settings → 📲 App &amp; alerts) · v20261222e · New: 📅 This month (one list of what to sell, buy and rebalance, with amounts), 🪞 You vs the rule (Performance tab), and a 🎁 warning when bonus shares are missing from your records. Your last final list appears at once while new data loads. Missing trading days are filled in, so the backtest reads a little lower (11%, plan with 9%). Score weights re-tested: no better mix, so they stay</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -15911,6 +15911,8 @@ function _modalStock(){
   }
   return window._fd?.[window._curIdx];
 }
+// Final server data for this stock is in memory (prices, statements, fair value) → its page can be drawn without any download.
+function _modalReady(d){ return !!d && d.price>0 && (d.closes||[]).length>20 && !_provisional(); }
 async function openModal(idx){
   window._curIdx=idx;
   const d=window._fd?.[idx];if(!d)return;
@@ -15937,7 +15939,11 @@ async function openModal(idx){
 
   // Show loading indicator in overview panel while fetching fundamentals
   const panelEl=document.getElementById("panel-content");
-  if(panelEl) panelEl.innerHTML=`<div class="tab-loading"><span class="spin"></span> Loading fundamentals…</div>`;
+  // The server's data already holds everything that matters: show the page at once; the download below only adds extras (52-week range, analyst
+  // targets, Yahoo's beta) and took 10+ seconds with an empty page when Yahoo or the relays were slow (seen on the virtual phone, 2026-12-22).
+  const early=_modalReady(d);
+  if(early) switchTab("overview");
+  else if(panelEl) panelEl.innerHTML=`<div class="tab-loading"><span class="spin"></span> Loading fundamentals…</div>`;
 
   // Lazy-load full data — try Google Drive cache first, then Yahoo Finance
   try{
@@ -16047,7 +16053,10 @@ async function openModal(idx){
       // Preserve statement tabs pre-built by the prefetch; only clear score-derived tabs
       const prev = freshD._htmlCache || {};
       freshD._htmlCache = { quarterly: prev.quarterly, annual: prev.annual };
-      _renderModalShell(freshD); switchTab("overview");
+      if(!early||window._curTab==='overview'){   // moved to another tab meanwhile → stay there
+        const mb=document.getElementById('mbody'), y=early&&mb?mb.scrollTop:0;
+        _renderModalShell(freshD); switchTab("overview"); if(y) document.getElementById('mbody').scrollTop=y;   // (the shell makes a new #mbody)
+      }
     }
   }
 
@@ -16352,7 +16361,6 @@ function _overviewTechMomCard(d){
 function buildOverview(d){
   const peg=d.peg;
   return`
-  ${d.noHardcodedData&&!d.fullLoaded?`<div style="background:#1a0f00;border:1px solid var(--amb);border-radius:6px;padding:9px 12px;margin-bottom:8px;font-family:var(--mono);font-size:9px;color:var(--amb);line-height:1.7">⚠ No hardcoded fundamentals — scores based on live Yahoo data only. Open this stock to load full data.</div>`:''}
   <div class="strio" style="grid-template-columns:repeat(3,1fr)">
     ${(()=>{ const fs=_fundsShown(d), fw=_fundsW(); return `<div class="scard" style="cursor:pointer" onclick="switchTab('fundamentals')" title="Every criterion on the Fundamentals tab"><div class="slbl" ${T('funds')}>Fundamentals</div><div class="sval" style="color:${sc(fs??50)}">${fs!=null?fs:(d.noHardcodedData?'—':'50')}</div><div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:2px">wt ${+fw.w.toFixed(1)}% · tab ↗</div></div>`; })()}
     ${_overviewTechMomCard(d)}
@@ -16549,7 +16557,7 @@ function buildOverview(d){
       if (d.priceLoaded) return pill('Cached price'+(ts?' · '+ts:''),'var(--tx2)');
       return pill('Hardcoded estimates','var(--tx3)');
     })()}
-    ${d.fullLoaded?'<span style="font-family:var(--mono);font-size:9px;padding:2px 7px;border-radius:3px;background:var(--gdim);color:var(--green);border:1px solid #166534">✓ Full data loaded</span>':'<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Full fundamentals load when you click a stock</span>'}
+    ${d.fullLoaded?'<span style="font-family:var(--mono);font-size:9px;padding:2px 7px;border-radius:3px;background:var(--gdim);color:var(--green);border:1px solid #166534">✓ Full data loaded</span>':'<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">Loading extras (52-week range, analysts)…</span>'}
     ${(()=>{const b=_betaVsTasi(d);return b!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('beta')}>Beta (vs TASI): ${b.toFixed(2)}</span>`:'';})()}
     ${d.mktCap!=null?`<span style="font-family:var(--mono);font-size:9px;color:var(--tx3)" ${T('mktcap')}>Market cap: ${(d.mktCap/1e9).toFixed(1)}B SAR</span>`:''}
   </div>
