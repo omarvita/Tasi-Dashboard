@@ -9,6 +9,7 @@ Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (fu
 | 2026-12-22 | score-weight sets | ~21,000 (+ 3,003 in every weekly backtest) | 25/0/10/25/15/25 |
 | 2026-12-22 | gold / bitcoin timing | 17 rules × 144 sets × 2, 81 × 2 RSI sets | none |
 | 2026-12-22 | closes_refill_prereg.md (put back 6,158 missing trading days) | 1 | failed its test (Main later half −2.1 pts), switched ON by the owner: more complete data |
+| 2026-12-22 | gold2_prereg.md (gold: 19 methods + 2 combinations, 50 years monthly, two eras) | 21 | none — equal monthly buying |
 | 2026-12-22 | weights2_prereg.md (equal weights; search over 1,291 sets with an out-of-block check) | 1,292 | none — today's split stays |
 | 2026-12-22 | earnings_quality_prereg.md (SEC P/E fix, earnings gate ×3, shipping) | 5 | SEC P/E fix only |
 
