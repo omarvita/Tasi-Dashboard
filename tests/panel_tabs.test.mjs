@@ -148,7 +148,7 @@ eq(pvLinks.every(t => ids('pv3').includes(t)), true, 'every showPortfolioPanel(t
 
 // ════════ CSS: readable labels, hidden panes really hidden, own class names ════════
 const css = html.slice(0, html.indexOf('</style>'));
-const fs = css.match(/\.ptab\{[^}]*font-size:(\d+(?:\.\d+)?)px/);
+const fs = css.match(/\.ptab\{[^}]*font-size:(?:max\(var\(--fm,0px\),calc\(var\(--fz,1\)\*)?(\d+(?:\.\d+)?)px/);   // sizes go through --fz / --fm since 2026-12-23
 eq(!!fs && +fs[1] >= 8, true, `tab labels ≥ 8px (${fs && fs[1]}px)`);
 eq(/\.ppane\[hidden\]\{display:none!important\}/.test(css), true, '.ppane[hidden] is display:none');
 eq(/\.ptabs\{[^}]*overflow-x:auto/.test(css), true, 'tab bar scrolls sideways instead of overflowing the page');

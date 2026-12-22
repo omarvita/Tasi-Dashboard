@@ -59,6 +59,9 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   whole-market request, month widget, status page. `.github/workflows/android.yml` builds it and runs `android/ci/phone_test.mjs` on a virtual phone
   (pictures come back as `PIC` lines in the job log: artifact storage is blocked in the sandbox, and so is dl.google.com → no local build). Release:
   run it by hand on main with secret `ANDROID_KEY` → signed TASI.apk under Releases. A new SIGNALS_SCHEMA needs a new app build.
+- **Phone look** (`<style id="phone-style">`, his phone is 360 px wide): every text size goes through `--fz` (scale 1.2) with floor `--fm` (10.5 px); inline `font-size:Npx` is
+  overridden by attribute rules, chart text by `_cf()`; `--mono` = the normal font on phones. Write new sizes as plain px, they are scaled by themselves.
+  Check changes with full-page pictures at 360 px (dark), then 1280 px.
 - `docs/guide.html` user guide · `sw.js`, `manifest.webmanifest`, `app/alerts*.mjs` installable app and alerts.
 
 ## Data jobs (GitHub Actions → `data/` on main)
@@ -194,3 +197,9 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
 - 2026-12-23 v20261223a Owner: "can I add variables like how much central banks are buying?" → gold3 study (9 variables + 1 combination, prereg first): none passes;
   cb12 has the wrong sign since 2000. Shown as an information line (`_goldEval().cb`, IMF IL G001 RGV_REVS, updated by the market job).
+- 2026-12-23 v20261223b Owner: "review every page and tab … neat", "save my login", "remove the link above", "notice to download updates". Phone look rebuilt after a
+  picture tour of ~35 screens; `_gdTok*` / `_gdHint` (token kept for its hour in localStorage `TASI_gd_tok`, account for `login_hint`), ☁ chip in the header;
+  `_andUpdate` bar + app notification for new releases; full screen (TWA) tested, waits for the owner's repo `omarvita.github.io` with assetlinks.json
+  (cert SHA-256 ED:AE:7F:21:82:99:A9:AB:D3:82:C8:5A:CE:79:3D:15:9E:B7:D1:7B:E3:9E:40:FC:C5:C9:FB:2E:5C:DF:27:2D).
+- 2026-12-23 Owner asked to make "200-day + cloud" the default rule: NOT changed. Lab 16.8 vs 11.4 %, but realistic 9.9 (20.2 / 2.0) vs 9.2 (14.1 / 5.2), monthly t 1.44,
+  4 of 57 months make the whole gap (June 2022 alone 9.5 pts); its real plus is the smaller fall (13 vs 25 %). Selectable on his card; tracked live (`mainCloud`).

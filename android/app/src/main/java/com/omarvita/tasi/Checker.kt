@@ -21,6 +21,7 @@ object Checker {
     }.getOrDefault(false)
 
     fun run(c: Context): String {
+        runCatching { update(c) }
         val base = c.getString(R.string.base_url)
         val sync = Store.sync(c)
         val feed = get(base + "data/signals.json")
@@ -38,6 +39,18 @@ object Checker {
         MonthWidget.update(c)
         val k = out.getJSONArray("alerts").length() + n
         return done(c, (if (out.getBoolean("first")) "First check done — alerts start from the next change." else if (k == 0) "Checked, nothing new." else "$k new alert${if (k == 1) "" else "s"}.") + (if (priceTxt.isEmpty()) "" else " $priceTxt"))
+    }
+
+    fun version(c: Context): Int = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(c.packageManager.getPackageInfo(c.packageName, 0)).toInt()
+
+    /** A new version of this app? Looked up twice a day in the project's public release list; one notice per version, tap = download. */
+    private fun update(c: Context) {
+        if (System.currentTimeMillis() - Store.latestAt(c) > 12 * 3600_000L) Store.setLatest(c, Release.number(JSONObject(get(c.getString(R.string.release_url))).optString("tag_name")))
+        val n = Store.latest(c)
+        if (n > version(c) && n > Store.announced(c) && Notes.allowed(c)) {
+            Notes.show(c, "📲 App update ready", "Tap to download the new version, then open the file to install it. Your list stays.", "update", c.getString(R.string.apk_url), download = true)
+            Store.setAnnounced(c, n)
+        }
     }
 
     private fun done(c: Context, s: String): String { Store.setStatus(c, s); return s }
@@ -83,6 +96,11 @@ object Checker {
     private fun read(h: HttpURLConnection): String = try { check(h.responseCode == 200) { "server answered ${h.responseCode}" }; h.inputStream.bufferedReader().use { it.readText() } } finally { h.disconnect() }
     private fun get(u: String) = read(open(u).apply { useCaches = false; setRequestProperty("Cache-Control", "no-cache") })
     private fun post(u: String, body: String) = read(open(u).apply { requestMethod = "POST"; doOutput = true; setRequestProperty("Content-Type", "text/plain"); outputStream.use { it.write(body.toByteArray()) } })
+}
+
+object Release {
+    /** "android-v1.14" → 14; anything else → 0 */
+    fun number(tag: String): Int = Regex("""android-v\d+\.(\d{1,6})""").matchEntire(tag)?.groupValues?.get(1)?.toInt() ?: 0
 }
 
 object PriceRule {
