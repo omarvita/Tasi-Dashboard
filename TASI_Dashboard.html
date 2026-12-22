@@ -22,7 +22,8 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261222d'; // bump this string on every deploy that matters
+  var V='20261222e'; // bump this string on every deploy that matters
+  window._APP_V=V;
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('_v')!==V){
@@ -674,7 +675,7 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222d · Lighter and clearer on the phone: about 2,000 fewer downloads each time you open it, finger-size buttons, and one rule for new money instead of two that disagreed. Removed outdated content (the Vision 2030 tab and score, old macro text, the “Technically Bullish” verdict). Dividend record is now worked out from real dividends for every stock. The Today line includes rebalancing, and a Guru screen shows each stock's guru rank · v20261222c · Data fixes behind the scenes: the SAMA rate now shows the December rise to 4.75% (it was shown as a cut), two suspended stocks with no trades for months are no longer ranked, the automatic search for new listings works again without its second source and Settings warns if it stops, and the last day's volume of rarely traded stocks no longer lags · v20261222b · Portfolio safety: a failed Google Drive download can no longer overwrite your saved statements, and two phones no longer drop each other's new trades. Dividends before a bonus issue are now recorded at what was really paid (Income tab offers to correct old ones). Gold is priced every month in the Performance tab, so your real worst fall now shows. ETFs outside the price list say so and can be priced by hand. The dashboard password can be removed again</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261222e · New: 📅 This month (one list of what to sell, buy and rebalance, with amounts), 🪞 You vs the rule (Performance tab), and a 🎁 warning when bonus shares are missing from your records. Your last final list appears at once while new data loads. Missing trading days are filled in, so the backtest reads a little lower (11%, plan with 9%). Score weights re-tested: no better mix, so they stay · v20261222d · Lighter and clearer on the phone: about 2,000 fewer downloads each time you open it, finger-size buttons, and one rule for new money instead of two that disagreed. Removed outdated content (the Vision 2030 tab and score, old macro text, the “Technically Bullish” verdict). Dividend record is now worked out from real dividends for every stock. The Today line includes rebalancing, and a Guru screen shows each stock's guru rank · v20261222c · Data fixes behind the scenes: the SAMA rate now shows the December rise to 4.75% (it was shown as a cut), two suspended stocks with no trades for months are no longer ranked, the automatic search for new listings works again without its second source and Settings warns if it stops, and the last day's volume of rarely traded stocks no longer lags</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -5720,6 +5721,7 @@ function _pv3AssetBtLine(res, styleT) {
     return `<br>💵 <b>Monthly buying vs waiting for signals</b> (same money, ${D.months} months): every month ${m(D.dca)} the money in (${p(D.dca.irr)}/yr) · only at score ≥ 60 ${m(D.signal)} (${p(D.signal.irr)}/yr) · more when the score is high ${m(D.tilted)} (${p(D.tilted.irr)}/yr). Best here: <b>${best[0]}</b>${Math.abs(D.signal.mult - D.dca.mult) / D.dca.mult < 0.05 ? ' — but the gap is small' : ''}.`; })()} <a href="#" onclick="event.preventDefault();showBacktestPanel('assets')" style="color:var(--acc)">Details</a></div>`;
 }
 
+var _pv3RadarOpen = false;   // the holding-by-holding list under the radar's headline (closed until opened; remembered for this visit)
 function _pv3RadarHTML() {
   if (!portfolioV3?.assets) return '';
   let items;
@@ -5873,7 +5875,7 @@ function _pv3RadarHTML() {
     </div>
     <div style="font-family:var(--mono);font-size:10px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere">${head}</div>
     ${nextLine ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--tx);line-height:1.55;margin-top:4px;overflow-wrap:anywhere">${nextLine}</div>` : ''}
-    <div style="margin-top:8px">${rowsHtml}</div>
+    <details id="pv3-radar-rows" ${_pv3RadarOpen ? 'open' : ''} ontoggle="_pv3RadarOpen=this.open" style="margin-top:8px"><summary style="cursor:pointer;font-family:var(--mono);font-size:10px;color:var(--acc);display:flex;align-items:center">All ${items.length} holdings one by one ›</summary>${rowsHtml}</details>
     <div class="xn" style="font-family:var(--mono);font-size:8px;color:var(--tx3);line-height:1.5;margin-top:6px;border-top:1px solid var(--b1);padding-top:6px">Stocks: the dashboard signal — Combined ≥75 Strong Buy · 65–74 Buy · 45–64 Hold · &lt;45 Sell. Gold, bitcoin, ETFs and funds are held at a steady planned share: timing them lost to holding, or was never tested, so they get no buy or sell signal${rk.ordered.some(it => it.res.proxy) ? ' · * = Saudi market proxy (fund has too little NAV history)' : ''}. Rules-based signals computed automatically from past prices — each holding's own, bitcoin's for bitcoin ETFs — plus the screener's scores for stocks; gold and bitcoin have their own asset-class models — no AI. Past patterns can fail; this is not investment advice. <a href="docs/guide.html#opportunity-radar" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>
   </div>`;
 }
@@ -6350,20 +6352,34 @@ function _pv3StrategyHTML() {
 }
 // Overview "📋 Today" line (review 2026-12-05: no action summary near the top) — the Strategy card's own evaluation,
 // counts + tickers only; tap → Radar & Strategy tab, scrolled to the card.
+// Review window of the monthly routine: the first trading day of the month (Sunday–Thursday; holidays unknown) and the six days after it.
+function _monthReview(iso) {
+  const first = (y, m) => { const d = new Date(Date.UTC(y, m, 1)); while (d.getUTCDay() === 5 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d; };
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1, a = first(y, m), t = Date.parse(iso + 'T00:00:00Z');
+  if (t < a.getTime()) return { now: false, next: a.toISOString().slice(0, 10) };
+  return t - a.getTime() <= 6 * 864e5 ? { now: true, next: a.toISOString().slice(0, 10) } : { now: false, next: first(y, m + 1).toISOString().slice(0, 10) };
+}
+// 📅 This month (owner 2026-12-22): ONE list of what to sell, buy and rebalance — the 📋 Strategy card and ⚖ Allocation in plain lines.
 function _pv3TodayHTML() {
   let S = null; try { S = _pv3StrategyState(); } catch (e) { return ''; }
   if (!S || !S.n || !(S.stocks.length || S.buys.length)) return '';
-  const tk = x => escapeHTML(String(x || '').replace('.SR', ''));
-  const list = (a, f) => a.slice(0, 4).map(f).join(', ') + (a.length > 4 ? ' …' : '');
-  const parts = [];
-  if (S.keep.length) parts.push(`<span style="color:var(--green)">✅ ${S.keep.length} keep</span>`);
-  if (S.sell.length) parts.push(`<span style="color:var(--amb)">⚠ ${S.sell.length} sell signal${S.sell.length > 1 ? 's' : ''} (${list(S.sell, s => tk(s.ticker))})</span>`);
-  if (S.buys.length) parts.push(`🛒 ${S.buys.length} suggested buy${S.buys.length > 1 ? 's' : ''} (${list(S.buys, r => tk(r.tk))})`);
-  if (S.cashSlots) parts.push(`<span style="color:var(--amb)">⏳ ${S.cashSlots} slot${S.cashSlots > 1 ? 's' : ''} wait in cash for an uptrend</span>`);
-  try { if (_pv3AllocHasTargets()) { const o = _pv3AllocState().band.outside.filter(r => Math.abs(r.trade) > 0); if (o.length) parts.push(`<span style="color:var(--amb)">⚖ rebalance: ${list(o, r => (r.trade > 0 ? 'buy ' : 'sell ') + escapeHTML(_ALLOC_LBL(r.k)) + ' ≈ ' + _allocF0(Math.abs(r.trade)))}</span>`); } } catch (e) {}
-  if (!parts.length) return '';
-  return `<div id="pv3-today" class="mi" role="button" tabindex="0" style="padding:9px 12px;margin-bottom:12px;border-left:3px solid var(--blue);cursor:pointer" onclick="_pv3GoStrategy()" onkeydown="if(event.key==='Enter')_pv3GoStrategy()">
-    <div style="font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--tx);overflow-wrap:anywhere"><b style="color:var(--blue)">📋 Today</b> · ${_provisional() ? '<span style="color:var(--amb)">⏳ still loading — wait before acting</span> · ' : ''}${parts.join(' · ')} <span style="color:var(--acc);white-space:nowrap">→ Strategy card</span></div></div>`;
+  const T = 'font-family:var(--mono);font-size:10.5px;line-height:1.5', tk = x => escapeHTML(String(x || '').replace('.SR', '')), F = v => Math.round(v).toLocaleString('en-US');
+  const mv = Object.fromEntries(_pv3StratHoldings().map(h => [h.id, h.mv]));
+  let A = null; try { A = _pv3AllocHasTargets() ? _pv3AllocState() : null; } catch (e) { A = null; }
+  // one slot = the stock budget ÷ the card's positions (with an allocation target), else the average size of the stocks held now
+  const inCard = S.stocks.filter(x => mv[x.id] > 0), slot = A && A.eff.stocks > 0 && A.total > 0 ? A.eff.stocks / 100 * A.total / S.cfg.slots : inCard.length ? inCard.reduce((t, x) => t + mv[x.id], 0) / inCard.length : null;
+  const L = [], row = (icon, txt, amt, sub) => L.push(`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--b1)"><span>${icon}</span><div style="flex:1;min-width:0;${T};color:var(--tx)">${txt}${sub ? `<div style="font-size:9.5px;color:var(--tx3)">${sub}</div>` : ''}</div>${amt ? `<div style="${T};text-align:right;white-space:nowrap;color:var(--tx2)">${amt}</div>` : ''}</div>`);
+  const nameOf = (t, n) => `<b>${tk(t)}</b>${n ? ' ' + escapeHTML(String(n).split(' ').slice(0, 4).join(' ')) : ''}`, warn = d => { let o = null; try { o = d && _oneOffEarnings(d); } catch (e) {} return o ? `<span style="color:var(--red)">⚠ check the earnings first: ${escapeHTML(o.short)}</span>` : ''; };
+  for (const s of S.sell) row('🔴', `Sell ${nameOf(s.ticker, s.name)}`, mv[s.id] > 0 ? `≈ ${F(mv[s.id])} SAR` : '', escapeHTML(_stratLabel(s, S.cfg)).replace(/^⚠ Sell signal — /, ''));
+  for (const b of S.free > 0 ? S.buys : []) row('🟢', `Buy ${nameOf(b.tk, b.d && b.d.name)}`, slot ? `≈ ${F(slot)} SAR` : 'one slot', [`rank #${b.rank}, score ${b.c}`, warn(b.d)].filter(Boolean).join(' · '));
+  if (S.cashSlots) row('⏳', `Keep ${S.cashSlots} slot${S.cashSlots > 1 ? 's' : ''} in cash`, slot ? `≈ ${F(slot * S.cashSlots)} SAR` : '', 'no other top stock is in an uptrend yet');
+  if (A) for (const r of A.band.outside.filter(x => Math.abs(x.trade) > 0 && x.k !== 'stocks')) row('⚖', `${r.trade > 0 ? 'Add to' : 'Reduce'} ${escapeHTML(_ALLOC_LBL(r.k))}`, `≈ ${F(Math.abs(r.trade))} SAR`, `now ${r.pct.toFixed(1)}%, target ${r.target}%`);
+  if (!S.sell.length && !(S.free > 0 && S.buys.length)) row('✅', 'No stock to sell or buy', '', S.keep.length ? `keep your ${S.keep.length} stock${S.keep.length > 1 ? 's' : ''}` : '');
+  const R = _monthReview(_pv3LocalISO()), when = R.now ? `<b style="color:var(--green)">Time for the monthly review</b>` : `Next review: <b>${R.next}</b> <span style="color:var(--tx3)">— the list can still change until then</span>`;
+  return `<div id="pv3-today" class="mi" style="padding:10px 12px;margin-bottom:12px;border-left:3px solid var(--blue)">
+    <div style="${T};margin-bottom:5px;color:var(--tx2)"><b style="color:var(--blue)">📅 This month</b> · ${when}</div>
+    ${_provisional() ? `<div style="${T};color:var(--amb);margin-bottom:4px">⏳ Still loading — wait before acting</div>` : ''}${L.join('')}
+    <div style="${T};border-top:1px solid var(--b1);padding-top:6px;color:var(--acc);cursor:pointer" role="button" tabindex="0" onclick="_pv3GoStrategy()" onkeydown="if(event.key==='Enter')_pv3GoStrategy()">Why? See the 📋 Strategy card ›</div></div>`;
 }
 function _pv3GoStrategy() {
   try { if (document.getElementById('pv3-pane-radar')) _ptabShow('pv3', 'radar'); else showPortfolioPanel('radar'); } catch (e) {}
@@ -7260,6 +7276,105 @@ function _pv3RedrawOpenAsset() {
   _portV3AssetDetail(aid);
   const sc2 = document.querySelector('#portv3-asset-modal .mbody'); if (sc2) sc2.scrollTop = top;
   return true;
+}
+
+// ── YOU vs THE RULE (owner 2026-12-22) ──
+// Time-weighted return of a set of holdings over given trading days, from the ledger: units × that day's close, plus dividends on their
+// ex-date, after fees; money added or taken out does not count as gain or loss. Pure: everything comes in through o.
+//   assets [[id, asset]] · days ['YYYY-MM-DD' …] (first = starting values at that close)
+//   o.px(a, iso) → price in SAR on that day's share basis (last known close) · o.divs(a) → [[iso, SAR per share on the day's basis]]
+// → { ret, v0, v1, gain: { id: SAR }, held } or null without at least two days or any holding
+function _pv3StockTWR(assets, days, o) {
+  if (!Array.isArray(days) || days.length < 2) return null;
+  let g = 1, v0 = null, v1 = 0, any = false; const gain = {}, held = new Set();
+  const dv = new Map(assets.map(([id, a]) => [id, o.divs(a) || []]));
+  for (let i = 1; i < days.length; i++) {
+    const p = days[i - 1], c = days[i]; let A = 0, B = 0, out = 0;
+    for (const [id, a] of assets) {
+      const q0 = _portV3SharesAt(a, p), q1 = _portV3SharesAt(a, c), p0 = q0 > 0 ? o.px(a, p) : 0, p1 = q1 > 0 ? o.px(a, c) : 0;
+      if ((q0 > 0 && !(p0 > 0)) || (q1 > 0 && !(p1 > 0))) continue;   // no price that day → left out of the day
+      let buy = 0, sell = 0, div = 0;
+      for (const h of a.history || []) {
+        if (!h.d || h.d <= p || h.d > c || !(h.u > 0)) continue;
+        if (h.t === 'buy' || h.t === 'reinvest') buy += h.u * (+h.price || 0) + (+h.fee || 0); else if (h.t === 'sell') sell += h.u * (+h.price || 0) - (+h.fee || 0);
+      }
+      if (q0 > 0) for (const [d, x] of dv.get(id)) if (d > p && d <= c) div += x * q0;
+      const a0 = q0 * p0, a1 = q1 * p1;
+      if (a0 > 0 || buy > 0) { any = true; held.add(id); }
+      A += a0; B += buy; out += a1 + sell + div; gain[id] = (gain[id] || 0) + a1 + sell + div - a0 - buy;
+      if (i === days.length - 1) v1 += a1;
+    }
+    if (v0 == null) v0 = A;
+    if (A + B > 0) g *= out / (A + B);
+  }
+  return any ? { ret: g - 1, v0, v1, gain, held: held.size } : null;
+}
+// The owner's Saudi stocks (Main Market only when the card is) against the live record's rule and TASI + dividends, over the record's days.
+function _pv3VsRule() {
+  const P = _paperState && _paperState.data; if (!P || !portfolioV3 || !portfolioV3.assets) return null;
+  const cfg = _stratCfg(), id = cfg.trend === 'entryCloud' && P.tracks.mainCloud ? 'mainCloud' : cfg.mainOnly ? 'main' : 'all';
+  const st = _paperStats(P, id); if (!st) return null;
+  const days = P.tracks[id].nav.map(x => x[0]), assets = Object.entries(portfolioV3.assets).filter(([, a]) => a && a.type === 'tasi' && a.ticker && !(cfg.mainOnly && /^9\d{3}\.SR$/i.test(a.ticker)));
+  const memo = new Map();
+  const info = a => { let m = memo.get(a); if (!m) { const d = allData.find(x => x.ticker === a.ticker), cl = d ? _btCleanFor(d) : null, sp = _pv3SplitsFor(a), list = [];
+    if (cl) for (let i = 0; i < cl.ts.length; i++) if (cl.c[i] > 0) { const t = cl.ts[i] < 1e12 ? cl.ts[i] * 1000 : cl.ts[i]; list.push([new Date(t + 3 * 36e5).toISOString().slice(0, 10), cl.c[i]]); }
+    const next = iso => new Date(Date.parse(iso) + 864e5).toISOString().slice(0, 10);
+    m = { px: iso => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k][0] <= iso) lo = k + 1; else hi = k; } return lo ? list[lo - 1][1] * _pv3SplitFactor(sp, next(iso)) : null; },
+      divs: _pv3DivEvents(a.ticker).map(e => { const iso = new Date(Number(e[0]) < 1e12 ? Number(e[0]) * 1000 : Number(e[0])).toISOString().slice(0, 10); return [iso, Number(e[1]) * _pv3SplitFactor(sp, iso)]; }) }; memo.set(a, m); } return m; };
+  const me = _pv3StockTWR(assets, days, { px: (a, iso) => info(a).px(iso), divs: a => info(a).divs }); if (!me) return { id, st, me: null, start: days[0] };
+  const inRule = new Set(Object.keys(P.tracks[id].pos || {})), names = Object.fromEntries(assets.map(([k, a]) => [k, a])), open = assets.filter(([, a]) => (a.holding && a.holding.qty) > 1e-9);
+  const rank = Object.entries(me.gain).filter(([, v]) => Math.abs(v) >= 1).sort((x, y) => y[1] - x[1]);
+  return { id, st, me, start: days[0], best: rank.length && rank[0][1] > 0 ? [names[rank[0][0]], rank[0][1]] : null, worst: rank.length && rank[rank.length - 1][1] < 0 ? [names[rank[rank.length - 1][0]], rank[rank.length - 1][1]] : null,
+    nOpen: open.length, nOut: open.filter(([, a]) => !inRule.has(a.ticker)).length };
+}
+function _pv3VsRuleHTML() {
+  if (!_paperState.loaded) { if (!_paperState.loading) setTimeout(() => _paperLoad(), 0); return '<div id="pv3-vsrule"></div>'; }
+  let r = null; try { r = _pv3VsRule(); } catch (e) { console.warn('[VsRule]', e); } if (!r) return '<div id="pv3-vsrule"></div>';
+  const TS = 'font-family:var(--mono);font-size:10px;line-height:1.55', col = x => x == null ? 'var(--tx3)' : x >= 0 ? 'var(--green)' : 'var(--red)', tk = a => escapeHTML(String(a.ticker || a.name || '').replace('.SR', '')), sar = v => (v >= 0 ? '+' : '−') + Math.round(Math.abs(v)).toLocaleString('en-US') + ' SAR';
+  const box = (l, v) => `<div class="mi"><div class="mil">${l}</div><div class="miv" style="font-size:14px;font-weight:700;color:${col(v)}">${v == null ? '—' : _atPct(v, 1)}</div></div>`;
+  const gap = r.me ? r.me.ret - r.st.ret : null;
+  return `<div id="pv3-vsrule" class="mi" style="padding:10px;margin-bottom:12px;border-left:3px solid var(--blue)">
+    <span class="mil" style="margin:0;color:var(--blue)">🪞 You vs the rule</span> <span style="${TS};color:var(--tx3)">since ${escapeHTML(r.start)}</span>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0">${box('Your Saudi stocks', r.me ? r.me.ret : null)}${box('The rule', r.st.ret)}${box('TASI + dividends', r.st.tasiTR)}</div>
+    <div style="${TS};color:var(--tx)">${gap == null ? 'You held no Saudi stocks in this period.' : Math.abs(gap) < 0.0005 ? 'You and the rule are level.' : `You are <b style="color:${col(gap)}">${(Math.abs(gap) * 100).toFixed(1)} points ${gap > 0 ? 'ahead of' : 'behind'}</b> the rule.`}${r.best || r.worst ? ` ${r.best ? `Helped most: <b>${tk(r.best[0])}</b> ${sar(r.best[1])}.` : ''}${r.worst ? ` Hurt most: <b>${tk(r.worst[0])}</b> ${sar(r.worst[1])}.` : ''}` : ''}${r.nOpen ? ` ${r.nOut === 0 ? 'All' : r.nOpen - r.nOut} of your ${r.nOpen} stocks ${r.nOpen - r.nOut === 1 ? 'is' : 'are'} also in the rule's portfolio.` : ''}</div>
+    <div class="xn" style="${TS};color:var(--tx3);margin-top:3px">${r.st.days < 180 ? 'Too early to judge: over a few weeks this is mostly luck. Look again after 6–12 months. ' : ''}Your stocks: price and dividends after your fees, without the money waiting in cash. The rule includes its waiting cash${r.id === 'main' ? ' (Main Market)' : r.id === 'mainCloud' ? ' (Main Market + cloud)' : ''}. Worked out on this phone only.</div></div>`;
+}
+
+// ── BONUS SHARES THAT WERE NEVER ENTERED (owner 2026-12-22) ──
+// A stock held over a bonus issue / split whose units did not go up: its value, gain and dividends are too low from then on.
+// → [{ d, r, had, add }] (add = whole new shares expected). No warning when units were added around that date (free shares, or a row with
+// about the expected number), when the holding was entered on today's units (_pv3SplitsFor → []), or after "Not needed".
+function _pv3MissingBonus(a) {
+  const out = []; if (!a || a.type !== 'tasi') return out;
+  const skip = new Set(Array.isArray(a.bonusSkip) ? a.bonusSkip : []), sh = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  for (const s of _pv3SplitsFor(a)) {
+    if (!(s.r > 1.01) || skip.has(s.d)) continue;
+    const had = _portV3SharesAt(a, sh(s.d, -1)); if (!(had > 0)) continue;
+    const want = had * (s.r - 1), add = Math.floor(want + 1e-6); if (add < 1) continue;
+    const rows = (a.history || []).filter(h => h.t === 'buy' && h.u > 0 && h.d >= sh(s.d, -10) && h.d <= sh(s.d, 120));
+    const px = rows.filter(h => h.price > 0.05).map(h => h.price), ref = Math.max(0, ...(a.history || []).filter(h => h.price > 0.05 && h.d < s.d).map(h => h.price), ...px);
+    const free = rows.filter(h => !(h.price > 0.25 * ref)).reduce((t, h) => t + h.u, 0);
+    if (free >= 0.8 * add || rows.some(h => Math.abs(h.u - want) <= Math.max(1, 0.02 * want))) continue;
+    out.push({ d: s.d, r: s.r, had, add });
+  }
+  return out;
+}
+function _pv3RatioTxt(r) { for (let n = 1; n <= 20; n++) { const k = r * n; if (Math.abs(k - Math.round(k)) < 0.004 * n) return `${Math.round(k)} for ${n}`; } return '×' + r.toFixed(3); }
+function _pv3BonusHTML() {
+  const L = []; try { for (const [id, a] of Object.entries(portfolioV3?.assets || {})) if ((a.holding && a.holding.qty) > 1e-9) for (const m of _pv3MissingBonus(a)) L.push({ id, a, m }); } catch (e) { return ''; }
+  return L.map(({ id, a, m }) => `<div class="mi" style="padding:9px 11px;margin-bottom:10px;border-left:3px solid var(--amb);font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--tx2)">🎁 <b>${escapeHTML(a.name || a.ticker)}</b> gave bonus shares on ${m.d} (${_pv3RatioTxt(m.r)}), but your units did not go up. You had ${m.had.toLocaleString('en-US')}, so you should have received about <b>${m.add.toLocaleString('en-US')} free shares</b>. Until they are entered, its value here is too low.
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button onclick="_pv3AddBonus(${_jsArg(id)},${_jsArg(m.d)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Add ${m.add.toLocaleString('en-US')} free shares</button>
+    <button onclick="_pv3SkipBonus(${_jsArg(id)},${_jsArg(m.d)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Not needed</button></div></div>`).join('');
+}
+function _pv3AddBonus(id, d) {
+  const a = portfolioV3?.assets?.[id], m = a && _pv3MissingBonus(a).find(x => x.d === d); if (!m) return;
+  if (!confirm(`Add ${m.add} free shares of ${a.name || a.ticker} on ${m.d}?\n\nCheck the number in your broker's statement: fractions are usually paid in cash. You can delete the row later in the holding's history.`)) return;
+  a.history = a.history || []; a.history.push({ id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d: m.d, t: 'buy', u: m.add, price: 0, note: `Bonus shares ${_pv3RatioTxt(m.r)}` });
+  _portV3PersistLS(); _portV3Render(); showToast(`✓ Added ${m.add} bonus shares`);
+}
+function _pv3SkipBonus(id, d) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return;
+  _pv3SetField(a, 'bonusSkip', [...new Set([...(Array.isArray(a.bonusSkip) ? a.bonusSkip : []), d])]); _portV3PersistLS(); _portV3Render();
 }
 
 // ── Bonus issues / splits and dividends per share ──
@@ -10109,6 +10224,7 @@ function renderPortfolioV3HTML() {
   const paneLbl = t => `<div class="mil" style="margin:0 0 6px;letter-spacing:.06em">${t}</div>`;
 
   // ── OVERVIEW: one "what to do today" line from the 📋 Strategy card, then value & return summary cards ──
+  try { P.overview += _pv3BonusHTML(); } catch (e) {}
   try { P.overview += _pv3TodayHTML(); } catch (e) {}
   P.overview += cardsGrid(`
     <div class="mi"><div class="mil">Total Value</div><div class="miv" style="font-size:13px;font-weight:700">${totalMV>=1e6?(totalMV/1e6).toFixed(2)+'M':Math.round(totalMV).toLocaleString('en-US')} SAR</div></div>
@@ -10135,6 +10251,7 @@ function renderPortfolioV3HTML() {
     <div class="mi"><div class="mil" data-tip="Beta = how much your portfolio tends to move when TASI moves. 1.0 = moves with the market; 0.7 = about 70% of the market's swings; above 1 = amplifies them. Correlation (0 to 1) shows how closely the two move together — low correlation makes beta less meaningful.">Beta (vs TASI)</div><div class="miv" style="color:var(--tx2)">${vs.beta.toFixed(2)}<br><span style="font-size:9px;color:var(--tx3)">corr ${vs.corr!=null?vs.corr.toFixed(2):'—'}</span></div></div>
     <div class="mi"><div class="mil" data-tip="Tracking error = how far your monthly returns stray from TASI incl. dividends, as an annual % (standard deviation of the monthly difference × √12). Low (under ~4%) = index-like; high = very different from the index. Information ratio (IR) = your average yearly lead over TASI ÷ tracking error: how consistently you beat it. Above 0.5 is good, above 1 is rare.">Tracking Error</div><div class="miv" style="color:var(--tx2)">${(vs.te*100).toFixed(1)}%/yr<br><span style="font-size:9px;color:${vs.ir==null?'var(--tx3)':vs.ir>=0?'var(--green)':'var(--red)'}">IR ${vs.ir!=null?vs.ir.toFixed(2):'—'}</span></div></div>
     ${vs.upCap!=null||vs.downCap!=null?`<div class="mi"><div class="mil" data-tip="Up capture = how much of TASI's gains you caught in the months TASI rose (100% = all of them). Down capture = how much of its losses you took in the months it fell — lower is better. Ideal: up above 100%, down below 100%.">Up / Down Capture</div><div class="miv" style="color:var(--tx2);font-size:11px">${vs.upCap!=null?(vs.upCap*100).toFixed(0)+'%':'—'} / ${vs.downCap!=null?(vs.downCap*100).toFixed(0)+'%':'—'}</div></div>`:''}`}`);
+  try { P.perf += _pv3VsRuleHTML(); } catch (e) { console.warn('[VsRule]', e); }
   if (perfCards) P.perf += paneLbl('Risk &amp; vs TASI') + perfCards;
   P.perf += `<div class="xn" style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin:${perfCards ? '-8px' : '0'} 0 10px;line-height:1.5">Chart dashed line = cash invested excluding reinvested dividends.${vs.noIndex ? '' : ` <b>Benchmark</b> = TASI + ${tasiDy}%/yr dividends reinvested (${vs.yieldInfo.fallback ? 'long-run average — live yields unavailable' : 'cap-weighted trailing yield of all ' + vs.yieldInfo.n + ' listed stocks' + (vs.yieldInfo.clamped ? ', capped to 2–6% from ' + (vs.yieldInfo.raw*100).toFixed(1) + '%' : '')}), because TASI itself is a price index.${!vs.insufficient ? ` Compared over ${vs.n} months${vs.stale ? ' (' + vs.stale + ' skipped — under 80% of the value had a price that month)' : ''}.` : ''}${!vs.insufficient && vs.priceOnly ? ` Price-only TASI: ${(vs.priceOnly.bAnn*100).toFixed(1)}%/yr, alpha ${vs.priceOnly.alpha>=0?'+':''}${(vs.priceOnly.alpha*100).toFixed(1)}%.` : ''}`}</div>`;
 
@@ -15299,7 +15416,36 @@ function _trendPctRefresh(list) {
 function prevPage(){if(curPage>1){curPage--;renderTable();}}
 function nextPage(){if(curPage*PG<filtData.length){curPage++;renderTable();}}
 
+// ── LAST FINAL LIST AT ONCE (owner 2026-12-22) ──
+// On slow mobile data the first ~20 seconds showed a list scored on built-in estimates. Now the first page of the table as it looked when it
+// was last final is kept on this device and shown until the new scores are final. Same filters, sorting, columns, weights and app version
+// only (else the normal, greyed-out list); a changed filter or search leaves this view at once.
+const _INST_KEY = 'tasi_last_list';
+var _inst = undefined, _instSaveT = null;
+function _instState() {
+  const v = id => (document.getElementById(id) || {}).value || '';
+  return JSON.stringify([typeof window._APP_V === 'string' ? window._APP_V : '', activeMarket, activeSector, sortKey, sortAsc, curPage, watchlistFilterOn, v('search'), v('vs'), v('sigs'), v('guru-sel'), [..._tblHidden].sort(), SCORE_WEIGHTS]);
+}
+function _instGet() {
+  if (_inst !== undefined) return _inst;
+  _inst = null;
+  try { const o = JSON.parse(localStorage.getItem(_INST_KEY) || 'null'); if (o && o.html && o.t && Date.now() - o.t < 10 * 864e5) _inst = o; } catch (e) {}
+  return _inst;
+}
+function _instOn() { return !!(_provisional() && _instGet() && _inst.key === _instState()); }
+function _instSave() {
+  clearTimeout(_instSaveT);
+  _instSaveT = setTimeout(() => { try {
+    if (_provisional() || curPage !== 1) return;
+    const tb = document.getElementById('tbody'), key = _instState(); if (!tb || JSON.parse(key)[7]) return;   // never a search result
+    const html = tb.innerHTML.replace(/onclick="openModal\((\d+)\)"/g, (m, i) => { const d = (window._fd || [])[+i]; return d ? `onclick="openModalByTicker('${String(d.ticker).replace(/[^A-Za-z0-9.^-]/g, '')}')"` : ''; }).replace(/ onmouseenter="gdPrefetch\(\d+\)"/g, '');
+    localStorage.setItem(_INST_KEY, JSON.stringify({ t: Date.now(), key, html }));
+  } catch (e) { try { localStorage.removeItem(_INST_KEY); } catch (x) {} } }, 2500);
+}
 function renderTable(){
+  if (_instOn()) { const tb = document.getElementById('tbody'); if (tb && tb.dataset.inst !== String(_inst.t)) { tb.innerHTML = _inst.html; tb.dataset.inst = String(_inst.t); } window._fd = filtData; try { updatePager(); } catch (e) {} _provPaint(); return; }
+  { const tb = document.getElementById('tbody'); if (tb && tb.dataset.inst) delete tb.dataset.inst; }
+  _instSave();
   const start=(curPage-1)*PG;
   const page=filtData.slice(start,start+PG);
   const tb=document.getElementById("tbody");
@@ -15661,7 +15807,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        <div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value over the last 3 months = ${L.src==='adv'?'Σ close × volume of the last 63 sessions ÷ 63 (daily price &amp; volume history)':'3-month average volume × price'}. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        ${_provisional() ? '<div id="m-prov" style="font-family:var(--mono);font-size:10px;color:var(--amb)">⏳ Still loading — this score is not final yet</div>' : ''}<div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} · Signal: <span class="badge ${sig.cls}">${sig.label}</span>${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value over the last 3 months = ${L.src==='adv'?'Σ close × volume of the last 63 sessions ÷ 63 (daily price &amp; volume history)':'3-month average volume × price'}. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()} &nbsp;<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span> ·${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -21203,9 +21349,19 @@ function _provisional() {
 function _loadStep(k, v) {
   if (!_loadSt || _loadSt[k] === v) return;
   _loadSt[k] = v;
-  const m = _provisional(), el = document.getElementById('score-settling');
-  if (el) { el.hidden = !m; if (m) el.textContent = `⏳ ${m} — scores, ranks and signals are provisional. Wait for this line to disappear before acting on them.`; }
-  try { document.body.classList.toggle('prov', !!m); } catch (e) {}
+  const was = _provOn; _provPaint();
+  if (was && !_provOn) {   // the last list gives way to the new, final one; a stock opened meanwhile is drawn again
+    try { scheduleRender(); } catch (e) {}
+    try { const d = document.getElementById('m-prov') ? _modalStock() : null; if (d && document.querySelector('#tab-overview.active')) setTimeout(() => openModalByTicker(d.ticker), 300); else if (d) document.getElementById('m-prov').remove(); } catch (e) {}
+  }
+}
+var _provOn = true;
+function _provPaint() {
+  const m = _provisional(), el = document.getElementById('score-settling'); let inst = false; try { inst = !!m && _instOn(); } catch (e) {}
+  _provOn = !!m;
+  if (el) { el.hidden = !m; if (m) el.textContent = inst ? `⏳ Your last scores, from ${new Date(_inst.t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. New ones are loading — they replace this list by themselves.`
+    : `⏳ ${m} — scores, ranks and signals are provisional. Wait for this line to disappear before acting on them.`; }
+  try { document.body.classList.toggle('prov', !!m && !inst); } catch (e) {}
 }
 function _scoreSettling(on) { _loadStep('fv', !!on); }
 setTimeout(() => { _loadStep('prices', true); _loadStep('stmts', true); }, 90000);   // never stuck (offline, blocked files)
@@ -24527,7 +24683,11 @@ function _priceRepairNoteHTML(d, withinDays) {
 // consumer assumes); undated rows are dropped (publication date unknown). Rows are shared, not
 // copied — no scoring code mutates statement rows.
 var _btLagAddMs = 0;   // extra publication delay of the "realistic" backtest pass (_btRun opts.lagAddDays) — 0 everywhere else
-function _btFilterStmts(raw, tMs) {
+// Days on which each report was first seen by the server (data/statement_dates.json, recorded since 2026-12-22). The realistic pass uses the
+// real date where there is one, else the usual delay + a month. { 'dddd.SR': { q: { period: day }, a: { … } } }
+var _btPub = null;
+async function _btPubLoad() { if (_btPub) return _btPub; try { const r = await fetch('data/statement_dates.json', { cache: 'no-cache', signal: AbortSignal.timeout(15000) }); const j = r.ok ? await r.json() : null; _btPub = (j && j.v === 1 && j.stocks) || {}; } catch (e) { _btPub = {}; } return _btPub; }
+function _btFilterStmts(raw, tMs, tk) {
   const out = {};
   if (!raw) return out;
   // Fiscal year-end month(s) decide the publication lag of a quarter (year-end quarters come with the annual
@@ -24567,7 +24727,10 @@ function _btFilterStmts(raw, tMs) {
       splitPub.set(String(a.fiscal_date ?? a.date).slice(0, 10), _rowTime(b) + lagOf('quarterly', b));
     }
   }
-  const pubOf = (key, r) => (key === 'quarterly' && splitPub.size && splitPub.has(String(r.fiscal_date ?? r.date).slice(0, 10)))
+  const seen = _btLagAddMs > 0 && tk && _btPub && _btPub[tk] ? _btPub[tk] : null;
+  const real = (key, r) => { const d = seen && seen[key === 'annual' ? 'a' : 'q'], x = d && d[String(r.fiscal_date ?? r.date).slice(0, 10)]; return x ? Date.parse(x + 'T00:00:00Z') : null; };
+  const pubOf = (key, r) => real(key, r) ?? pubRule(key, r);
+  const pubRule = (key, r) => (key === 'quarterly' && splitPub.size && splitPub.has(String(r.fiscal_date ?? r.date).slice(0, 10)))
     ? splitPub.get(String(r.fiscal_date ?? r.date).slice(0, 10)) : _rowTime(r) + lagOf(key, r);
   for (const key of ['annual', 'quarterly']) {
     const src = raw[key]; if (!src) continue;
@@ -24638,7 +24801,7 @@ function _btStockAt(d, tMs, ctx) {
     }
   }
   const sfTl = ctx.sfTl !== undefined ? ctx.sfTl : _shareFactorTimeline(raw.quarterly && raw.quarterly.bs, raw.annual && raw.annual.bs, splits);
-  const stm = _btFilterStmts(raw, tMs);
+  const stm = _btFilterStmts(raw, tMs, d.ticker);
   let mktCap = null, shares = null;
   if (d.mktCap > 0 && pNow > 0) { mktCap = d.mktCap * price / pNow * _shareFactorAt(sfTl, tMs); shares = mktCap / price; }
   else {
@@ -24743,7 +24906,7 @@ function _btValueAt(d, tMs, ctx) {
   const pNow = d.price > 0 ? d.price : d.closes[d.closes.length - 1];
   if (!(d.mktCap > 0) || !(pNow > 0)) return null;
   const cap = d.mktCap * d.closes[i] / pNow * _shareFactorAt(ctx.sfTl || null, tMs);
-  const stm = _btFilterStmts(d.rawTwelveData, tMs);
+  const stm = _btFilterStmts(d.rawTwelveData, tMs, d.ticker);
   const key = ['annual', 'quarterly'].map(k => ['is', 'bs', 'cf'].map(s => ((stm[k] && stm[k][s]) || []).length).join('.')).join('|');
   let e = ctx.cache ? ctx.cache.get(key) : undefined;
   if (e === undefined) {
@@ -25396,7 +25559,7 @@ async function _btRun(opts, onProgress) {
   _btRun._busy = true;
   try {
     _btLagAddMs = (opts && opts.lagAddDays > 0 ? opts.lagAddDays : 0) * _BT_DAY;
-    if (opts && opts.realOnly) return await _btRunInner(opts, onProgress);   // "statements a month later" pass — only its own figures
+    if (opts && opts.realOnly) { await _btPubLoad(); return await _btRunInner(opts, onProgress); }   // "statements a month later" pass — only its own figures
     const r = await _btRunInner(opts || {}, onProgress);
     // Gold / bitcoin radar-model backtest (public snapshot prices) → additive field `assets`
     try { if (onProgress) onProgress(1, 'Gold & bitcoin timing models…'); } catch (e) {}
@@ -25456,7 +25619,7 @@ async function _btRunInner(opts, onProgress) {
   let j0 = -1, cov0 = null;
   for (let j = 0; j < ME.length; j++) {
     const t = tOf(ME[j]); let n = 0, e = 0;
-    for (const b of bases) { if (_btTradable(b.d, t) < 0) continue; n++; if (_btHasEarnings(_btFilterStmts(b.d.rawTwelveData, t))) e++; }
+    for (const b of bases) { if (_btTradable(b.d, t) < 0) continue; n++; if (_btHasEarnings(_btFilterStmts(b.d.rawTwelveData, t, b.d.ticker))) e++; }
     if (n >= 30 && e / n >= o.minCoverage) { j0 = j; cov0 = e / n; break; }
   }
   if (j0 < 0) throw new Error('No month-end has enough point-in-time fundamentals (statements snapshot missing?)');
@@ -27277,6 +27440,7 @@ function _paperRefreshViews() {
   const el = document.getElementById('bt-live');
   if (el) { el.innerHTML = _paperLiveInner(); _paperDrawChart(); }
   try { if (document.getElementById('pv3-strategy') && typeof _pv3StrategyRefresh === 'function') _pv3StrategyRefresh(); } catch (e) {}
+  try { const v = document.getElementById('pv3-vsrule'); if (v) v.outerHTML = _pv3VsRuleHTML(); } catch (e) {}
 }
 const _paperDay = s => Date.parse(s + 'T00:00:00Z');
 // Headline numbers of one track (pure): value, return, days, annualised (≥ 91 days only), max drawdown,

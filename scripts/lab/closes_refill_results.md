@@ -11,4 +11,5 @@ Live effect would be small: 25 Combined scores by a point, one signal change, sa
 
 Read this honestly: the refilled prices are the more COMPLETE data, so the published later-half figure (4.9 %) is flattered by which days
 happen to be missing. It is the same size as the SEC correction the same day (2.2 pts): a 10-stock rule on 57 months cannot be measured
-to better than about ± 2 points a year. Switch: `CLOSES_REFILL=1` in the market-data job. Owner decision open.
+to better than about ± 2 points a year. 
+**Owner decision 2026-12-22: switched ON** — the more complete data is the more honest measure. `CLOSES_REFILL=0` switches it off.

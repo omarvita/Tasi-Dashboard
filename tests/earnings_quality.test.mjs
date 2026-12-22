@@ -15,10 +15,10 @@ let pass = 0, fail = 0; const eq = (a, b, m) => { if (JSON.stringify(a) === JSON
 const el = { hidden: false, textContent: '' }, cls = new Set();
 const ctx = { console, window: {}, document: { getElementById: () => el, body: { classList: { toggle: (c, on) => on ? cls.add(c) : cls.delete(c) } } } };
 vm.createContext(ctx);
-vm.runInContext([line(/^const _NONOP_MAX = [^\n]+$/m), line(/^const _oneOffMemo = [^\n]+$/m), line(/^const _stmtMetricsMemo = [^\n]+$/m), line(/^var _loadSt = [^\n]+$/m), line(/^const _RADAR_TIE = [^\n]+$/m),
+vm.runInContext([line(/^const _NONOP_MAX = [^\n]+$/m), line(/^const _oneOffMemo = [^\n]+$/m), line(/^const _stmtMetricsMemo = [^\n]+$/m), line(/^var _loadSt = [^\n]+$/m), 'var _provOn = true; function _instOn() { return false; } function scheduleRender() {}', line(/^const _RADAR_TIE = [^\n]+$/m),
   'var __card = null; function _pv3StrategyState() { return __card; }',
   ...['_num', '_rowTime', '_yearsBetween', '_median', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_newestBS', '_semiStyle', '_ttmCommonNI', 'deriveMetricsFromStatements', '_stmtMetricsFor', '_oneOffEarnings',
-    '_radarNoTiming', '_pv3RadarRank', '_provisional', '_loadStep', '_scoreSettling', '_btP', '_btRealOf', '_btCrash', '_btRealTxt'].map(grab)].join('\n'), ctx);
+    '_radarNoTiming', '_pv3RadarRank', '_provisional', '_provPaint', '_loadStep', '_scoreSettling', '_btP', '_btRealOf', '_btCrash', '_btRealTxt'].map(grab)].join('\n'), ctx);
 const G = n => vm.runInContext(n, ctx);
 
 // ── SEC: Yahoo's common net income in some quarters only, larger deduction than the profit in weak quarters (figures of 2026-12-22) ──

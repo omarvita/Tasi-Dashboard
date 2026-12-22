@@ -89,10 +89,10 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing rules.
+  Conservative), rebuilt single Fundamentals lists, gold timing rules, equal weights and a searched split (weights2, on the completed data).
 
 ## Owner decisions
-Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
+Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
 are; no price backfill for the 45 discovered stocks. Statements weekly. Wants fewer tabs, short text, automatic everything. Data
 encryption is built but NOT switched on; a native Android app is a possible later step (plan in HISTORY.md).
 
@@ -142,7 +142,7 @@ Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op
   says listings join by themselves) — log status + rows, fallback, warning after 3 days.
 - [x] (`now.chg`: TradingView only after an observed change) C2 SAMA repo shown as a cut to 4.50 % (TradingView value stamped with the fetch day) while BIS shows a hike to 4.75 % on 2026-12-10
   (`_repoNow` ~22294) — display only.
-- [x] (built (`fillClosesFromOhlcv`) but FAILED its pre-registered test → off, `CLOSES_REFILL=1`; OWNER DECISION open, scripts/lab/closes_refill_results.md) C3 ~3.5 % of real trading days missing from snapshot closes (Yahoo drops single-stock days, merge discards) — refill from data/ohlcv
+- [x] (`fillClosesFromOhlcv` in the market job; failed its test but switched ON by the owner 2026-12-22 (more complete data); `CLOSES_REFILL=0` = off) C3 ~3.5 % of real trading days missing from snapshot closes (Yahoo drops single-stock days, merge discards) — refill from data/ohlcv
   (would move price-based scores slightly).
 - [x] (`top` = settled trading day; suspended = v 0 and av 0 → `delisted`) C4 OHLCV top-up marks illiquid stocks done before the close → 1–2 days behind (ohlcv.mjs ~213/379; 9626 9634 9604); suspended stocks
   never flagged (2210 since 2026-04-29, 9616 since 2025-09-30 — still scored and ranked) — use zero volume.
@@ -174,4 +174,8 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
 - 2026-12-22 v20261222c Batch C (data jobs). New: `scripts/lib/stmt_dates.mjs`, `tests/data_jobs.test.mjs`. All data workflows check out `ref: main`.
 - 2026-12-22 v20261222d Batch D (phone data, touch sizes, outdated content out, one rule for new money). Parity 292/292, paper byte-identical.
-  REVIEW #3 COMPLETE. Open owner items: TASI_PUSH secret (C6); refill of missing trading days (C3, failed its test but is the more complete data).
+  REVIEW #3 COMPLETE. Open owner item: TASI_PUSH secret (C6).
+- 2026-12-22 v20261222e Owner: "fill in the missing days, do all suggestions, better split if there is one". `_pv3TodayHTML` = 📅 This month,
+  `_pv3VsRule` / `_pv3StockTWR`, `_pv3MissingBonus` (asset field `bonusSkip`, additive), `_inst*` (localStorage `tasi_last_list`: last final table
+  page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
+  Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
