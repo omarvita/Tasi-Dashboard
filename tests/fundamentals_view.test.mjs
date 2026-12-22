@@ -238,7 +238,7 @@ const deep = o => JSON.parse(JSON.stringify(o));
   eq([al('overview'), al('fundamentals'), al('chart'), al('constructor'), al('toString')].map(a => a.tab + '#' + a.anchor), ['overview#null', 'fundamentals#null', 'chart#null', 'constructor#null', 'toString#null'], 'other tabs unchanged (no prototype keys)');
   const shell = extractFunction('_renderModalShell');
   const tabs = [...shell.matchAll(/<div class="tab[^"]*" id="tab-([a-z]+)"/g)].map(m => m[1]);
-  eq(tabs, ['overview', 'breakdown', 'quarterly', 'annual', 'fundamentals', 'chart', 'dcf', 'extra'], 'the stock page tabs: … Annual, Fundamentals, Chart … (no Buffett, no Guru)');
+  eq(tabs, ['overview', 'breakdown', 'quarterly', 'annual', 'fundamentals', 'chart', 'dcf'], 'the stock page tabs: … Annual, Fundamentals, Chart … (no Buffett, no Guru)');
   const sw = extractFunction('switchTab');
   ok(/const _al=_tabAlias\(tab\); tab=_al\.tab;/.test(sw) && /if\(_al\.anchor\) _tabGoTo\(_al\.anchor\);/.test(sw), 'switchTab resolves the alias first and scrolls to the section');
   ok(!/tab==="buffett"|tab==="guru"/.test(sw) && /tab==="fundamentals"[\s\S]*?body\.innerHTML=buildFundamentals\(d\);/.test(sw), 'no Buffett / Guru branches left; the Fundamentals branch renders fresh');

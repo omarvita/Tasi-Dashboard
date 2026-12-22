@@ -121,6 +121,9 @@ export function parseStockAnalysisList(html) {
     const n = /\bn:"((?:[^"\\]|\\.)*)"/.exec(obj), st = /\bsubtype:"([^"]*)"/.exec(obj);
     if (!out.has(m[1])) out.set(m[1], { name: clean(n ? n[1].replace(/\\(.)/g, '$1') : ''), subtype: st ? st[1] : '' });
   }
+  // The page's data format changes now and then (2026-12-09: HTTP 200 but no row recognised for two weeks): any mention of a stock's own
+  // address counts too — /quote/tadawul/2222, "TADAWUL/2222", tadawul:2222 … Names then come from TradingView.
+  if (out.size < MIN_ROWS) for (const x of html.matchAll(/tadawul(?:\\?\/|:|%2F|\\u002F)(\d{4})(?!\d)/gi)) if (!out.has(x[1])) out.set(x[1], { name: '', subtype: '' });
   return out;
 }
 

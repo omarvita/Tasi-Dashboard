@@ -681,6 +681,7 @@ async function updateUniverse(pageTickers) {
     let confirmed = null;
     if (tv && !(sa && sa.size >= 200)) {
       console.warn(`Stock list: StockAnalysis list page unusable — ${fetchText.last[SA_LIST_URL] || '?'}, ${saTxt ? saTxt.length : 0} bytes, ${sa ? sa.size : 0} stocks read`);
+      if (saTxt) { const k = saTxt.search(/2222/); console.log(`  sample of the page: ${JSON.stringify(k < 0 ? saTxt.slice(0, 200) : saTxt.slice(Math.max(0, k - 160), k + 160))}`); }
       const known = new Set([...pageTickers, ...Object.keys(prev?.stocks || {})]);
       confirmed = new Set();
       for (const r of newCandidates(tv, known).slice(0, 12)) {

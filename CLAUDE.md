@@ -149,16 +149,16 @@ Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op
 - [x] (all three) C5 Data jobs do not check out `ref: main` (only signals does) → stale base + failed push (6 Dec backtest, issue #4).
 - [ ] C6 OWNER ACTION: secret TASI_PUSH not set → server push inactive.
 ### D — phone data, UX, guide, notes
-- [ ] D1 ~1,850–2,140 CORS-proxy requests on the first open each day (Yahoo quotes + 10-year history for 292 stocks, redundant with the
+- [x] (v20261222d: `_snapFresh` → one TradingView request instead of the Yahoo proxy phases (~2,000 → 66 requests); no-cache + ETag; sw.js skips data/ohlcv) D1 ~1,850–2,140 CORS-proxy requests on the first open each day (Yahoo quotes + 10-year history for 292 stocks, redundant with the
   snapshot; a working proxy could overwrite cleaned closes via preferNew); 6.15 MB snapshot re-downloaded every 15 min (no ETag); OHLCV
   files cached twice (sw.js + page cache); the weekly Drive copy keeps all files in memory.
-- [ ] D2 Built-in old tables shown as facts (dividend safety/consistency from an 18-stock list; Vision 2030 35/100 outside a 28-stock list;
+- [x] (Vision 2030 table/tab, macro block and composite verdict removed; `getDivConsistency` from dividend events) D2 Built-in old tables shown as facts (dividend safety/consistency from an 18-stock list; Vision 2030 35/100 outside a 28-stock list;
   Chart tab fixed macro text "SAMA 5.5 %, TASI 10,000–12,500"); Chart tab "Technically Bullish 71" vs Technical 50 / below the 200-day.
-- [ ] D3 Deposit advice contradiction: risk dial "buy in stages" vs planner "invest promptly".
-- [ ] D4 Backtest Summary leads with an old +4.5 % strategy (the card's rule only in Lab); 73 of 107 main-screen tap targets < 32 px, 7–8 px
+- [x] (`_STAGES_TXT`) D3 Deposit advice contradiction: risk dial "buy in stages" vs planner "invest promptly".
+- [x] (done except: Radar tab still long (words)) D4 Backtest Summary leads with an old +4.5 % strategy (the card's rule only in Lab); 73 of 107 main-screen tap targets < 32 px, 7–8 px
   labels; Radar tab ~1,300 words; price alerts only fire while the app is open; guide: statements "daily", 4 non-existent stock tabs,
   "push not supported", Fair Value card weight.
-- [ ] D5 CLAUDE.md 244 KB (~60k tokens every session) → keep ~40 KB (rules, layout, current sections, last 10 entries), move the history
+- [x] (docs/dev/HISTORY.md) D5 CLAUDE.md 244 KB (~60k tokens every session) → keep ~40 KB (rules, layout, current sections, last 10 entries), move the history
   to docs/dev/; three conflicting "Tests:" lines at the top.
 ### Verified sound
 Combined ranks stocks (3 m IC 0.14, adj. t 3.9, both halves; Main top 25 +7.1 %/yr vs −6.6 % established Main, −19.0 % bottom 25);
@@ -173,3 +173,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-22 v20261222b Batch B. `_pv3SplitsFor` / `_pv3SplitFactor` (dividends + month-end marks on the share basis of the day), `_pv3GdRev` (Drive
   version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
 - 2026-12-22 v20261222c Batch C (data jobs). New: `scripts/lib/stmt_dates.mjs`, `tests/data_jobs.test.mjs`. All data workflows check out `ref: main`.
+- 2026-12-22 v20261222d Batch D (phone data, touch sizes, outdated content out, one rule for new money). Parity 292/292, paper byte-identical.
+  REVIEW #3 COMPLETE. Open owner items: TASI_PUSH secret (C6); refill of missing trading days (C3, failed its test but is the more complete data).
