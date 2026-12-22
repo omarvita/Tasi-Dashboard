@@ -332,7 +332,7 @@ const closesTo = iso => Object.fromEntries(TK.map(tk => [tk, { t: tradingDays('2
   { const dir = join(ROOT, 'data', 'ohlcv');
     if (existsSync(dir)) { const names = readdirSync(dir); eq([names.includes('index.json'), names.every(n => n === 'index.json' || n === 'TASI.json' || /^\d{4}\.json$/.test(n))], [true, true], 'data/ohlcv (written by the runner job): index.json + one <CODE>.json per stock (+ TASI.json, the index bars) only'); }
     else eq(true, true, 'data/ohlcv not created yet — the first runner job creates it'); }
-  eq(/data\/ohlcv/.test(readFileSync(join(ROOT, 'sw.js'), 'utf8')), false, 'service worker does not precache OHLCV files (fetched per stock, on demand)');
+  { const sw = readFileSync(join(ROOT, 'sw.js'), 'utf8'); eq([/const DATA = \[[^\]]*ohlcv/.test(sw), /if \(p\.includes\('\/data\/ohlcv\/'\)\) return;/.test(sw)], [false, true], 'service worker neither precaches nor stores OHLCV files (the page keeps its own copy)'); }
   // nothing that scores reads the new files
   for (const f of ['scripts/build_signals.mjs', 'scripts/run_backtest.mjs', 'scripts/lib/paper.mjs', 'scripts/lib/signals_diff.mjs'])
     eq(/ohlcv/i.test(readFileSync(join(ROOT, f), 'utf8')), false, `${f} does not read OHLCV`);

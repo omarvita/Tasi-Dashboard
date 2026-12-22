@@ -11,7 +11,7 @@
 //    a visible notification for every push). The push carries no content; the check reads the public feed as above.
 import { runAlertCheck, runPushCheck, kvSet } from './app/alerts.mjs';
 
-const CACHE = 'tasi-app-v8';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
+const CACHE = 'tasi-app-v9';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
@@ -62,6 +62,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin === self.location.origin && url.href.startsWith(BASE)) {
     const p = url.pathname;
+    if (p.includes('/data/ohlcv/')) return;   // the page keeps its own copy of the daily candles — no second one here
     if (p.endsWith('/') || /\.(html|json|webmanifest)$/i.test(p)) e.respondWith(networkFirst(req));
     else if (/\.(png|svg|mjs|js|css)$/i.test(p)) e.respondWith(cacheFirst(req, keyOf(req.url)));
     return;

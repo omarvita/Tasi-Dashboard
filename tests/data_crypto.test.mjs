@@ -192,7 +192,7 @@ for (const f of ['market_snapshot.json', 'statements_snapshot.json']) {
   fetchReply = () => ({ status: 200, body: JSON.stringify(sample) });
   lockCalls.length = 0; lsStore.clear();
   eq([await F(U, 5000), lockCalls.length, vm.runInContext('_dataEncUrls.size', ctx)], [sample, 0, 0], '_fetchDataJSON: plain JSON returned as parsed, no lock / banner activity');
-  eq(/^data\/market_snapshot\.json\?_cb=\d+$/.test(fetchLog[fetchLog.length - 1]), true, '_fetchDataJSON: cache-busted URL, as the loaders used before');
+  eq(fetchLog[fetchLog.length - 1], 'data/market_snapshot.json', '_fetchDataJSON: plain URL + no-cache → an unchanged file answers 304 instead of 6 MB (review 2026-12-22)');
   fetchReply = () => ({ status: 404, body: 'not found' });
   eq([await F(U, 5000), lockCalls.length], [null, 0], '_fetchDataJSON: 404 → null (before a job\'s first run), not a lock');
   fetchReply = () => ({ status: 200, body: JSON.stringify(env) });
