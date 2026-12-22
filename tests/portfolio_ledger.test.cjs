@@ -8,13 +8,14 @@ const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.in
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
 const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
-  '_pv3MonthEndCloses','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi',
+  '_pv3MonthEndCloses','_pv3TradeFit','_pv3SplitsFor','_pv3SplitsRun','_pv3SplitFactor','_pv3DivEvents','_pv3PuNow','_pv3LowDivs','_pv3NoAutoPrice','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi',
   '_pv3AssetMV','_portV3AssetPriceXIRR','_portV3AssetCAGR','_portV3AssetXIRR'];
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); } };
 global.portfolioV3 = null;
 global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
 global._portV3ComputeRows = () => ({ totalMV: global.__live || 0 });
 global.escapeHTML = s => String(s);
+global._pv3SplitMemo = new WeakMap();
 eval(ro + '\n' + aw + '\n' + names.map(grab).join('\n') + '\nObject.assign(global,{' + names.join(',') + ',_pv3RowOrder,_PV3_ARAMCO_TASI_W});');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -225,8 +226,17 @@ const T = { type: 'tasi', ccy: 'SAR', ticker: 'T.SR', history: [{ id: 't1', d: '
 _pv3Rebuild(T);
 const me = _pv3MonthEndCloses(T, hist1.closes, hist1.timestamps);
 ok(me && me['2025-01'] === 10.5 && me['2025-02'] === 11 && me['2025-03'] === 10, 'month-end closes = last close of each month');
-ok(_pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-06', u: 1, price: 11 }] }, hist1.closes, hist1.timestamps) === null,
-   'trade price 10% off the close (split-adjusted history / wrong ticker) → no marking');
+ok(_pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-06', u: 1, price: 11.2 }] }, hist1.closes, hist1.timestamps)['2025-02'] === 11,
+   'one trade 12% off the close (IPO allotment, rights subscription) → the stock is still marked at its closes');
+ok(_pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-06', u: 1, price: 30 }] }, hist1.closes, hist1.timestamps) === null,
+   'every trade far away from these prices (wrong ticker / unknown split) → no marking');
+{ // a 4-for-3 bonus on 2025-02-10: the closes before it are restated (÷ 4/3), the ledger holds the units of the day
+  const SP = [{ d: '2025-02-10', r: 4 / 3 }], H = mk([['2025-01-05', 7.5], ['2025-01-29', 9], ['2025-02-27', 10], ['2025-03-30', 11]]);
+  const day = _pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-05', u: 100, price: 10 }] }, H.closes, H.timestamps, SP);
+  ok(near(day['2025-01'], 12) && day['2025-02'] === 10, 'bonus issue: January at the price of that day (12), after it as quoted');
+  const now = _pv3MonthEndCloses({ history: [{ t: 'buy', d: '2025-01-05', u: 133, price: 7.5 }] }, H.closes, H.timestamps, SP);
+  ok(now['2025-01'] === 9, 'holding entered on today\'s units (its price fits the restated closes) → closes as they are');
+}
 global.allData = [{ ticker: 'T.SR', ...hist1 }];
 global.portfolioV3 = { assets: { T } }; global.__live = 0;
 ts = _portV3TimeSeries();
@@ -251,6 +261,36 @@ ok(!vsT.insufficient && vsT.n === 25, 'vs TASI: 25 aligned months (n=' + vsT.n +
 ok(near(vsT.beta, 1 / (1 + 0.035 / 12), 1e-4) && near(vsT.corr, 1, 1e-4), 'beta vs TASI TR ≈ 1 (' + vsT.beta.toFixed(4) + ')');
 ok(near(vsT.priceOnly.alpha, 0, 1e-4) && Math.abs(vsT.alpha + 0.035) < 0.003, 'alpha: price-only 0, vs total return ' + (vsT.alpha * 100).toFixed(2) + '%/yr (≈ −3.5% missed dividends)');
 delete global.allData; delete global.tasiIndex;
+
+// 19b) review 2026-12-22: dividends before a bonus issue, gold marked monthly, ETF without a server price
+{ const sec2 = iso => Date.parse(iso + 'T07:00:00Z') / 1000;
+  const cl = mk([['2024-01-02', 21.6], ['2025-04-10', 21], ['2026-04-05', 21.83], ['2026-04-06', 21.44], ['2026-08-02', 20]]);
+  const EVD = [[sec2('2025-04-14'), 0.675], [sec2('2026-04-06'), 0.4125], [sec2('2026-07-29'), 0.64]], EVS = [[sec2('2026-04-06'), 4, 3]];
+  global.allData = [{ ticker: 'B.SR', ...cl }]; global._corpEv = { 'B.SR': { d: EVD, s: EVS } }; global._corpEvVer = 1; global._divsFor = () => EVD; global._btCleanFor = () => ({ fixes: [], divs: EVD });
+  const mkB = (u, price) => { const a = { type: 'tasi', ccy: 'SAR', ticker: 'B.SR', history: [{ id: 'x', d: '2024-01-02', t: 'buy', u, price }, { id: 'y', d: '2026-04-06', t: 'buy', u: u / 3, price: 0 }], dividends: [] }; _pv3Rebuild(a); return a; };
+  const B = mkB(300, 28.8), sp = _pv3SplitsFor(B);
+  ok(sp.length === 1 && near(sp[0].r, 4 / 3), 'split of a holding entered with its real old price is used');
+  const r = _pv3AutoDivPass({ B }, { today: '2026-12-01', since: '2025-01-01', now: 5e12, events: () => EVD, splits: _pv3SplitsFor, pairs: () => [] });
+  const am = B.dividends.map(d => d.amount);
+  ok(r.n === 3 && near(am[0], 270, 1e-6) && near(am[1], 165, 1e-6), 'automatic dividends before / on the bonus day: 0.90 and 0.55 a share actually paid (' + am.join(', ') + ')');
+  ok(_pv3SplitsFor({ type: 'tasi', ticker: 'B.SR', history: [{ t: 'buy', d: '2024-01-02', u: 400, price: 21.6 }] }).length === 0, 'holding entered on today\'s units → no correction');
+  global._btCleanFor = () => ({ fixes: [{ type: 'split', d: '2026-04-06' }], divs: EVD }); global._corpEvVer = 2;
+  ok(_pv3SplitsFor(mkB(300, 28.8)).length === 0, 'a split Yahoo listed but did not apply → no correction'); global._btCleanFor = () => ({ fixes: [], divs: EVD }); global._corpEvVer = 3;
+  // old ⚡ Fill entry on the restated basis → offered for correction; a hand entry is not
+  const L = mkB(300, 28.8); L.dividends = [{ id: 'o', d: '2025-04-14', amount: 202.5, perUnit: 0.675, note: 'Auto · Yahoo (300 sh × 0.6750)' }, { id: 'h', d: '2025-04-14', amount: 202.5, note: 'mine' }];
+  const low = _pv3LowDivs(L); ok(low.length === 1 && low[0].dv.id === 'o' && near(low[0].amount, 270, 1e-6), 'old filled dividend 202.50 → 270.00 (hand entry left alone)');
+  ok(near(_pv3PuNow(L, { d: '2025-04-14' }, 0.9), 0.675), 'forward income: per share on today\'s units');
+  delete global._corpEv; delete global._corpEvVer; delete global._divsFor; delete global._btCleanFor; delete global.allData;
+  // gold
+  const d2 = new Date(), ym = k => { const x = new Date(Date.UTC(d2.getUTCFullYear(), d2.getUTCMonth() - k, 20)); return x.toISOString().slice(0, 10); };
+  const oz = v => v * 31.1034768 / 3.75;
+  global._snapshotData = { gold: { closes: [oz(300), oz(330), oz(310)], timestamps: [ym(4), ym(3), ym(2)].map(sec) }, external: { VOO: { p: 500 } } };
+  const GO = { type: 'manual', ccy: 'SAR', unit: 'gram', history: [{ id: 'g', d: ym(4), t: 'buy', u: 10, price: 306 }] }; _pv3Rebuild(GO);
+  global.portfolioV3 = { assets: { GO } }; const tg = _portV3TimeSeries();
+  ok(tg.mv.slice(0, 3).join() === '3000,3300,3100' && tg.cover[1] === 1, 'gold is valued every month at that month\'s gold price (' + tg.mv.slice(0, 3).join() + ')');
+  ok(_pv3NoAutoPrice({ type: 'yahoo', ticker: 'VUG' }) === true && _pv3NoAutoPrice({ type: 'yahoo', ticker: 'VOO' }) === false && _pv3NoAutoPrice({ type: 'tasi', ticker: 'X' }) === false, 'ETF outside the server list is recognised');
+  delete global._snapshotData;
+}
 
 // DRIP without a recorded dividend (owner Q 2026-12-01): reinvested units are NOT new cash.
 { const base = () => ({ type: 'manual', unit: 'unit', ccy: 'SAR', history: [

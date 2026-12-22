@@ -124,18 +124,18 @@ Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op
   ~450 rule variants + ~21,000 weight sets tried on the same 57 months (the 2nd half is not "unseen"); 200-day rule = moderate evidence
   (beat 399/400 random filters; monthly t 1.51), cloud weak (t 1.22). Proposed: a "realistic" backtest line, longer statement lag, honest
   wording, a ledger of rules tried, freeze the rules for 12–24 months.
-### B — portfolio data safety + code bugs
-- [ ] B1 Drive statements bulk: a failed download still marks it loaded (~8846–8852, 8897) → the next write replaces the file (250 → 1
+### B — portfolio data safety + code bugs — ALL DONE v20261222b (not done: TIPS duplicates + dead ids = D)
+- [x] B1 Drive statements bulk: a failed download still marks it loaded (~8846–8852, 8897) → the next write replaces the file (250 → 1
   stock in a fake-Drive test); a failed search counts as "no file" → duplicate file.
-- [ ] B2 Dividends after a bonus issue / split understated (auto pass ~28270, Fill All ~7188): Yahoo's amounts restated on today's share
+- [x] B2 Dividends after a bonus issue / split understated (auto pass ~28270, Fill All ~7188): Yahoo's amounts restated on today's share
   basis × historical shares (1010 4-for-3 → 25 % low).
-- [ ] B3 Gold never priced monthly in the performance history (all of its gain in the current month; a test: max DD 5.3 vs 20.8 %, TWR 5.67 vs
+- [x] B3 Gold never priced monthly in the performance history (all of its gain in the current month; a test: max DD 5.3 vs 20.8 %, TWR 5.67 vs
   7.18 %); the 8 %-off-close trade check works per STOCK (~2645) — make it per trade.
-- [ ] B4 ETF outside the 20-ticker list never priced (no manual price button; the form says auto-priced).
-- [ ] B5 Two devices: a later upload drops the other's new trade until it re-merges (check the Drive version before uploading); duplicate
+- [x] B4 ETF outside the 20-ticker list never priced (no manual price button; the form says auto-priced).
+- [x] B5 Two devices: a later upload drops the other's new trade until it re-merges (check the Drive version before uploading); duplicate
   TASI_portfolio_v3.json → an arbitrary one is read (~1661).
-- [ ] B6 Removing the dashboard password throws (`const confirm = prompt(...)` ~984 shadows `confirm()` used ~977) → cannot be removed.
-- [ ] B7 LOW: asset ticker unescaped in holdings / closed tables (~10075/10099/10139); closed-positions % counts DRIP as money in; the
+- [x] B6 Removing the dashboard password throws (`const confirm = prompt(...)` ~984 shadows `confirm()` used ~977) → cannot be removed.
+- [x] B7 LOW: asset ticker unescaped in holdings / closed tables (~10075/10099/10139); closed-positions % counts DRIP as money in; the
   push-expired issue title shows the device name; TIPS de_ratio / fcf defined twice; dead ids fmp-key-input / port-search-results.
 ### C — data jobs
 - [ ] C1 Stock discovery silently OFF since 2026-12-09 (StockAnalysis list page fails, 56 runs; universe `checked` 2026-12-08; Settings still
@@ -170,3 +170,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
 - 2026-12-22 Notes split: full history archived verbatim in docs/dev/HISTORY.md; `tests/run_parallel.sh` added.
 - 2026-12-22 v20261222a Batch A of review #3 (see the ticked items). Parity: only 5110 moved materially; paper byte-identical.
+- 2026-12-22 v20261222b Batch B. `_pv3SplitsFor` / `_pv3SplitFactor` (dividends + month-end marks on the share basis of the day), `_pv3GdRev` (Drive
+  version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
