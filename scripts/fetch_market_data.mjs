@@ -27,7 +27,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
-import { updateGoldLong, formatGoldLong, parseCpiCsv, CPI_URL } from './lib/gold_long.mjs';
+import { updateGoldLong, formatGoldLong, parseCpiCsv, parseImfGold, CPI_URL, CB_URL } from './lib/gold_long.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, newCandidates, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
@@ -1191,8 +1191,11 @@ try {
   if (existsSync(p)) {
     const prev = JSON.parse(readFileSync(p, 'utf8')), today = new Date().toISOString().slice(0, 10), lastCpi = prev.cpi[prev.cpi.length - 1][0];
     const behind = (Date.parse(today) - Date.parse(lastCpi + '-01')) / 864e5 > 40;   // a new month is published around the 12th
-    const txt = behind ? await fetchText(CPI_URL) : null, r = updateGoldLong(prev, { daily: gold, cpi: txt ? parseCpiCsv(txt) : null, nowISO: today });
-    if (r.added || r.cpiAdded) { writeFileSync(p, formatGoldLong(r.file)); console.log(`Gold history: +${r.added} month(s), consumer prices +${r.cpiAdded}`); }
+    const txt = behind ? await fetchText(CPI_URL).catch(e => { console.warn(`Consumer prices: ${e.message}`); return null; }) : null;
+    let cb = null; if (prev.cb && prev.cb.length) { const lastCb = prev.cb[prev.cb.length - 1][0];   // central banks: a new month comes about two months later
+      if ((Date.parse(today) - Date.parse(lastCb + '-01')) / 864e5 > 75) try { cb = parseImfGold(await fetchText(CB_URL(+today.slice(0, 4) - 1))); console.log(`Official gold holdings (IMF): ${cb ? cb.length + ' months to ' + cb[cb.length - 1].join(' ') + ' t' : 'nothing readable'}`); } catch (e) { console.warn(`Official gold holdings (IMF): ${e.message}`); } }
+    const r = updateGoldLong(prev, { daily: gold, cpi: txt ? parseCpiCsv(txt) : null, cb, nowISO: today });
+    if (r.file !== prev) { writeFileSync(p, formatGoldLong(r.file)); console.log(`Gold history: +${r.added} month(s), consumer prices +${r.cpiAdded}, official holdings +${r.cbAdded}`); }
   }
 } catch (e) { console.warn(`Gold history: ${e.message} — kept as it was`); }
 

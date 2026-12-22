@@ -1,4 +1,4 @@
-// One-off collector for the SECOND gold study (2026-12-23, "how much are central banks buying?"): runs on a GitHub runner, writes
+// One-off collector for the SECOND gold study (2026-12-23, "how much are central banks buying?"): ran on a GitHub runner (workflow removed), wrote
 // scripts/lab/gold3_macro.json — public series only. Each source may fail on its own; the log says what arrived.
 //   { fetched, imfWorld: [[ym, oz]] (official gold holdings, all reporters), imfSum: {code: n months}, wbGold: [[year, USD bn of gold reserves]],
 //     gld: [[ym, tonnes]], gpr: [[ym, index]], epu: [[ym, index]], debt: [[ym, USD bn]], m2: [[ym, value]] }

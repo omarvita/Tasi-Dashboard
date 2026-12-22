@@ -52,7 +52,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
     `_portV3MergeData`; `_portV3TimeSeries`; radar `_pv3RadarRank`; Strategy card `_stratEvaluate`; allocation `_alloc*` / `_pv3Alloc*`)
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
-  - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI, grown by the market job: `scripts/lib/gold_long.mjs`)
+  - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI + official gold holdings `cb`, grown by the market job: `scripts/lib/gold_long.mjs`)
   - app: `_app*`, `_push*`; Android hand-over `_and*` (list → app through an intent, `#app=<token>`); Drive: `gd*`, `_gdPutJSON`; tabs `_PTABS`; small print = CSS class `.xn` (one line, tap to expand) / `.xn2`
 - `android/` native app (Kotlin): opens the page in Chrome (Trusted Web Activity / custom tab → same storage + Google sign-in), WorkManager check
   every ~2 h runs the page's OWN alert code (`scripts/build_android_js.mjs` → assets/alerts.js) in Android's JavaScript sandbox, price alerts from one
@@ -95,7 +95,7 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; then 19 methods + 2 combinations on 50 years, gold2_results.md), equal weights and a searched split (weights2, on the completed data).
+  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md), equal weights and a searched split (weights2, on the completed data).
 
 ## Owner decisions
 Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
@@ -192,3 +192,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   held in grams (`_appMyList`). Tests: gold_eval, android_app.
 - 2026-12-22 v20261222g `openModal` draws the overview at once (`_modalReady`) instead of after the extras download. Phone-test lessons: the virtual phone
   updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
+- 2026-12-23 v20261223a Owner: "can I add variables like how much central banks are buying?" → gold3 study (9 variables + 1 combination, prereg first): none passes;
+  cb12 has the wrong sign since 2000. Shown as an information line (`_goldEval().cb`, IMF IL G001 RGV_REVS, updated by the market job).

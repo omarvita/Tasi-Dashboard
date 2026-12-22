@@ -39,7 +39,7 @@ for (const r of [...R, ...CR]) { const c = e => { const h = r[e].h[r.k]; return 
 L.push('', '| other horizons, r (t) in A · B | 3 months | 36 months | 60 months | 120 months |', '|---|---|---|---|---|');
 for (const r of [...R, ...CR].filter(x => x.id !== 'winter')) L.push(`| ${r.id} | ${[3, 36, 60, 120].map(h => ['A', 'B'].map(e => r[e].h[h] ? `${f2(r[e].h[h].r)} (${f2(r[e].h[h].t)})` : '—').join(' · ')).join(' | ')} |`);
 L.push('', `Today (${ymOf(last)}), percentile of each score among its own past: ${Object.keys(METHODS).filter(k => k !== 'winter').map(k => `${k} ${P[k].get(last) == null ? '—' : Math.round(P[k].get(last) * 100)}`).join(', ')}${CR.map(r => `, ${r.id} ${r.now == null ? '—' : Math.round(r.now * 100)}`).join('')}.`);
-if (process.argv.includes('--checks')) {
+if (process.argv.includes('--checks') && !globalThis.GOLD_QUIET) {
   // 1) does the machinery see a real predictor / nothing in noise?
   { const v = new Map(); for (let i = A0; i <= last; i++) if (fwd(i, 12) != null) v.set(i, fwd(i, 12)); const r = evalP('perfect', v, pctl(v)); L.push('', `Check 1 — a score that knows the future: r ${f2(r.A.h[12].r)} / ${f2(r.B.h[12].r)}; saving ${pc(r.A.s)} / ${pc(r.B.s)}.`); }
   // 2) the published result: 24-month momentum, gold or T-bills, 0.2 % per switch, 1990–2015 (Bartsch et al.: 0.53–0.61 % a month vs 0.31 %)
@@ -69,4 +69,5 @@ if (process.argv.includes('--checks')) {
     mx.sort((a, b) => b - a); const top = Object.entries(obs).sort((a, b) => b[1] - a[1]).slice(0, 8);
     L.push('', `Check 3 — luck test over all ${Object.keys(obs).length} method × horizon pairs (95 % of luck-only searches find at most ${f2(mx[Math.floor(N * 0.05)])}):`, '| pair | weaker era r | chance alone, this pair | chance after trying them all |', '|---|---|---|---|', ...top.map(([k, r]) => `| ${k.split(' ')[1]}, ${k.split(' ')[0]} months | ${f2(r)} | ${(own[k] / N * 100).toFixed(1)} % | ${(mx.filter(x => x >= r).length / N * 100).toFixed(1)} % |`)); }
 }
-console.log(L.join('\n')); const a = process.argv.indexOf('--json'); if (a > 0) writeFileSync(process.argv[a + 1], JSON.stringify({ R, CR }));
+export { ix, ymOf, gold, ERAS, nwCorr, fwd, V, P, last, mean, med, rank, series, pctl, evalP, comb, f2, pc, A0, B0 };   // used by gold3_study.mjs
+if (!globalThis.GOLD_QUIET) console.log(L.join('\n')); const a = process.argv.indexOf('--json'); if (a > 0) writeFileSync(process.argv[a + 1], JSON.stringify({ R, CR }));
