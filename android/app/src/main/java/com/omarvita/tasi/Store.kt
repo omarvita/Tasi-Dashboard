@@ -21,6 +21,10 @@ object Store {
     fun setSync(c: Context, o: JSONObject) = p(c).edit().putString("sync", o.toString()).putLong("syncAt", System.currentTimeMillis()).apply()
     fun syncAt(c: Context) = p(c).getLong("syncAt", 0)
 
+    /** The website confirms this app → it may open full screen, without the address bar. */
+    fun linked(c: Context) = p(c).getBoolean("linked", false)
+    fun setLinked(c: Context, b: Boolean) = p(c).edit().putBoolean("linked", b).apply()
+
     fun asked(c: Context) = p(c).getBoolean("asked", false)
     fun setAsked(c: Context) = p(c).edit().putBoolean("asked", true).apply()
 

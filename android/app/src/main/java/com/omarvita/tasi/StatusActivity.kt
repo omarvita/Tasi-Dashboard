@@ -45,7 +45,7 @@ class StatusActivity : Activity() {
         txt.text = buildString {
             append("🔔 TASI alerts\n\n")
             append(if (Notes.allowed(this@StatusActivity)) "✅ Notifications are allowed\n" else "❌ Notifications are switched off — tap “Notification settings”\n")
-            append(if (s == null) "❌ No list yet — open the dashboard and tap anything once\n" else "✅ List from the dashboard: $n stocks, $k price alerts (${f.format(Date(Store.syncAt(this@StatusActivity)))})\n")
+            append(if (s == null) "❌ No list yet — open the dashboard and tap anything once\n" else "✅ List from the dashboard: $n stock${if (n == 1) "" else "s"}, $k price alert${if (k == 1) "" else "s"} (${f.format(Date(Store.syncAt(this@StatusActivity)))})\n")
             append(if (Store.statusAt(this@StatusActivity) > 0) "🕑 Last check ${f.format(Date(Store.statusAt(this@StatusActivity)))}: ${Store.status(this@StatusActivity)}\n" else "🕑 Not checked yet\n")
             append(if (free) "✅ The battery saver leaves this app alone\n" else "ℹ️ If alerts come late: “Battery settings” → TASI → Don’t optimise\n")
             append("\nChecks about every two hours. Your list stays on this phone.\n")
