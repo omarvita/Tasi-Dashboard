@@ -5706,6 +5706,53 @@ function _pv3DcaCompare(curve) {
   };
   return { dca: run('dca'), signal: run('signal'), tilted: run('tilted'), months: S.length };
 }
+// ── 🥇 GOLD EVALUATOR (owner 2026-12-22: "find a good way to evaluate good timing to buy gold") ──
+// 19 methods and 2 combinations were tested on 50 years of monthly prices with rules fixed beforehand (scripts/lab/gold2_results.md): none told
+// good buying months from bad ones in both 1975–1999 and 2000–2026. So the answer is a steady plan; the three readings people ask about are shown
+// with what really followed them. Data: data/gold_long.json (monthly averages since 1968, US consumer prices) + today's price.
+var _goldLong = null, _goldLongP = null;
+function _goldLongLoad() {
+  if (_goldLong) return Promise.resolve(_goldLong);
+  if (!_goldLongP) _goldLongP = fetch('data/gold_long.json', { cache: 'no-cache', signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.v === 1 && (j.g || []).length > 400 && (j.cpi || []).length > 400) { _goldLong = j; for (const el of document.querySelectorAll('.gold-eval')) el.outerHTML = _goldEvalHTML(el.dataset.where); } return _goldLong; }).catch(() => null).finally(() => { _goldLongP = null; });
+  return _goldLongP;
+}
+// Pure. L = the file, px = today's price (USD/oz), ym = this month. → { px, ma, trend, up, q (share of months since 1971 when gold was cheaper after
+// inflation), dip, rows: { any, trend, dip, value }: { n, up (share of cases with a gain), med } }: what followed 12 months later (value: 120 months), every purchase priced one month after the
+// reading, months from 1975 on. null without enough data.
+function _goldEval(L, px, ym) {
+  if (!L || !(px > 0)) return null;
+  const ix = s => +s.slice(0, 4) * 12 + +s.slice(5, 7) - 1, g = new Map(L.g.map(([m, v]) => [ix(m), v])), c = new Map(L.cpi.map(([m, v]) => [ix(m), v])), now = ix(ym);
+  const lastG = ix(L.g[L.g.length - 1][0]); if (now - lastG > 3 || now < lastG) return null;
+  g.set(now, px); for (let k = lastG + 1; k < now; k++) g.set(k, g.get(lastG) + (px - g.get(lastG)) * (k - lastG) / (now - lastG));
+  const c0 = ix(L.cpi[0][0]); let lc = c.get(c0); for (let k = c0; k <= now; k++) { if (c.get(k) == null) c.set(k, lc); else lc = c.get(k); }   // a month not published (yet) keeps the last figure
+  const med = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[n >> 1] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; }, real = [], R = [];
+  for (let i = ix('1971-01'); i <= now; i++) {
+    if (g.get(i) == null || c.get(i - 1) == null) continue;
+    const x = g.get(i) / c.get(i - 1); real.push(x); if (i < ix('1975-01')) continue;
+    let s = 0, hi = 0, ok = true; for (let k = i - 11; k <= i; k++) { const v = g.get(k); if (v == null) { ok = false; break; } if (k > i - 10) s += v; hi = Math.max(hi, v); } if (!ok) continue;
+    const f = h => g.get(i + 1 + h) != null && i + 1 + h < now ? g.get(i + 1 + h) / g.get(i + 1) - 1 : null;
+    R.push({ i, ma: s / 10, up: g.get(i) > s / 10, dip: 1 - g.get(i) / hi, q: real.filter(v => v < x).length / (real.length - 1 || 1), f12: f(12), f120: f(120) });
+  }
+  const t = R[R.length - 1]; if (!t || t.i !== now || R.length < 300) return null;
+  const st = (f, k) => { const v = R.filter(r => r[k] != null && f(r)).map(r => r[k]); return { n: v.length, up: v.length ? v.filter(x => x > 0).length / v.length : null, med: med(v) }; }, third = q => q < 1 / 3 ? 0 : q < 2 / 3 ? 1 : 2;
+  return { px, ym, ma: t.ma, trend: px / t.ma - 1, up: t.up, dip: t.dip, q: t.q, third: third(t.q), rows: { any: st(() => true, 'f12'), trend: st(r => r.up === t.up, 'f12'), dip: st(r => (r.dip >= 0.1) === (t.dip >= 0.1), 'f12'), value: st(r => third(r.q) === third(t.q), 'f120'), cheap: st(r => third(r.q) === 0, 'f120') } };
+}
+function _goldEvalHTML(where) {
+  const g = typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.gold, T = 'font-family:var(--mono);font-size:10.5px;line-height:1.55';
+  const wrap = x => `<div class="gold-eval mi" data-where="${where === 'bt' ? 'bt' : 'pf'}" style="padding:10px 12px;margin-bottom:12px;border-left:3px solid #ffd700">${x}</div>`, head = `<div style="${T}"><b style="color:#e0b400">🥇 Gold: is now a good time to buy?</b></div>`;
+  if (!_goldLong) { setTimeout(() => _goldLongLoad(), 0); return wrap(head + `<div style="${T};color:var(--tx3)">Loading 50 years of gold prices…</div>`); }
+  const E = _goldEval(_goldLong, g && g.usdOz, new Date().toISOString().slice(0, 7)); if (!E) return wrap(head + `<div style="${T};color:var(--tx3)">No current gold price yet.</div>`);
+  const p = x => Math.round(x * 100) + '%', s = x => (x >= 0 ? '+' : '−') + Math.abs(Math.round(x * 100)) + '%', row = (l, v, sub) => `<div style="${T};padding:5px 0;border-top:1px solid var(--b1)"><b style="color:var(--tx)">${l}</b> <span style="color:var(--tx)">${v}</span><div style="font-size:9.5px;color:var(--tx3)">${sub}</div></div>`;
+  let plan = 'Buy your usual amount, every month.', why = 'If you have a lump sum, invest it when you have it.';
+  if (where !== 'bt') try { const A = _pv3AllocHasTargets() ? _pv3AllocState() : null, r = A && A.band.rows.find(x => x.k === 'gold'); if (r && r.target != null) { if (r.status === 'above') { plan = 'Do not add gold now.'; why = `You hold more than your target share (${r.pct.toFixed(1)}% now, target ${r.target}%).`; } else if (r.status === 'below') { plan = `Add gold: about ${_allocF0(Math.abs(r.trade))} SAR.`; why = `You hold less than your target share (${r.pct.toFixed(1)}% now, target ${r.target}%). That is the reason to buy, not the price.`; } else { why = `Your share is on target (${r.pct.toFixed(1)}%, target ${r.target}%).`; } } } catch (e) {}
+  const R = E.rows, word = ['cheap', 'about normal', 'expensive'][E.third];
+  return wrap(`${head}<div style="${T};font-size:12px;color:var(--green);margin:4px 0 2px"><b>${plan}</b></div><div style="${T};color:var(--tx2);margin-bottom:6px">${why} No method we tested picks good months reliably.</div>
+    ${row('Trend:', `${E.up ? '📈' : '📉'} ${s(E.trend)} vs its 10-month average`, `After months like this, gold was higher a year later in ${p(R.trend.up)} of cases (any month: ${p(R.any.up)}). A lean, not a rule.`)}
+    ${row('Price after inflation:', `${word} — higher than in ${p(Math.min(0.99, E.q))} of months since 1971`, `From this level the next 10 years brought a middle result of ${s(R.value.med)} in total${E.third ? `, from cheap levels ${s(R.cheap.med)}` : ''}. Only about five separate decades, so a hint.`)}
+    ${row('Dip:', `${s(-E.dip)} from its 12-month high`, 'Waiting for dips left 3–5% less gold than buying monthly since 2000. A lower average price is arithmetic, not skill.')}
+    <div class="xn" style="${T};font-size:9.5px;color:var(--tx3)">Tested on 50 years of monthly prices (1975–1999 and 2000–2026 separately, rules fixed beforehand): trend and momentum, dips, real interest rates, inflation, the dollar, gold against silver, platinum, oil and shares, futures speculators, season. None passed in both halves. Percentages update with new data.</div>`);
+}
+function _goldWanted() { try { if (_pv3AllocHasTargets() && _pv3AllocSettings(portfolioV3).targets.gold > 0) return true; return Object.values((portfolioV3 && portfolioV3.assets) || {}).some(a => a && a.unit === 'gram' && a.holding && a.holding.qty > 1e-9); } catch (e) { return false; } }
 function _pv3AssetBtLine(res, styleT) {
   const A = window._btResults && window._btResults.assets;
   const k = res && !res.modelFallback ? (res.model === 'gold' ? 'gold' : res.model === 'bitcoin' ? 'btc' : null) : null;
@@ -5841,7 +5888,8 @@ function _pv3RadarHTML() {
         ${bar('Similar', ev.n ? ev : null, zl(res).col || 'var(--acc)')}${bar('All days', ev.base, 'var(--tx3)')}
       </div>` : '';
     const mt = mTag(res);
-    const body = `<div style="padding:4px 2px 8px">
+    // gold: the 🥇 card above replaces the old model's score and reasons (its timing lost to holding, and 19 other methods failed too)
+    const body = untimed && res.model === 'gold' ? `<div style="padding:4px 2px 8px;${T};color:var(--tx2)">See “🥇 Gold: is now a good time to buy?” above.<br><button onclick="_portV3AssetDetail(${_jsArg(it.id)})" style="margin-top:6px;font-family:var(--mono);font-size:9px;padding:3px 9px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Open holding ›</button></div>` : `<div style="padding:4px 2px 8px">
         ${untimed ? `<div style="${T};color:var(--tx2);margin:0 0 6px;overflow-wrap:anywhere"><b>${escapeHTML(noTimeTxt(res))}</b> (⚖ Allocation sets the share). Its price reading, for information:</div>` : ''}
         ${mt && res.modelNote ? `<div style="${T};color:var(--tx2);margin:0 0 6px;padding:5px 7px;border-left:2px solid ${mt.col};background:var(--bg2);border-radius:3px;overflow-wrap:anywhere">${mt.icon} <b style="color:${mt.col}">${escapeHTML(res.modelTag)}</b> — ${escapeHTML(res.modelNote)}</div>` : ''}
         ${(res.reasons || []).length ? `<ul style="${T};color:var(--tx2);margin:0 0 6px 14px;padding:0">${res.reasons.map(x => `<li>${escapeHTML(x)}</li>`).join('')}${it.kind === 'stock' && res.trend && res.trend.above != null ? `<li ${TIPS.trend200 ? `data-tip="${TIPS.trend200}"` : ''}>${res.trend.above ? '📈' : '📉'} Price ${_stratPct(res.trend.pct)} vs its 200-day average (${res.trend.sma.toFixed(2)} SAR) — ${res.trend.above ? (res.wait && res.wait.cloud ? 'above it, but not above the cloud: your 📋 rule (200-day + cloud) waits' : 'in an uptrend: OK to buy under the trend rule') : res.wait ? 'still below it: wait until the price is back above (trend entry rule)' : 'below it'}</li>` : ''}</ul>` : ''}
@@ -10260,6 +10308,7 @@ function renderPortfolioV3HTML() {
   // tab (review 2026-12-05: it started ~1,250 px down, below the whole radar) — it is the "what to do" card.
   try { P.radar += _pv3StrategyHTML(); } catch (e) { console.warn('[Strategy]', e); }
   // 🎯 Opportunity Radar — buy-timing per holding (all asset types)
+  try { if (_goldWanted()) P.radar += _goldEvalHTML('pf'); } catch (e) { console.warn('[Gold]', e); }
   P.radar += _pv3RadarHTML();
   if (!P.radar) P.radar = `<div class="ppane-empty">🎯 The Opportunity Radar and 📋 Strategy card appear once your holdings have prices.</div>`;
 
@@ -27101,7 +27150,7 @@ function _btPanelHTML(res) {
   }
   B.tm = h;
   // ── GOLD & BITCOIN: (6b) the radar's gold / bitcoin model backtest ──
-  B.assets = _btAssetSectionHTML(res) + _rsiFSectionHTML(res);   // + 📉 RSI Full Forecast (owner's strategy, issue #2)
+  B.assets = _goldEvalHTML('bt') + _btAssetSectionHTML(res) + _rsiFSectionHTML(res);   // + 📉 RSI Full Forecast (owner's strategy, issue #2)
   // ── DATA: export, caveats + price-data repairs, run controls, method ──
   // (7) export
   h = `<div class="bt-sec">Export &amp; share</div>

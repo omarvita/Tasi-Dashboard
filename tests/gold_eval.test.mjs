@@ -1,0 +1,28 @@
+// 🥇 Gold evaluator (2026-12-22): the page's readings against an independent calculation, and the monthly history file. node tests/gold_eval.test.mjs
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { updateGoldLong, formatGoldLong, parseCpiCsv } from '../scripts/lib/gold_long.mjs';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..'), src = fs.readFileSync(join(ROOT, 'TASI_Dashboard.html'), 'utf8');
+const grab = n => { const i = src.search(new RegExp('(?:async )?function ' + n + '\\(')); let k = src.indexOf('(', i), d = 0; for (; k < src.length; k++) { if (src[k] === '(') d++; else if (src[k] === ')' && --d === 0) break; } d = 0; for (k = src.indexOf('{', k); k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}' && --d === 0) return src.slice(i, k + 1); } };
+let pass = 0, fail = 0; const eq = (a, b, m) => { if (JSON.stringify(a) === JSON.stringify(b)) pass++; else { fail++; console.log(`FAIL ${m}\n   got  ${JSON.stringify(a)}\n   want ${JSON.stringify(b)}`); } }, near = (a, b, e, m) => eq(Math.abs(a - b) <= e, true, `${m} (${a} vs ${b})`);
+const L = JSON.parse(fs.readFileSync(join(ROOT, 'data', 'gold_long.json'), 'utf8')), cut = m => ({ ...L, g: L.g.filter(x => x[0] <= m), cpi: L.cpi.filter(x => x[0] <= m) });
+const ctx = vm.createContext({ Map, Math, JSON }); vm.runInContext(grab('_goldEval'), ctx); const E = vm.runInContext('_goldEval', ctx);
+{ const nov = L.g.find(x => x[0] === '2026-11')[1], e = E(cut('2026-10'), nov, '2026-11');   // the study's own last month (scripts/lab/gold2_results.md, odds table)
+  eq([e.up, e.third], [false, 2], 'November 2026: below the 10-month average, expensive after inflation');
+  near(e.q, 0.98, 0.012, 'share of cheaper months since 1971'); near(e.dip, 0.239, 0.002, 'fall from the 12-month high');
+  near(e.rows.any.up, 0.59, 0.01, 'any month: gold higher a year later'); near(e.rows.trend.up, 0.48, 0.015, 'below the average: higher a year later'); near(e.rows.dip.up, 0.46, 0.015, 'after a fall of 10 %+'); near(e.rows.value.med, 0.40, 0.04, 'expensive third: middle 10-year result'); near(e.rows.cheap.med, 1.66, 0.06, 'cheap third: middle 10-year result'); }
+{ const a = E(cut('2010-12'), 1370, '2011-01'), b = E({ ...L, g: L.g.map(x => x[0] > '2010-12' ? [x[0], x[1] * 9] : x).filter(x => x[0] <= '2010-12') }, 1370, '2011-01');
+  eq(a.rows, b.rows, 'nothing after the reading\'s month is used'); }
+eq([E(null, 100, '2026-12'), E(L, 0, '2026-12'), E(cut('2026-05'), 3000, '2026-12')], [null, null, null], 'no file, no price, or a history that is months behind → no reading');
+eq(E(L, 3630, '2026-12') !== null, true, 'the current month works with today\'s price');
+{ const T = s => Date.parse(s + 'T00:00:00Z') / 1000, days = []; for (let d = 1; d <= 31; d++) days.push([T(`2026-12-${String(d).padStart(2, '0')}`), 3600]); for (let d = 1; d <= 9; d++) days.push([T(`2027-01-0${d}`), 9999]);
+  const r = updateGoldLong(L, { daily: { timestamps: days.map(x => x[0]), closes: days.map(x => x[1]) }, cpi: [['2026-11', 1], ['2026-12', 337], ['2027-01', 900]], nowISO: '2027-01-10' });
+  eq([r.added, r.file.g.at(-1), r.cpiAdded, r.file.cpi.at(-1)], [1, ['2026-12', 3600], 1, ['2026-12', 337]], 'a finished month is added, the running one is not; stored prices never change; an impossible CPI value is refused');
+  eq(updateGoldLong(L, { daily: { timestamps: days.slice(0, 5).map(x => x[0]), closes: [1, 2, 3, 4, 5] }, nowISO: '2027-01-10' }).added, 0, 'too few days → the month waits');
+  eq(JSON.parse(formatGoldLong(r.file)), r.file, 'file format round-trips'); eq([parseCpiCsv('<html>'), parseCpiCsv(null)], [null, null], 'an error page is not a CPI file'); }
+{ const h = grab('_goldEvalHTML'); eq([/Do not add gold now/.test(h), /Buy your usual amount/.test(h), /\bsell\b/i.test(h)], [true, true, false], 'advice follows the target share; the card never says sell'); }
+console.log(`gold evaluator tests: ${pass} passed, ${fail} failed`);
+if (fail) process.exitCode = 1;
+export default { pass, fail };
