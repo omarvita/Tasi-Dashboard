@@ -1,29 +1,6 @@
 // Gold, third round: when to BUY only (pre-registration: gold4_prereg.md). node scripts/lab/gold4_study.mjs [--shifts 1000] → text for gold4_results.md
-import { readFileSync } from 'node:fs';
-const D = f => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8')), R = D('gold4_raw.json'), LONG = D('../../data/gold_long.json'), arg = (n, d) => { const i = process.argv.indexOf(n); return i < 0 ? d : +process.argv[i + 1]; }, SH = arg('--shifts', 1000);
-const day = s => Date.parse(s + 'T00:00:00Z') / 864e5, iso = d => new Date(d * 864e5).toISOString().slice(0, 10);
-// ── one daily gold series
-const fx = new Map(R.usddem); let lf = null; const g = []; for (const [t, v] of R.xaudem) { if (fx.get(t)) lf = fx.get(t); if (lf) g.push([day(t), v / lf * 0.0311034768]); }
-{ const mm = LONG.g.filter(([m]) => m >= '1998-12' && m <= '2000-09').map(([m, v]) => [day(m + '-15'), v]), a = g.at(-1)[0], b = day(R.gcf[0][0]); for (let d = a + 1; d < b; d++) { const w = new Date(d * 864e5).getUTCDay(); if (w === 0 || w === 6) continue; const i = mm.findIndex(x => x[0] > d); g.push([d, mm[i - 1][1] + (mm[i][1] - mm[i - 1][1]) * (d - mm[i - 1][0]) / (mm[i][0] - mm[i - 1][0])]); } }
-for (const [t, v] of R.gcf) if (v > 100) g.push([day(t), v]);
-const T = g.map(x => x[0]), P = g.map(x => x[1]), N = P.length;
-const asof = a => { const o = new Array(N).fill(null); let j = 0, v = null; const b = a.map(([t, x]) => [day(t), x]); for (let i = 0; i < N; i++) { while (j < b.length && b[j][0] <= T[i]) v = b[j++][1]; o[i] = v; } return o; };
-const bill = asof(R.h3m), y10 = asof(R.h10), ff = asof(R.ffd), spx = asof(R.spx), dxy = asof(R.dxy);
-// ── tools on a daily array
-const sma = (a, n) => { const o = new Array(a.length).fill(null); let s = 0; for (let i = 0; i < a.length; i++) { s += a[i] ?? 0; if (i >= n) s -= a[i - n] ?? 0; if (i >= n - 1) o[i] = s / n; } return o; };
-const sd = (a, n) => { const o = new Array(a.length).fill(null); for (let i = n - 1; i < a.length; i++) { let m = 0; for (let k = i - n + 1; k <= i; k++) m += a[k]; m /= n; let v = 0; for (let k = i - n + 1; k <= i; k++) v += (a[k] - m) ** 2; o[i] = Math.sqrt(v / n); } return o; };
-const roll = (a, n, f) => { const o = new Array(a.length).fill(null), q = []; for (let i = 0; i < a.length; i++) { while (q.length && f(a[i], a[q.at(-1)])) q.pop(); q.push(i); if (q[0] <= i - n) q.shift(); if (i >= n - 1) o[i] = a[q[0]]; } return o; }, hi = (a, n) => roll(a, n, (x, y) => x >= y), lo = (a, n) => roll(a, n, (x, y) => x <= y);
-const rsi = (a, n) => { const o = new Array(a.length).fill(null); let u = 0, d = 0; for (let i = 1; i < a.length; i++) { const c = a[i] - a[i - 1], x = Math.max(c, 0), y = Math.max(-c, 0); if (i <= n) { u += x / n; d += y / n; } else { u = (u * (n - 1) + x) / n; d = (d * (n - 1) + y) / n; } if (i >= n) o[i] = d === 0 ? 100 : 100 - 100 / (1 + u / d); } return o; };
-const s20 = sma(P, 20), s50 = sma(P, 50), s200 = sma(P, 200), w200 = sma(P, 1000), sd20 = sd(P, 20), h252 = hi(P, 252), h63 = hi(P, 63), r14 = rsi(P, 14), r5 = rsi(P, 5), ret = P.map((p, i) => i ? Math.log(p / P[i - 1]) : 0), vol = sd(ret, 20);
-const weekEnd = T.map((t, i) => i + 1 < N && Math.floor((t + 3) / 7) !== Math.floor((T[i + 1] + 3) / 7)), wi = T.map((_, i) => i).filter(i => weekEnd[i]), wr = rsi(wi.map(i => P[i]), 14), rw = new Array(N).fill(null); { let v = null, k = 0; for (let i = 0; i < N; i++) { if (wi[k] === i) v = wr[k++]; rw[i] = v; } }
-const rank = (a, n) => { const o = new Array(N).fill(null); for (let i = n; i < N; i++) { if (a[i] == null) continue; let c = 0, m = 0; for (let k = i - n; k < i; k += 3) if (a[k] != null) { m++; if (a[k] < a[i]) c++; } o[i] = m ? c / m : null; } return o; }, vr = rank(vol, 1260);
-const ff21 = sma(ff, 21), ffh = hi(ff21.map(x => x ?? 0), 252), sph = hi(spx.map(x => x ?? 0), 252), d200 = sma(dxy, 200), within = (f, n) => T.map((_, i) => { for (let k = 0; k < n; k++) if (i - k > 0 && f(i - k)) return true; return false; }), S = f => T.map((_, i) => i > 0 && !!f(i)), dip = x => S(i => h252[i] && P[i] <= h252[i] * (1 - x)), up = i => s200[i] && P[i] > s200[i];
-const julyFirst = S(i => { const d = new Date(T[i] * 864e5); return d.getUTCMonth() === 6 && d.getUTCDate() <= 14; });
-const SIG = { rsi30: S(i => r14[i] != null && r14[i] < 30), rsi40: S(i => r14[i] != null && r14[i] < 40), rsiw: S(i => rw[i] != null && rw[i] < 35), bb: S(i => sd20[i] && P[i] < s20[i] - 2 * sd20[i]), dip5: dip(.05), dip10: dip(.1), dip20: dip(.2), below200: S(i => s200[i] && P[i] < s200[i]), up200: within(i => s200[i - 1] && P[i] > s200[i] && P[i - 1] <= s200[i - 1], 5),
-  golden: within(i => s200[i - 1] && s50[i] > s200[i] && s50[i - 1] <= s200[i - 1], 20), trend200: S(up), pull: S(i => up(i) && r14[i] < 45), pull5: S(i => up(i) && P[i] <= .95 * h63[i]), wma200: S(i => w200[i] && P[i] <= 1.05 * w200[i]), high52: within(i => h252[i] && P[i] >= h252[i], 5), drop5: S(i => i > 5 && P[i] / P[i - 5] <= .95), panic: S(i => vr[i] != null && vr[i] > .9), calm: S(i => vr[i] != null && vr[i] < .2),
-  fedcut: S(i => ff21[i] != null && ffh[i] - ff21[i] >= .5), curve: S(i => y10[i] != null && bill[i] != null && y10[i] < bill[i]), crash: S(i => sph[i] && spx[i] <= .85 * sph[i]), usddown: S(i => d200[i] && dxy[i] < d200[i]), usdhigh: S(i => d200[i] && dxy[i] >= 1.05 * d200[i]), summer: julyFirst };
-const at = d => { let i = T.findIndex(t => t >= day(d)); return i < 0 ? N : i; }, ERA = { A: [at('1975-01-01'), at('1998-12-31')], B: [at('2001-09-01'), N] };
-const ym = i => { const d = new Date(T[i] * 864e5); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+import { T, P, N, bill, iso, s20, s200, w200, h252, r14, r5, S, SIG, ERA, ym } from './gold_daily.mjs';
+const arg = (n, d) => { const i = process.argv.indexOf(n); return i < 0 ? d : +process.argv[i + 1]; }, SH = arg('--shifts', 1000);
 // ── family 1
 const rate = T.map((t, i) => i ? Math.pow(1 + (bill[i - 1] || 0) / 100, (t - T[i - 1]) / 365) : 1);
 const mkEra = ([a, b]) => { const n = b - a, px = P.slice(a, b), gr = rate.slice(a, b), dep = new Uint8Array(n); for (let i = 0; i < n; i++) dep[i] = i === 0 || ym(a + i) !== ym(a + i - 1) ? 1 : 0; let st = 0, k = 0; for (let i = 0; i < n; i++) if (dep[i]) { st += 1 / px[i]; k++; } return { a, b, n, px, gr, dep, st, k }; };
