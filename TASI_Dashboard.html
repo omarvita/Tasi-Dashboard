@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261223h'; // bump this string on every deploy that matters
+  var V='20261223i'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -814,7 +814,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261223h · REITs and Nomu companies report twice a year: no more false “overdue”, their tab is called Half-year, and year-end reports get their 3 months. The guide now covers every page, tab and figure · v20261223g · Stock cards on the phone show the Fundamentals score too: first the score, then its four parts. The dark boxes left on a card after a tap are gone · v20261223f · Gold: support and resistance lines and 2,074 combinations of signals tested; none beats buying every month</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261223i · Gold card: a caution line while gold is falling (below its 200-day average), the one sign of a weaker time to buy that held in both periods · v20261223h · REITs and Nomu companies report twice a year: no more false “overdue”, their tab is called Half-year, and year-end reports get their 3 months. The guide now covers every page, tab and figure · v20261223g · Stock cards on the phone show the Fundamentals score too: first the score, then its four parts. The dark boxes left on a card after a tap are gone</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -5883,6 +5883,8 @@ function _goldEval(L, px, ym) {
   return { cb, px, ym, ma: t.ma, trend: px / t.ma - 1, up: t.up, dip: t.dip, q: t.q, third: third(t.q), rows: { any: st(() => true, 'f12'), trend: st(r => r.up === t.up, 'f12'), dip: st(r => (r.dip >= 0.1) === (t.dip >= 0.1), 'f12'), value: st(r => third(r.q) === third(t.q), 'f120'), cheap: st(r => third(r.q) === 0, 'f120') } };
 }
 let _goldPxDrawn = 0, _goldFails = 0;
+// Is gold falling (below the average of its last 200 daily closes)? The one sign of a WEAKER time to buy that held in both 1975–1998 and since 2001 (gold6_results.md); information, the plan does not change.
+function _goldFalling(g) { const c = ((g && g.closes) || []).filter(v => v > 0).slice(-200); if (c.length < 200 || !(g.usdOz > 0)) return null; const ma = c.reduce((a, b) => a + b, 0) / 200; return g.usdOz < ma ? { pct: g.usdOz / ma - 1, ma } : null; }
 function _goldEvalHTML(where) {
   const g = typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.gold, T = 'font-family:var(--mono);font-size:10.5px;line-height:1.55';
   const wrap = x => `<div class="gold-eval mi" data-where="${where === 'bt' ? 'bt' : 'pf'}" style="padding:10px 12px;margin-bottom:12px;border-left:3px solid #ffd700">${x}</div>`, head = `<div style="${T}"><b style="color:#e0b400">🥇 Gold: is now a good time to buy?</b></div>`;
@@ -5892,8 +5894,9 @@ function _goldEvalHTML(where) {
   const p = x => Math.round(x * 100) + '%', s = x => (x >= 0 ? '+' : '−') + Math.abs(Math.round(x * 100)) + '%', row = (l, v, sub) => `<div style="${T};padding:5px 0;border-top:1px solid var(--b1)"><b style="color:var(--tx)">${l}</b> <span style="color:var(--tx)">${v}</span><div style="font-size:9.5px;color:var(--tx3)">${sub}</div></div>`;
   let plan = 'Buy your usual amount, every month.', why = 'If you have a lump sum, invest it when you have it.';
   if (where !== 'bt') try { const A = _pv3AllocHasTargets() ? _pv3AllocState() : null, r = A && A.total > 0 && A.band.rows.find(x => x.k === 'gold'); if (r && r.target != null) { if (r.status === 'above') { plan = 'Do not add gold now.'; why = `You hold more than your target share (${r.pct.toFixed(1)}% now, target ${r.target}%).`; } else if (r.status === 'below') { plan = `Add gold: about ${_allocF0(Math.abs(r.trade))} SAR.`; why = `You hold less than your target share (${r.pct.toFixed(1)}% now, target ${r.target}%). That is the reason to buy, not the price.`; } else { why = `Your share is on target (${r.pct.toFixed(1)}%, target ${r.target}%).`; } } } catch (e) {}
-  const R = E.rows, word = ['cheap', 'about normal', 'expensive'][E.third];
-  return wrap(`${head}<div style="${T};font-size:12px;color:var(--green);margin:4px 0 2px"><b>${plan}</b></div><div style="${T};color:var(--tx2);margin-bottom:6px">${why} No method we tested picks good months reliably.</div>
+  const R = E.rows, word = ['cheap', 'about normal', 'expensive'][E.third], F = /^Do not/.test(plan) ? null : _goldFalling(g);
+  const warn = F ? `<div style="${T};color:var(--amb);border-left:2px solid var(--amb);padding:1px 0 1px 9px;margin-bottom:7px">⚠ Weaker time to buy: gold is falling, ${Math.abs(Math.round(F.pct * 100))}% below its 200-day average. Optional: pay half now, and the rest when it is back above ${Math.round(F.ma / 31.1034768 * 3.75)} SAR a gram (${Math.round(F.ma).toLocaleString('en-US')} USD an ounce).<div class="xn" style="font-size:9.5px;color:var(--tx3);margin-top:3px">In months like this the next 12 months were weaker in both periods: middle result −5% against +4% in other months (1975–1998), +6% against +16% (since 2001). Paying half and catching up later is for comfort, not for gain: it ended with 2.4% more gold in 1975–1998 and 0.4% less since 2001. Do put the kept money into gold later: leaving it in cash for good cost 12% since 2001. 29 warning signs were tested. “Too expensive”, “risen too fast” and new highs were no reason to pause.</div></div>` : '';
+  return wrap(`${head}<div style="${T};font-size:12px;color:var(--green);margin:4px 0 2px"><b>${plan}</b></div><div style="${T};color:var(--tx2);margin-bottom:6px">${why} No method we tested picks good months reliably.</div>${warn}
     <details class="sl"${where === 'bt' ? ' open' : ''}><summary><span class="sl-n" style="color:var(--tx2)">Trend, price, dips, central banks</span></summary>
     ${row('Trend:', `${E.up ? '📈' : '📉'} ${s(E.trend)} vs its 10-month average`, `After months like this, gold was higher a year later in ${p(R.trend.up)} of cases (any month: ${p(R.any.up)}). A lean, not a rule.`)}
     ${row('Price after inflation:', `${word} — higher than in ${p(Math.min(0.99, E.q))} of months since 1971`, `From this level the next 10 years brought a middle result of ${s(R.value.med)} in total${E.third ? `, from cheap levels ${s(R.cheap.med)}` : ''}. Only about five separate decades, so a hint.`)}
