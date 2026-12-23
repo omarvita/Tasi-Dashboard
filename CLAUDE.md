@@ -205,4 +205,4 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   weaker next year in both eras) on the card, plan unchanged.
 - 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
   moves WITH gold (−0.4 same month, 0.0 next month) → information line `_goldDollarRow` (`snapshot.dollar`, market job). Alert: `assets.gold.ab / tr / g200` in signals.json (`_goldAvg200`), event type `gold`, rule `goldTrend`
-  (on), link `#gold`; needs app build ≥ 1.22 (the APK carries its own copy of the alert code).
+  (on), link `#gold`; needs app build ≥ 1.23 (the APK carries its own copy of the alert code).
