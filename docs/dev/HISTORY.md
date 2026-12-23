@@ -1992,3 +1992,17 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   #fundamental-rules). Tests: fundamentals_view 128, table_cols 115, guru_view 109, ui_state 18, backtest 490.
 - 2026-12-18 (v20261218a, DEPLOYED): the two entries above merged; coordinator: TIPS.cloud double quotes → ‘…’ (cut the hover text short);
   all 30 test files green + ledger 139; smoke on the merged page (4030 1120 4330 2380 2222, 390/1280): 0 errors, no overflow. Guide v6.0.
+
+## Log entries moved from CLAUDE.md on 2026-12-23
+- 2026-12-22 Notes split: full history archived verbatim in docs/dev/HISTORY.md; `tests/run_parallel.sh` added.
+- 2026-12-22 v20261222a Batch A of review #3 (see the ticked items). Parity: only 5110 moved materially; paper byte-identical.
+- 2026-12-22 v20261222b Batch B. `_pv3SplitsFor` / `_pv3SplitFactor` (dividends + month-end marks on the share basis of the day), `_pv3GdRev` (Drive
+  version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
+- 2026-12-22 v20261222c Batch C (data jobs). New: `scripts/lib/stmt_dates.mjs`, `tests/data_jobs.test.mjs`. All data workflows check out `ref: main`.
+- 2026-12-22 v20261222d Batch D (phone data, touch sizes, outdated content out, one rule for new money). Parity 292/292, paper byte-identical.
+  REVIEW #3 COMPLETE. Open owner item: TASI_PUSH secret (C6).
+- 2026-12-22 v20261222e Owner: "fill in the missing days, do all suggestions, better split if there is one". `_pv3TodayHTML` = 📅 This month,
+  `_pv3VsRule` / `_pv3StockTWR`, `_pv3MissingBonus` (asset field `bonusSkip`, additive), `_inst*` (localStorage `tasi_last_list`: last final table
+  page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
+  Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
+  signals.yml also checks out `ref: main` for every trigger (a hand-started run collided with the automatic one → issue #5).
