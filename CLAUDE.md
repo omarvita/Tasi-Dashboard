@@ -177,10 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-22 v20261222f Owner: "develop an Android app and test it" + "search all methods to time gold and backtest them". Gold: 19 methods and 2
-  combinations on 50 years monthly (prereg first), none passes both eras → 🥇 card recommends steady buying to the target share + three readings with
-  what followed them; the old gold score is no longer shown in the radar. Android app + end-to-end phone test (see Layout). Also: alerts now see gold
-  held in grams (`_appMyList`). Tests: gold_eval, android_app.
 - 2026-12-22 v20261222g `openModal` draws the overview at once (`_modalReady`) instead of after the extras download. Phone-test lessons: the virtual phone
   updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
 - 2026-12-23 v20261223a Owner: "can I add variables like how much central banks are buying?" → gold3 study (9 variables + 1 combination, prereg first): none passes;
@@ -207,3 +203,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   checked first. gold4 study: 35 buy-only rules, none passes. Tests: fair_value_data.
 - 2026-12-23 v20261223f Owner: "support and resistance lines for gold and multiple technical combinations" → gold5 study (16 levels / chart signals, 2,074 combinations, one ridge machine; prereg first):
   none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.
+- 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
+  row hover only with `@media (hover:hover)` (touch screens kept dark boxes behind single figures).

@@ -2006,3 +2006,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
   Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
   signals.yml also checks out `ref: main` for every trigger (a hand-started run collided with the automatic one → issue #5).
+- 2026-12-22 v20261222f Owner: "develop an Android app and test it" + "search all methods to time gold and backtest them". Gold: 19 methods and 2
+  combinations on 50 years monthly (prereg first), none passes both eras → 🥇 card recommends steady buying to the target share + three readings with
+  what followed them; the old gold score is no longer shown in the radar. Android app + end-to-end phone test (see Layout). Also: alerts now see gold
+  held in grams (`_appMyList`). Tests: gold_eval, android_app.

@@ -157,7 +157,9 @@ eq(/<option value="fundsScore">Sort: Fundamentals<\/option>/.test(html) && !/<op
 }
 eq(/if\(sortKey==='fundsScore'\)\{ for\(const d of filtData\)\{ try\{ d\.fundsScore=_fundsScore\(d\);/.test(extractFunction('applySort')), true, 'd.fundsScore (the one Fundamentals score) is refreshed before sorting on it');
 eq(/<td class="col-fs" title="[\s\S]*?\}\)\(\)\}">\$\{unscored\?'<span class="nav">—<\/span>':bar\(_fundsShown\(d\)\?\?50\)\}<\/td>/.test(rowTpl), true, 'row cell shows the rounded Fundamentals score (bar), — when unscored');
-eq(/\.col-co,\.col-pe,\.col-eg,\.col-fs,\.col-te,\.col-vw,\.col-sig \{ display:none !important; \}/.test(html) && /body\.mob-full \.col-fs, body\.mob-full \.col-te,/.test(html), true, 'phone cards hide it like the old score columns; ⊞ All Columns shows it');
+eq(/\.col-co,\.col-pe,\.col-eg,\.col-te,\.col-vw,\.col-sig \{ display:none !important; \}/.test(html) && /td\.col-fs::before  \{ content:'FUNDAM\.'; \}/.test(html) && /body\.mob-full \.col-fs, body\.mob-full \.col-te,/.test(html), true, 'phone cards show it (owner 2026-12-23), and ⊞ All Columns too');
+eq(['sc', 'fs', 'peg', 'mo', 'tr'].map(k => +(new RegExp(`td\\.col-${k}\\s+\\{ grid-row:3; order:(\\d)`).exec(html) || [])[1]), [1, 2, 3, 4, 5], 'card figures: the score first, then its four parts');
+eq(/@media \(hover:hover\)\{tr\.data-row:hover td\{/.test(html) && !/\ntr\.data-row:hover td\{background/.test(html), true, 'no leftover highlight after a tap on a touch screen');
 
 console.log(`table columns tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
