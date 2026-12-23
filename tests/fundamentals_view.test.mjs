@@ -54,7 +54,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowTime', '_year
   'scoreFundamental', 'scoreBuffett', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', 'escapeHTML', 'sc',
   '_fundsIdea', '_fundsAddRange', 'scoreFundamentals',
   '_fundsW', '_fundsScoreOf', '_fundsScore', '_fundsShown', '_fundsTxt', '_fundsView', '_combinedParts', '_fundsSplit', '_weightsShowKey', '_fundsSplitTxt', '_weightsPctKey',
-  '_fundsSummaryHTML', '_fundsRowHTML', '_fundsChecklist', '_bookChecklistHTML', 'buildFundamentals', '_tabAlias', '_parseTableCols', '_tableColsStored', '_fundsSliderInput'];
+  '_fundsSummaryHTML', '_fundsRowHTML', '_fundsChecklist', 'buildFundamentals', '_tabAlias', '_parseTableCols', '_tableColsStored', '_fundsSliderInput'];
 for (const fn of FNS) vm.runInContext(extractFunction(fn), ctx);
 const G = n => vm.runInContext(n, ctx);
 const SF = G('scoreFundamental'), SB = G('scoreBuffett'), FS = G('scoreFundamentals');
@@ -234,7 +234,7 @@ const deep = o => JSON.parse(JSON.stringify(o));
 // ════════ 6) Stock page: ONE Fundamentals tab; old links buffett / guru open it at their section ════════
 {
   const al = G('_tabAlias');
-  eq([al('buffett'), al('guru'), al('piotroski'), al('book'), al('criteria')].map(a => a.tab + '#' + a.anchor), ['fundamentals#fu-checklist', 'fundamentals#fu-guru', 'fundamentals#fu-pio', 'fundamentals#bf-book', 'fundamentals#fu-criteria'], 'aliases → the Fundamentals tab + section');
+  eq([al('buffett'), al('guru'), al('piotroski'), al('book'), al('criteria')].map(a => a.tab + '#' + a.anchor), ['fundamentals#fu-checklist', 'fundamentals#fu-guru', 'fundamentals#fu-pio', 'fundamentals#fu-checklist', 'fundamentals#fu-criteria'], 'aliases → the Fundamentals tab + section');
   eq([al('overview'), al('fundamentals'), al('chart'), al('constructor'), al('toString')].map(a => a.tab + '#' + a.anchor), ['overview#null', 'fundamentals#null', 'chart#null', 'constructor#null', 'toString#null'], 'other tabs unchanged (no prototype keys)');
   const shell = extractFunction('_renderModalShell');
   const tabs = [...shell.matchAll(/<div class="tab[^"]*" id="tab-([a-z]+)"/g)].map(m => m[1]);
@@ -251,19 +251,19 @@ const deep = o => JSON.parse(JSON.stringify(o));
   const bf = G('buildFundamentals');
   for (const d of [STOCKS[0], STOCKS.find(x => x.sector === 'Banking'), STOCKS.find(x => x.sector === 'REITs'), STOCKS.find(x => !x.rawTwelveData)]) {
     const h = bf(d), V = G('_fundsView')(d);
-    const pos = ['id="fu-head"', 'id="fu-criteria"', 'id="fu-checklist"', 'id="bf-book"', 'id="fu-pio"', 'id="fu-guru"'].map(s => h.indexOf(s));
-    ok(pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])) || (pos[3] < 0 && !d.rawTwelveData), `${d.sector}${d.rawTwelveData ? '' : ' (no statements)'}: sections in order — score, criteria, checklist, book, Piotroski, guru`);
+    const pos = ['id="fu-head"', 'id="fu-criteria"', 'id="fu-checklist"', 'id="fu-pio"', 'id="fu-guru"'].map(s => h.indexOf(s));
+    ok(pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])), `${d.sector}${d.rawTwelveData ? '' : ' (no statements)'}: sections in order — score, criteria, checklist, Piotroski, guru`);
     ok(h.includes(`>${V.shown}<span class="fu-of">/100</span>`), `${d.sector}: header shows the Fundamentals score ${V.shown}`);
     eq((h.match(/<div class="fu-row" data-k="/g) || []).length, V.items.length, `${d.sector}: one row per criterion (${V.items.length})`);
-    eq((h.match(/data-crit="/g) || []).length, 12, `${d.sector}: the 12 quality-checklist boxes`);
+    const ck = [...h.matchAll(/data-crit="([^"]+)" data-state="([a-z]+)"/g)], C = G('_fundsChecklist')(d), extra = G('_buffettBook')(d).filter(b => !b.scored);
+    eq([ck.length, new Set(ck.map(m => m[1])).size], [12 + extra.length, 12 + extra.length], `${d.sector}: ONE Buffett checklist — 12 scored rules + ${extra.length} for information, each once`);
+    eq([C.passed, C.nAss, C.nCrit], [ck.filter(m => m[2] === 'pass').length, ck.filter(m => m[2] !== 'na').length, ck.length], `${d.sector}: the count is what the list shows`);
+    eq((h.match(/counts in the score/g) || []).length, 12, `${d.sector}: the 12 scored rules are marked`); ok(!/Book checklist|Quality checklist/.test(h), `${d.sector}: no second checklist left`);
     ok(/<details class="fu-sec" id="fu-guru">[\s\S]*GURU /.test(h) && /<div id="fu-pio">[\s\S]*PIOTROSKI /.test(h), `${d.sector}: guru checks (collapsible) and Piotroski inside the tab`);
     ok(/35% of Combined/.test(h) && (V.moat ? /✓ Durable moat candidate/.test(h) : /No confirmed moat/.test(h)), `${d.sector}: weight in Combined + moat badge`);
   }
   const evil = Object.assign({}, STOCKS[1], { fundSteps: STOCKS[1].fundSteps.map(s => Object.assign({}, s, { raw: '<img src=x onerror=alert(1)>', why: '<b>x</b>' })) });
   ok(!/<img|<b>x<\/b>/.test(bf(evil)), 'step text is escaped');
-  // book checklist points on the Fundamentals scale
-  const bk = G('_bookChecklistHTML')(STOCKS.find(x => x.rawTwelveData && x.rawTwelveData.annual.is.length >= 3), { aB: 10 / 35 });
-  ok(/in score (\+|−)?[0-9.]+/.test(bk) || !/in score/.test(bk), 'book rules marked "in score" show their points on the 0–100 Fundamentals scale');
 }
 
 // ════════ 8) Score Breakdown: ONE Fundamentals summary card (top 3 + bottom 3 + link) ════════
