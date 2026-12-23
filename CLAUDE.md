@@ -98,7 +98,7 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md), equal weights and a searched split (weights2, on the completed data).
+  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md; support / resistance and 2,074 combinations: gold5_results.md), equal weights and a searched split (weights2, on the completed data).
 
 ## Owner decisions
 Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
@@ -177,18 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-22 Notes split: full history archived verbatim in docs/dev/HISTORY.md; `tests/run_parallel.sh` added.
-- 2026-12-22 v20261222a Batch A of review #3 (see the ticked items). Parity: only 5110 moved materially; paper byte-identical.
-- 2026-12-22 v20261222b Batch B. `_pv3SplitsFor` / `_pv3SplitFactor` (dividends + month-end marks on the share basis of the day), `_pv3GdRev` (Drive
-  version check before upload), all copies merged, `_stmtBulkFailedAt`. Fake-Drive scenarios S1–S4 pass (session scratch drive2.cjs).
-- 2026-12-22 v20261222c Batch C (data jobs). New: `scripts/lib/stmt_dates.mjs`, `tests/data_jobs.test.mjs`. All data workflows check out `ref: main`.
-- 2026-12-22 v20261222d Batch D (phone data, touch sizes, outdated content out, one rule for new money). Parity 292/292, paper byte-identical.
-  REVIEW #3 COMPLETE. Open owner item: TASI_PUSH secret (C6).
-- 2026-12-22 v20261222e Owner: "fill in the missing days, do all suggestions, better split if there is one". `_pv3TodayHTML` = 📅 This month,
-  `_pv3VsRule` / `_pv3StockTWR`, `_pv3MissingBonus` (asset field `bonusSkip`, additive), `_inst*` (localStorage `tasi_last_list`: last final table
-  page), `_btPub` (realistic pass uses data/statement_dates.json), radar rows collapsed. weights2 study: no better split. Tests: portfolio_month.
-  Backtest on the completed data: card Main 11.4 (21.8 / 2.8), realistic 9.2 (14.1 / 5.2); cash 4.8.
-  signals.yml also checks out `ref: main` for every trigger (a hand-started run collided with the automatic one → issue #5).
 - 2026-12-22 v20261222f Owner: "develop an Android app and test it" + "search all methods to time gold and backtest them". Gold: 19 methods and 2
   combinations on 50 years monthly (prereg first), none passes both eras → 🥇 card recommends steady buying to the target share + three readings with
   what followed them; the old gold score is no longer shown in the radar. Android app + end-to-end phone test (see Layout). Also: alerts now see gold
@@ -217,3 +205,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   says the date); fair values from before the statements stayed (also 30 days on Drive) → `_fvKey` (additive `dcfResult.src`); one TASI painter `_tasiPaint` (`tasiIndex.live` beats the server,
   a Drive copy does not); Drive renewal on `click` (touch `pointerdown` cannot open a window) and not after the user closed it; typed fields survive a redraw (`_keepTyped`); app: price alerts
   checked first. gold4 study: 35 buy-only rules, none passes. Tests: fair_value_data.
+- 2026-12-23 v20261223f Owner: "support and resistance lines for gold and multiple technical combinations" → gold5 study (16 levels / chart signals, 2,074 combinations, one ridge machine; prereg first):
+  none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.

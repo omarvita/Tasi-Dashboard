@@ -14,6 +14,7 @@ Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (fu
 | 2026-12-22 | weights2_prereg.md (equal weights; search over 1,291 sets with an out-of-block check) | 1,292 | none — today's split stays |
 | 2026-12-22 | earnings_quality_prereg.md (SEC P/E fix, earnings gate ×3, shipping) | 5 | SEC P/E fix only |
 | 2026-12-23 | gold4_prereg.md (gold, when to buy only: daily prices 1975 → today; not a stock rule) | 35 | none — buy every month, no limit orders |
+| 2026-12-23 | gold5_prereg.md (gold: 16 support / resistance signals, 2,074 combinations, 1 learning machine; buying only) | 2,091 | none — best combination since 2001 +0.3 % |
 
 **Rules are frozen until 2027-12-22** (owner approved with "do all", 2026-12-22): only correctness fixes (non-inferiority test) until then.
 The live record is the only unseen test. When the freeze ends, a new alpha rule needs a paired t of at least 2.5.
