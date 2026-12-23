@@ -60,7 +60,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   (pictures come back as `PIC` lines in the job log: artifact storage is blocked in the sandbox, and so is dl.google.com → no local build). Release:
   run it by hand on main with secret `ANDROID_KEY` → signed TASI.apk under Releases. A new SIGNALS_SCHEMA needs a new app build.
 - **Phone look** (`<style id="phone-style">`, his phone is 360 px wide): every text size goes through `--fz` (scale 1.2) with floor `--fm` (10.5 px); inline `font-size:Npx` is
-  overridden by attribute rules, chart text by `_cf()`; `--mono` = the normal font on phones. Write new sizes as plain px, they are scaled by themselves.
+  overridden by attribute rules, chart text by `_cf()`; `--mono` = the normal font on phones. Inline sizes are scaled by themselves; in a style sheet write `max(var(--fm,0px),calc(var(--fz,1)*Npx))`.
   Check changes with full-page pictures at 360 px (dark), then 1280 px.
 - `docs/guide.html` user guide · `sw.js`, `manifest.webmanifest`, `app/alerts*.mjs` installable app and alerts.
 
@@ -206,3 +206,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-23 App 1.19 published (update notice, full-screen mode, version in the hand-over link). Phone-test lessons: `continue-on-error` shows a failed first try as
   "success" (read `outcome` / the log); killing Chrome alone leaves the TWA's own window → use `am force-stop` for both; judge by the window on the screen.
   OPEN, owner: create the public repo `omarvita.github.io` → then add `.nojekyll` + `.well-known/assetlinks.json` (package com.omarvita.tasi, fingerprint above).
+- 2026-12-23 v20261223c Owner: "Shorten the radar tab" (1,550 → ~200 visible words): one `<details class="sl" data-sid>` line per action (`line` / `fold` in `_pv3StrategyHTML`),
+  profit warnings stay visible, evidence / settings / gold readings / holdings folded. Owner: "pop-up says notifications are off" = Chrome's own permission for the older web
+  alerts; opened from the app they are switched off and Settings shows only the app's part (`_andTok` in `_appOnReady`, `_appRenderSettings`).
