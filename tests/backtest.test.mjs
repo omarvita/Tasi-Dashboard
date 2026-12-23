@@ -30,7 +30,7 @@ vm.runInContext(`
   var localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   var requestAnimationFrame = f => 0;
   var window = {};
-  let _gdCache = {}; let _corpEv = {}; let _corpEvLive = {}; let _corpEvVer = 0; let _corpEvAsOf = 0;
+  let _gdCache = {}; let _stmtSnapGenerated = 0; let _corpEv = {}; let _corpEvLive = {}; let _corpEvVer = 0; let _corpEvAsOf = 0;
   let sectorMedianPE = {}; let sectorMedianNormPE = {}; let _btRunning = false;
   let SCORE_WEIGHTS = { fundamental: 30, technical: 20, buffett: 35, peg: 15, dcf: 0, momentum: 0 };
   const STMT_ANNUAL_MAX = 20, STMT_QTR_MAX = 60;
@@ -63,7 +63,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   '_normalizedEarnings', '_peUnreliable', '_cycProfitUnreliable', '_withholdCheapCredit', '_cycleMetrics', '_piotroski', '_bookYears', '_buffettBook', '_debtMetrics', '_ndEbitdaTier', '_coverTier', '_leverageCapacity', '_levCapText', '_levCapDetail',
   'scoreFundamental', 'scoreBuffett', 'scorePEG', 'scorePEGFor', 'scoreTechnicalWithSteps', '_totalReturnCloses', '_shareFactorTimeline', '_shareFactorAt',
   'applyDerivedMetrics', 'recomputeAllScores', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', '_median', '_sectorMedians',
-  'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', '_betaCloses', '_betaVsTasi', 'buildDCF', '_dcfRescore',
+  'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', '_betaCloses', '_betaVsTasi', '_fvKey', 'buildDCF', '_dcfRescore',
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
   '_btScoreDate', '_btValueAt', '_btCheapPctile', '_oppValPctile', '_oppFactors', '_spearman', '_btQuintile', '_btICSummary', '_btVerdict', '_btSeriesStats',
   '_btCombinedFast', '_btTopQExcess', '_btGridSearch', '_oppWeights', '_oppPct', '_stockOpportunity',

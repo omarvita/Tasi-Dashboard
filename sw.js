@@ -11,13 +11,13 @@
 //    a visible notification for every push). The push carries no content; the check reads the public feed as above.
 import { runAlertCheck, runPushCheck, kvSet } from './app/alerts.mjs';
 
-const CACHE = 'tasi-app-v9';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
+const CACHE = 'tasi-app-v10';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);
 // Data files for offline use. On the first visit the page has just downloaded them (before this worker existed), so
 // 'force-cache' normally takes them from the browser's HTTP cache instead of downloading ~7 MB again.
-const DATA = ['data/market_snapshot.json', 'data/statements_snapshot.json', 'data/signals.json', 'data/backtest.json', 'data/universe.json'].map(p => BASE + p);
+const DATA = ['data/market_snapshot.json', 'data/statements_snapshot.json', 'data/signals.json', 'data/backtest.json', 'data/universe.json', 'data/gold_long.json', 'data/paper.json'].map(p => BASE + p);
 const CHART = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/';
 
 self.addEventListener('install', e => {
@@ -40,8 +40,9 @@ async function networkFirst(req) {
   const c = await caches.open(CACHE);
   try {
     const res = await Promise.race([fetch(req), new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), 12000))]);
-    if (res && res.ok) c.put(keyOf(req.url), res.clone()).catch(() => {});
-    return res;
+    if (res && res.ok) { c.put(keyOf(req.url), res.clone()).catch(() => {}); return res; }
+    if (res && res.status === 304) return res;
+    return (await c.match(keyOf(req.url))) || res;   // the site answers with an error (a new version is being published): the last good copy
   } catch (err) {
     const hit = await c.match(keyOf(req.url));
     if (hit) return hit;

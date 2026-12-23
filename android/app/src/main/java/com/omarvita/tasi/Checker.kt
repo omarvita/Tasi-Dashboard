@@ -24,17 +24,18 @@ object Checker {
         runCatching { update(c) }
         val base = c.getString(R.string.base_url)
         val sync = Store.sync(c)
+        // Price alerts first and on their own: they need only one price request, so a missing or newer scores file must not stop them.
+        val (n, priceTxt) = runCatching { prices(c, sync, base) }.getOrElse { Pair(0, "price alerts could not be checked (${it.message})") }
         val feed = get(base + "data/signals.json")
         val snap = Store.snapFile(c)
         val out = JSONObject(rules(c, feed, if (snap.exists()) snap.readText() else "", (sync?.optJSONObject("prefs") ?: JSONObject()).toString(), Store.log(c).toString(), base))
-        if (!out.isNull("unsupported")) return done(c, "The app needs an update to read the newest scores file.")
+        if (!out.isNull("unsupported")) return done(c, "The app needs an update to read the newest scores file. $priceTxt".trim())
         val notes = out.getJSONArray("notes")
         // Notifications switched off: remember nothing, so these alerts come as soon as they are allowed instead of being lost.
         if (notes.length() > 0 && !Notes.allowed(c)) { MonthWidget.update(c); return done(c, "${out.getJSONArray("alerts").length()} new alerts are waiting: notifications are switched off.") }
         for (i in 0 until notes.length()) notes.getJSONObject(i).let { Notes.show(c, it.getString("title"), it.getString("body"), it.getString("tag"), it.getString("url")) }
         out.optJSONObject("snap")?.let { s -> val t = java.io.File(c.filesDir, "snap.tmp"); t.writeText(s.toString()); t.renameTo(snap) }
         Store.addLog(c, out.getJSONArray("alerts"))
-        val (n, priceTxt) = runCatching { prices(c, sync, base) }.getOrElse { Pair(0, "price alerts could not be checked (${it.message})") }
         Store.setLinked(c, checkLink(c))
         MonthWidget.update(c)
         val k = out.getJSONArray("alerts").length() + n
