@@ -98,7 +98,7 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md; support / resistance and 2,074 combinations: gold5_results.md), equal weights and a searched split (weights2, on the completed data).
+  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md; support / resistance and 2,074 combinations: gold5_results.md; 29 signs of a BAD time, pay half or pause: gold6_results.md), equal weights and a searched split (weights2, on the completed data).
 
 ## Owner decisions
 Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
@@ -177,10 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-22 v20261222g `openModal` draws the overview at once (`_modalReady`) instead of after the extras download. Phone-test lessons: the virtual phone
-  updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
-- 2026-12-23 v20261223a Owner: "can I add variables like how much central banks are buying?" → gold3 study (9 variables + 1 combination, prereg first): none passes;
-  cb12 has the wrong sign since 2000. Shown as an information line (`_goldEval().cb`, IMF IL G001 RGV_REVS, updated by the market job).
 - 2026-12-23 v20261223b Owner: "review every page and tab … neat", "save my login", "remove the link above", "notice to download updates". Phone look rebuilt after a
   picture tour of ~35 screens; `_gdTok*` / `_gdHint` (token kept for its hour in localStorage `TASI_gd_tok`, account for `login_hint`), ☁ chip in the header;
   `_andUpdate` bar + app notification for new releases; full screen (TWA) tested, waits for the owner's repo `omarvita.github.io` with assetlinks.json
@@ -205,3 +201,9 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.
 - 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
   row hover only with `@media (hover:hover)` (touch screens kept dark boxes behind single figures).
+- 2026-12-23 v20261223h Owner: "This is a REIT, it shouldn't have statements every quarter" + "make sure the guide covers everything". ONE report calendar: `nextEarningsInfo` / `_reportEvery` (REITs + Nomu 6 months, Main 3),
+  `_reportFY` (year end from the annual rows), year 3 months, else 45 days, `_reportBehind`; spacing never from the profit rows alone (10 REITs have only half-year balance sheets at the free sources). Same rule in
+  `sa_supplement.latestExpectedQuarter(now, half)`, `signals_diff.periodLabel(…, half)` (H1 / H2), `stmtHaveDue`. Guide: page index, report calendar, all figures; `tests/guide_coverage.test.mjs` FAILS when a new tab, column,
+  settings block, heading or figure box is not named in the guide → add it there. Test: report_calendar.
+- 2026-12-23 v20261223i Owner: "determine at least a bad time to buy gold, lower the payment or stop" → gold6 study (29 signs × 2 plans, prereg first): none passes; caution line `_goldFalling` (below the 200-day average =
+  weaker next year in both eras) on the card, plan unchanged.

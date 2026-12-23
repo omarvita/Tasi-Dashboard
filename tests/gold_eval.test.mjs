@@ -30,6 +30,10 @@ eq(E(L, 3630, '2026-12') !== null, true, 'the current month works with today\'s 
   const base = { ...L, cb: L.cb.filter(q => q[0] <= '2026-10') }, u = updateGoldLong(base, { cb: [['1990-01', 1], ['2026-10', 37170], [nx, 37200], ['2027-03', 37300]], nowISO: '2026-12-24' });
   eq([u.cbAdded, u.file.cb.at(-1), u.file.cb.at(-2), u.file.cb.find(q => q[0] === '1990-01')], [1, [nx, 37200], ['2026-10', 37170], L.cb.find(q => q[0] === '1990-01')], 'a new month is added, a recent one revised, old ones stay, no gap'); eq(updateGoldLong(base, { cb: [[nx, 50000]], nowISO: '2026-12-24' }).file, base, 'an impossible jump is refused'); }
 { const h = grab('_goldEvalHTML'); eq([/Do not add gold now/.test(h), /Buy your usual amount/.test(h), /\bsell\b/i.test(h)], [true, true, false], 'advice follows the target share; the card never says sell'); }
+{ const fx = vm.createContext({}); vm.runInContext(grab('_goldFalling'), fx); const f = vm.runInContext('_goldFalling', fx), flat = n => Array(n).fill(4000), h = grab('_goldEvalHTML');   // caution line (scripts/lab/gold6_results.md)
+  eq([f({ usdOz: 4100, closes: flat(300) }), f({ usdOz: 3600, closes: flat(150) }), f(null), f({ usdOz: 3600 })], [null, null, null, null], 'no caution above the 200-day average, with too little history, or without data');
+  const x = f({ usdOz: 3400, closes: [...flat(100), ...Array(100).fill(1), ...flat(200)] }); eq([+x.pct.toFixed(3), x.ma], [-0.15, 4000], 'below the average of the LAST 200 closes → caution with the price at which it ends');
+  eq([/F = \/\^Do not\/\.test\(plan\) \? null/.test(h), /for comfort, not for gain/.test(h), /Optional: pay half now, and the rest when/.test(h)], [true, true, true], 'the caution never changes the plan and says what it is worth'); }
 console.log(`gold evaluator tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
 export default { pass, fail };
