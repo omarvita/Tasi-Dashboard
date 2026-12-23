@@ -11,7 +11,7 @@
 //    a visible notification for every push). The push carries no content; the check reads the public feed as above.
 import { runAlertCheck, runPushCheck, kvSet } from './app/alerts.mjs';
 
-const CACHE = 'tasi-app-v11';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
+const CACHE = 'tasi-app-v12';   // bump whenever app/*.mjs or scripts/lib/signals_diff.mjs change (they are served cache-first)
 const BASE = self.registration.scope;                       // …/Tasi-Dashboard/
 const SHELL = ['TASI_Dashboard.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'app/alerts.mjs', 'app/alerts_core.mjs', 'scripts/lib/signals_diff.mjs'].map(p => BASE + p);

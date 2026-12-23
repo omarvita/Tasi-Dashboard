@@ -149,6 +149,8 @@ function extractInPage() {
     btc: b && b.closes && b.closes.length && b.timestamps && b.timestamps.length === b.closes.length
       ? asset(() => _btcTiming({ t: b.timestamps, c: b.closes }, { key: 'btc', ticker: '', rf })) : null,
   };
+  // gold against its 200-day average — the gold card's caution line (_goldAvg200) → phone alert when it crosses
+  try { const a = typeof _goldAvg200 === 'function' ? _goldAvg200(g) : null; if (a) assets.gold = Object.assign(assets.gold || { score: null, zone: null, model: 'gold' }, { ab: a.pct >= 0, tr: rnd(a.pct * 100, 1), g200: Math.round(a.ma / 31.1034768 * usdsar) }); } catch (e) {}
   let dial = null;
   try {
     const m = _pv3MarketDial();
@@ -251,7 +253,7 @@ function validate(x, out) {
   const nQ = tks.filter(tk => S[tk].q).length;
   if (nQ < 150) errs.push(`only ${nQ} stocks with quarterly statements`);
   if (!out.market.dial) warn.push('no market risk dial (breadth / TASI trend unavailable)');
-  for (const k of ['gold', 'btc']) if (!out.assets[k]) warn.push(`no ${k} radar score`);
+  for (const k of ['gold', 'btc']) if (!out.assets[k] || out.assets[k].score == null) warn.push(`no ${k} radar score`);
   return { errs, warn };
 }
 

@@ -13,6 +13,7 @@
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
 //   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // daily since ~2000
 //   crypto: { BTC: { closes: [usd..], timestamps: [sec..], sym: 'BTC-USD', fetched } }       // daily since ~2014
+//   dollar: { p, ma200, y1, asOf }   // dollar index DXY: last close, 200-day average, 12-month change (gold card, information)
 //   gdp:    { "2025": SAR, … }                                    // World Bank annual nominal GDP (actuals)
 //   gdpQ:   { src, series: 'SAU.B1GQ.V.NSA.XDC.Q', fetched, q: { "2026-Q1": SAR, … } }   // IMF QNEA quarterly GDP
 //   gdpF:   { src: 'IMF WEO', fetched, y: { "2026": SAR, … } }    // IMF WEO annual incl. forecasts
@@ -1006,6 +1007,13 @@ if (gold) {
 console.log(gold ? `Gold: ${gold.sarGram} SAR/gram (${gold.usdOz} USD/oz via ${gold.sym})` : 'Gold: unavailable this run');
 
 // Bitcoin history (radar's bitcoin model for spot-bitcoin ETFs). Never fatal.
+// Dollar index (DXY) for the gold card's information line: only four numbers are kept. A failed fetch keeps the previous ones (the page hides them after 12 days).
+let dollar = prevSnap?.dollar || null;
+try {
+  const h = await fetchDailyHistory('DX-Y.NYB', 'dollar index'), c = h?.closes || [];
+  if (c.length > 260 && c.at(-1) > 50 && c.at(-1) < 200) dollar = { p: +c.at(-1).toFixed(2), ma200: +(c.slice(-200).reduce((a, b) => a + b, 0) / 200).toFixed(2), y1: +(c.at(-1) / c.at(-253) - 1).toFixed(4), asOf: isoDay(h.timestamps.at(-1)) };
+  console.log(`Dollar index: ${dollar ? `${dollar.p}, 200-day average ${dollar.ma200}, 12 months ${(dollar.y1 * 100).toFixed(1)} % (${dollar.asOf})` : 'no data'}`);
+} catch (e) { console.warn(`Dollar index: ${e.message} — keeping the previous figures`); }
 let crypto = prevSnap?.crypto || null;
 try {
   const btcHist = await fetchCryptoHistory();
@@ -1179,7 +1187,7 @@ try {
 } catch (e) { console.warn(`Rates: ${e.message} — previous block carried forward`); }
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
-                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}),
+                   ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(dollar ? { dollar } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}),
                    ...(rates ? { rates } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)

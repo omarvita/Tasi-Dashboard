@@ -2014,3 +2014,7 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   updates Google services after its start (closes Chrome) → the test reopens; `a && b` hides a failed build step under `bash -e` → separate lines.
 - 2026-12-23 v20261223a Owner: "can I add variables like how much central banks are buying?" → gold3 study (9 variables + 1 combination, prereg first): none passes;
   cb12 has the wrong sign since 2000. Shown as an information line (`_goldEval().cb`, IMF IL G001 RGV_REVS, updated by the market job).
+- 2026-12-23 v20261223b Owner: "review every page and tab … neat", "save my login", "remove the link above", "notice to download updates". Phone look rebuilt after a
+  picture tour of ~35 screens; `_gdTok*` / `_gdHint` (token kept for its hour in localStorage `TASI_gd_tok`, account for `login_hint`), ☁ chip in the header;
+  `_andUpdate` bar + app notification for new releases; full screen (TWA) tested, waits for the owner's repo `omarvita.github.io` with assetlinks.json
+  (cert SHA-256 ED:AE:7F:21:82:99:A9:AB:D3:82:C8:5A:CE:79:3D:15:9E:B7:D1:7B:E3:9E:40:FC:C5:C9:FB:2E:5C:DF:27:2D).

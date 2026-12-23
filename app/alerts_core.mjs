@@ -21,6 +21,7 @@ export const DEFAULT_RULES = Object.freeze({
   trendUp: true,        // a top-25 stock moved back above its 200-day average (Strategy card: new buy candidate)
   myTrendDown: false,   // one of my stocks fell below its 200-day average (a sell signal only in "buy and keep only in an uptrend")
   cloudUp: true,        // a top-25 stock above its 200-day average moved above its cloud — only with the card's "200-day + cloud" setting
+  goldTrend: true,      // gold crossed its 200-day average: a weaker time to buy starts or ends (owner 2026-12-23)
   assetZones: false,    // gold / Bitcoin price reading changed — OFF by default since 2026-12-22: timing them did not beat holding
                         // (the old key `assets`, on by default and stored on devices, is no longer read)
 });
@@ -84,6 +85,7 @@ export function wanted(e, mine, rules, assets, trendMode) {
     case 'fv': return R.myFv && own;
     case 'trend': return (R.trendUp && e.dir === 'up') || (R.myTrendDown && own && e.dir === 'down');
     case 'cloud': return !!R.cloudUp && e.dir === 'up' && trendMode === 'entryCloud';
+    case 'gold': return !!R.goldTrend;
     case 'zone': return !!R.assetZones && !!(assets && assets[e.asset] === true);
     default: return false;   // init / reset / new: housekeeping, never notified
   }
@@ -131,13 +133,14 @@ export function computeAlerts(prevSnap, sig, prefs, opts) {
   const nowMs = (opts && fin(opts.nowMs)) ? opts.nowMs : Date.now();
   const recentOf = type => new Set(((opts && opts.log) || []).filter(a => a && a.type === type && a.t && nowMs - Date.parse(a.t) < TREND_REPEAT_DAYS * 864e5)
     .map(a => `${normTk(a.tk)}|${a.dir}`));
-  const recent = recentOf('trend'), recentCloud = recentOf('cloud');
+  const recent = recentOf('trend'), recentCloud = recentOf('cloud'), recentGold = recentOf('gold');
   // stocks with a 200-day "back above" alert in this batch (→ their cloud "up" alert would say the same thing twice)
   const trendUpTk = new Set();
   const seen = new Set(), alerts = [];
   for (let e of evts) {
     if (e.type === 'trend' && (trendOff || recent.has(`${normTk(e.tk)}|${e.dir}`))) continue;
     if (e.type === 'cloud' && (!cloudMode || recentCloud.has(`${normTk(e.tk)}|${e.dir}`))) continue;
+    if (e.type === 'gold' && recentGold.has(`${normTk(e.tk)}|${e.dir}`)) continue;   // hovering around the line: once a week is enough
     // Main Market only: Nomu stocks are not alerted unless they are on my own list
     if (PO.mainOnly && e.tk && nextP.stocks[e.tk] && nextP.stocks[e.tk].nomu && !mine.has(normTk(e.tk))) continue;
     if (!wanted(e, mine, P.rules, P.myAssets, P.trendMode)) continue;
@@ -151,14 +154,14 @@ export function computeAlerts(prevSnap, sig, prefs, opts) {
   // above the 200-day average AND the cloud in the same update: one alert (the 200-day one says "above the cloud too")
   for (let i = alerts.length - 1; i >= 0; i--) if (alerts[i].type === 'cloud' && alerts[i].dir === 'up' && trendUpTk.has(alerts[i].tk)) alerts.splice(i, 1);
   // Own stocks first, then statements, signals, …
-  const order = { statement: 0, signal: 1, trend: 2, cloud: 2.5, rank: 3, fv: 4, zone: 5 };
+  const order = { statement: 0, signal: 1, trend: 2, cloud: 2.5, rank: 3, fv: 4, gold: 4.5, zone: 5 };
   alerts.sort((a, b) => (b.mine - a.mine) || ((order[a.type] ?? 9) - (order[b.type] ?? 9)) || String(a.tk).localeCompare(String(b.tk)));
   return { alerts, snap, first: false };
 }
 
 // Notifications to show for a batch: ≤ 3 alerts → one each; more → one summary (Android groups them anyway).
 export function notificationPlan(alerts, baseUrl) {
-  const url = tk => `${baseUrl}TASI_Dashboard.html?source=alert${tk && /\.SR$/i.test(tk) ? `#stock=${encodeURIComponent(tk)}` : '#alerts'}`;
+  const url = tk => `${baseUrl}TASI_Dashboard.html?source=alert${tk && /\.SR$/i.test(tk) ? `#stock=${encodeURIComponent(tk)}` : tk === 'GOLD' ? '#gold' : '#alerts'}`;
   if (!alerts.length) return [];
   if (alerts.length <= 3) return alerts.map(a => ({ title: titleOf(a), body: a.msg, tag: `tasi-${a.tk}-${a.type}`, url: url(a.tk) }));
   const lines = alerts.slice(0, 5).map(a => '• ' + a.msg);
@@ -188,7 +191,7 @@ export function pushStatusNotice(r, at, base) {
 }
 function titleOf(a) {
   const t = { statement: '📄 New statement', signal: a.to === 'STRONG BUY' ? '🟢 Strong buy' : a.to === 'SELL' ? '🔴 Sell signal' : '📊 Signal change',
-    rank: a.dir === 'out' ? '⚠ Left the top 25' : '⬆ Entered the top 25', fv: '💰 Fair-value gap', zone: '🪙 Radar zone',
+    rank: a.dir === 'out' ? '⚠ Left the top 25' : '⬆ Entered the top 25', fv: '💰 Fair-value gap', zone: '🪙 Radar zone', gold: a.dir === 'up' ? '🥇 Gold: weaker time is over' : '🥇 Gold: weaker time to buy',
     trend: a.dir === 'up' ? '📈 Back in an uptrend' : '📉 Below its 200-day average',
     cloud: a.dir === 'up' ? '☁ Above the cloud' : '☁ Under the cloud' }[a.type] || 'TASI alert';
   return a.wait ? `${t} · ⏳ wait` : t;
