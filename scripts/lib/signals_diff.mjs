@@ -15,7 +15,7 @@
 //   market: { dial: { state: 'weak'|'mixed'|'supportive', breadth200 (0–1), breadthN, tasi12m (fraction),
 //                     text } | null,                                   (_pv3MarketDial)
 //             stmtLatestDueQuarter: 'YYYY-MM-DD',                       (latestExpectedQuarter)
-//             stmtHaveDue: stocks whose latest quarter q ≥ that date },
+//             stmtHaveDue: stocks with every report they had to publish by now (REITs and Nomu: half-years) },
 //   assets: { gold: { score, zone, model } | null, btc: { score, zone, model } | null },
 //             zone ∈ strong | accumulate | hold | expensive | avoid (radar zones, _atZone)
 //   stocks: { "1120.SR": {
@@ -113,11 +113,12 @@ export function fairValueScore(upside) {
 // 'YYYY-MM-DD' → readable period: quarters 'Q3 2026' (calendar quarter of a standard quarter-end month, else
 // 'period to 31 Aug 2026'); annual 'FY 2025' (December year-end) or 'FY to Mar 2026'.
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export function periodLabel(date, kind) {
+export function periodLabel(date, kind, half) {   // half = REIT or Nomu: June / December are half-years, not quarters
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
   if (!m) return String(date || '');
   const y = +m[1], mo = +m[2], d = +m[3];
   if (kind === 'a') return mo === 12 ? `FY ${y}` : `FY to ${MON[mo - 1]} ${y}`;
+  if (half && mo % 6 === 0) return `H${mo / 6} ${y}`;
   return mo % 3 === 0 ? `Q${mo / 3} ${y}` : `period to ${d} ${MON[mo - 1]} ${y}`;
 }
 
@@ -157,7 +158,7 @@ export function diffSignals(prev, next) {
     for (const kind of ['q', 'a']) {
       if (isDate(s[kind]) && (!isDate(p[kind]) || s[kind] > p[kind]))
         out.push({ tk, type: 'statement', kind, period: s[kind], prev: isDate(p[kind]) ? p[kind] : null,
-          msg: `${who(tk, s)}: new financial statement ${periodLabel(s[kind], kind)}` });
+          msg: `${who(tk, s)}: new financial statement ${periodLabel(s[kind], kind, s.nomu || s.s === 'REITs')}` });
     }
     // 200-day trend of a top-25 stock (price-based; the top-25 test uses this file's ranks)
     if (typeof p.ab === 'boolean' && typeof s.ab === 'boolean' && p.ab !== s.ab) {

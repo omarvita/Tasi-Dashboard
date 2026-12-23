@@ -189,7 +189,7 @@ function extractInPage() {
     // (WEIGHT_KEYS here is the PAGE's constant — this function is serialised and run in the page)
     weights: Object.fromEntries(WEIGHT_KEYS.map(k => [k, SCORE_WEIGHTS[k] || 0])),
     defaults: Object.assign({}, _DEFAULT_SCORE_WEIGHTS), weightKeys: WEIGHT_KEYS.slice(),
-    due: latestExpectedQuarter(), market: window._snapGenerated, statements: _stmtSnapGenerated,
+    due: latestExpectedQuarter(), haveDue: allData.filter(d => /\.SR$/.test(d.ticker) && !_reportBehind(d)).length, market: window._snapGenerated, statements: _stmtSnapGenerated,
   };
 }
 
@@ -312,7 +312,7 @@ try {
   const S = Object.values(out.stocks);
   out.counts = { stocks: S.length, scored: S.filter(s => s.c != null).length, ranked: S.filter(s => s.r != null).length,
     main: S.filter(s => s.rm != null && !s.nomu).length, nomu: S.filter(s => s.rm != null && s.nomu).length, fv: S.filter(s => s.fvUp != null).length };
-  out.market.stmtHaveDue = x.due ? S.filter(s => s.q && s.q >= x.due).length : null;
+  out.market.stmtHaveDue = x.haveDue ?? null;
   const { errs, warn } = validate(x, out);
   for (const w of warn) log('⚠ ' + w);
   if (pageErrors.length) log(`page errors during the run (${pageErrors.length}):`, pageErrors.slice(0, 5).join(' | '));

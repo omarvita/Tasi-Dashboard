@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261223g'; // bump this string on every deploy that matters
+  var V='20261223h'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -814,7 +814,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261223g · Stock cards on the phone show the Fundamentals score too: first the score, then its four parts. The dark boxes left on a card after a tap are gone · v20261223f · Gold: support and resistance lines and 2,074 combinations of signals tested; none beats buying every month · v20261223e · Thorough check. Fixed: with a slow connection the page could score companies without their statements and show a different buy list without saying so; now it waits, tries again, and shows no list if a file is missing. Fair values are recalculated when the data behind them changes. Google Drive renews on a tap. Gold: 35 buying rules tested, buying every month stays best</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261223h · REITs and Nomu companies report twice a year: no more false “overdue”, their tab is called Half-year, and year-end reports get their 3 months. The guide now covers every page, tab and figure · v20261223g · Stock cards on the phone show the Fundamentals score too: first the score, then its four parts. The dark boxes left on a card after a tap are gone · v20261223f · Gold: support and resistance lines and 2,074 combinations of signals tested; none beats buying every month</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -15746,9 +15746,9 @@ function renderTable(){
     const shortName = d.name.split(' ').slice(0,3).join(' ') + (d.name.split(' ').length > 3 ? '…' : '');
     const _ei = nextEarningsInfo(d);
     const earningsBadge = _ei?.isOverdue
-      ? `<span title="Results overdue — Q${['','Q1','Q2','Q3','Q4'][['03-31','06-30','09-30','12-31'].indexOf(_ei.nextQEnd.slice(5))+1]||''} expected by ${_ei.dueFmt}" style="display:inline-block;font-family:var(--mono);font-size:7px;background:#3d0000;color:#f87171;border:1px solid #7f1d1d;border-radius:3px;padding:0 3px;margin-left:3px;vertical-align:middle;cursor:help">⚠ Late</span>`
+      ? `<span title="Not in our data yet: the report for the ${_reportLabel(d, _ei.nextQEnd)} was due by ${_ei.dueFmt}. The company or our source is late." style="display:inline-block;font-family:var(--mono);font-size:7px;background:#3d0000;color:#f87171;border:1px solid #7f1d1d;border-radius:3px;padding:0 3px;margin-left:3px;vertical-align:middle;cursor:help">⚠ Late</span>`
       : _ei?.isSoon
-      ? `<span title="Q results expected by ${_ei.dueFmt} (${_ei.daysUntilQEnd > 0 ? 'quarter ends ' + _ei.qEndFmt : 'reporting window open'})" style="display:inline-block;font-family:var(--mono);font-size:7px;background:#1c1400;color:#fbbf24;border:1px solid #78350f;border-radius:3px;padding:0 3px;margin-left:3px;vertical-align:middle;cursor:help">📅 ${_ei.dueFmt}</span>`
+      ? `<span title="Next report: ${_reportLabel(d, _ei.nextQEnd)}, due by ${_ei.dueFmt}" style="display:inline-block;font-family:var(--mono);font-size:7px;background:#1c1400;color:#fbbf24;border:1px solid #78350f;border-radius:3px;padding:0 3px;margin-left:3px;vertical-align:middle;cursor:help">📅 ${_ei.dueFmt}</span>`
       : '';
     return`<tr class="data-row" onclick="openModal(${start+i})" onmouseenter="gdPrefetch(${start+i})"${d._delisted?` style="opacity:.45" title="Possibly delisted/suspended — no quote from Yahoo Finance for 35+ days"`:''}>
       <td class="rk col-rk" title="${rkTip}">${rk!=null?rk:'<span class="nav">—</span>'}</td>
@@ -16071,7 +16071,7 @@ function _renderModalShell(d) {
     <div class="tabs">
       <div class="tab active" id="tab-overview" onclick="switchTab('overview')">Overview</div>
       <div class="tab" id="tab-breakdown" onclick="switchTab('breakdown')">Score Breakdown</div>
-      <div class="tab" id="tab-quarterly" onclick="switchTab('quarterly')">Quarterly</div>
+      <div class="tab" id="tab-quarterly" onclick="switchTab('quarterly')">${_reportEvery(d) === 6 ? 'Half-year' : 'Quarterly'}</div>
       <div class="tab" id="tab-annual" onclick="switchTab('annual')">Annual</div>
       <div class="tab" id="tab-fundamentals" onclick="switchTab('fundamentals')" title="One Fundamentals score: every criterion once, the Buffett checklist, Piotroski and the guru checks">Fundamentals</div>
       <div class="tab" id="tab-chart" onclick="switchTab('chart')">Chart</div>
@@ -16719,21 +16719,17 @@ function buildOverview(d){
   ${(()=>{
     const ei = nextEarningsInfo(d);
     if (!ei) return '';
-    const bgCol  = ei.isOverdue ? '#1a0000' : ei.isSoon ? '#1c1400' : 'var(--bg3)';
-    const bdCol  = ei.isOverdue ? '#7f1d1d' : ei.isSoon ? '#78350f' : 'var(--b1)';
-    const txCol  = ei.isOverdue ? '#f87171' : ei.isSoon ? '#fbbf24' : 'var(--tx3)';
-    const icon   = ei.isOverdue ? '⚠' : ei.isSoon ? '📅' : '📅';
-    const status = ei.isOverdue
-      ? `Results overdue — ${ei.daysUntilDue < -7 ? Math.abs(ei.daysUntilDue)+' days past due' : 'just passed due date'}`
-      : ei.daysUntilQEnd > 0
-      ? `Quarter ends ${ei.qEndFmt} · Results due by ${ei.dueFmt}`
-      : `Reporting window open — results due by ${ei.dueFmt}`;
-    return `<div style="background:${bgCol};border:1px solid ${bdCol};border-radius:6px;padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:10px">
-  <span style="font-size:15px">${icon}</span>
+    const red = ei.isOverdue && ei.daysUntilDue < -30, amb = !red && (ei.isOverdue || ei.isSoon);
+    const bgCol = red ? '#1a0000' : amb ? '#1c1400' : 'var(--bg3)', bdCol = red ? '#7f1d1d' : amb ? '#78350f' : 'var(--b1)', txCol = red ? '#f87171' : amb ? '#fbbf24' : 'var(--tx3)';
+    const status = ei.isOverdue ? `Not in our data yet: it was due by ${ei.dueFmt}, ${-ei.daysUntilDue} days ago`
+      : ei.daysUntilDue < 0 ? `Was due by ${ei.dueFmt}. Our data is updated once a week, on Sunday`
+      : ei.daysUntilQEnd > 0 ? `Period ends ${ei.qEndFmt} · report due by ${ei.dueFmt}` : `Report due by ${ei.dueFmt}`;
+    return `<div id="next-report" style="background:${bgCol};border:1px solid ${bdCol};border-radius:6px;padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:10px">
+  <span style="font-size:15px">${ei.isOverdue ? '⚠' : '📅'}</span>
   <div>
-    <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.06em">Next Earnings · Q ending ${ei.nextQEnd}</div>
+    <div style="font-family:var(--mono);font-size:9px;color:var(--tx3);text-transform:uppercase;letter-spacing:.06em">Next report · ${_reportLabel(d, ei.nextQEnd)}</div>
     <div style="font-family:var(--mono);font-size:10px;color:${txCol};font-weight:600;margin-top:2px">${status}</div>
-    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:1px">Latest reported quarter: ${ei.latest} · CMA deadline: 45 days after quarter-end</div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);margin-top:1px">${ei.isOverdue ? 'The company may be late, or our free source: check its announcements on the Saudi Exchange. ' : ''}Newest in our data: ${_reportLabel(d, ei.latest)}. ${_reportRule(d)}. <a href="docs/guide.html#report-calendar" target="_blank" rel="noopener" style="color:var(--acc)">More</a></div>
   </div>
 </div>`;
   })()}
@@ -17004,11 +17000,11 @@ function generateFundManagerAnalysis(is, bs, cf, period, stockObj) {
     if (streak > 0) rows.push(aRow('Sequential Streak', `${streak} consecutive ${_per}${streak>1?'s':''} of sequential revenue growth`, streak>=3?'var(--green)':streak>=1?'var(--tx2)':'var(--tx3)'));
 
     if (yoyR!=null&&yoyR>=0.10&&yoyN!=null&&yoyN>=0.15) { verdict='STRONG MOMENTUM'; vColor='var(--green)'; vDetail='Double-digit YoY growth with earnings outpacing revenue — operating leverage at work.'; }
-    else if (yoyR!=null&&yoyR>=0.05) { verdict='POSITIVE TREND'; vColor='var(--acc)'; vDetail='Healthy YoY growth trajectory. Monitor whether the trend sustains next quarter.'; }
+    else if (yoyR!=null&&yoyR>=0.05) { verdict='POSITIVE TREND'; vColor='var(--acc)'; vDetail='Healthy YoY growth trajectory. Watch whether the next report confirms it.'; }
     else if (yoyR!=null&&yoyR>=0) { verdict='STEADY'; vColor='var(--tx2)'; vDetail='Low single-digit growth — no immediate red flags but limited upside catalyst visible.'; }
     else if (yoyR!=null&&yoyR<0) { verdict='CONTRACTION'; vColor='var(--red)'; vDetail='Revenue declined year-on-year. Assess whether cyclical (sector headwinds) or structural.'; }
     else { verdict='MIXED'; vColor='var(--amb)'; vDetail='Insufficient YoY data — review individual line items for direction.'; }
-    title = 'Quarterly Performance Analysis';
+    title = `${_semiQ ? 'Half-Year' : 'Quarterly'} Performance Analysis`;
 
   } else {
     // ── Annual 5-year analysis ──
@@ -17417,7 +17413,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
   const _stUpd = _gdSt?.[isQ ? 'quarterlyUpdated' : 'annualUpdated'] || 0;
   const _stUpdLabel = _stUpd ? new Date(_stUpd).toLocaleDateString('en-SA',{year:'numeric',month:'short',day:'numeric'}) : null;
   const refetchBar = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-    <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">${_stUpdLabel ? `Last fetched: ${_stUpdLabel}` : 'From the dashboard\'s daily statements data'}</span>
+    <span style="font-family:var(--mono);font-size:8px;color:var(--tx3)">${_stUpdLabel ? `Last fetched: ${_stUpdLabel}` : 'From the dashboard\'s weekly statements data'}</span>
     <button onclick="refetchStatements('${period}')" title="Fetch the latest filed statement, bypassing the cache" style="background:var(--bg3);border:1px solid var(--b2);color:var(--acc);border-radius:4px;padding:3px 11px;cursor:pointer;font-family:var(--mono);font-size:9px;font-weight:600;white-space:nowrap">↻ Refetch latest</button>
   </div>`;
   if (noData(is) && noData(bs) && noData(cf)) {
@@ -17486,6 +17482,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
     if (!fd || fd === '—') return '—';
     const m = String(fd).match(/^(\d{4})-(\d{2})/);
     if (!m) return fd; // already a label (e.g. "Q1 2026") or year-only — leave untouched
+    if (_semi) return m[2] === '06' ? `${m[1]} H1` : m[2] === '12' ? `${m[1]} H2` : `${_RP_MON[+m[2] - 1]} ${m[1]}`;   // half-year reporters (REITs, Nomu)
     const q = Math.min(4, Math.max(1, Math.ceil(parseInt(m[2], 10) / 3)));
     return `${m[1]} Q${q}`;
   };
@@ -17505,7 +17502,7 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
 
   // ── Income Statement rows ──
   const CALC = (rows, f) => (rows || []).map(r => r._calc?.[f] || null);
-  const _semi = _isSemiAnnualRows(is?.length ? is : cf);
+  const _semi = _isSemiAnnualRows(is?.length ? is : cf?.length ? cf : bs);   // some REITs have only balance sheets for the half-years
   const PP = _semi ? 'HoH' : 'QoQ';
   const TIPS_PP = what => `Change in ${what} vs the immediately preceding ${_semi ? 'half-year' : 'quarter'} (blank when that period is missing). Seasonal businesses swing quarter to quarter — use the YoY row to compare like with like.`;
   const ppGrowth = (rows, key) => rows.map((r, i) => {
@@ -17766,10 +17763,12 @@ function renderTwelveStatements(data, period, ticker, source = 'Yahoo Finance', 
   </div>`;
   const _annYrs = (is?.length || bs?.length || cf?.length) || 0;
   const _annLbl = period === 'quarterly' ? '' : (_annYrs > 1 ? `${_annYrs}-Year ` : '');
-  return refetchBar + tableIntro + validationHtml
-       + makeTable(period === 'quarterly' ? 'Quarterly Income Statement' : `${_annLbl}Annual Income Statement`, isRows, is?.map(pLabel) || [])
-       + makeTable(period === 'quarterly' ? 'Quarterly Balance Sheet'    : `${_annLbl}Annual Balance Sheet`,    bsRows, bs?.map(pLabel) || [])
-       + makeTable(period === 'quarterly' ? 'Quarterly Cash Flow'        : `${_annLbl}Annual Cash Flow`,        cfRows, cf?.map(pLabel) || [])
+  const _qN = _semi ? 'Half-Year' : 'Quarterly';
+  const _noIS = isQ && !is?.length && bs?.length ? `<div style="font-family:var(--mono);font-size:9px;color:var(--amb);line-height:1.6;margin-bottom:8px">Our free sources have no ${_semi ? 'half-year' : 'quarterly'} profit figures for this company, only its balance sheets. Its scores use the annual report.</div>` : '';
+  return refetchBar + tableIntro + validationHtml + _noIS
+       + makeTable(isQ ? `${_qN} Income Statement` : `${_annLbl}Annual Income Statement`, isRows, is?.map(pLabel) || [])
+       + makeTable(isQ ? `${_qN} Balance Sheet` : `${_annLbl}Annual Balance Sheet`,    bsRows, bs?.map(pLabel) || [])
+       + makeTable(isQ ? `${_qN} Cash Flow` : `${_annLbl}Annual Cash Flow`,        cfRows, cf?.map(pLabel) || [])
        + `<div class="xn" style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin-top:4px">Source: ${source} · SAR · B = Billions · M = Millions · Growth rows: YoY vs the same period a year earlier${isQ ? `, ${PP} vs the previous ${_semi ? 'half-year' : 'quarter'}` : ''} (blank when that period is missing) · Margins are % of Revenue${_anyCalc ? ` · <i>Italic</i> = calculated, not separately reported: ${isQ ? 'Q4 = full year − Q1–Q3 (H2 = year − H1), year-end balance sheet from the annual report, ' : ''}liabilities = assets − equity, FCF = operating CF − capex, EPS = net income ÷ shares` : ''}</div>`
        + analysisHtml;
 }
@@ -19112,7 +19111,7 @@ function buildChartPanel(d){
 
   <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:var(--tx);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 8px">Market Economics &amp; Macro Context</div>
   <div style="background:var(--bg3);border:1px solid var(--b1);border-radius:6px;padding:10px 12px;margin-bottom:8px">
-    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:6px">Sector: ${d.sector||'—'}</div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--tx3);text-transform:uppercase;margin-bottom:6px">Sector: ${d.sector||'—'} · general notes on the sector, not calculated</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
       <div><div data-tip="${TIPS.oil_sens}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">OIL PRICE SENSITIVITY ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${mac.oil}</div></div>
       <div><div data-tip="${TIPS.rate_sens}" style="font-family:var(--mono);font-size:8px;color:var(--tx3);cursor:help">INTEREST RATE SENSITIVITY ⓘ</div><div style="font-size:10px;color:var(--tx2);margin-top:2px">${mac.rates}</div></div>
@@ -20681,11 +20680,10 @@ function _stmtAutoStatusRender() {
   const el = document.getElementById('stmt-auto-status'); if (!el) return;
   const lq = latestExpectedQuarter();
   const st = (allData || []).filter(d => d?.ticker?.endsWith('.SR'));
-  const have = lq ? st.filter(d => (latestQuarterlyDate(d) || '') >= lq).length : 0;
-  const qLbl = lq ? `Q${Math.ceil(+lq.slice(5, 7) / 3)} ${lq.slice(0, 4)}` : '';
+  const have = lq ? st.filter(d => !_reportBehind(d)).length : 0;   // each company by its own rule: REITs and Nomu report half-yearly
   const when = _stmtSnapGenerated ? new Date(_stmtSnapGenerated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : null;
   el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements once a week, on Sunday (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
-    (lq ? ` <b>${have}</b> of ${st.length} stocks have the latest due quarter (${qLbl}); the rest have not published it yet or no source has it.` : '') +
+    (lq ? ` <b>${have}</b> of ${st.length} stocks have the newest report they had to publish by now; for the rest no free source has it yet.` : '') +
     ` Press 📊 only if you need a stock sooner.` + _universeStatusHTML() + _dcStatusHTML();
 }
 
@@ -22238,39 +22236,43 @@ function latestQuarterlyDate(d) {
   return latest;
 }
 
-// Returns timing info for a stock's next expected earnings release.
-// Based on the latest quarterly fiscal_date + Saudi CMA 45-day reporting rule.
-function nextEarningsInfo(d) {
-  const latest = latestQuarterlyDate(d);
-  if (!latest || !latest.match(/^\d{4}-\d{2}-\d{2}$/)) return null;
-  const QS = ['03-31','06-30','09-30','12-31'];
-  const latestMD = latest.slice(5);
-  const idx = QS.indexOf(latestMD);
-  if (idx === -1) return null;
-  const latestYear = +latest.slice(0, 4);
-  // Semi-annual filers (REITs, some insurers): when the latest two interim period ends are
-  // ≥ ~5 months apart (6 months, or a year when only H1 rows are filed as interims) the next
-  // report covers the period ending 6 months later, not the next calendar quarter — which
-  // flagged them "⚠ Late" every quarter they never report.
-  const _qd = (d.rawTwelveData?.quarterly?.is || _stmtCache[d.ticker]?.quarterly?.is || []).map(r => r?.fiscal_date).filter(Boolean);
-  const _g = _qd.length >= 2 ? (Date.parse(_qd[0]) - Date.parse(_qd[1])) / 864e5 : null;
-  const step = (_g != null && _g >= 150 && _g <= 400) ? 2 : 1;
-  const nextIdx = (idx + step) % 4;
-  const nextYear = idx + step >= 4 ? latestYear + 1 : latestYear;
-  const nextQEnd = `${nextYear}-${QS[nextIdx]}`;
-  const qEndDate = new Date(nextQEnd + 'T00:00:00Z');
-  const dueDate  = new Date(qEndDate.getTime() + 45 * 86400000);
-  const now = Date.now();
-  const daysUntilDue = Math.round((dueDate - now) / 86400000);
-  const daysUntilQEnd = Math.round((qEndDate - now) / 86400000);
-  // Show badge starting 30 days before quarter-end through the due date
-  const isSoon    = daysUntilQEnd <= 30 && daysUntilDue >= 0;
-  const isOverdue = daysUntilDue < 0;  // reporting deadline passed, no new quarter yet
-  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const dueFmt = `${MONTHS[dueDate.getUTCMonth()]} ${dueDate.getUTCDate()}`;
-  const qEndFmt = `${MONTHS[qEndDate.getUTCMonth()]} ${qEndDate.getUTCDate()}`;
-  return { latest, nextQEnd, daysUntilDue, daysUntilQEnd, isSoon, isOverdue, dueFmt, qEndFmt };
+// ── WHEN IS THE NEXT REPORT DUE? The ONE place that knows how often each kind of issuer reports ──
+// Owner 2026-12-23: a REIT was shown as "39 days overdue" for a quarter it never reports (its half-year PROFIT rows are missing at the source, so the spacing
+// could not be read and "every quarter" was assumed; 10 REITs and 1 Nomu company).
+//   Main Market companies: every quarter + the year · REITs and Nomu (parallel market): the half-year + the year (a quarter only if they want to).
+//   Time allowed: Main Market quarter 30 WORKING days (about 6 weeks), Nomu half-year 45 days, REIT half-year 30 days, the year 3 months for all. We count 45 days for every
+//   quarter / half-year, so nobody is called late too early. The financial year does not always end in December: it is read from the annual reports.
+const _RP_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function _reportEvery(d) {   // months between two reports: 6 or 3
+  if (!d) return 3;
+  if (d.isReit || d.r === true || d.sector === 'REITs' || d.isNomu || /^9\d{3}\.SR$/i.test(d.ticker || '')) return 6;
+  const D = new Set(); for (const q of [_stmtCache[d.ticker]?.quarterly, d.rawTwelveData?.quarterly]) for (const t of ['is', 'bs', 'cf']) for (const x of (q && Array.isArray(q[t]) ? q[t] : [])) if (/^\d{4}-\d{2}-\d{2}$/.test(x?.fiscal_date || '')) D.add(x.fiscal_date);
+  return _isSemiAnnualRows([...D].map(x => ({ fiscal_date: x }))) ? 6 : 3;
 }
+function _reportFY(d) {   // the month the financial year ends in
+  for (const a of [d?.rawTwelveData?.annual, _stmtCache[d?.ticker]?.annual]) for (const t of ['is', 'bs', 'cf']) { const m = /^\d{4}-(\d{2})-\d{2}$/.exec((a && Array.isArray(a[t]) && a[t][0]?.fiscal_date) || ''); if (m) return +m[1]; }
+  return 12;
+}
+// 'quarter to 30 Sep 2026' · 'half-year to 30 Jun 2026' · 'year to 31 Dec 2026'
+function _reportLabel(d, date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || ''); if (!m) return '';
+  return (+m[2] === _reportFY(d) ? 'year' : _reportEvery(d) === 6 ? 'half-year' : 'quarter') + ` to ${+m[3]} ${_RP_MON[+m[2] - 1]} ${m[1]}`;
+}
+const _reportRule = d => (d && (d.isReit || d.r === true || d.sector === 'REITs')) ? 'REITs report twice a year: the half-year and the year' : _reportEvery(d) === 6 ? 'Nomu companies report twice a year: the half-year and the year' : 'Main Market companies report every quarter, within about 6 weeks; the year within 3 months';
+function nextEarningsInfo(d, nowMs) {
+  let latest = latestQuarterlyDate(d); for (const a of [d?.rawTwelveData?.annual, _stmtCache[d?.ticker]?.annual]) for (const t of ['is', 'bs', 'cf']) { const f = (a && Array.isArray(a[t]) && a[t][0]?.fiscal_date) || ''; if (/^\d{4}-\d{2}-\d{2}$/.test(f) && f > (latest || '')) latest = f; }
+  if (!latest) return null;
+  const every = _reportEvery(d), fy = _reportFY(d), end = n => new Date(Date.UTC(Math.floor(n / 12), n % 12 + 1, 0));
+  let n = +latest.slice(0, 4) * 12 + +latest.slice(5, 7); while ((((n - (fy - 1)) % every) + every) % every) n++;   // the next period end after the newest report
+  const qEndDate = end(n), kind = n % 12 === fy - 1 ? 'year' : every === 6 ? 'half-year' : 'quarter', dueDate = kind === 'year' ? end(n + 3) : new Date(qEndDate.getTime() + 45 * 864e5), now = nowMs || Date.now();
+  const daysUntilDue = Math.round((dueDate - now) / 864e5), daysUntilQEnd = Math.round((qEndDate - now) / 864e5), F = x => `${x.getUTCDate()} ${_RP_MON[x.getUTCMonth()]}`;
+  return { latest, every, kind, nextQEnd: qEndDate.toISOString().slice(0, 10), daysUntilDue, daysUntilQEnd,
+    isSoon: daysUntilDue >= 0 && daysUntilQEnd <= (kind === 'year' ? 0 : 30) && daysUntilDue <= 75,
+    isOverdue: daysUntilDue < -10,   // our data arrives once a week and the source can be some days behind the company
+    dueFmt: F(dueDate) + (dueDate.getUTCFullYear() !== new Date(now).getUTCFullYear() ? ' ' + dueDate.getUTCFullYear() : ''), qEndFmt: F(qEndDate) };
+}
+// Is a report that was due missing in our data?
+const _reportBehind = (d, nowMs) => { const e = nextEarningsInfo(d, nowMs); return !e || e.daysUntilDue < 0; };
 
 // ── Bulk retrieve: financial statements for ALL stocks ──
 // Fetches annual (and quarterly) statements per stock, derives all overview
@@ -22284,16 +22286,10 @@ async function fetchAllFinancials(){
   const allStocks = allData.filter(d => d.ticker && d.ticker.endsWith('.SR'));
 
   // Skip stocks whose quarterly statements are already up to date.
-  // CMA requires companies to publish within 45 days of quarter end, so we
-  // compare each stock's latest fiscal_date against the most recently due quarter.
-  const latestQ = latestExpectedQuarter();
-  const stocks = allStocks.filter(d => {
-    const latest = latestQuarterlyDate(d);
-    return !latest || (latestQ == null) || latest < latestQ;  // no data, staleness check unavailable, or data predates latest due quarter
-  });
+  const stocks = allStocks.filter(d => _reportBehind(d));   // no data, or a report that was due (by the company's own rule) is missing
   const skippedCount = allStocks.length - stocks.length;
   if (skippedCount > 0)
-    tdLog(`Skipping ${skippedCount} stocks already up to date (latest quarter: ${latestQ}). Fetching ${stocks.length} outdated/missing…`, true);
+    tdLog(`Skipping ${skippedCount} stocks already up to date. Fetching ${stocks.length} outdated/missing…`, true);
 
   if (!stocks.length) {
     tdLog(`✓ All ${allStocks.length} stocks are up to date — no fetch needed.`, true);

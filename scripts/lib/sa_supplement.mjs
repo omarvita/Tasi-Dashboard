@@ -204,9 +204,10 @@ export function applyDeferred(storedRows, kind, fd, cap) {
 
 // Latest quarter whose results are due — mirrors the dashboard's latestExpectedQuarter()
 // (quarter end + 45-day grace).
-export function latestExpectedQuarter(now = Date.now()) {
+// half = true: a half-year filer (REITs, most Nomu companies) — only June and December count.
+export function latestExpectedQuarter(now = Date.now(), half = false) {
   const cutoff = now - 45 * 864e5; const y = new Date(now).getUTCFullYear();
-  for (let yr = y; yr >= y - 1; yr--) for (const md of ['12-31', '09-30', '06-30', '03-31']) {
+  for (let yr = y; yr >= y - 1; yr--) for (const md of half ? ['12-31', '06-30'] : ['12-31', '09-30', '06-30', '03-31']) {
     const q = `${yr}-${md}`; if (Date.parse(q + 'T00:00:00Z') <= cutoff) return q;
   }
   return null;
@@ -214,6 +215,11 @@ export function latestExpectedQuarter(now = Date.now()) {
 // Mirrors isAnnualDataStale(): from April the previous fiscal year is expected.
 export function expectedFiscalYear(now = Date.now()) {
   const d = new Date(now); return (d.getUTCMonth() + 1) >= 4 ? d.getUTCFullYear() - 1 : d.getUTCFullYear() - 2;
+}
+// Does this company file half-years? Median spacing of ALL its interim rows (a REIT may have only balance sheets at the source).
+export function filesHalfYears(entry) {
+  const t = [...new Set(['is', 'bs', 'cf'].flatMap(k => (entry?.[k] || []).map(r => r?.fiscal_date)).filter(isDate))].sort().reverse().map(d => Date.parse(d)); if (t.length < 2) return false;
+  const g = t.slice(1).map((x, i) => (t[i] - x) / 864e5).sort((a, b) => a - b); return g[g.length >> 1] > 150;
 }
 export function latestDate(entry) {
   let best = null;

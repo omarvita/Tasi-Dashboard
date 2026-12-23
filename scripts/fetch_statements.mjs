@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { recordFirstSeen } from './lib/stmt_dates.mjs';
-import { fetchSaPages, supplementPeriod, applyDeferred, latestExpectedQuarter, expectedFiscalYear, latestDate, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
+import { fetchSaPages, supplementPeriod, applyDeferred, latestExpectedQuarter, expectedFiscalYear, latestDate, filesHalfYears, hasRecentGap, SA_RULES_V, saPageUrl } from './lib/sa_supplement.mjs';
 import { extractFinancialData } from './lib/sa_parse.mjs';
 import { universeTickers, universeSectors } from './lib/universe.mjs';
 import { checkAll, verifyFlags, figureSource, makePageGetter, DATA_CHECKS_V, fmtAmt } from './lib/stmt_checks.mjs';
@@ -320,7 +320,7 @@ if (yahooBroken && !sa.changed) {
 async function supplementFromStockAnalysis() {
   const res = { checked: 0, periodsAdded: 0, fieldsFilled: 0, changed: false, aborted: false };
   if (process.env.SA_SUPPLEMENT === '0') { console.log('StockAnalysis supplement: disabled'); return res; }
-  const now = Date.now(), expQ = latestExpectedQuarter(now), expFY = expectedFiscalYear(now);
+  const now = Date.now(), expQ = latestExpectedQuarter(now), expH = latestExpectedQuarter(now, true), expFY = expectedFiscalYear(now);
   const todo = [];
   // One-time HISTORY backfill: every stock gets one full pass (quarterly + annual) that adds the older
   // periods StockAnalysis has (≈ 20 quarters / 5 fiscal years) — at most HIST_PER_RUN stocks per run, so the
@@ -329,7 +329,7 @@ async function supplementFromStockAnalysis() {
   let histBudget = HIST_PER_RUN;
   for (const t of tickers) {
     const e = statements[t] || {};
-    const q = !e.quarterly || !(latestDate(e.quarterly) >= expQ) || hasRecentGap(e.quarterly, now);
+    const q = !e.quarterly || !(latestDate(e.quarterly) >= (filesHalfYears(e.quarterly) ? expH : expQ)) || hasRecentGap(e.quarterly, now);
     const aL = latestDate(e.annual); const a = !aL || +aL.slice(0, 4) < expFY;
     const c = saCheck[t];
     const histDue = !c?.hist || (c.v || 1) < SA_RULES_V;   // never done, or done under an older verification rule
@@ -421,8 +421,8 @@ async function supplementFromStockAnalysis() {
   console.log(`  accepted fields by rule: ${JSON.stringify(howN)}`);
   const topR = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 10);
   if (topR.length) console.log('  most common mismatches: ' + topR.map(([r, n]) => `${r} ×${n}`).join(' · '));
-  const behind = tickers.filter(t => !(latestDate(statements[t]?.quarterly) >= expQ));
-  console.log(`Stocks still behind the latest due quarter (${expQ}): ${behind.length}${behind.length ? ' — ' + behind.join(' ') : ''}`);
+  const behind = tickers.filter(t => !(latestDate(statements[t]?.quarterly) >= (filesHalfYears(statements[t]?.quarterly) ? expH : expQ)));
+  console.log(`Stocks still behind their latest due report (quarter ${expQ}, half-year filers ${expH}): ${behind.length}${behind.length ? ' — ' + behind.join(' ') : ''}`);
   return res;
 }
 
