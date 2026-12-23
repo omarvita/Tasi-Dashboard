@@ -209,3 +209,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-23 v20261223c Owner: "Shorten the radar tab" (1,550 → ~200 visible words): one `<details class="sl" data-sid>` line per action (`line` / `fold` in `_pv3StrategyHTML`),
   profit warnings stay visible, evidence / settings / gold readings / holdings folded. Owner: "pop-up says notifications are off" = Chrome's own permission for the older web
   alerts; opened from the app they are switched off and Settings shows only the app's part (`_andTok` in `_appOnReady`, `_appRenderSettings`).
+- 2026-12-23 v20261223d Owner: ONE Buffett checklist (`_fundsChecklist`: 12 scored + 7 book rules for information, by topic; `_bookChecklistHTML` removed), filter button beside
+  the search (`.flt-row` nowrap: real Chrome gives an input a wider default than the test browser), TASI YTD = `_ytdFrac` (last close of the previous year; page + market job). Test: ytd.

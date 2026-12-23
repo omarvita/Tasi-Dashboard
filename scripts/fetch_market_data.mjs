@@ -245,7 +245,8 @@ function finishTasi(closes, timestamps, price, prevClose) {
   // YTD as a FRACTION (0.073 = +7.3%) — matches the dashboard's tasiIndex convention
   const yr = new Date().getUTCFullYear();
   const y0 = timestamps.findIndex(t => new Date(t * 1000).getUTCFullYear() === yr);
-  const ytdReturn = y0 >= 0 && closes[y0] ? r4((price - closes[y0]) / closes[y0]) : null;
+  const b0 = y0 > 0 ? y0 - 1 : -1;   // base = the LAST close of the previous year (the first close of the new year until 2026-12-23)
+  const ytdReturn = b0 >= 0 && closes[b0] ? r4((price - closes[b0]) / closes[b0]) : null;
   return { price: r2(price), change, closes, timestamps, ytdReturn,
            asOf: isoDay(timestamps[timestamps.length - 1]) };
 }
