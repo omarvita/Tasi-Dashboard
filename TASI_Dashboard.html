@@ -9204,7 +9204,7 @@ function _dcfRescore(d) {
 // Called after prices and sector P/E medians are loaded; does one bulk renderTable at end.
 async function _applyDCFFromMemory() {
   if (!_loadFailed() && !(_loadSt.prices && _loadSt.stmts)) return 0;   // not from half the data: the statements step calls this again
-  const old = d => d.dcfPS != null && (d._fvKey || '') !== _fvKey(d);     // calculated from other data (or a quick P/E estimate)
+  const old = d => { const k = _fvKey(d); return d.dcfPS != null && !!k && (d._fvKey || '') !== k; };   // calculated from other data (or a quick P/E estimate); without the server's data a saved value stays
   const toProcess = allData.filter(d => (d.dcfPS == null || old(d)) && d.price > 0 && (d.ni != null || d.rawTwelveData?.annual));
   if (!toProcess.length) return 0;
   let n = 0;
@@ -10231,7 +10231,7 @@ function printReport(ticker) {
   const peg = d.peg;
   const stats = getSectorStats(d.sector);
   const div_c = getDivConsistency(ticker);
-  const w = window.open('','_blank');
+  const w = window.open('','_blank'); if (!w) { showToast('The browser blocked the print window — allow pop-ups for this page'); return; }
   const rEsc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
   <title>TASI Report — ${rEsc(d.name)}</title>
@@ -21577,7 +21577,7 @@ async function _loadPatient(url) {
 // Old data is said on the cards that give advice ('' = fresh): prices after 5 days, company reports after 30 (the server collects them weekly).
 function _dataOldTxt(now) {
   const t = now || Date.now(), D = x => new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), L = [], p = typeof window !== 'undefined' ? window._snapGenerated : 0;
-  if (p > 0 && t - p > 5 * 864e5) L.push(`prices are from ${D(p)}`);
+  if (!(p > 0) && _loadSt.prices) L.push('today\u2019s prices could not be loaded, these are the last saved ones'); else if (p > 0 && t - p > 5 * 864e5) L.push(`prices are from ${D(p)}`);
   if (_stmtSnapGenerated > 0 && t - _stmtSnapGenerated > 30 * 864e5) L.push(`company reports were last collected on ${D(_stmtSnapGenerated)}`);
   return L.join(' and ');
 }
@@ -21787,6 +21787,7 @@ function drawTASIChart() {
     setTimeout(() => {
       const rsiCtx = document.getElementById('tasi-rsi-chart');
       if (!rsiCtx) return;
+      if (tasiRsiInst2) { try { tasiRsiInst2.destroy(); } catch (e) {} tasiRsiInst2 = null; }   // two quick redraws
       const rsiArr = computeRSIArr(closes);
       tasiRsiInst2 = new Chart(rsiCtx, { type:'line', data:{ labels, datasets:[
         { label:'RSI', data:rsiArr, borderColor:'#9b59b6', backgroundColor:'transparent', pointRadius:0, borderWidth:1.2, tension:0.2 },
