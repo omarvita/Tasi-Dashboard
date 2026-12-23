@@ -57,6 +57,16 @@ for (let i = 0; i < 30; i++) base[`Z${String(i).padStart(2, '0')}.SR`] = { comp:
   eq(r2.alerts.map(a => `${a.tk}:${a.type}`), ['A.SR:signal'], 'rules switched off are respected');
   eq(computeAlerts(r.snap, feed, { myTickers: ['A.SR'] }).alerts.length, 0, 'same feed again → no repeated alerts');
 }
+// gold crossing its 200-day average (owner 2026-12-23: "phone alert when gold rises back above its 200-day average? — yes")
+{
+  const G = (gen, g) => mk(gen, base, { gold: g, btc: null }), P0 = compactSignals(G(1000, { score: 21, zone: 'avoid', ab: false, tr: -15.6, g200: 517 })), up = G(2000, { score: 21, zone: 'avoid', ab: true, tr: 0.4, g200: 512 });
+  const r = computeAlerts(P0, up, { myTickers: [] }, { nowMs: Date.parse('2027-03-01') }), a = r.alerts.filter(x => x.type === 'gold');
+  eq([a.length, a[0] && a[0].dir, a[0] && a[0].msg], [1, 'up', 'Gold is back above its 200-day average (512 SAR a gram): the weaker time to buy is over. If you paid less, buy with the money you kept'], 'gold back above its average → alert, on by default');
+  const n = notificationPlan(r.alerts, 'https://x/')[0]; eq([n.title, n.url], ['🥇 Gold: weaker time is over', 'https://x/TASI_Dashboard.html?source=alert#gold'], 'the notification opens the gold card');
+  const down = computeAlerts(r.snap, G(3000, { ab: false, tr: -0.3, g200: 512 }), {}, { nowMs: Date.parse('2027-03-02') }).alerts; eq([down.map(x => x.dir), /a weaker time to buy starts\. Paying half is optional/.test(down[0].msg)], [['down'], true], 'and when it falls below again');
+  eq(computeAlerts(P0, up, {}, { nowMs: Date.parse('2027-03-01'), log: [{ tk: 'GOLD', type: 'gold', dir: 'up', t: '2027-02-26T10:00:00Z' }] }).alerts.length, 0, 'hovering around the line: the same direction at most once a week');
+  eq([computeAlerts(P0, up, { rules: { goldTrend: false } }).alerts.length, computeAlerts(compactSignals(G(1000, { score: 21, zone: 'avoid' })), up, {}).alerts.length, computeAlerts(P0, G(2000, null), {}).alerts.length], [0, 0, 0], 'switched off, first figure ever, or no gold data → no alert');
+}
 // weights changed on the device only: both feeds re-scored with the SAME weights → no spurious alerts
 {
   const f1 = mk(1000, base), f2 = mk(2000, base);

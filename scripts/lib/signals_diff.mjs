@@ -16,7 +16,7 @@
 //                     text } | null,                                   (_pv3MarketDial)
 //             stmtLatestDueQuarter: 'YYYY-MM-DD',                       (latestExpectedQuarter)
 //             stmtHaveDue: stocks with every report they had to publish by now (REITs and Nomu: half-years) },
-//   assets: { gold: { score, zone, model } | null, btc: { score, zone, model } | null },
+//   assets: { gold: { score, zone, model, ab?: above its 200-day average, tr?: % against it, g200?: that average in SAR a gram } | null, btc: { score, zone, model } | null },
 //             zone ∈ strong | accumulate | hold | expensive | avoid (radar zones, _atZone)
 //   stocks: { "1120.SR": {
 //     n: name, s: sector, nomu: true|false, dl?: true (Yahoo-delisted/suspended — never ranked),
@@ -51,6 +51,7 @@
 //             cloud" rule; 'down' = fell back into / under the cloud while in the top 25 now or before (from / to = ct
 //             before / after; r = rank now). Price-based like trend (also reported when the default weights change).
 //   zone      { asset: 'gold'|'btc', from, to, s0, s1 }   gold / bitcoin radar zone changed (both non-null)
+//   gold      { dir: 'up'|'down', from, to }   gold crossed its 200-day average (assets.gold.ab changed; from / to = % against it)
 //   new       { c, sig, r }                      a stock that was not in the previous file
 //   reset     { from, to }  (weights)           default weights changed → score-based events (signal, rank, fv, new)
 //                                                of that update are not reported (they would be model changes)
@@ -206,6 +207,11 @@ export function diffSignals(prev, next) {
       out.push({ tk: ASSET_TK[k], type: 'zone', asset: k, from: b.zone, to: a.zone, s0: fin(b.score) ? b.score : null, s1: fin(a.score) ? a.score : null,
         msg: `${ASSET_NAME[k]}: radar zone ${ZONE_LABEL[b.zone] || b.zone} → ${ZONE_LABEL[a.zone] || a.zone}${fin(a.score) ? ` (score ${a.score})` : ''}` });
   }
+  // Gold crossed its 200-day average (owner 2026-12-23): the one sign of a weaker time to buy that held in both test periods starts or ends
+  { const a = next && next.assets && next.assets.gold, b = prev.assets && prev.assets.gold;
+    if (a && b && typeof a.ab === 'boolean' && typeof b.ab === 'boolean' && a.ab !== b.ab)
+      out.push({ tk: ASSET_TK.gold, type: 'gold', dir: a.ab ? 'up' : 'down', from: fin(b.tr) ? b.tr : null, to: fin(a.tr) ? a.tr : null,
+        msg: `Gold is ${a.ab ? 'back above' : 'below'} its 200-day average${fin(a.g200) ? ` (${a.g200} SAR a gram)` : ''}: ${a.ab ? 'the weaker time to buy is over. If you paid less, buy with the money you kept' : 'a weaker time to buy starts. Paying half is optional'}` }); }
   return out;
 }
 
