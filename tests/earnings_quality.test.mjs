@@ -15,10 +15,10 @@ let pass = 0, fail = 0; const eq = (a, b, m) => { if (JSON.stringify(a) === JSON
 const el = { hidden: false, textContent: '' }, cls = new Set();
 const ctx = { console, window: {}, document: { getElementById: () => el, body: { classList: { toggle: (c, on) => on ? cls.add(c) : cls.delete(c) } } } };
 vm.createContext(ctx);
-vm.runInContext([line(/^const _NONOP_MAX = [^\n]+$/m), line(/^const _oneOffMemo = [^\n]+$/m), line(/^const _stmtMetricsMemo = [^\n]+$/m), line(/^var _loadSt = [^\n]+$/m), 'var _provOn = true; function _instOn() { return false; } function scheduleRender() {}', line(/^const _RADAR_TIE = [^\n]+$/m),
+vm.runInContext([line(/^const _NONOP_MAX = [^\n]+$/m), line(/^const _oneOffMemo = [^\n]+$/m), line(/^const _stmtMetricsMemo = [^\n]+$/m), line(/^var _loadSt = [^\n]+$/m), 'var _provOn = true; function _instOn() { return false; } function scheduleRender() {}', line(/^const _RADAR_TIE = [^\n]+$/m), line(/^const _LOAD_AGAIN = [^\n]+$/m),
   'var __card = null; function _pv3StrategyState() { return __card; }',
   ...['_num', '_rowTime', '_yearsBetween', '_median', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq', '_newestBS', '_semiStyle', '_ttmCommonNI', 'deriveMetricsFromStatements', '_stmtMetricsFor', '_oneOffEarnings',
-    '_radarNoTiming', '_pv3RadarRank', '_provisional', '_provPaint', '_loadStep', '_scoreSettling', '_btP', '_btRealOf', '_btCrash', '_btRealTxt'].map(grab)].join('\n'), ctx);
+    '_radarNoTiming', '_pv3RadarRank', '_loadFailed', '_provisional', '_provPaint', '_loadErr', '_loadFailViews', '_loadStep', '_scoreSettling', '_btP', '_btRealOf', '_btCrash', '_btRealTxt'].map(grab)].join('\n'), ctx);
 const G = n => vm.runInContext(n, ctx);
 
 // ── SEC: Yahoo's common net income in some quarters only, larger deduction than the profit in weak quarters (figures of 2026-12-22) ──
@@ -68,6 +68,11 @@ eq(/prices and company statements/.test(G('_provisional')()), true, 'before the 
 G('_loadStep')('prices', true); eq([/statements are still loading/.test(G('_provisional')()), el.hidden, cls.has('prov')], [true, false, true], 'prices in, statements not: still provisional, signals greyed out');
 G('_scoreSettling')(true); G('_loadStep')('stmts', true); eq([/Fair values/.test(el.textContent), cls.has('prov')], [true, true], 'fair values being calculated: still provisional');
 G('_scoreSettling')(false); eq([G('_provisional')(), el.hidden, cls.has('prov')], ['', true, false], 'everything in → the line disappears');
+// a file that could not be loaded is a failure that is said, not "loaded" (2026-12-23: a different buy list was shown without a word)
+G('_loadErr')('stmts', true); eq([/statements could not be loaded/.test(G('_provisional')()), el.hidden, /do not act on this list/.test(el.innerHTML), /_loadRetry\(\)/.test(el.innerHTML), cls.has('prov')], [true, false, true, true, true], 'statements missing → said, with Try again');
+G('_loadErr')('prices', true); eq(/prices could not be loaded/.test(G('_loadFailed')()), true, 'prices missing comes first'); G('_loadErr')('prices', false); G('_loadErr')('stmts', false); eq([G('_provisional')(), el.hidden], ['', true], 'loaded after all → the line disappears');
+for (const f of ['_pv3StrategyHTML', '_pv3TodayHTML']) eq(/const bad = _loadFailed\(\);[^\n]*\n  if \(bad\) return /.test(grab(f)), true, f + ': no buy / sell list from half the data');
+eq([/finally \{[^\n]*\n    if \(_stmtSnapData \|\|/.test(grab('loadRepoStatements')), /45\*24\*36e5/.test(src), /finally \{[^\n]*\n    if \(_snapshotData \|\|/.test(grab('loadRepoSnapshot'))], [true, false, true], 'loaded only when the file really came; old statements are used, not thrown away');
 
 // ── realistic sentence ──
 const res = { real: { cost: 0.004, beta: 0.93, cash: { cagr: 0.048 }, rules: { r: { cagr: 0.098, h1: 0.166, h2: 0.039, maxDD: 0.23 } } } };

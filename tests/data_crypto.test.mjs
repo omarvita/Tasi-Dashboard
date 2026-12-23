@@ -206,7 +206,7 @@ for (const f of ['market_snapshot.json', 'statements_snapshot.json']) {
 }
 
 // ── dashboard wiring (static): both snapshots load through _fetchDataJSON; the key name lives in one place ──
-eq([/fetch\(`data\/(market|statements)_snapshot\.json/.test(html), html.includes("_fetchDataJSON('data/market_snapshot.json'"), html.includes("_fetchDataJSON('data/statements_snapshot.json'"),
+eq([/fetch\(`data\/(market|statements)_snapshot\.json/.test(html), html.includes("_fetchDataJSON('data/market_snapshot.json'"), html.includes("_loadPatient('data/statements_snapshot.json'") && /await _fetchDataJSON\(url, ms\)/.test(html),
     html.includes("_fetchDataJSON('data/backtest.json'")], [false, true, true, false], 'dashboard: market + statements snapshots load only through _fetchDataJSON; backtest.json stays plain');
 eq((html.match(/tasi_data_key/g) || []).length >= 1 && (html.match(/'tasi_data_key'/g) || []).length, 1, 'dashboard: the passphrase key name appears once (const _DATA_KEY_LS) — not in any Drive payload');
 eq(/console\.\w+\([^)]*\bpass\b/.test(extractFunction('_dataDecrypt') + extractFunction('_fetchDataJSON') + extractFunction('saveDataKey')), false, 'dashboard: the passphrase is never logged');
