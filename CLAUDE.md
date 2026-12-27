@@ -177,9 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223c Owner: "Shorten the radar tab" (1,550 → ~200 visible words): one `<details class="sl" data-sid>` line per action (`line` / `fold` in `_pv3StrategyHTML`),
-  profit warnings stay visible, evidence / settings / gold readings / holdings folded. Owner: "pop-up says notifications are off" = Chrome's own permission for the older web
-  alerts; opened from the app they are switched off and Settings shows only the app's part (`_andTok` in `_appOnReady`, `_appRenderSettings`).
 - 2026-12-23 v20261223d Owner: ONE Buffett checklist (`_fundsChecklist`: 12 scored + 7 book rules for information, by topic; `_bookChecklistHTML` removed), filter button beside
   the search (`.flt-row` nowrap: real Chrome gives an input a wider default than the test browser), TASI YTD = `_ytdFrac` (last close of the previous year; page + market job). Test: ytd.
 - 2026-12-23 v20261223e Owner: "do another thorough check" + "when to buy gold only, not to sell". New harness idea: load the page under ~28 conditions (slow, late, failed, cut-off, retried,
@@ -206,3 +203,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-27 v20261227b Owner: "physical gold and digital gold with different averages and sell values … the same for an ETF in different apps" → PLACES: optional row field `at` (additive); `_pv3Rebuild` keeps one cost pool per place, `_pv3SoldAvg` = average
   used by a sale (booked profit, tax lots, time series all read it; never use prev.cost / prev.qty again), `_pv3Places` / `_pv3PlacesHTML` box "📍 By place", `placeOff` = % a place pays below the market price (information only), `placeIssues` derived.
   Without any `at` the replay is digit for digit the old one (400 random ledgers in portfolio_ledger.test.cjs); units and total profit never depend on places.
+- 2026-12-27 v20261227c Owner: "if I added one app average you should calculate the other from the overall average" → additive asset field `placeSplit` = [{ d, seq, parts: [{ at, u, avg }], rest }], dealt out by `_pv3Deal` in the replay at the end of day d
+  (rest = total − parts, `_pv3SplitRest`); entries are never changed, rows dated before a split use the common average, a later split keeps what was booked. Use `_pv3HasPlaces` / `_pv3PlaceList`, not `h.at` alone. Same tests file.

@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261227b'; // bump this string on every deploy that matters
+  var V='20261227c'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -816,7 +816,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227b · Gold or a fund kept in two places (bank and home, two apps): give each place its own average cost, so the profit of a sale is right · v20261227a · One text scale for the whole dashboard: figures in boxes have one size, every amount shows SAR and commas, charts use the same typeface · v20261223j · Phone alert when gold crosses its 200-day average. Gold card: a dollar index line. Tested: the dollar explains gold's moves but does not predict them</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227c · Two places: type the units and average of one app, the other one is calculated from your total · v20261227b · Gold or a fund kept in two places (bank and home, two apps): give each place its own average cost, so the profit of a sale is right · v20261227a · One text scale for the whole dashboard: figures in boxes have one size, every amount shows SAR and commas, charts use the same typeface</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1503,13 +1503,35 @@ function _pv3MigrateAsset(assetId, a) {
 // PLACES (owner 2026-12-27: physical and bank gold, one ETF in two apps): a row may say where the units are kept (`at`, additive
 // field). Each place then has its own average cost, and a sale is measured against the average of ITS place. Units a place does
 // not have are taken from the entries without a place, then from all places at the common average (reported in a.placeIssues).
-// Total units never depend on places; without any `at` nothing changes.
+// SPLIT (owner 2026-12-27: "if I added one app average you should calculate the other from the overall average"): asset field `placeSplit`
+// (additive) = [{ d, seq, parts: [{ at, u, avg }], rest }]: at the end of day d the places in `parts` held u units at avg (typed from the app);
+// everything else of the holding belongs to `rest`, so its units and average follow from the total. Later rows go on from there.
+// Units and cost of the holding never depend on places; without any `at` / `placeSplit` nothing changes.
+function _pv3Splits(a) {
+  return (Array.isArray(a && a.placeSplit) ? a.placeSplit : []).filter(s => s && s.d && s.rest && Array.isArray(s.parts) && s.parts.length && s.parts.every(p => p && p.at && p.u > 0 && p.avg >= 0))
+    .slice().sort((x, y) => String(x.d).localeCompare(String(y.d)) || (x.seq || 0) - (y.seq || 0));
+}
+function _pv3HasPlaces(a) { return !!a && ((a.history || []).some(h => h.at) || _pv3Splits(a).length > 0); }
+// What is left for the other place: { ok, q, avg } or { ok: false, why } (why: 'units' = more than the holding has, 'cost' = more money than the holding cost).
+function _pv3SplitRest(qty, cost, parts) {
+  const u = parts.reduce((t, p) => t + p.u, 0), c = parts.reduce((t, p) => t + p.u * p.avg, 0), q = qty - u, left = cost - c;
+  if (q < -1e-6) return { ok: false, why: 'units' }; if (left < -0.02 || (q <= 1e-6 && left > 0.02)) return { ok: false, why: 'cost' };
+  return { ok: true, q: Math.max(0, q), c: Math.max(0, left), avg: q > 1e-6 ? Math.max(0, left) / q : 0 };
+}
+function _pv3Deal(pool, s, qty, cost) {   // deals the holding out over the places; false = the split no longer fits the entries (then units as far as possible, common average)
+  pool.clear(); if (!(qty > 1e-9)) return true;
+  const put = (k, q, c) => { const x = pool.get(k) || { q: 0, c: 0 }; x.q += q; x.c += c; pool.set(k, x); }, R = _pv3SplitRest(qty, cost, s.parts);
+  if (R.ok) { for (const p of s.parts) put(p.at, p.u, p.u * p.avg); put(s.rest, qty - s.parts.reduce((t, p) => t + p.u, 0), cost - s.parts.reduce((t, p) => t + p.u * p.avg, 0)); const x = pool.get(s.rest); if (x.q < 1e-9 && s.parts.every(p => p.at !== s.rest)) { x.q = 0; x.c = 0; } return true; }
+  let left = qty; for (const p of s.parts) { const q = Math.min(left, p.u); put(p.at, q, q * cost / qty); left -= q; } put(s.rest, left, left * cost / qty); return false;
+}
 function _pv3Rebuild(a) {
   if (!Array.isArray(a.history) || !a.history.length) return;
   const hist = a.history.map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h);
-  let qty = 0, cost = 0; const issues = [], split = hist.some(h => h.at), pool = new Map(), short = [];
+  let qty = 0, cost = 0; const issues = [], S = _pv3Splits(a), split = S.length > 0 || hist.some(h => h.at), pool = new Map(), short = []; let si = 0;
+  const deal = h => { while (si < S.length && (!h || S[si].d < h.d || (S[si].d === h.d && (S[si].seq || 0) < (h.seq || 0)))) { const s = S[si++]; if (!_pv3Deal(pool, s, qty, cost)) short.push({ split: true, d: s.d }); } };
   const at = k => { k = k || ''; if (!pool.has(k)) pool.set(k, { q: 0, c: 0 }); return pool.get(k); };
   for (const h of hist) {
+    if (split) deal(h);
     const u = +h.u || 0, p = +h.price || 0;
     if (h.t === 'buy' || h.t === 'reinvest') {
       qty += u; cost += u * p; if (split) { const x = at(h.at); x.q += u; x.c += u * p; }
@@ -1519,7 +1541,7 @@ function _pv3Rebuild(a) {
       if (split) {
         let left = su, out = 0; const take = (x, n) => { if (!(n > 0) || !(x.q > 0)) return; const c = x.c / x.q * n; x.c -= c; x.q -= n; if (x.q < 1e-9) { x.q = 0; x.c = 0; } out += c; left -= n; };
         take(at(h.at), Math.min(left, at(h.at).q));
-        if (left > 1e-6) { if (h.at) short.push({ id: h.id, d: h.d, at: h.at, u: +left.toFixed(6) }); take(at(''), Math.min(left, at('').q)); }
+        if (left > 1e-6) { if (h.at && si >= S.length) short.push({ id: h.id, d: h.d, at: h.at, u: +left.toFixed(6) }); take(at(''), Math.min(left, at('').q)); }
         if (left > 1e-9) { const all = [...pool.values()].reduce((s, x) => s + x.q, 0), f = all > 0 ? Math.min(1, left / all) : 0; for (const x of pool.values()) take(x, x.q * f); }
         cost -= out; qty -= su;
       } else { const avg = qty > 0 ? cost / qty : 0; cost -= avg * su; qty -= su; }
@@ -1531,6 +1553,7 @@ function _pv3Rebuild(a) {
     const px = p > 0 ? p : (prevStoredQty > 0 && prevStoredMv > 0 ? prevStoredMv / prevStoredQty : 0);
     h.mv = +(qty * px).toFixed(2);
   }
+  if (split) deal(null);
   a.history = hist;
   a.holding = { qty: +qty.toFixed(6), cost: +Math.max(0, cost).toFixed(2), avg: qty > 0 ? +(cost / qty).toFixed(4) : 0 };
   if (issues.length) a.ledgerIssues = issues; else delete a.ledgerIssues;
@@ -1540,7 +1563,7 @@ function _pv3Rebuild(a) {
 // Average cost of the units a sale row sold: the common average, or with places what the replay took out of the cost.
 function _pv3SoldAvg(a, prev, h) {
   const q = (prev && prev.qty) || 0; if (!(q > 0)) return 0;
-  if (!(a && (a.history || []).some(x => x.at))) return (prev.cost || 0) / q;
+  if (!_pv3HasPlaces(a)) return (prev.cost || 0) / q;
   const n = q - (h.qty || 0); return n > 1e-9 ? Math.max(0, (prev.cost || 0) - (h.cost || 0)) / n : (prev.cost || 0) / q;
 }
 
@@ -2201,7 +2224,7 @@ function _portV3TaxLots(asset) {
   const pi = _portV3Price(asset);
   const curPU = (fx>1&&pi?.usdPrice) ? pi.usdPrice : (pi?.sarPrice||0)/fx;
   const hist = (asset.history||[]).slice().sort((x,y)=>(x.d||'').localeCompare(y.d||''));
-  const open=[], closed=[];
+  const open=[], closed=[], anySplit=_pv3Splits(asset).length>0;
   for (let i=0;i<hist.length;i++) {
     const h=hist[i], prev=hist[i-1];
     const dq = h.qty - (prev?.qty||0);
@@ -2214,7 +2237,7 @@ function _portV3TaxLots(asset) {
       const salePU = _pv3EffSellPrice(asset, prev, h, avgBefore) || 0;   // same exit price as realized P&L
       let rem=-dq;
       while (rem>1e-9&&open.length) {
-        let li=open.findIndex(x=>x.at===(h.at||'')); if(li<0) li=Math.max(0,open.findIndex(x=>!x.at)); const lot=open[li]; const sellQ=Math.min(rem,lot.qty);
+        let li=open.findIndex(x=>x.at===(h.at||'')||(anySplit&&!x.at)); if(li<0) li=Math.max(0,open.findIndex(x=>!x.at)); const lot=open[li]; const sellQ=Math.min(rem,lot.qty);
         closed.push({ openD:lot.d, closeD:h.d, qty:sellQ, costPU:lot.price, salePU, gain:(salePU-lot.price)*sellQ*fx });
         lot.qty-=sellQ; if(lot.qty<1e-9) open.splice(li,1); rem-=sellQ;
       }
@@ -7002,7 +7025,7 @@ function _portV3AssetDetail(id) {
   const cagrC = cagr==null?'var(--tx3)':cagr>=0?'var(--green)':'var(--red)';
   const trC = totalReturn>=0?'var(--green)':'var(--red)';
   const fmt = v => v>=1e6?(v/1e6).toFixed(2)+'M':Math.round(v).toLocaleString();
-  const stat = (l,v,c,tip) => `<div class="mi" style="padding:8px"${tip?` title="${tip}"`:''}><div class="mil">${l}</div><div class="miv" style="${c?'color:'+c:''}">${v}</div></div>`;
+  const stat = (l,v,c,tip) => `<div class="mi" style="padding:8px 5px 8px 7px"${tip?` title="${tip}"`:''}><div class="mil">${l}</div><div class="miv" style="${c?'color:'+c:''}">${v}</div></div>`;
 
   // Row actions carry the RECORD ID (not the list position): after a Drive merge or a new automatic dividend the list
   // shifts, and a position-based 🗑 deleted — and tombstoned on every device — a different record.
@@ -7352,7 +7375,7 @@ async function _portV3ProbeFundCodes(id) {
 
 // ── PLACES: the same thing kept in two places (physical / bank gold, one ETF in two apps) ── see _pv3Rebuild
 function _pv3PlaceName(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 24); }
-function _pv3PlaceList(a) { const L = []; for (const h of (a && a.history) || []) if (h.at && !L.includes(h.at)) L.push(h.at); return L; }
+function _pv3PlaceList(a) { const L = [], s = _pv3Splits(a).pop(); for (const k of s ? [...s.parts.map(p => p.at), s.rest] : []) if (!L.includes(k)) L.push(k); for (const h of (a && a.history) || []) if (h.at && !L.includes(h.at)) L.push(h.at); return L; }
 function _pv3Places(a) {   // [{ k: name ('' = entries without a place), q: units, c: cost, avg, g: booked profit in SAR, off: % below the market price when sold }]
   if (!_pv3PlaceList(a).length) return []; if (!a._pools) _pv3Rebuild(a);
   const g = _portV3CashflowsAndStats(a).realizedAt, off = a.placeOff && typeof a.placeOff === 'object' ? a.placeOff : {};
@@ -7360,7 +7383,7 @@ function _pv3Places(a) {   // [{ k: name ('' = entries without a place), q: unit
 }
 function _pv3ShareOut(a, d, n) {   // n new units on day d → [[place, units]], by what each place held the day before (whole units; the rest to the largest)
   if (!_pv3PlaceList(a).length) return [['', n]];
-  const t = { history: a.history.filter(h => h.d < d).map(h => ({ ...h })) }; _pv3Rebuild(t);
+  const t = { history: a.history.filter(h => h.d < d).map(h => ({ ...h })), placeSplit: _pv3Splits(a).filter(s => s.d < d) }; _pv3Rebuild(t);
   const P = [...(t._pools || new Map())].filter(([, x]) => x.q > 1e-9).sort((x, y) => y[1].q - x[1].q), all = P.reduce((s, x) => s + x[1].q, 0); if (!P.length) return [['', n]];
   const out = P.map(([k, x]) => [k, Math.floor(n * x.q / all + 1e-9)]); out[0][1] = +(out[0][1] + n - out.reduce((s, x) => s + x[1], 0)).toFixed(6); return out.filter(x => x[1] > 0);
 }
@@ -7377,20 +7400,60 @@ function _pv3PlacesHTML(id, a, pi, fx) {
   const rows = (a.history || []).filter(h => h.t === 'buy' || h.t === 'sell' || h.t === 'reinvest'); if (!rows.length) return '';
   const P = _pv3Places(a), names = _pv3PlaceList(a), gold = a.unit === 'gram', u = gold ? 'g' : '', T = 'font-family:var(--mono)', cur = pi && pi.sarPrice > 0 ? pi.sarPrice : 0, n0 = v => Math.round(v).toLocaleString('en-US'), sg = v => (v >= 0 ? '+' : '') + n0(v), col = v => v >= 0 ? 'var(--green)' : 'var(--red)';
   const f = (k, i) => `<input id="pv3-pl-n${i}" value="${escapeHTML(k || '')}" maxlength="24" placeholder="${gold ? ['Bank', 'At home', 'Third place'][i] : ['App 1', 'App 2', 'App 3'][i]}" oninput="_pv3PlaceSync()" style="${_PV3_INP};width:96px;padding:5px 7px;font-size:10px">`;
-  const setup = `<div style="${T};font-size:9px;color:var(--tx2);line-height:1.5;margin:4px 0 8px">1. Name the places. 2. Choose the place of each entry. 3. Save. An entry that mixes two places: lower its units with ✎ below and add the rest as a second entry with the same date and its own price.</div>
+  const S = _pv3Splits(a), last = S[S.length - 1], ccy = escapeHTML(a.ccy || 'SAR'), H = a.holding || {}, ph = gold ? ['Bank', 'Third place', 'At home'] : ['App 1', 'App 3', 'App 2'], now = k => P.find(x => x.k === k);
+  const inp = (fid, w, v, pl, num) => `<input id="${fid}" ${num ? 'type="number" step="any" min="0" inputmode="decimal"' : 'maxlength="24"'} value="${escapeHTML(String(v ?? ''))}" placeholder="${pl}" oninput="_pv3SplitPreview(${_jsArg(id)})" style="${_PV3_INP};width:${w}px;padding:6px 8px;font-size:10px">`;
+  const known = i => { const k = last ? (last.parts[i] || {}).at : (i ? '' : names[0]), x = k && now(k); return `<div id="pv3-sp-r${i}" style="display:${i && !k ? 'none' : 'flex'};gap:6px;margin-bottom:6px">${inp('pv3-sp-n' + i, 96, k, ph[i])}${inp('pv3-sp-u' + i, 84, x && x.q > 0 ? +x.q.toFixed(4) : '', gold ? 'grams' : 'units', 1)}${inp('pv3-sp-a' + i, 96, x && x.q > 0 ? +x.avg.toFixed(4) : '', 'average ' + ccy, 1)}</div>`; };
+  const one = !(H.qty > 0) ? '' : `<div style="${T};font-size:9px;color:var(--tx2);line-height:1.5;margin:4px 0 8px">You have <b>${_pv3UnitsTxt(H.qty)}${u || ' units'}</b> at an average of <b>${_pv3PxTxt(H.avg)} ${ccy}</b>. Copy the ${gold ? 'grams' : 'units'} and the average of one place${gold ? ' (for example from your bank)' : ' from its app'}. The other place is calculated.</div>
+    ${known(0)}${known(1)}
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">${inp('pv3-sp-nr', 96, last ? last.rest : names[1], ph[2])}<div id="pv3-sp-out" style="${T};font-size:10px;color:var(--tx3);line-height:1.4;flex:1;min-width:0">calculated</div></div>
+    <div id="pv3-sp-msg" style="${T};font-size:9px;color:var(--amb);line-height:1.5"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button onclick="_pv3SplitSave(${_jsArg(id)})" style="${T};font-size:10px;padding:7px 14px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save</button>
+    <button onclick="document.getElementById('pv3-sp-r1').style.display='flex';this.remove()" style="${T};font-size:10px;padding:7px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer${last && last.parts.length > 1 ? ';display:none' : ''}">＋ A third place</button>
+    ${last ? `<button onclick="_pv3SplitUndo(${_jsArg(id)})" style="${T};font-size:10px;padding:7px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Undo (entered ${escapeHTML(last.d)})</button>` : ''}</div>`;
+  const byRow = R2 => `<div style="${T};font-size:9px;color:var(--tx2);line-height:1.5;margin:4px 0 8px">1. Name the places. 2. Choose the place of each entry. 3. Save. An entry that mixes two places: lower its units with ✎ below and add the rest as a second entry with the same date and its own price.</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${[0, 1, 2].map(i => f(names[i], i)).join('')}</div>
-    <div id="pv3-pl-rows" style="max-height:240px;overflow-y:auto">${rows.slice().reverse().map(h => `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:5px 0;${T};font-size:10px"><span style="min-width:0"><b style="color:${h.t === 'sell' ? 'var(--red)' : 'var(--green)'}">${h.t === 'sell' ? 'Sold' : h.t === 'reinvest' ? 'Reinvested' : 'Bought'}</b> ${_pv3UnitsTxt(h.u)}${u} at ${_pv3PxTxt(h.price)}<small style="display:block;color:var(--tx3);font-size:9px">${escapeHTML(String(h.d || '').slice(0, 10))}</small></span><select data-rid="${escapeHTML(String(h.id ?? ''))}" data-at="${escapeHTML(h.at || '')}" style="${_PV3_INP};width:auto;max-width:130px;padding:5px 7px;font-size:10px"></select></div>`).join('')}</div>
+    <div id="pv3-pl-rows" style="max-height:240px;overflow-y:auto">${R2.slice().reverse().map(h => `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:5px 0;${T};font-size:10px"><span style="min-width:0"><b style="color:${h.t === 'sell' ? 'var(--red)' : 'var(--green)'}">${h.t === 'sell' ? 'Sold' : h.t === 'reinvest' ? 'Reinvested' : 'Bought'}</b> ${_pv3UnitsTxt(h.u)}${u} at ${_pv3PxTxt(h.price)}<small style="display:block;color:var(--tx3);font-size:9px">${escapeHTML(String(h.d || '').slice(0, 10))}</small></span><select data-rid="${escapeHTML(String(h.id ?? ''))}" data-at="${escapeHTML(h.at || '')}" style="${_PV3_INP};width:auto;max-width:130px;padding:5px 7px;font-size:10px"></select></div>`).join('')}</div>
     <button onclick="_pv3PlacesSave(${_jsArg(id)})" style="${T};font-size:10px;padding:7px 14px;margin-top:8px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save places</button>`;
-  const D = (txt, open) => `<details class="sl"${open ? ' open' : ''} ontoggle="if(this.open)_pv3PlaceSync()"><summary><span class="sl-i">📍</span><span class="sl-n">${txt}</span></summary><div class="sl-b w">${setup}</div></details>`;
+  const after = last ? rows.filter(h => h.d > last.d || (h.d === last.d && (h.seq || 0) > (last.seq || 0))) : rows;
+  const setup = one + (after.length ? `<details class="sl" style="margin-top:10px" ontoggle="event.stopPropagation();if(this.open)_pv3PlaceSync()"><summary><span class="sl-n">Or choose the place of each entry${last ? ' since ' + escapeHTML(last.d) : ''}</span></summary><div class="sl-b w">${byRow(after)}</div></details>` : '');
+  const D = (txt, open) => `<details class="sl"${open ? ' open' : ''} ontoggle="if(this.open)_pv3SplitPreview(${_jsArg(id)})"><summary><span class="sl-i">📍</span><span class="sl-n">${txt}</span></summary><div class="sl-b w">${setup}</div></details>`;
   if (!P.length) return rows.length < 2 && !gold && a.type !== 'yahoo' ? '' : `<div style="margin-bottom:12px">${D(gold ? 'Physical and bank gold? Give each its own average' : 'Kept in two apps? Give each its own average')}</div>`;
   const net = P.reduce((s, x) => s + x.q * cur * (1 - x.off / 100), 0), any = P.some(x => x.off > 0);
   return `<div class="mi" style="margin-bottom:12px;padding:9px 11px"><div class="mil">📍 By place</div>
-    <table class="pv3-tbl"><thead><tr><th class="l">Place</th><th>${gold ? 'Grams' : 'Units'}</th><th>Average${fx !== 1 ? ' ' + escapeHTML(a.ccy || 'USD') : ''}</th><th>Gain now</th><th>Booked</th></tr></thead><tbody>${P.map(x => { const v = x.q * cur * (1 - x.off / 100) - x.c * fx; return `<tr><td class="l">${escapeHTML(x.k || 'No place yet')}${x.off ? `<span class="sub">sells ${x.off}% lower</span>` : ''}</td><td>${_pv3UnitsTxt(+x.q.toFixed(4))}</td><td>${x.q > 0 ? _pv3PxTxt(x.avg) : '—'}</td><td style="color:${col(v)}">${x.q > 0 && cur ? sg(v) : '—'}</td><td style="color:${x.g ? col(x.g) : 'var(--tx3)'}">${x.g ? sg(x.g) : '—'}</td></tr>`; }).join('')}</tbody></table>
-    ${(a.placeIssues || []).length ? `<div style="${T};font-size:9px;color:var(--amb);line-height:1.5;margin-top:6px">⚠ ${a.placeIssues.map(x => `The sale on ${escapeHTML(String(x.d).slice(0, 10))} is ${_pv3UnitsTxt(x.u)}${u} more than ${escapeHTML(x.at)} held that day`).join('. ')}. Check the places below.</div>` : ''}
+    <table class="pv3-tbl"><thead><tr><th class="l">Place</th><th>${gold ? 'Grams' : 'Units'}</th><th>Average${fx !== 1 ? ' ' + escapeHTML(a.ccy || 'USD') : ''}</th><th>Gain now</th><th>Booked</th></tr></thead><tbody>${P.map(x => { const v = x.q * cur * (1 - x.off / 100) - x.c * fx; return `<tr><td class="l">${escapeHTML(x.k || (x.q > 1e-9 ? 'No place yet' : 'Before the split'))}${last && x.k === last.rest ? '<span class="sub">calculated</span>' : ''}${x.off ? `<span class="sub">sells ${x.off}% lower</span>` : ''}</td><td>${_pv3UnitsTxt(+x.q.toFixed(4))}</td><td>${x.q > 0 ? _pv3PxTxt(x.avg) : '—'}</td><td style="color:${col(v)}">${x.q > 0 && cur ? sg(v) : '—'}</td><td style="color:${x.g ? col(x.g) : 'var(--tx3)'}">${x.g ? sg(x.g) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    ${(a.placeIssues || []).length ? `<div style="${T};font-size:9px;color:var(--amb);line-height:1.5;margin-top:6px">⚠ ${a.placeIssues.map(x => x.split ? `The units and averages entered on ${escapeHTML(String(x.d))} no longer fit your entries: enter them again below` : `The sale on ${escapeHTML(String(x.d).slice(0, 10))} is ${_pv3UnitsTxt(x.u)}${u} more than ${escapeHTML(x.at)} held that day`).join('. ')}.</div>` : ''}
     ${any ? `<div style="${T};font-size:9px;color:var(--tx2);margin-top:6px">If you sold everything today: about ${n0(net)} SAR (at market price: ${n0(P.reduce((s, x) => s + x.q * cur, 0))} SAR).</div>` : ''}
-    <div class="xn" style="${T};font-size:9px;color:var(--tx3);margin:6px 0 4px">Gain now and Booked are in SAR. A sale is measured against the average of its own place. Your total profit is the same either way, only the split between booked and open profit changes.</div>
+    <div class="xn" style="${T};font-size:9px;color:var(--tx3);margin:6px 0 4px">Gain now and Booked are in SAR. A sale is measured against the average of its own place. Your total profit is the same either way, only the split between booked and open profit changes.${last ? ` ${escapeHTML(last.rest)} is what is left of your total. If its app shows another average, an entry or a fee is missing here, or you sold some before ${escapeHTML(last.d)}.` : ''}</div>
     <details class="sl" ontoggle="void 0"><summary><span class="sl-i">💱</span><span class="sl-n">A place that pays less than the market price</span></summary><div class="sl-b w">${P.filter(x => x.k).map(x => `<label style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:4px 0"><span>${escapeHTML(x.k)}</span><span><input type="number" min="0" max="99" step="any" value="${x.off || ''}" placeholder="0" onchange="_pv3PlaceOff(${_jsArg(id)},${_jsArg(x.k)},this.value)" style="${_PV3_INP};width:64px;padding:5px 7px;font-size:10px"> % lower</span></label>`).join('')}<div style="color:var(--tx3);font-size:9px">Example: a gold shop that buys back 3% under the market price: enter 3. It changes this table only, not your portfolio value.</div></div></details>
-    ${D('Change the places')}</div>`;
+    ${D('Change the places or averages')}</div>`;
+}
+function _pv3SplitRead(id) {   // the typed places → { a, parts, rest, R, msg } (msg = why it cannot be saved, or a warning when R.ok)
+  const a = portfolioV3?.assets?.[id], el = k => document.getElementById('pv3-sp-' + k); if (!a || !el('n0')) return null;
+  const nm = k => _pv3PlaceName(el(k).value || el(k).placeholder), H = a.holding || {}, u = a.unit === 'gram' ? 'g' : ' units', ccy = a.ccy || 'SAR', parts = [];
+  for (const i of [0, 1]) { if (el('r' + i).style.display === 'none') continue; const q = parseFloat(el('u' + i).value), v = parseFloat(el('a' + i).value); if (i && !(q > 0) && !(v > 0)) continue; parts.push({ at: nm('n' + i), u: q > 0 ? +q.toFixed(6) : 0, avg: v > 0 ? +v.toFixed(6) : 0 }); }
+  const rest = nm('nr'), o = { a, parts, rest, R: null, msg: '' }; if (!parts.every(p => p.u > 0 && p.avg > 0)) return o;
+  const all = [...parts.map(p => p.at), rest]; if (new Set(all.map(x => x.toLowerCase())).size < all.length) { o.msg = 'Give each place its own name.'; return o; }
+  const R = _pv3SplitRest(H.qty || 0, H.cost || 0, parts), px = (a.history || []).filter(h => (h.t === 'buy' || h.t === 'reinvest') && h.u > 0).map(h => +h.price || 0), lo = Math.min(...px), hi = Math.max(...px); o.R = R;
+  if (!R.ok) { o.msg = R.why === 'units' ? `You have only ${_pv3UnitsTxt(H.qty)}${u} in total. Check the number, or add the missing purchase first.` : `This does not fit: it would cost more than everything you entered. Check the average (in ${ccy}) and the number.`; return o; }
+  if (R.q <= 1e-6) { R.ok = false; o.msg = 'Nothing is left for the other place.'; return o; }
+  const odd = [...parts, { at: rest, avg: R.avg }].find(x => px.length && (x.avg < lo * 0.995 || x.avg > hi * 1.005));   // an average can never lie outside the prices paid
+  if (odd) o.msg = `Check this: ${odd.at} has an average of ${_pv3PxTxt(odd.avg)}, but you paid ${_pv3PxTxt(lo)} to ${_pv3PxTxt(hi)}. A purchase may be missing, or one number is wrong.`;
+  return o;
+}
+function _pv3SplitPreview(id) {
+  const o = _pv3SplitRead(id), out = document.getElementById('pv3-sp-out'), m = document.getElementById('pv3-sp-msg'); if (!o || !out || !m) return;
+  const good = o.R && o.R.ok; out.style.color = good ? 'var(--tx)' : 'var(--tx3)'; out.innerHTML = good ? `= <b>${_pv3UnitsTxt(+o.R.q.toFixed(6))}${o.a.unit === 'gram' ? 'g' : ' units'}</b> at <b>${_pv3PxTxt(o.R.avg)} ${escapeHTML(o.a.ccy || 'SAR')}</b>` : 'calculated'; m.textContent = o.msg;
+}
+function _pv3SplitSave(id) {
+  const o = _pv3SplitRead(id); if (!o) return; if (!o.R || !o.R.ok) { showToast(o.msg || 'Enter the number and the average of one place'); return; }
+  const a = o.a, S = _pv3Splits(a), last = S[S.length - 1], row = { d: _pv3LocalISO(), seq: Date.now(), parts: o.parts, rest: o.rest };
+  if (last && !(a.history || []).some(h => h.t !== 'nav' && (h.d > last.d || (h.d === last.d && (h.seq || 0) > (last.seq || 0))))) S.pop();   // nothing happened since → corrected, not added
+  _pv3SetField(a, 'placeSplit', [...S, row].slice(-20)); _pv3Rebuild(a); _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
+  showToast(`✓ ${o.rest}: ${_pv3UnitsTxt(+o.R.q.toFixed(6))} at ${_pv3PxTxt(o.R.avg)} ${a.ccy || 'SAR'} (calculated)`);
+}
+function _pv3SplitUndo(id) {
+  const a = portfolioV3?.assets?.[id], S = _pv3Splits(a); if (!a || !S.length || !confirm('Remove the averages entered on ' + S[S.length - 1].d + '? Your entries stay as they are.')) return;
+  S.pop(); _pv3SetField(a, 'placeSplit', S.length ? S : null); _pv3Rebuild(a); _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id); showToast('✓ Removed');
 }
 function _pv3PlaceSync() {   // the place lists follow the names typed above
   const N = [0, 1, 2].map(i => _pv3PlaceName(document.getElementById('pv3-pl-n' + i)?.value)), L = [...new Set(N.filter(x => x && x !== '+'))];
@@ -7471,7 +7534,7 @@ function _portV3SaveTxn(id) {
   let navMsg = '';
   if (_pv3IsFund(a) && (!a.navDate || date >= a.navDate)) { a.navPrice = row.price; a.navDate = date; navMsg = ' · NAV updated to ' + row.price; }
   let gainMsg = '';
-  if (row.t === 'sell') { const i = a.history.indexOf(row), avg = _pv3SoldAvg(a, a.history[i - 1], row), g = (row.price - avg) * units * _pv3Fx(a) - (row.fee || 0) * _pv3Fx(a); if (i > 0 && avg > 0) gainMsg = ` · ${g >= 0 ? 'profit +' : 'loss '}${Math.round(g).toLocaleString('en-US')} SAR against ${at ? at + '\u2019s' : 'your'} average of ${_pv3PxTxt(avg)}`; }
+  if (row.t === 'sell') { const i = a.history.indexOf(row), avg = _pv3SoldAvg(a, a.history[i - 1], row), g = (row.price - avg) * units * _pv3Fx(a) - (row.fee || 0) * _pv3Fx(a); if (i > 0 && avg > 0) gainMsg = ` · ${g >= 0 ? 'profit +' : 'loss '}${Math.round(g).toLocaleString('en-US')} SAR against ${at && !_pv3Splits(a).some(x => x.d > date) ? at + '\u2019s' : 'your'} average of ${_pv3PxTxt(avg)}`; }
   _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
   showToast('✓ ' + (side === 'sell' ? 'Sold ' : side === 'reinvest' ? 'Reinvested ' : 'Bought ') + units + ' @ ' + price + (fee>0?(' (fee '+fee+')'):'') + gainMsg + navMsg);
 }

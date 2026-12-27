@@ -310,7 +310,7 @@ const slots = (buys, keep, extra) => Object.assign({ n: 10, cashSlots: 0, buys: 
 
 // ════════ Drive merge of portfolioV3.alloc (+ sync signature, JSON import) ════════
 {
-  const names = ['_pv3LocalISO', '_pv3Rid', '_pv3Hash', '_pv3MigrateAsset', '_pv3Rebuild', '_pv3TotalBought', '_pv3NormalizeAll', '_pv3DayNum', '_pv3IsoShift', '_pv3AutoEx',
+  const names = ['_pv3LocalISO', '_pv3Rid', '_pv3Hash', '_pv3MigrateAsset', '_pv3Splits', '_pv3HasPlaces', '_pv3SplitRest', '_pv3Deal', '_pv3Rebuild', '_pv3TotalBought', '_pv3NormalizeAll', '_pv3DayNum', '_pv3IsoShift', '_pv3AutoEx',
     '_pv3SameDivWindow', '_pv3AutoShares', '_pv3AutoDivNote', '_pv3AutoDivReconcile', '_pv3SetField', '_pv3IsRecordKey', '_pv3SyncSig', '_pv3ImportReplace', '_pv3StripTags',
     '_portV3MergeData', '_portV3ValidateImport', '_pv3IsFund', '_pv3PriceObs', '_pv3FundNavFromTrades', '_pv3SyncNavPrice'];
   const ro = line(/const _pv3RowOrder[^\n]*/);
