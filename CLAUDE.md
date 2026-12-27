@@ -177,8 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223d Owner: ONE Buffett checklist (`_fundsChecklist`: 12 scored + 7 book rules for information, by topic; `_bookChecklistHTML` removed), filter button beside
-  the search (`.flt-row` nowrap: real Chrome gives an input a wider default than the test browser), TASI YTD = `_ytdFrac` (last close of the previous year; page + market job). Test: ytd.
 - 2026-12-23 v20261223e Owner: "do another thorough check" + "when to buy gold only, not to sell". New harness idea: load the page under ~28 conditions (slow, late, failed, cut-off, retried,
   offline, odd outside answers, New Year, February) and compare every stock value and text line with a clean load. Found and fixed: a failed statements / prices file counted as loaded → another
   buy list without a word (`_loadSt.err`, `_loadFailed`, `_loadPatient`, `_loadRetry`; no list while a file is missing); statements older than 45 days were thrown away (now used, `_dataOldTxt`
@@ -205,3 +203,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   Without any `at` the replay is digit for digit the old one (400 random ledgers in portfolio_ledger.test.cjs); units and total profit never depend on places.
 - 2026-12-27 v20261227c Owner: "if I added one app average you should calculate the other from the overall average" → additive asset field `placeSplit` = [{ d, seq, parts: [{ at, u, avg }], rest }], dealt out by `_pv3Deal` in the replay at the end of day d
   (rest = total − parts, `_pv3SplitRest`); entries are never changed, rows dated before a split use the common average, a later split keeps what was booked. Use `_pv3HasPlaces` / `_pv3PlaceList`, not `h.at` alone. Same tests file.
+- 2026-12-27 v20261227d Owner: "the freedom of editing [the calculated place] … so it will impact the overall average" → history row type `adj` { u: ± units, c: ± cost, price } = correction of the total, made only by `_pv3SplitSave` (linked as
+  `placeSplit[i].adj`); every reader treats it as no trade (no booked profit, TWR / daily return neutral, cost = money put in, tax lots scaled). A new reader of history rows must handle `t: 'adj'` (its `u` can be negative).
