@@ -2018,3 +2018,5 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   picture tour of ~35 screens; `_gdTok*` / `_gdHint` (token kept for its hour in localStorage `TASI_gd_tok`, account for `login_hint`), ☁ chip in the header;
   `_andUpdate` bar + app notification for new releases; full screen (TWA) tested, waits for the owner's repo `omarvita.github.io` with assetlinks.json
   (cert SHA-256 ED:AE:7F:21:82:99:A9:AB:D3:82:C8:5A:CE:79:3D:15:9E:B7:D1:7B:E3:9E:40:FC:C5:C9:FB:2E:5C:DF:27:2D).
+- 2026-12-23 Owner asked to make "200-day + cloud" the default rule: NOT changed. Lab 16.8 vs 11.4 %, but realistic 9.9 (20.2 / 2.0) vs 9.2 (14.1 / 5.2), monthly t 1.44,
+  4 of 57 months make the whole gap (June 2022 alone 9.5 pts); its real plus is the smaller fall (13 vs 25 %). Selectable on his card; tracked live (`mainCloud`).

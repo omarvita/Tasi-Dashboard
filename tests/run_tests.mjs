@@ -1422,6 +1422,7 @@ await import('./ytd.test.mjs');
 await import('./fair_value_data.test.mjs');
 await import('./report_calendar.test.mjs');
 await import('./guide_coverage.test.mjs');
+await import('./text_scale.test.mjs');
 // gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
 await import('./asset_backtest.test.mjs');
 // the owner's RSI Full Forecast strategy (issue #2): Pine-script parity, next-day execution, costs, grid, verdict

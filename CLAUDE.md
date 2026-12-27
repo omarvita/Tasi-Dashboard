@@ -59,9 +59,9 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   whole-market request, month widget, status page. `.github/workflows/android.yml` builds it and runs `android/ci/phone_test.mjs` on a virtual phone
   (pictures come back as `PIC` lines in the job log: artifact storage is blocked in the sandbox, and so is dl.google.com → no local build). Release:
   run it by hand on main with secret `ANDROID_KEY` → signed TASI.apk under Releases. A new SIGNALS_SCHEMA needs a new app build.
-- **Phone look** (`<style id="phone-style">`, his phone is 360 px wide): every text size goes through `--fz` (scale 1.2) with floor `--fm` (10.5 px); inline `font-size:Npx` is
-  overridden by attribute rules, chart text by `_cf()`; `--mono` = the normal font on phones. Inline sizes are scaled by themselves; in a style sheet write `max(var(--fm,0px),calc(var(--fz,1)*Npx))`.
-  Check changes with full-page pictures at 360 px (dark), then 1280 px.
+- **Text scale** (`<style id="phone-style">`, his phone is 360 px wide): eight steps `--s1` … `--s8` (phone 11 12 13 14 16 18 20 24, computer 10 11 12 13 16 18 20 26; Settings → Text size swaps the eight
+  numbers); an inline `font-size:Npx` is translated to a step by the attribute rules, style sheets write `var(--sN)` only, chart text `_cf()` + `_cff()`; `--mono` = the normal font on phones. Boxes: figure = `.miv` (no own size),
+  second line = `<small>` / `font-size:9px` inside it, words instead of a figure = `.miv t`. `tests/text_scale.test.mjs` fails on anything else. Check with full-page pictures at 360 px (dark), then 1280 px.
 - `docs/guide.html` user guide · `sw.js`, `manifest.webmanifest`, `app/alerts*.mjs` installable app and alerts.
 
 ## Data jobs (GitHub Actions → `data/` on main)
@@ -177,8 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 Owner asked to make "200-day + cloud" the default rule: NOT changed. Lab 16.8 vs 11.4 %, but realistic 9.9 (20.2 / 2.0) vs 9.2 (14.1 / 5.2), monthly t 1.44,
-  4 of 57 months make the whole gap (June 2022 alone 9.5 pts); its real plus is the smaller fall (13 vs 25 %). Selectable on his card; tracked live (`mainCloud`).
 - 2026-12-23 App 1.19 published (update notice, full-screen mode, version in the hand-over link). Phone-test lessons: `continue-on-error` shows a failed first try as
   "success" (read `outcome` / the log); killing Chrome alone leaves the TWA's own window → use `am force-stop` for both; judge by the window on the screen.
   OPEN, owner: create the public repo `omarvita.github.io` → then add `.nojekyll` + `.well-known/assetlinks.json` (package com.omarvita.tasi, fingerprint above).
@@ -206,3 +204,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
   moves WITH gold (−0.4 same month, 0.0 next month) → information line `_goldDollarRow` (`snapshot.dollar`, market job). Alert: `assets.gold.ab / tr / g200` in signals.json (`_goldAvg200`), event type `gold`, rule `goldTrend`
   (on), link `#gold`; needs app build ≥ 1.23 (the APK carries its own copy of the alert code).
+- 2026-12-27 v20261227a Owner (screenshot): "fonts are not consistent in each box" + "make sure the font is suitable to its place in all of the dashboard" → measured every text on 25 pages: ~20 sizes from the 2026-12-23 multiplier → one
+  scale of eight steps (see Layout → Text scale). Lesson: a script that changes one style of an element makes the browser rewrite `font-size:9px` as `font-size: 9px`, so attribute rules need both spellings. Test: text_scale.

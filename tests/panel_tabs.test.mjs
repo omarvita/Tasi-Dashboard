@@ -148,8 +148,8 @@ eq(pvLinks.every(t => ids('pv3').includes(t)), true, 'every showPortfolioPanel(t
 
 // ════════ CSS: readable labels, hidden panes really hidden, own class names ════════
 const css = html.slice(0, html.indexOf('</style>'));
-const fs = css.match(/\.ptab\{[^}]*font-size:(?:max\(var\(--fm,0px\),calc\(var\(--fz,1\)\*)?(\d+(?:\.\d+)?)px/);   // sizes go through --fz / --fm since 2026-12-23
-eq(!!fs && +fs[1] >= 8, true, `tab labels ≥ 8px (${fs && fs[1]}px)`);
+const fs = css.match(/\.ptab\{[^}]*font-size:var\(--s(\d)\)/), fsPx = fs && html.match(new RegExp(`:root\\{[^}]*--s${fs[1]}:(\\d+)px`));   // sizes are steps of the text scale since 2026-12-27
+eq(!!fsPx && +fsPx[1] >= 8, true, `tab labels ≥ 8px (${fsPx && fsPx[1]}px)`);
 eq(/\.ppane\[hidden\]\{display:none!important\}/.test(css), true, '.ppane[hidden] is display:none');
 eq(/\.ptabs\{[^}]*overflow-x:auto/.test(css), true, 'tab bar scrolls sideways instead of overflowing the page');
 eq(/class="tab[ "]/.test(_ptabBarHTML('pv3')), false, 'panel tabs do not use .tab (switchTab() clears every .tab in the page)');
