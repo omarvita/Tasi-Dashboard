@@ -177,12 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223e Owner: "do another thorough check" + "when to buy gold only, not to sell". New harness idea: load the page under ~28 conditions (slow, late, failed, cut-off, retried,
-  offline, odd outside answers, New Year, February) and compare every stock value and text line with a clean load. Found and fixed: a failed statements / prices file counted as loaded → another
-  buy list without a word (`_loadSt.err`, `_loadFailed`, `_loadPatient`, `_loadRetry`; no list while a file is missing); statements older than 45 days were thrown away (now used, `_dataOldTxt`
-  says the date); fair values from before the statements stayed (also 30 days on Drive) → `_fvKey` (additive `dcfResult.src`); one TASI painter `_tasiPaint` (`tasiIndex.live` beats the server,
-  a Drive copy does not); Drive renewal on `click` (touch `pointerdown` cannot open a window) and not after the user closed it; typed fields survive a redraw (`_keepTyped`); app: price alerts
-  checked first. gold4 study: 35 buy-only rules, none passes. Tests: fair_value_data.
 - 2026-12-23 v20261223f Owner: "support and resistance lines for gold and multiple technical combinations" → gold5 study (16 levels / chart signals, 2,074 combinations, one ridge machine; prereg first):
   none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.
 - 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
@@ -205,3 +199,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   (rest = total − parts, `_pv3SplitRest`); entries are never changed, rows dated before a split use the common average, a later split keeps what was booked. Use `_pv3HasPlaces` / `_pv3PlaceList`, not `h.at` alone. Same tests file.
 - 2026-12-27 v20261227d Owner: "the freedom of editing [the calculated place] … so it will impact the overall average" → history row type `adj` { u: ± units, c: ± cost, price } = correction of the total, made only by `_pv3SplitSave` (linked as
   `placeSplit[i].adj`); every reader treats it as no trade (no booked profit, TWR / daily return neutral, cost = money put in, tax lots scaled). A new reader of history rows must handle `t: 'adj'` (its `u` can be negative).
+- 2026-12-27 v20261227e Owner: "can we have a redo if I deleted something or an asset?" → UNDO: `_portV3PersistLS(quiet)` compares with the last saved copy (`_pv3Base`) and logs the changed records in localStorage `TASI_pv3_undo` (device only,
+  60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
+  working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.

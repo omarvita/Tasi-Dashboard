@@ -2028,3 +2028,9 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   alerts; opened from the app they are switched off and Settings shows only the app's part (`_andTok` in `_appOnReady`, `_appRenderSettings`).
 - 2026-12-23 v20261223d Owner: ONE Buffett checklist (`_fundsChecklist`: 12 scored + 7 book rules for information, by topic; `_bookChecklistHTML` removed), filter button beside
   the search (`.flt-row` nowrap: real Chrome gives an input a wider default than the test browser), TASI YTD = `_ytdFrac` (last close of the previous year; page + market job). Test: ytd.
+- 2026-12-23 v20261223e Owner: "do another thorough check" + "when to buy gold only, not to sell". New harness idea: load the page under ~28 conditions (slow, late, failed, cut-off, retried,
+  offline, odd outside answers, New Year, February) and compare every stock value and text line with a clean load. Found and fixed: a failed statements / prices file counted as loaded → another
+  buy list without a word (`_loadSt.err`, `_loadFailed`, `_loadPatient`, `_loadRetry`; no list while a file is missing); statements older than 45 days were thrown away (now used, `_dataOldTxt`
+  says the date); fair values from before the statements stayed (also 30 days on Drive) → `_fvKey` (additive `dcfResult.src`); one TASI painter `_tasiPaint` (`tasiIndex.live` beats the server,
+  a Drive copy does not); Drive renewal on `click` (touch `pointerdown` cannot open a window) and not after the user closed it; typed fields survive a redraw (`_keepTyped`); app: price alerts
+  checked first. gold4 study: 35 buy-only rules, none passes. Tests: fair_value_data.

@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261227d'; // bump this string on every deploy that matters
+  var V='20261227e'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -707,6 +707,9 @@ body.light .b-est { background:var(--bg3); color:var(--tx2); }
 .and-upd button{background:none;border:0;color:var(--tx2);font-size:var(--s6);min-width:30px}
 body.light .flt-btn{background:var(--bg2)!important;color:var(--tx2)!important}
 body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
+/* undo / redo: in the message after a change and in Portfolio → Tools */
+.undo-b{flex:none;font-family:var(--mono);font-size:var(--s2);font-weight:600;padding:7px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:5px;cursor:pointer;white-space:nowrap}
+#toast .undo-b{margin-left:12px;pointer-events:auto;vertical-align:middle}
 /* a collapsed note inside a padded box showed the top half of its second line */
 .xn:not(.xo),.xn2:not(.xo){overflow:clip;overflow-clip-margin:content-box}
 @media (max-width:640px){
@@ -816,7 +819,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227d · Two places: the calculated second place can be changed too, your total units and average then follow (one correction line, can be undone) · v20261227c · Two places: type the units and average of one app, the other one is calculated from your total · v20261227b · Gold or a fund kept in two places (bank and home, two apps): give each place its own average cost, so the profit of a sale is right</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227e · Undo: every portfolio change has an Undo button, and Portfolio → Tools → Recent changes keeps them for 90 days · v20261227d · Two places: the calculated second place can be changed too, your total units and average then follow (one correction line, can be undone) · v20261227c · Two places: type the units and average of one app, the other one is calculated from your total</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1528,7 +1531,10 @@ function _pv3Deal(pool, s, qty, cost) {   // deals the holding out over the plac
   let left = qty; for (const p of s.parts) { const q = Math.min(left, p.u); put(p.at, q, q * cost / qty); left -= q; } put(s.rest, left, left * cost / qty); return false;
 }
 function _pv3Rebuild(a) {
-  if (!Array.isArray(a.history) || !a.history.length) return;
+  if (!Array.isArray(a.history) || !a.history.length) {   // the last entry was deleted → nothing is held any more (it used to keep the old units); a holding that never had entries keeps its numbers
+    if (Array.isArray(a.history) && (a.delRows || []).length) { a.holding = { qty: 0, cost: 0, avg: 0 }; delete a.ledgerIssues; delete a.placeIssues; delete a._pools; }
+    return;
+  }
   const hist = a.history.map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h);
   let qty = 0, cost = 0; const issues = [], S = _pv3Splits(a), split = S.length > 0 || hist.some(h => h.at), pool = new Map(), short = []; let si = 0;
   const deal = h => { while (si < S.length && (!h || S[si].d < h.d || (S[si].d === h.d && (S[si].seq || 0) < (h.seq || 0)))) { const s = S[si++]; if (!_pv3Deal(pool, s, qty, cost)) short.push({ split: true, d: s.d }); } };
@@ -1703,13 +1709,115 @@ function _portV3LoadLS() {
   } catch(e) {}
   try { if (portfolioV3 && _pv3NormalizeAll(portfolioV3, { backup: true }))
     localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); } catch(e) {}
+  _pv3BaseSet();
 }
 
-function _portV3PersistLS() {
+// ── UNDO (owner 2026-12-27: "sometimes I can make mistakes … if I deleted something or an asset") ──────────────────────────────
+// Every save compares the portfolio with the last saved one and records WHAT CHANGED (records and fields, not whole copies) in
+// localStorage 'TASI_pv3_undo' on this device: { id, t, name, label, kind: 'do' | 'undo', ops, off? }. An undo puts back only that change and
+// keeps everything done afterwards; it is itself a recorded change (→ Redo). Restored records get NEW ids and restored assets a new createdAt,
+// because their deletion marks (delRows / delDivs / deletedAssets) stay valid in the Drive copy and on other devices.
+// Automatic changes (dividend pass, Drive merge) are saved with quiet = true / _pv3BaseSet and never listed.
+const _PV3_UNDO_LS = 'TASI_pv3_undo', _PV3_UNDO_DAYS = 90, _PV3_UNDO_MAX = 60;
+let _pv3Base = null, _pv3UndoNote = null;
+function _pv3BaseSet() { try { _pv3Base = JSON.parse(JSON.stringify((portfolioV3 && portfolioV3.assets) || {})); } catch (e) { _pv3Base = null; } }
+function _pv3Canon(v, skip) {   // same text = same content (key order, derived numbers and empty fields left out)
+  if (Array.isArray(v)) return '[' + v.map(x => _pv3Canon(x)).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] != null && !(skip && skip.includes(k))).sort().map(k => k + ':' + _pv3Canon(v[k])).join(',') + '}';
+  return JSON.stringify(v == null ? null : v);
+}
+const _PV3_ROW_DERIVED = ['qty', 'cost', 'mv', 'reinvest', 'reinvestAmt', 'nav', 'ts', 'seq', 'legacy'];
+function _pv3UndoDiff(A, B) {   // assets before / after → ops { a: asset id, k: 'A' asset | 'h' history row | 'd' dividend | 'f' field, id | f, b: before, n: after }
+  const ops = [], cp = x => x == null ? null : JSON.parse(JSON.stringify(x));
+  for (const a of new Set([...Object.keys(A || {}), ...Object.keys(B || {})])) {
+    const x = A[a], y = B[a];
+    if (!x || !y) { if (x || y) ops.push(x ? { a, k: 'A', b: cp(x), n: null } : { a, k: 'A', b: null, n: { rows: (y.history || []).length + (y.dividends || []).length } }); continue; }
+    for (const [k, key] of [['h', 'history'], ['d', 'dividends']]) {
+      const X = new Map((x[key] || []).map(z => [z.id, z])), Y = new Map((y[key] || []).map(z => [z.id, z]));
+      for (const id of new Set([...X.keys(), ...Y.keys()])) { const p = X.get(id), q = Y.get(id); if (p && q && (_pv3Canon(p, _PV3_ROW_DERIVED) === _pv3Canon(q, _PV3_ROW_DERIVED) || (k === 'd' && p.auto && q.auto))) continue; ops.push({ a, k, id, b: cp(p), n: cp(q) }); }
+    }
+    for (const f of new Set([...Object.keys(x), ...Object.keys(y)])) { if (_pv3IsRecordKey(f) && f !== 'navPrice' && f !== 'navDate') continue; if (_pv3Canon(x[f]) !== _pv3Canon(y[f])) ops.push({ a, k: 'f', f, b: cp(x[f]), n: cp(y[f]) }); }
+  }
+  return ops;
+}
+function _pv3UndoLabel(ops, A, B) {   // → { name, label } in plain words
+  const as = id => (B && B[id]) || (A && A[id]) || {}, nm = id => as(id).name || id, ids = [...new Set(ops.map(o => o.a))], name = ids.length === 1 ? nm(ids[0]) : ids.length + ' holdings', one = o => o.k === 'd' ? `dividend ${Math.round(((o.b || o.n) || {}).amount || 0).toLocaleString('en-US')} SAR on ${String(((o.b || o.n) || {}).d || '').slice(0, 10)}` : _pv3RowLabel(o.b || o.n, as(o.a));
+  const assets = ops.filter(o => o.k === 'A'), rec = ops.filter(o => o.k === 'h' || o.k === 'd'), F = ops.filter(o => o.k === 'f').map(o => o.f);
+  if (assets.length && ids.length === 1) return { name, label: assets[0].b ? 'Holding removed, with all its entries' : 'Holding added' };
+  if (F.some(f => f === 'placeSplit' || f === 'placeOff') || (rec.length && rec.every(o => o.b && o.n && o.b.at !== o.n.at && _pv3Canon(o.b, [..._PV3_ROW_DERIVED, 'at']) === _pv3Canon(o.n, [..._PV3_ROW_DERIVED, 'at'])))) return { name, label: 'Places and averages changed' };
+  const del = rec.filter(o => !o.n && !(o.b && o.b.auto && rec.length > 1)), add = rec.filter(o => !o.b), chg = rec.filter(o => o.b && o.n), main = [...del, ...add, ...chg];
+  if (main.length === 1 && !assets.length) { const o = main[0]; return { name, label: !o.n ? 'Deleted · ' + one(o) : !o.b ? 'Added · ' + one(o) : 'Changed · ' + one(o) + ' → ' + one({ ...o, b: null }) }; }
+  if (main.length || assets.length) return { name, label: [[assets.length, 'holdings changed'], [del.length, 'entries deleted'], [add.length, 'entries added'], [chg.length, 'entries changed']].filter(x => x[0]).map(x => x[0] + ' ' + (x[0] === 1 ? x[1].replace('entries', 'entry').replace('holdings', 'holding') : x[1])).join(', ') };
+  const t = ops.find(o => o.f === 'target'); if (t) return { name, label: `Target share ${t.b == null ? 'none' : t.b + '%'} → ${t.n == null ? 'none' : t.n + '%'}` };
+  return { name, label: F.includes('navPrice') ? 'Price updated' : F.includes('bonusSkip') ? 'Bonus shares: “Not needed”' : F.includes('ticker') ? 'Linked price code changed' : 'Details of the holding changed' };
+}
+// Puts one recorded change back into pf → { done, late: records changed again since, gone: records or assets no longer there }.
+function _pv3UndoApply(pf, step, now) {
+  const out = { done: 0, late: 0, gone: 0, ids: {} }, A = pf.assets = pf.assets || {}, cp = x => JSON.parse(JSON.stringify(x)), newId = out.ids;   // ids: old → new id of restored records
+  for (const o of step.ops || []) {
+    if (o.k === 'A') {
+      if (o.b) { if (A[o.a]) { out.gone++; continue; } A[o.a] = { ...cp(o.b), createdAt: now }; if (pf.deletedAssets) delete pf.deletedAssets[o.a]; }
+      else { const a = A[o.a]; if (!a) { out.gone++; continue; } if ((a.history || []).length + (a.dividends || []).length > ((o.n && o.n.rows) || 0)) out.late++; delete A[o.a]; (pf.deletedAssets = pf.deletedAssets || {})[o.a] = now; }
+      out.done++; continue;
+    }
+    const a = A[o.a]; if (!a) { out.gone++; continue; }
+    if (o.k === 'f') { if (_pv3Canon(a[o.f]) !== _pv3Canon(o.n)) out.late++; if (_pv3IsRecordKey(o.f)) { if (o.b == null) delete a[o.f]; else a[o.f] = o.b; } else _pv3SetField(a, o.f, o.b == null ? null : cp(o.b)); out.done++; continue; }
+    const key = o.k === 'h' ? 'history' : 'dividends', dead = o.k === 'h' ? 'delRows' : 'delDivs', L = a[key] = a[key] || [], i = L.findIndex(x => x.id === o.id);
+    if (!o.n) { if (i >= 0) { out.gone++; continue; } const z = cp(o.b); if (z.auto) z.ex = _pv3AutoEx(z); z.id = newId[o.id] = _pv3Rid(); z.ts = now; L.push(z); }
+    else if (i < 0) { out.gone++; continue; }
+    else { if (_pv3Canon(L[i], _PV3_ROW_DERIVED) !== _pv3Canon(o.n, _PV3_ROW_DERIVED)) out.late++; if (o.b) L[i] = { ...cp(o.b), id: o.id, ts: now }; else { L.splice(i, 1); (a[dead] = a[dead] || []).push(o.id); } }
+    if (o.k === 'd') L.sort((x, y) => String(x.d || '').localeCompare(String(y.d || '')));
+    out.done++;
+  }
+  for (const id of new Set((step.ops || []).map(o => o.a))) { const a = A[id]; if (a && Array.isArray(a.placeSplit) && a.placeSplit.some(x => x && newId[x.adj])) _pv3SetField(a, 'placeSplit', a.placeSplit.map(x => x && newId[x.adj] ? { ...x, adj: newId[x.adj] } : x)); }
+  return out;
+}
+// Restored records have new ids: the other changes in the list that speak about them follow.
+function _pv3UndoRemap(L, ids) {
+  if (!Object.keys(ids || {}).length) return; const sp = v => Array.isArray(v) ? v.map(x => x && ids[x.adj] ? { ...x, adj: ids[x.adj] } : x) : v, rec = h => h && ids[h.id] ? { ...h, id: ids[h.id] } : h;
+  for (const st of L) for (const o of st.ops) { if (o.id != null && ids[o.id]) { o.id = ids[o.id]; o.b = rec(o.b); o.n = rec(o.n); } else if (o.k === 'f' && o.f === 'placeSplit') { o.b = sp(o.b); o.n = sp(o.n); } else if (o.k === 'A' && o.b) { o.b.history = (o.b.history || []).map(rec); o.b.dividends = (o.b.dividends || []).map(rec); o.b.placeSplit = sp(o.b.placeSplit); } }
+}
+function _pv3UndoList() { try { const L = JSON.parse(localStorage.getItem(_PV3_UNDO_LS) || '[]'); return Array.isArray(L) ? L.filter(x => x && x.id && Array.isArray(x.ops) && Date.now() - x.t < _PV3_UNDO_DAYS * 864e5) : []; } catch (e) { return []; } }
+function _pv3UndoStore(L) {   // newest first; at most 60 changes and ~1 MB, the oldest go first
+  L = L.filter(x => !x.off).slice(0, _PV3_UNDO_MAX); let s = JSON.stringify(L);
+  while (L.length > 1 && s.length > 1e6) { L.pop(); s = JSON.stringify(L); }
+  for (let k = 0; k < 5; k++) { try { localStorage.setItem(_PV3_UNDO_LS, s); return; } catch (e) { L = L.slice(0, Math.floor(L.length / 2)); s = JSON.stringify(L); } }
+}
+function _pv3UndoLog(quiet) {
+  const old = _pv3Base, note = _pv3UndoNote; _pv3UndoNote = null; _pv3BaseSet(); if (quiet || !old || !_pv3Base) return;
+  const ops = _pv3UndoDiff(old, _pv3Base); if (!ops.length) return;
+  const step = { id: _pv3Rid(), t: Date.now(), ...(note || _pv3UndoLabel(ops, old, _pv3Base)), ops }; if (!step.kind) step.kind = 'do';
+  _pv3UndoStore([step, ..._pv3UndoList()]); _pv3UndoOffer(step);
+}
+function _pv3UndoOffer(step) {   // the message of the action gets an Undo / Redo button and stays 8 seconds
+  if (typeof document === 'undefined' || !document.getElementById) return; const before = document.getElementById('toast');
+  setTimeout(() => {
+    const t = document.getElementById('toast'), txt = t && t !== before ? t.textContent : `✓ ${step.kind === 'undo' ? 'Undone: ' : ''}${step.name} · ${step.label}`; showToast(txt, 8000);
+    const el = document.getElementById('toast'), b = document.createElement('button'); if (!el) return; b.textContent = step.kind === 'undo' ? '↪ Redo' : '↩ Undo'; b.className = 'undo-b'; b.onclick = () => { el.remove(); _pv3UndoRun(step.id); }; el.appendChild(b);
+  }, 80);
+}
+function _pv3UndoRun(sid) {
+  const L = _pv3UndoList(), st = L.find(x => x.id === sid), again = st && st.kind === 'undo'; if (!st || !portfolioV3) { showToast('This change is no longer in the list'); return; }
+  const now = Date.now(), t = _pv3UndoApply(JSON.parse(JSON.stringify(portfolioV3)), st, now);
+  if (!t.done) { showToast('Not possible any more: ' + (st.ops.some(o => o.k === 'A' && o.b) ? 'this holding is already in your portfolio again' : 'the entry or its holding is no longer there')); return; }
+  if (t.late && !confirm(`${st.name}: this was changed again later. Go back to the older version anyway?
+
+You can undo that too.`)) return;
+  const done = _pv3UndoApply(portfolioV3, st, now); st.off = now; _pv3UndoRemap(L.filter(x => x !== st), done.ids); _pv3UndoStore(L); _pv3UndoNote = { name: st.name, label: st.label, kind: again ? 'do' : 'undo' };
+  _portV3PersistLS(); _portV3Render(); try { _pv3RedrawOpenAsset(); } catch (e) {}
+  const bad = Object.values(portfolioV3.assets).filter(a => a.ledgerIssues && a.ledgerIssues.length); showToast(`✓ ${again ? 'Done again' : 'Undone'}: ${st.name} · ${st.label}` + (t.gone ? ` (${t.gone} part${t.gone > 1 ? 's' : ''} no longer there)` : '') + (bad.length ? ` · ⚠ ${bad[0].name || ''}: a sale is now larger than the units held` : ''));
+}
+function _pv3UndoHTML() {
+  const L = _pv3UndoList(), T = 'font-family:var(--mono)', row = x => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:7px 0"><div style="${T};font-size:10px;min-width:0;line-height:1.4"><b>${escapeHTML(x.name || '')}</b> <span style="color:var(--tx3);font-size:9px">${escapeHTML(new Date(x.t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><div style="color:var(--tx2);font-size:9px;overflow-wrap:anywhere">${x.kind === 'undo' ? 'Undone: ' : ''}${escapeHTML(x.label || '')}</div></div><button class="undo-b" onclick="_pv3UndoRun(${_jsArg(x.id)})">${x.kind === 'undo' ? '↪ Redo' : '↩ Undo'}</button></div>`;
+  return `<div id="pv3-undo-list" class="mi" style="padding:9px 11px;margin-bottom:12px"><div class="mil">↩ Recent changes</div><div class="xn" style="${T};font-size:9px;color:var(--tx3);margin-bottom:4px">Every change you make in the portfolio on this device can be undone here for ${_PV3_UNDO_DAYS} days (the last ${_PV3_UNDO_MAX}). Only that change goes back; what you did afterwards stays. The result is saved to Google Drive like any other change.</div>${L.length ? L.slice(0, 5).map(row).join('') + (L.length > 5 ? `<details class="sl"><summary><span class="sl-n">${L.length - 5} older</span></summary>${L.slice(5).map(row).join('')}</details>` : '') : `<div style="${T};font-size:10px;color:var(--tx3);padding:6px 0">Nothing yet. Your next change will appear here.</div>`}</div>`;
+}
+
+function _portV3PersistLS(quiet) {
   try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts: list / weights follow (debounced)
   if (!portfolioV3) return;
   _pv3NormalizeAll(portfolioV3, { backup: true });   // derive qty/cost/holding from the transactions
   portfolioV3.savedAt = Date.now();   // lets the Drive merge know which copy is newer
+  try { _pv3UndoLog(quiet === true); } catch (e) { console.warn('undo list:', e); }
   try { localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); }
   catch(e) { showToast('⚠ Could not save locally — browser storage may be full. Export a JSON backup!'); }
   clearTimeout(_portV3SaveTimer);
@@ -1919,6 +2027,7 @@ async function _pv3GdLoadRun() {
     _pv3GdDupes = read.slice(1).map(x => x.f.id);
     const sig0 = _pv3SyncSig(main.data);   // what the main Drive file holds now (before the merge normalises it)
     for (const x of read.slice().reverse()) portfolioV3 = _portV3MergeData(portfolioV3, x.data);
+    _pv3BaseSet();
     try { localStorage.setItem('TASI_portfolio_v3', JSON.stringify(portfolioV3)); } catch (e) {}
     _pv3GdMerged = true;
     console.log(`[GD] Portfolio v3 loaded (${Object.keys(main.data.assets).length} assets${read.length > 1 ? `, ${read.length} copies merged` : ''})`);
@@ -7591,7 +7700,7 @@ function _portV3ExportJSON() {
 
 function _portV3RemoveAsset(id) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
-  if (!confirm('Remove "' + (a.name||id) + '" from your portfolio? This cannot be undone.')) return;
+  if (!confirm('Remove "' + (a.name||id) + '" from your portfolio, with all its entries?\n\nYou can undo this for 90 days: Portfolio → Tools → Recent changes.')) return;
   delete portfolioV3.assets[id];
   // Tombstone so the Drive copy on another device doesn't bring it back on the next sync
   (portfolioV3.deletedAssets = portfolioV3.deletedAssets || {})[id] = Date.now();
@@ -8001,7 +8110,7 @@ function _portV3DeleteHistRow(id, rid) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const idx = _pv3RecIdx(a.history, rid); if (idx < 0) { _pv3Gone(id); return; }
   const row = a.history[idx];
-  if (!confirm('Delete this entry: ' + _pv3RowLabel(row, a) + '?\n\nThis cannot be undone.')) return;
+  if (!confirm('Delete this entry: ' + _pv3RowLabel(row, a) + '?')) return;
   a.history.splice(idx, 1);
   if (row.id) (a.delRows = a.delRows || []).push(row.id);   // tombstone for Drive sync
   if ((row.t === 'nav' || (_pv3IsFund(a) && row.price > 0)) && a.navDate === row.d) { delete a.navPrice; delete a.navDate; _pv3SyncNavPrice(a); }
@@ -10890,6 +10999,7 @@ function renderPortfolioV3HTML() {
   const gdConnected = typeof GD_TOKEN !== 'undefined' && GD_TOKEN;
   const tool = (btn, txt) => `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--b1)"><div class="tl-b" style="flex:0 0 132px;max-width:46%">${btn}</div><div class="xn2" style="font-family:var(--mono);font-size:8.5px;color:var(--tx3);line-height:1.5;min-width:0;overflow-wrap:anywhere">${txt}</div></div>`;
   const TB = 'font-family:var(--mono);font-size:9px;padding:5px 11px;border-radius:4px;cursor:pointer;width:100%;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  P.tools += _pv3UndoHTML();
   P.tools += paneLbl('Add, import &amp; export') + `<div style="margin-bottom:10px">
     ${tool(`<button onclick="_portV3AddAssetForm()" style="${TB}background:var(--adm);color:var(--acc);border:1px solid var(--acc)">➕ Add Asset</button>`, 'Add a Saudi stock, ETF, fund or gold holding (with the date you bought it).')}
     ${tool(`<button onclick="_portV3ImportFile()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)" title="Replace with a newer portfolio.json file">📂 Import File</button>`, 'Replace the portfolio with a newer portfolio.json file — checked and confirmed first; a backup copy stays on this device.')}
@@ -29094,7 +29204,7 @@ function _pv3AutoDivFromEvents() {
     events: _pv3DivEvents, splits: _pv3SplitsFor, pairs: _pv3PayPairs, fx: _pv3Fx });
   res.n = r.n; res.sar = r.sar; res.moved = r.moved;
   if (r.n || r.moved) {
-    try { _portV3PersistLS(); } catch (e) {}
+    try { _portV3PersistLS(true); } catch (e) {}
     try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
     try { _pv3RedrawOpenAsset(); } catch (e) {}
   }
