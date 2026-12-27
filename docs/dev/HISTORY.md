@@ -2036,3 +2036,5 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   checked first. gold4 study: 35 buy-only rules, none passes. Tests: fair_value_data.
 - 2026-12-23 v20261223f Owner: "support and resistance lines for gold and multiple technical combinations" → gold5 study (16 levels / chart signals, 2,074 combinations, one ridge machine; prereg first):
   none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.
+- 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
+  row hover only with `@media (hover:hover)` (touch screens kept dark boxes behind single figures).

@@ -177,8 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
-  row hover only with `@media (hover:hover)` (touch screens kept dark boxes behind single figures).
 - 2026-12-23 v20261223h Owner: "This is a REIT, it shouldn't have statements every quarter" + "make sure the guide covers everything". ONE report calendar: `nextEarningsInfo` / `_reportEvery` (REITs + Nomu 6 months, Main 3),
   `_reportFY` (year end from the annual rows), year 3 months, else 45 days, `_reportBehind`; spacing never from the profit rows alone (10 REITs have only half-year balance sheets at the free sources). Same rule in
   `sa_supplement.latestExpectedQuarter(now, half)`, `signals_diff.periodLabel(…, half)` (H1 / H2), `stmtHaveDue`. Guide: page index, report calendar, all figures; `tests/guide_coverage.test.mjs` FAILS when a new tab, column,
@@ -201,3 +199,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
   working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.
 - 2026-12-27 v20261227f Owner (screenshot): Overview order = figures (value, cost, P&L, CAGR …) first, then 📅 This month, then allocation; only the bonus-share notice stays above the figures.
+- 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
+  untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
+  (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.

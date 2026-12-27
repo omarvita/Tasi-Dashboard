@@ -1015,9 +1015,11 @@ const DAY = 864e5;
   eq(norm({ keepRank: -1, keepScore: 'x', slots: 0, mainOnly: 'yes' }), { keepRank: 25, keepScore: 65, slots: 10, mainOnly: false, trend: 'entry' }, 'invalid values → defaults; Main Market only needs a real true');
   eq(norm({ keepRank: '', keepScore: null }), norm(null), 'empty inputs → defaults (not 0)');
   // persistence (localStorage stub)
+  vm.runInContext('var __touched = []; function _setTouch(...k) { __touched.push(...k); }', ctx);   // a saved change is marked for the other devices
   vm.runInContext(`var __ls = {}; localStorage = { getItem: k => (k in __ls ? __ls[k] : null), setItem: (k, v) => { __ls[k] = String(v); }, removeItem: k => { delete __ls[k]; } };`, ctx);
   eq(G('_stratCfg')(), Object.assign(norm(null), { mainOnly: true }), 'nothing stored → defaults, Main Market only ON (default since 2026-12-05)');
   G('_stratCfgSave')({ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true });
+  eq([...G('__touched')], ['strat'], 'saving the card settings marks them for the other devices; reading them does not');
   eq([JSON.parse(G('__ls')['tasi_strategy_cfg']), G('_stratCfg')()], [{ keepRank: 20, keepScore: 60, slots: 8, mainOnly: true, trend: 'entry', mv: 1 }, { keepRank: 20, keepScore: 60, slots: 8, mainOnly: true, trend: 'entry' }], 'settings saved to localStorage tasi_strategy_cfg and read back (trend default added)');
   G('_stratCfgSave')({ keepRank: 25, keepScore: 65, slots: 10, trend: 'off' });
   eq(G('_stratCfg')().trend, 'off', 'trend mode saved and read back');

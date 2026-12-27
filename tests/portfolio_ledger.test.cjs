@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Canon','_pv3UndoDiff','_pv3UndoLabel','_pv3UndoApply','_pv3UndoRemap','_pv3RowLabel','_pv3Splits','_pv3HasPlaces','_pv3SplitRest','_pv3Deal','_pv3Rebuild','_pv3SoldAvg','_portV3TaxLots','_pv3PlaceName','_pv3PlaceList','_pv3Places','_pv3ShareOut','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_setMerge','_setValid','_pv3Canon','_pv3UndoDiff','_pv3UndoLabel','_pv3UndoApply','_pv3UndoRemap','_pv3RowLabel','_pv3Splits','_pv3HasPlaces','_pv3SplitRest','_pv3Deal','_pv3Rebuild','_pv3SoldAvg','_portV3TaxLots','_pv3PlaceName','_pv3PlaceList','_pv3Places','_pv3ShareOut','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TradeFit','_pv3SplitsFor','_pv3SplitsRun','_pv3SplitFactor','_pv3DivEvents','_pv3PuNow','_pv3LowDivs','_pv3NoAutoPrice','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi',
   '_pv3AssetMV','_portV3AssetPriceXIRR','_portV3AssetCAGR','_portV3AssetXIRR'];
@@ -16,7 +16,8 @@ global._pv3Fx = a => (a && a.ccy === 'USD') ? 3.75 : 1;
 global._portV3ComputeRows = () => ({ totalMV: global.__live || 0 });
 global.escapeHTML = s => String(s);
 global._pv3SplitMemo = new WeakMap();
-const ud = src.slice(src.indexOf('const _PV3_ROW_DERIVED'), src.indexOf('\n', src.indexOf('const _PV3_ROW_DERIVED')));
+const line = n => src.slice(src.indexOf('const ' + n), src.indexOf('\n', src.indexOf('const ' + n)));
+const ud = line('_PV3_ROW_DERIVED') + '\n' + line('_SYNC_SET') + '\n' + line('_GD_CID_RE');
 eval(ud + '\n' + ro + '\n' + aw + '\n' + names.map(grab).join('\n') + '\nObject.assign(global,{' + names.join(',') + ',_pv3RowOrder,_PV3_ARAMCO_TASI_W});');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -476,6 +477,13 @@ delete global.allData; delete global.tasiIndex;
   const asc = imp([{ date: '2025-04-10', type: 'sell', units: 100, price: 12 }, { date: '2025-04-10', type: 'buy', units: 100, price: 11 }], [{ id: 'old', ts: 1, seq: 1, d: '2025-01-05', t: 'buy', u: 100, price: 10 }]);
   ok(asc.holding.qty === 100 && asc.holding.cost === 1100 && _portV3CashflowsAndStats(asc).realized === 200, 'same-day sell then buy that is possible (shares held before) keeps the file order (sold the old lot, re-bought at 11)');
 }
+
+// ── settings that follow you (owner 2026-12-27: every device shows the same buy / sell list) ──
+{ const st = (v, ts) => ({ v, ts }), A = { strat: st('{"slots":8,"mv":1}', 100), weights: st('{"peg":30}', 1) }, M = (l, d) => _prefsMerge({ watchlist: [], alerts: {}, settings: l }, { watchlist: [], alerts: {}, settings: d }).settings, J = JSON.stringify;
+  ok(J(M({}, A)) === J(A), 'new device with untouched settings: takes yours, never overwrites them'); ok(J(M(A, undefined)) === J(A), 'Drive file from before this: your settings are kept and uploaded');
+  ok(M({ strat: st('{"slots":10}', 200) }, A).strat.v === '{"slots":10}' && M({ strat: st('{"slots":10}', 200) }, A).weights.v === '{"peg":30}', 'each setting on its own: the one changed last wins, the others stay'); ok(M({ weights: st('{"peg":5}', 1) }, A).weights.v === '{"peg":30}', 'both from before this existed: the Drive copy');
+  ok(M({ weights: st(null, 300) }, A).weights.v === null, 'reset to default is a change too'); ok(J(M({ strat: st('not json', 900), rf: st('0.9', 900), erp: st('0.06', 900), evil: st('x', 900) }, { strat: { v: 5, ts: 1000 } })) === J({ erp: st('0.06', 900) }), 'damaged or impossible values are ignored');
+  const m = _prefsMerge({ watchlist: [], alerts: {}, settings: A }, { settings: { strat: st('{"slots":5}', 50) } }); ok(_prefsSig(_prefsMerge(m, m)) === _prefsSig(m) && _prefsSig(m) !== _prefsSig({ ...m, settings: {} }), 'merge with settings is idempotent, a changed setting is noticed'); }
 
 // ── B3 item 6: ★ watchlist / price-alert removals stick across devices ──
 { const phone = { watchlist: ['1120.SR', '2010.SR'], alerts: { '1120.SR': { target: 90, dir: 'below' }, '2222.SR': { target: 25, dir: 'below' } } };   // stale, no times (old data)

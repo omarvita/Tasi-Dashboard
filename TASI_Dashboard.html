@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261227f'; // bump this string on every deploy that matters
+  var V='20261227g'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -819,7 +819,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227f · Portfolio → Overview: your figures (value, cost, P&amp;L, CAGR) come first, “This month” is below them · v20261227e · Undo: every portfolio change has an Undo button, and Portfolio → Tools → Recent changes keeps them for 90 days · v20261227d · Two places: the calculated second place can be changed too, your total units and average then follow (one correction line, can be undone)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227g · Strategy card settings, score weights and discount rates now follow you to every device through Google Drive. New: “Connect another device” in Settings · v20261227f · Portfolio → Overview: your figures (value, cost, P&amp;L, CAGR) come first, “This month” is below them · v20261227e · Undo: every portfolio change has an Undo button, and Portfolio → Tools → Recent changes keeps them for 90 days</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1180,11 +1180,39 @@ let watchlist = new Set();
 // When each ★ was added / removed (and each price alert removed) — ADDITIVE fields of the Drive prefs file (watchAdd,
 // watchDel, alertDel; alerts carry ts), kept on the device in localStorage 'TASI_prefs_meta'. The Drive merge
 // (_prefsMerge) keeps a star only when it was added after its last removal on any device: removals now stick.
-let _prefsMeta = { watchAdd: {}, watchDel: {}, alertDel: {} };
+let _prefsMeta = { watchAdd: {}, watchDel: {}, alertDel: {}, set: {} };
+// SETTINGS THAT FOLLOW YOU (owner 2026-12-27: every device shows the same buy / sell list) — additive field `settings` of the Drive prefs file:
+// { strat | weights | rf | erp: { v: the text stored on the device, null = the dashboard's default, ts } }. The setting changed last wins, each on its
+// own. ts is set only when YOU change it (_setTouch); a setting from before this existed counts as ts 1, an untouched default as 0, so a new device
+// never overwrites the settings of the old one.
+const _SYNC_SET = { strat: 'tasi_strategy_cfg', weights: 'tasi_score_weights', rf: 'TASI_wacc_rf', erp: 'TASI_wacc_erp' };
+function _setNow() {
+  const o = {}; for (const [k, ls] of Object.entries(_SYNC_SET)) { let v = null; try { v = localStorage.getItem(ls); } catch (e) {} const ts = +(_prefsMeta.set || {})[k] || (v != null ? 1 : 0); if (ts > 0) o[k] = { v, ts }; } return o;
+}
+function _setTouch(...keys) { for (const k of keys) (_prefsMeta.set = _prefsMeta.set || {})[k] = Date.now(); _prefsMetaSave(); gdScheduleWatchlistSave(); }
+function _setValid(k, v) {   // a value from the file, checked before it is used
+  if (v === null) return true; if (typeof v !== 'string' || v.length > 2000) return false;
+  if (k === 'rf' || k === 'erp') { const x = Number(v); return x >= (k === 'rf' ? 0.01 : 0.02) && x <= (k === 'rf' ? 0.15 : 0.12); }
+  try { const o = JSON.parse(v); return !!o && typeof o === 'object' && !Array.isArray(o); } catch (e) { return false; }
+}
+function _setMerge(l, d) {   // newer change wins; same time → the Drive copy
+  const o = {}, ok = (k, x) => x && typeof x === 'object' && +x.ts > 0 && _setValid(k, x.v === undefined ? null : x.v) ? { v: x.v ?? null, ts: +x.ts } : null;
+  for (const k of Object.keys(_SYNC_SET)) { const x = ok(k, (l || {})[k]), y = ok(k, (d || {})[k]), w = !x ? y : !y ? x : x.ts > y.ts ? x : y; if (w) o[k] = w; }
+  return o;
+}
+function _setApply(m) {   // merged settings → this device; returns the names of what really changed here
+  const ch = []; for (const [k, x] of Object.entries(m || {})) { const ls = _SYNC_SET[k]; if (!ls) continue; let cur = null; try { cur = localStorage.getItem(ls); if (cur !== x.v) { if (x.v === null) localStorage.removeItem(ls); else localStorage.setItem(ls, x.v); ch.push(k); } } catch (e) {} (_prefsMeta.set = _prefsMeta.set || {})[k] = x.ts; }
+  if (!ch.length) return ch;
+  if (ch.includes('weights')) { SCORE_WEIGHTS = _parseScoreWeights((() => { try { return localStorage.getItem('tasi_score_weights'); } catch (e) { return null; } })()); try { allData.forEach(d => { d.combined = calcCombined(d); }); renderWeightsUI(); _btOnWeightsChanged(); } catch (e) {} }
+  if (ch.includes('rf') || ch.includes('erp')) { try { _applyDCFFromMemory().then(() => { try { _pv3StrategyRefresh(); _pv3TodayRefresh(); } catch (e) {} }); } catch (e) {} }
+  try { doFilter(); } catch (e) {} try { _pv3StrategyRefresh(); _pv3TodayRefresh(); } catch (e) {}
+  try { showToast('✓ Settings from your other device: ' + [...new Set(ch.map(k => ({ strat: 'Strategy card', weights: 'score weights' })[k] || 'discount rates'))].join(', ')); } catch (e) {}
+  return ch;
+}
 function _prefsMetaLoad() {
   try {
     const m = JSON.parse(localStorage.getItem('TASI_prefs_meta') || 'null');
-    if (m && typeof m === 'object') for (const k of ['watchAdd', 'watchDel', 'alertDel'])
+    if (m && typeof m === 'object') for (const k of ['watchAdd', 'watchDel', 'alertDel', 'set'])
       if (m[k] && typeof m[k] === 'object' && !Array.isArray(m[k])) _prefsMeta[k] = m[k];
   } catch (e) {}
 }
@@ -1211,12 +1239,12 @@ function _prefsMerge(loc, drv) {
     if (!w || ((ad[tk] || 0) > 0 && (ad[tk] || 0) >= (+w.ts || 0))) continue;
     alerts[tk] = w;
   }
-  return { watchlist, alerts, watchAdd, watchDel: prune(wd, tk => !listed.has(tk)), alertDel: prune(ad, tk => !alerts[tk]) };
+  return { watchlist, alerts, watchAdd, watchDel: prune(wd, tk => !listed.has(tk)), alertDel: prune(ad, tk => !alerts[tk]), settings: _setMerge(L.settings, D.settings) };
 }
 function _prefsSig(x) {   // order-free text of a prefs state (what a save would write)
   const c = v => Array.isArray(v) ? '[' + v.map(c).join(',') + ']' : (v && typeof v === 'object') ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + c(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
   const o = x || {};
-  return c({ w: (Array.isArray(o.watchlist) ? o.watchlist.slice() : []).sort(), a: o.alerts || {}, wa: o.watchAdd || {}, wd: o.watchDel || {}, ad: o.alertDel || {} });
+  return c({ w: (Array.isArray(o.watchlist) ? o.watchlist.slice() : []).sort(), a: o.alerts || {}, wa: o.watchAdd || {}, wd: o.watchDel || {}, ad: o.alertDel || {}, s: o.settings || {} });
 }
 function toggleWatch(ticker, e) {
   if(e) e.stopPropagation();
@@ -1266,15 +1294,17 @@ function loadAlerts() {
 let _prefsFileId = localStorage.getItem('TASI_prefs_gd_id') || null;
 let _prefsSaveTimer = null;
 let _prefsSynced = false; // becomes true once Drive prefs have been loaded this session
+let _prefsReadAt = 0;      // when the Drive copy was last read
 
 async function gdSaveWatchlist() {
   if (!GD_TOKEN) return;
   clearTimeout(_prefsSaveTimer);
   _prefsSaveTimer = null;
+  if (_prefsSynced && Date.now() - _prefsReadAt > 15000) _prefsSynced = false;   // another device may have saved since → read and merge again, never write blindly
   if (!_prefsSynced) { gdLoadWatchlist(); return; }   // merge the Drive copy first; the load saves the merged lists itself
   try {
     const body = JSON.stringify({ savedAt: Date.now(), watchlist: [...watchlist], alerts: priceAlerts,
-      watchAdd: _prefsMeta.watchAdd, watchDel: _prefsMeta.watchDel, alertDel: _prefsMeta.alertDel });
+      watchAdd: _prefsMeta.watchAdd, watchDel: _prefsMeta.watchDel, alertDel: _prefsMeta.alertDel, settings: _setNow() });
     const form = new FormData();
     form.append('metadata', new Blob([JSON.stringify({ name: 'TASI_prefs.json' })], { type: 'application/json' }));
     form.append('file', new Blob([body], { type: 'application/json' }));
@@ -1330,8 +1360,8 @@ async function _gdLoadWatchlistRun() {
     }
     if (!fileId) {
       // No Drive prefs yet — push the current local watchlist/alerts up as the first copy
-      _prefsSynced = true;
-      if (watchlist.size || Object.keys(priceAlerts).length) gdScheduleWatchlistSave();
+      _prefsSynced = true; _prefsReadAt = Date.now();
+      if (watchlist.size || Object.keys(priceAlerts).length || Object.keys(_setNow()).length) gdScheduleWatchlistSave();
       return false;
     }
     const fr = await fetch(
@@ -1346,15 +1376,16 @@ async function _gdLoadWatchlistRun() {
     if (data && typeof data === 'object') {
       // Merged both ways on EVERY load: a star or alert removed on one device stays removed (tombstones), one added on
       // either device is kept — the old "union on first load" brought removed stars back.
-      const loc = { watchlist: [...watchlist], alerts: priceAlerts, ..._prefsMeta };
-      const drv = { watchlist: data.watchlist, alerts: data.alerts, watchAdd: data.watchAdd, watchDel: data.watchDel, alertDel: data.alertDel };
+      const loc = { watchlist: [...watchlist], alerts: priceAlerts, watchAdd: _prefsMeta.watchAdd, watchDel: _prefsMeta.watchDel, alertDel: _prefsMeta.alertDel, settings: _setNow() };
+      const drv = { watchlist: data.watchlist, alerts: data.alerts, watchAdd: data.watchAdd, watchDel: data.watchDel, alertDel: data.alertDel, settings: data.settings };
       const m = _prefsMerge(loc, drv);
       const changedHere = _prefsSig(m) !== _prefsSig(loc), changedDrive = _prefsSig(m) !== _prefsSig(_prefsMerge(drv, {}));
       watchlist = new Set(m.watchlist); priceAlerts = m.alerts;
-      _prefsMeta = { watchAdd: m.watchAdd, watchDel: m.watchDel, alertDel: m.alertDel };
+      _prefsMeta = { watchAdd: m.watchAdd, watchDel: m.watchDel, alertDel: m.alertDel, set: _prefsMeta.set || {} };
+      _setApply(m.settings);
       try { localStorage.setItem('TASI_watchlist', JSON.stringify([...watchlist])); localStorage.setItem('TASI_alerts', JSON.stringify(priceAlerts)); } catch (e) {}
       _prefsMetaSave();
-      _prefsSynced = true;
+      _prefsSynced = true; _prefsReadAt = Date.now();
       console.log(`[GD] Watchlist (${watchlist.size}) + alerts merged with Drive`);
       if (changedDrive) gdScheduleWatchlistSave();
       if (changedHere) {
@@ -6335,7 +6366,7 @@ function _pv3MarketDial() {
 //     back at once) — shown as "keep (re-qualifies)".
 // Gold, ETFs and funds are outside the stock strategy; held tickers without a Combined score → "no score".
 // Settings (thresholds + "Main Market only" for buy suggestions) live in localStorage only
-// ('tasi_strategy_cfg') — nothing is added to the portfolio / Drive files. Pure parts: _stratCfgNorm,
+// ('tasi_strategy_cfg'; since 2026-12-27 it follows you through the Drive prefs file, _SYNC_SET). Pure parts: _stratCfgNorm,
 // _stratStatus, _stratEvaluate, _stratLabel (unit-tested); live glue: _pv3StrategyState / _pv3StrategyHTML.
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 const _STRAT_LS_KEY = 'tasi_strategy_cfg';
@@ -6371,6 +6402,7 @@ function _stratCfg() {
 }
 function _stratCfgSave(cfg) {
   try { localStorage.setItem(_STRAT_LS_KEY, JSON.stringify(Object.assign(_stratCfgNorm(cfg), { mv: 1 }))); } catch (e) {}
+  _setTouch('strat');
   try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts follow the trend setting
 }
 // "−8%" / "+6%" (one decimal under 10 %) for a trend pct (fraction); '—' when missing.
@@ -6699,7 +6731,7 @@ function _pv3StrategyHTML() {
       </div>
       <div style="${TS};color:var(--tx3);margin-top:6px;text-transform:uppercase;letter-spacing:.05em;font-size:8px" ${T('trend200')}>Price trend (200-day average) ⓘ</div>
       ${radios}
-      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px">Saved on this device only. The backtest tested 25 / 65 / 10 with each trend choice (and 25 / 60 / 10 without the trend check); other values are your own rule.</div>
+      <div class="xn" style="${TS};color:var(--tx3);margin-top:4px">The same on all your devices (Google Drive). The backtest tested 25 / 65 / 10 with each trend choice (and 25 / 60 / 10 without the trend check); other values are your own rule.</div>
     </div></details>`;
   const nBuy = S.free > 0 ? S.buys.length : 0, R = _monthReview(_pv3LocalISO());
   const why = fold('why', 'ⓘ', 'How the rule works, what to expect, live record', `<div>Keep a stock while it ranks in the top <b>${cfg.keepRank}</b> AND scores ≥ <b>${cfg.keepScore}</b>; sell when either fails; fill up to <b>${cfg.slots}</b> positions with the best-ranked stocks you don't hold.${cfg.trend === 'entry' ? ` <span ${T('trend200')}>📈 <b>Buy only in an uptrend</b>: a new buy must be in the top ${cfg.keepRank} AND above its 200-day average — otherwise that slot waits in cash.</span>` : cfg.trend === 'entryExit' ? ` <span ${T('trend200')}>📈📉 <b>Buy and keep only in an uptrend</b>: new buys must be in the top ${cfg.keepRank} and above their 200-day average, and a holding that falls below it gets a sell signal.</span>` : cfg.trend === 'entryCloud' ? ` <span ${T('trend200')}>📈☁ <b>Buy only above the 200-day average and the cloud</b>: a new buy must be in the top ${cfg.keepRank}, above its 200-day average AND above the Ichimoku cloud — otherwise that slot waits in cash.</span>` : ' <span style="color:var(--tx3)">Trend check off.</span>'}</div>${dialHtml}${outsideTxt}${evHtml}${_paperCardLine(TS)}<div style="color:var(--tx3);margin-top:6px">Rank = Combined score with your ⚙ Settings weights (ties by ticker, as in the backtest). Equal amounts per position in the backtest. Rules-based, no AI; past results can fail — not investment advice. <a href="docs/guide.html#strategy-card" target="_blank" rel="noopener" style="color:var(--acc)">How it works</a></div>`, 'var(--tx2)');
@@ -8551,6 +8583,7 @@ function showSettings() {
   if (!ov) return;
   const gdInp = document.getElementById('gd-clientid-input');
   if (gdInp) gdInp.value = getGDClientId();
+  { const m = document.getElementById('gd-msg'); if (m) m.hidden = true; }
   try { _appRenderSettings(); } catch (e) {}
   const gdSetup = document.getElementById('gd-setup');
   if (gdSetup) gdSetup.open = !getGDClientId();
@@ -8705,6 +8738,7 @@ function saveScoreWeights() {
   try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // app alerts: list / weights follow (debounced)
   WEIGHT_KEYS.forEach(k => { SCORE_WEIGHTS[k] = +(document.getElementById('ws-'+k)?.value||0); });
   try { localStorage.setItem('tasi_score_weights', JSON.stringify(SCORE_WEIGHTS)); } catch (e) {}
+  _setTouch('weights');
   allData.forEach(d => { d.combined = calcCombined(d); });
   doFilter();
   try { _btOnWeightsChanged(); } catch (e) {}
@@ -8756,6 +8790,7 @@ function resetScoreWeights() {
   if (typeof confirm === 'function' && !confirm(`Reset your score weights ${_weightsShowKey(SCORE_WEIGHTS)}${_fundsSplitTxt(SCORE_WEIGHTS) ? ' (' + _fundsSplitTxt(SCORE_WEIGHTS) + ')' : ''} to the default ${_weightsShowKey(_DEFAULT_SCORE_WEIGHTS)} (${_WSHOW_LABELS})? Every score, rank, the Strategy card and your alerts will follow the default.`)) return;
   SCORE_WEIGHTS = Object.assign({}, _DEFAULT_SCORE_WEIGHTS);
   try { localStorage.removeItem('tasi_score_weights'); } catch (e) {}
+  _setTouch('weights');
   allData.forEach(d => { d.combined = calcCombined(d); });
   doFilter();
   renderWeightsUI();
@@ -9452,13 +9487,36 @@ function updateGDStatus() {
   const c = document.getElementById('gd-btn-connect'), d = document.getElementById('gd-btn-disconnect');
   if (c) c.hidden = !!GD_TOKEN;
   if (d) d.hidden = !GD_TOKEN;
+  const o = document.getElementById('gd-other'); if (o) o.hidden = !getGDClientId();
   _gdChip();
 }
 
+// Connect another device (owner 2026-12-27): a link that fills in the Client ID there. It holds only the ID (not a secret: it names the Google project and works
+// only from this website); whoever opens it still signs in with their own Google account and sees only their own Drive.
+const _GD_CID_RE = /^\d{5,20}-[a-z0-9]{10,60}\.apps\.googleusercontent\.com$/i;
+function _gdLinkFor(cid) { return location.origin + location.pathname + '#gd=' + encodeURIComponent(cid); }
+async function _gdLinkShare() {
+  const cid = getGDClientId(); if (!_GD_CID_RE.test(cid)) { showToast('The saved Client ID does not look complete. Check it under One-time setup'); return; }
+  const url = _gdLinkFor(cid), m = document.getElementById('gd-msg');
+  if (m) { m.hidden = false; m.innerHTML = 'Open this link on the other device, then tap Connect and choose the same Google account. It contains no password and nothing of your portfolio.<br><input readonly onclick="this.select()" value="' + escapeHTML(url) + '" class="sp-input" style="margin-top:6px;width:100%;box-sizing:border-box">'; }
+  try { if (navigator.share && matchMedia('(pointer:coarse)').matches) { await navigator.share({ title: 'TASI Dashboard', url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); showToast('📋 Link copied. Open it on the other device'); } catch (e) {}
+}
+function _gdLinkOpen(hash) {   // '#gd=…' → true when it was such a link
+  const x = /^#gd=([^&]+)/.exec(hash || ''); if (!x) return false; let cid = ''; try { cid = decodeURIComponent(x[1]).trim(); } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  if (!_GD_CID_RE.test(cid)) { showToast('This connection link is not complete. Copy it again on your other device', 6000); return true; }
+  const old = getGDClientId();
+  if (old && old !== cid && !confirm('This device already uses another Google Client ID.\n\nReplace it with the one from the link?')) return true;
+  try { localStorage.setItem('TASI_gd_clientid', cid); } catch (e) {} if (old && old !== cid) disconnectGoogleDrive();
+  showSettings(); const m = document.getElementById('gd-msg'), b = document.getElementById('gd-btn-connect');
+  if (m) { m.hidden = false; m.textContent = GD_TOKEN ? '✓ This device is already connected.' : 'Last step: tap Connect and choose the Google account you use on your other device.'; m.scrollIntoView({ block: 'center' }); } if (b && !b.hidden) b.focus();
+  return true;
+}
 function saveGDClientId() {
   const k = document.getElementById('gd-clientid-input').value.trim();
   if (k) localStorage.setItem('TASI_gd_clientid', k); else localStorage.removeItem('TASI_gd_clientid');
-  showToast(k ? '✓ Client ID saved' : 'Client ID cleared');
+  showToast(k ? '✓ Client ID saved' : 'Client ID cleared'); updateGDStatus();
 }
 
 // ── STATEMENTS BULK STORAGE ──────────────────────────────────────────────────
@@ -18093,7 +18151,8 @@ function saveWaccAssumptions() {
   const erp = parseFloat(document.getElementById('wacc-erp-input')?.value);
   if (!isNaN(rf)  && rf  >= 1 && rf  <= 15) localStorage.setItem('TASI_wacc_rf',  rf  / 100);
   if (!isNaN(erp) && erp >= 2 && erp <= 12) localStorage.setItem('TASI_wacc_erp', erp / 100);
-  showToast('✓ WACC assumptions saved — applies to next DCF calculation');
+  _setTouch('rf', 'erp');
+  showToast('✓ Discount rates saved. The fair values are being recalculated'); try { _applyDCFFromMemory(); } catch (e) {}
 }
 // Settings → WACC: today's market long rate (US 10-yr + Saudi spread) next to the rate the fair values use. Information only — the
 // pre-registered backtest of fair values that follow the market rate did worse (see _ratesApply notes), so there is no "follow" switch.
@@ -18106,11 +18165,12 @@ function _waccMktPaint() {
 function resetWaccAssumptions() {
   localStorage.removeItem('TASI_wacc_rf');
   localStorage.removeItem('TASI_wacc_erp');
+  _setTouch('rf', 'erp');
   const rfi = document.getElementById('wacc-rf-input');
   const erpi = document.getElementById('wacc-erp-input');
   if (rfi)  rfi.value  = '5.5';
   if (erpi) erpi.value = '5.5';
-  showToast('WACC assumptions reset to defaults (RF 5.5%, ERP 5.5%)');
+  showToast('Discount rates reset to the defaults (5.5% and 5.5%)'); try { _applyDCFFromMemory(); } catch (e) {}
 }
 
 // ── DCF ANALYSIS ──
@@ -28919,6 +28979,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) _aut
       </div>
       <div class="sp-row"><button class="sp-btn" onclick="saveGDClientId()">💾 Save ID</button></div>
     </details>
+    <div id="gd-msg" class="sp-desc" style="margin:6px 0;color:var(--acc);line-height:1.5" hidden></div>
+    <div id="gd-other" class="sp-row" style="margin-top:6px" hidden><button class="sp-btn sp-btn-sec" onclick="_gdLinkShare()">📱 Connect another device</button></div>
 
     <hr class="sp-divider">
 
@@ -29090,6 +29152,7 @@ function _appRoute(href) {
   try { h = new URL(href || location.href).hash || ''; } catch (e) { h = location.hash || ''; }
   const m = /^#stock=([^&]+)/.exec(h);
   if (m && typeof openModalByTicker === 'function') { try { openModalByTicker(decodeURIComponent(m[1])); } catch (e) {} return; }
+  if (_gdLinkOpen(h)) return;
   if (h === '#gold') { try { showPortfolioPanel('radar'); let n = 0; const go = () => { const g = document.querySelector('#portfolio-panel .gold-eval'); if (g) g.scrollIntoView({ block: 'center' }); else if (n++ < 20) setTimeout(go, 300); }; setTimeout(go, 400); } catch (e) {} return; }
   if (h === '#alerts') { try { showSettings(); const s = document.getElementById('app-sec'); if (s) s.scrollIntoView({ block: 'start' }); } catch (e) {} }
 }
