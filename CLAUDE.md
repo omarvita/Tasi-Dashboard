@@ -177,8 +177,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223f Owner: "support and resistance lines for gold and multiple technical combinations" → gold5 study (16 levels / chart signals, 2,074 combinations, one ridge machine; prereg first):
-  none passes; card small print + guide. `scripts/lab/gold_daily.mjs` = shared daily gold data, tools and signals for further studies.
 - 2026-12-23 v20261223g Owner: "include fundamentals in the compact list" → phone card figures = SCORE, FUNDAM., PEG, MOMENTUM, FAIR VAL (6-column grid, base rules + `phone-style`; same height);
   row hover only with `@media (hover:hover)` (touch screens kept dark boxes behind single figures).
 - 2026-12-23 v20261223h Owner: "This is a REIT, it shouldn't have statements every quarter" + "make sure the guide covers everything". ONE report calendar: `nextEarningsInfo` / `_reportEvery` (REITs + Nomu 6 months, Main 3),
@@ -202,3 +200,4 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-27 v20261227e Owner: "can we have a redo if I deleted something or an asset?" → UNDO: `_portV3PersistLS(quiet)` compares with the last saved copy (`_pv3Base`) and logs the changed records in localStorage `TASI_pv3_undo` (device only,
   60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
   working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.
+- 2026-12-27 v20261227f Owner (screenshot): Overview order = figures (value, cost, P&L, CAGR …) first, then 📅 This month, then allocation; only the bonus-share notice stays above the figures.
