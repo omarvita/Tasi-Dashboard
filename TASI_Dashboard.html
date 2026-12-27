@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261227a'; // bump this string on every deploy that matters
+  var V='20261227b'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -797,6 +797,8 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
   .tl-b button,.tl-b label{white-space:normal!important}
   .band-w{display:none}
   .modal-sub{display:none}
+  .pv3-tbl td.act{padding-left:0!important;padding-right:2px!important;white-space:nowrap}
+  .pv3-tbl td.act button{padding:5px 7px!important}
 }
 </style>
 </head>
@@ -814,7 +816,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227a · One text scale for the whole dashboard: figures in boxes have one size, every amount shows SAR and commas, charts use the same typeface · v20261223j · Phone alert when gold crosses its 200-day average. Gold card: a dollar index line. Tested: the dollar explains gold's moves but does not predict them · v20261223i · Gold card: a caution line while gold is falling (below its 200-day average), the one sign of a weaker time to buy that held in both periods</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227b · Gold or a fund kept in two places (bank and home, two apps): give each place its own average cost, so the profit of a sale is right · v20261227a · One text scale for the whole dashboard: figures in boxes have one size, every amount shows SAR and commas, charts use the same typeface · v20261223j · Phone alert when gold crosses its 200-day average. Gold card: a dollar index line. Tested: the dollar explains gold's moves but does not predict them</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1498,18 +1500,29 @@ function _pv3MigrateAsset(assetId, a) {
 
 // Replay one asset's rows in date order → qty/cost/mv per row and the current holding.
 // Sells larger than the units held on that date are capped and reported in a.ledgerIssues.
+// PLACES (owner 2026-12-27: physical and bank gold, one ETF in two apps): a row may say where the units are kept (`at`, additive
+// field). Each place then has its own average cost, and a sale is measured against the average of ITS place. Units a place does
+// not have are taken from the entries without a place, then from all places at the common average (reported in a.placeIssues).
+// Total units never depend on places; without any `at` nothing changes.
 function _pv3Rebuild(a) {
   if (!Array.isArray(a.history) || !a.history.length) return;
   const hist = a.history.map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h);
-  let qty = 0, cost = 0; const issues = [];
+  let qty = 0, cost = 0; const issues = [], split = hist.some(h => h.at), pool = new Map(), short = [];
+  const at = k => { k = k || ''; if (!pool.has(k)) pool.set(k, { q: 0, c: 0 }); return pool.get(k); };
   for (const h of hist) {
     const u = +h.u || 0, p = +h.price || 0;
     if (h.t === 'buy' || h.t === 'reinvest') {
-      qty += u; cost += u * p;
+      qty += u; cost += u * p; if (split) { const x = at(h.at); x.q += u; x.c += u * p; }
       if (h.t === 'reinvest') { h.reinvest = true; h.reinvestAmt = +(u * p).toFixed(2); } else { delete h.reinvest; delete h.reinvestAmt; }
     } else if (h.t === 'sell') {
       let su = u; if (su > qty + 1e-6) { issues.push(h.d); su = qty; }
-      const avg = qty > 0 ? cost / qty : 0; cost -= avg * su; qty -= su;
+      if (split) {
+        let left = su, out = 0; const take = (x, n) => { if (!(n > 0) || !(x.q > 0)) return; const c = x.c / x.q * n; x.c -= c; x.q -= n; if (x.q < 1e-9) { x.q = 0; x.c = 0; } out += c; left -= n; };
+        take(at(h.at), Math.min(left, at(h.at).q));
+        if (left > 1e-6) { if (h.at) short.push({ id: h.id, d: h.d, at: h.at, u: +left.toFixed(6) }); take(at(''), Math.min(left, at('').q)); }
+        if (left > 1e-9) { const all = [...pool.values()].reduce((s, x) => s + x.q, 0), f = all > 0 ? Math.min(1, left / all) : 0; for (const x of pool.values()) take(x, x.q * f); }
+        cost -= out; qty -= su;
+      } else { const avg = qty > 0 ? cost / qty : 0; cost -= avg * su; qty -= su; }
       if (qty < 1e-9) { qty = 0; cost = 0; }
     }
     if (h.t === 'nav') h.nav = true;
@@ -1521,6 +1534,14 @@ function _pv3Rebuild(a) {
   a.history = hist;
   a.holding = { qty: +qty.toFixed(6), cost: +Math.max(0, cost).toFixed(2), avg: qty > 0 ? +(cost / qty).toFixed(4) : 0 };
   if (issues.length) a.ledgerIssues = issues; else delete a.ledgerIssues;
+  if (short.length) a.placeIssues = short; else delete a.placeIssues;
+  if (split) Object.defineProperty(a, '_pools', { value: pool, configurable: true, writable: true, enumerable: false }); else delete a._pools;   // for the holding page; never stored
+}
+// Average cost of the units a sale row sold: the common average, or with places what the replay took out of the cost.
+function _pv3SoldAvg(a, prev, h) {
+  const q = (prev && prev.qty) || 0; if (!(q > 0)) return 0;
+  if (!(a && (a.history || []).some(x => x.at))) return (prev.cost || 0) / q;
+  const n = q - (h.qty || 0); return n > 1e-9 ? Math.max(0, (prev.cost || 0) - (h.cost || 0)) / n : (prev.cost || 0) / q;
 }
 
 // Everything ever bought for an asset WITH YOUR OWN CASH, in SAR — the denominator for
@@ -1619,7 +1640,7 @@ function _pv3SetField(a, k, v) {
   a.fts[k] = Date.now();
 }
 function _pv3IsRecordKey(k) {   // asset keys merged by their own rules, never by `fts`
-  return k === 'history' || k === 'dividends' || k === 'delRows' || k === 'delDivs' || k === 'holding' || k === 'ledgerIssues'
+  return k === 'history' || k === 'dividends' || k === 'delRows' || k === 'delDivs' || k === 'holding' || k === 'ledgerIssues' || k === 'placeIssues'
     || k === 'navPrice' || k === 'navDate' || k === 'fts' || k === 'createdAt' || k === '__proto__';
 }
 
@@ -1636,7 +1657,7 @@ function _pv3SyncSig(pf) {
   for (const [id, a] of Object.entries((pf && pf.assets) || {})) {
     if (!a || typeof a !== 'object') { assets[id] = a; continue; }
     const o = {};
-    for (const k of Object.keys(a)) if (k !== 'holding' && k !== 'ledgerIssues') o[k] = a[k];
+    for (const k of Object.keys(a)) if (k !== 'holding' && k !== 'ledgerIssues' && k !== 'placeIssues') o[k] = a[k];
     o.history = (a.history || []).map(h => { const x = { ...h }; delete x.qty; delete x.cost; delete x.mv; delete x.reinvest; delete x.reinvestAmt; delete x.nav; return x; }).sort(byId);
     o.dividends = (a.dividends || []).slice().sort(byId);
     if (a.delRows) o.delRows = a.delRows.slice().sort();
@@ -1969,7 +1990,7 @@ function _pv3EffSellPrice(asset, prev, h, avgBefore) {
 function _portV3CashflowsAndStats(asset) {
   const fx = _pv3Fx(asset);   // USD assets store native USD — scale cost/price/fee to SAR
   const hist = (asset.history || []).slice().sort((x,y)=>(x.d||'').localeCompare(y.d||''));
-  const cfs = []; let realized = 0, fees = 0;
+  const cfs = [], realizedAt = {}; let realized = 0, fees = 0;
   // DRIP (♻ reinvest) rows are NOT cash from your pocket: the dividend bought the units. Match
   // each one to the dividend it came from (the latest recorded dividend in the 60 days before —
   // the same rule as _portV3TimeSeries / _pv3DivIncome). A matched dividend's reinvested part
@@ -1998,11 +2019,11 @@ function _portV3CashflowsAndStats(asset) {
     if (prev) {
       const dq = (h.qty||0) - (prev.qty||0);
       if (dq < -1e-9) {                                              // a sell — book gain above cost basis as proceeds
-        const avgBefore = (prev.qty||0) > 0 ? (prev.cost||0)/prev.qty : 0;
+        const avgBefore = _pv3SoldAvg(asset, prev, h);
         const effP = _pv3EffSellPrice(asset, prev, h, avgBefore);
         if (effP > 0) {
           const gain = (effP - avgBefore) * (-dq) * fx;
-          realized += gain;
+          realized += gain; realizedAt[h.at || ''] = (realizedAt[h.at || ''] || 0) + gain;
           if (Math.abs(gain) > 0.5) cfs.push({ t, v: gain });
         }
       }
@@ -2019,7 +2040,7 @@ function _portV3CashflowsAndStats(asset) {
   }
   for (const u of dripUnmatched) { totalDivs += u.amt; dripIncome += u.amt; if (u.t >= yearAgo) ttmDivs += u.amt; }
   cfs.sort((a,b)=>a.t-b.t);
-  return { cfs, realized, fees, totalDivs, ttmDivs, dripIncome, dripBuys };
+  return { cfs, realized, realizedAt, fees, totalDivs, ttmDivs, dripIncome, dripBuys };
 }
 
 // Market value of a holding in SAR — the same rule as the holdings table (_portV3ComputeRows): price (live / NAV) ×
@@ -2187,15 +2208,15 @@ function _portV3TaxLots(asset) {
     if (dq>1e-9) {
       // Fallback per-unit price is the COST DELTA over this row, not the cumulative running cost
       const pu = h.price || ((h.cost||0)-(prev?.cost||0))/dq;
-      open.push({ d:h.d, qty:dq, price:pu });
+      open.push({ d:h.d, qty:dq, price:pu, at:h.at||'' });
     } else if (dq<-1e-9) {
-      const avgBefore = (prev?.qty||0) > 0 ? (prev.cost||0)/prev.qty : 0;
+      const avgBefore = _pv3SoldAvg(asset, prev, h);
       const salePU = _pv3EffSellPrice(asset, prev, h, avgBefore) || 0;   // same exit price as realized P&L
       let rem=-dq;
       while (rem>1e-9&&open.length) {
-        const lot=open[0]; const sellQ=Math.min(rem,lot.qty);
+        let li=open.findIndex(x=>x.at===(h.at||'')); if(li<0) li=Math.max(0,open.findIndex(x=>!x.at)); const lot=open[li]; const sellQ=Math.min(rem,lot.qty);
         closed.push({ openD:lot.d, closeD:h.d, qty:sellQ, costPU:lot.price, salePU, gain:(salePU-lot.price)*sellQ*fx });
-        lot.qty-=sellQ; if(lot.qty<1e-9) open.shift(); rem-=sellQ;
+        lot.qty-=sellQ; if(lot.qty<1e-9) open.splice(li,1); rem-=sellQ;
       }
     }
   }
@@ -2915,7 +2936,7 @@ function _portV3TimeSeries() {
       } else if (t === 'sell') {
         if (prevCost > 0) cumReinv *= Math.max(0, c / prevCost);           // reduce reinvested basis pro-rata
         const units = h.u > 0 ? h.u : -dq;
-        const avgBefore = prevQty > 0 ? prevCost / prevQty : 0;
+        const avgBefore = _pv3SoldAvg(a, prevRow, h);
         const px = _pv3EffSellPrice(a, prevRow, h, avgBefore);            // same exit price as realized P&L
         const proceeds = (px > 0 ? px * units : -dc) * fx;                 // real cash out at sale price
         addFlow(h.d, m, -proceeds);
@@ -6990,7 +7011,7 @@ function _portV3AssetDetail(id) {
     const hp = h.cost>0&&h.mv>0?((h.mv-h.cost)/h.cost*100):null;
     const hc = hp==null?'var(--tx3)':hp>=0?'var(--green)':'var(--red)';
     return `<tr id="pv3-hist-row-${arrIdx}" data-rid="${escapeHTML(String(h.id ?? ''))}" >
-      <td class="l dim">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}</td>
+      <td class="l dim">${h.reinvest?'<span title="Dividend reinvestment (DRIP)" style="color:var(--green)">♻</span> ':''}${h.nav?'<span title="NAV valuation update — no units bought or sold. Edit (✎) or delete (🗑) this row to fix a mistaken price." style="color:var(--acc)">≈</span> ':''}${h.t==='sell'?'<span title="Sell" style="color:var(--red)">▾</span> ':''}${(h.d||'').slice(0,7)}${h.at?`<span class="sub">${escapeHTML(h.at)}</span>`:''}</td>
       <td>${h.qty??'—'}</td>
       <td>${h.price!=null?h.price.toFixed(2):'—'}</td>
       <td class="dk">${h.cost!=null?Math.round(h.cost).toLocaleString('en-US'):'—'}</td>
@@ -7045,6 +7066,7 @@ function _portV3AssetDetail(id) {
           ${stat('Avg Cost', fx!==1?(a.holding?.avg||0).toFixed(2)+' '+(a.ccy||'USD'):avgSar.toFixed(2)+' SAR', '', fx!==1?'= '+avgSar.toFixed(2)+' SAR at '+fx+' (pegged)':'')}
           ${stat('Price', pi?(fx!==1&&pi.usdPrice?pi.usdPrice.toFixed(2)+' '+(a.ccy||'USD'):pi.sarPrice.toFixed(2)+' SAR'):'—', '', fx!==1&&pi?.usdPrice?'= '+pi.sarPrice.toFixed(2)+' SAR at fx '+fx:'')}
         </div>
+        ${_pv3PlacesHTML(id, a, pi, fx)}
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-family:var(--mono);font-size:9px;color:var(--tx3)">
           <span>🎯 Target allocation</span>
           <input type="number" id="pv3-target-${escapeHTML(id)}" value="${escapeHTML(a.target||'')}" placeholder="—" step="any" style="width:62px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none">
@@ -7328,6 +7350,64 @@ async function _portV3ProbeFundCodes(id) {
   if (msg) { msg.style.color = 'var(--tx3)'; msg.textContent = `${hits.length} codes found — click one to select`; }
 }
 
+// ── PLACES: the same thing kept in two places (physical / bank gold, one ETF in two apps) ── see _pv3Rebuild
+function _pv3PlaceName(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 24); }
+function _pv3PlaceList(a) { const L = []; for (const h of (a && a.history) || []) if (h.at && !L.includes(h.at)) L.push(h.at); return L; }
+function _pv3Places(a) {   // [{ k: name ('' = entries without a place), q: units, c: cost, avg, g: booked profit in SAR, off: % below the market price when sold }]
+  if (!_pv3PlaceList(a).length) return []; if (!a._pools) _pv3Rebuild(a);
+  const g = _portV3CashflowsAndStats(a).realizedAt, off = a.placeOff && typeof a.placeOff === 'object' ? a.placeOff : {};
+  return [...a._pools].map(([k, x]) => ({ k, q: x.q, c: x.c, avg: x.q > 0 ? x.c / x.q : 0, g: g[k] || 0, off: +off[k] > 0 && +off[k] < 100 ? +off[k] : 0 })).filter(x => x.k || x.q > 1e-9 || Math.abs(x.g) > 0.5);
+}
+function _pv3ShareOut(a, d, n) {   // n new units on day d → [[place, units]], by what each place held the day before (whole units; the rest to the largest)
+  if (!_pv3PlaceList(a).length) return [['', n]];
+  const t = { history: a.history.filter(h => h.d < d).map(h => ({ ...h })) }; _pv3Rebuild(t);
+  const P = [...(t._pools || new Map())].filter(([, x]) => x.q > 1e-9).sort((x, y) => y[1].q - x[1].q), all = P.reduce((s, x) => s + x[1].q, 0); if (!P.length) return [['', n]];
+  const out = P.map(([k, x]) => [k, Math.floor(n * x.q / all + 1e-9)]); out[0][1] = +(out[0][1] + n - out.reduce((s, x) => s + x[1], 0)).toFixed(6); return out.filter(x => x[1] > 0);
+}
+function _pv3PlaceSelect(fid, a, cur) {
+  const L = _pv3PlaceList(a); if (cur && !L.includes(cur)) L.push(cur);
+  return `<select id="${fid}" onchange="_pv3PlaceNew(this)" title="Where these units are kept" style="${_PV3_INP};width:auto;padding:5px 7px;font-size:10px">${cur ? '' : '<option value="">place?</option>'}${L.map(k => `<option value="${escapeHTML(k)}"${k === cur ? ' selected' : ''}>${escapeHTML(k)}</option>`).join('')}<option value="+">New place…</option></select>`;
+}
+function _pv3PlaceNew(el) {
+  if (el.value !== '+') return; const n = _pv3PlaceName(prompt('Name of the place (for example: Bank, At home, App 2)') || '');
+  if (!n || n === '+') { el.selectedIndex = 0; return; }
+  if (![...el.options].some(o => o.value === n)) { const o = document.createElement('option'); o.value = o.textContent = n; el.insertBefore(o, el.lastElementChild); } el.value = n;
+}
+function _pv3PlacesHTML(id, a, pi, fx) {
+  const rows = (a.history || []).filter(h => h.t === 'buy' || h.t === 'sell' || h.t === 'reinvest'); if (!rows.length) return '';
+  const P = _pv3Places(a), names = _pv3PlaceList(a), gold = a.unit === 'gram', u = gold ? 'g' : '', T = 'font-family:var(--mono)', cur = pi && pi.sarPrice > 0 ? pi.sarPrice : 0, n0 = v => Math.round(v).toLocaleString('en-US'), sg = v => (v >= 0 ? '+' : '') + n0(v), col = v => v >= 0 ? 'var(--green)' : 'var(--red)';
+  const f = (k, i) => `<input id="pv3-pl-n${i}" value="${escapeHTML(k || '')}" maxlength="24" placeholder="${gold ? ['Bank', 'At home', 'Third place'][i] : ['App 1', 'App 2', 'App 3'][i]}" oninput="_pv3PlaceSync()" style="${_PV3_INP};width:96px;padding:5px 7px;font-size:10px">`;
+  const setup = `<div style="${T};font-size:9px;color:var(--tx2);line-height:1.5;margin:4px 0 8px">1. Name the places. 2. Choose the place of each entry. 3. Save. An entry that mixes two places: lower its units with ✎ below and add the rest as a second entry with the same date and its own price.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${[0, 1, 2].map(i => f(names[i], i)).join('')}</div>
+    <div id="pv3-pl-rows" style="max-height:240px;overflow-y:auto">${rows.slice().reverse().map(h => `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:5px 0;${T};font-size:10px"><span style="min-width:0"><b style="color:${h.t === 'sell' ? 'var(--red)' : 'var(--green)'}">${h.t === 'sell' ? 'Sold' : h.t === 'reinvest' ? 'Reinvested' : 'Bought'}</b> ${_pv3UnitsTxt(h.u)}${u} at ${_pv3PxTxt(h.price)}<small style="display:block;color:var(--tx3);font-size:9px">${escapeHTML(String(h.d || '').slice(0, 10))}</small></span><select data-rid="${escapeHTML(String(h.id ?? ''))}" data-at="${escapeHTML(h.at || '')}" style="${_PV3_INP};width:auto;max-width:130px;padding:5px 7px;font-size:10px"></select></div>`).join('')}</div>
+    <button onclick="_pv3PlacesSave(${_jsArg(id)})" style="${T};font-size:10px;padding:7px 14px;margin-top:8px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">Save places</button>`;
+  const D = (txt, open) => `<details class="sl"${open ? ' open' : ''} ontoggle="if(this.open)_pv3PlaceSync()"><summary><span class="sl-i">📍</span><span class="sl-n">${txt}</span></summary><div class="sl-b w">${setup}</div></details>`;
+  if (!P.length) return rows.length < 2 && !gold && a.type !== 'yahoo' ? '' : `<div style="margin-bottom:12px">${D(gold ? 'Physical and bank gold? Give each its own average' : 'Kept in two apps? Give each its own average')}</div>`;
+  const net = P.reduce((s, x) => s + x.q * cur * (1 - x.off / 100), 0), any = P.some(x => x.off > 0);
+  return `<div class="mi" style="margin-bottom:12px;padding:9px 11px"><div class="mil">📍 By place</div>
+    <table class="pv3-tbl"><thead><tr><th class="l">Place</th><th>${gold ? 'Grams' : 'Units'}</th><th>Average${fx !== 1 ? ' ' + escapeHTML(a.ccy || 'USD') : ''}</th><th>Gain now</th><th>Booked</th></tr></thead><tbody>${P.map(x => { const v = x.q * cur * (1 - x.off / 100) - x.c * fx; return `<tr><td class="l">${escapeHTML(x.k || 'No place yet')}${x.off ? `<span class="sub">sells ${x.off}% lower</span>` : ''}</td><td>${_pv3UnitsTxt(+x.q.toFixed(4))}</td><td>${x.q > 0 ? _pv3PxTxt(x.avg) : '—'}</td><td style="color:${col(v)}">${x.q > 0 && cur ? sg(v) : '—'}</td><td style="color:${x.g ? col(x.g) : 'var(--tx3)'}">${x.g ? sg(x.g) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    ${(a.placeIssues || []).length ? `<div style="${T};font-size:9px;color:var(--amb);line-height:1.5;margin-top:6px">⚠ ${a.placeIssues.map(x => `The sale on ${escapeHTML(String(x.d).slice(0, 10))} is ${_pv3UnitsTxt(x.u)}${u} more than ${escapeHTML(x.at)} held that day`).join('. ')}. Check the places below.</div>` : ''}
+    ${any ? `<div style="${T};font-size:9px;color:var(--tx2);margin-top:6px">If you sold everything today: about ${n0(net)} SAR (at market price: ${n0(P.reduce((s, x) => s + x.q * cur, 0))} SAR).</div>` : ''}
+    <div class="xn" style="${T};font-size:9px;color:var(--tx3);margin:6px 0 4px">Gain now and Booked are in SAR. A sale is measured against the average of its own place. Your total profit is the same either way, only the split between booked and open profit changes.</div>
+    <details class="sl" ontoggle="void 0"><summary><span class="sl-i">💱</span><span class="sl-n">A place that pays less than the market price</span></summary><div class="sl-b w">${P.filter(x => x.k).map(x => `<label style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:4px 0"><span>${escapeHTML(x.k)}</span><span><input type="number" min="0" max="99" step="any" value="${x.off || ''}" placeholder="0" onchange="_pv3PlaceOff(${_jsArg(id)},${_jsArg(x.k)},this.value)" style="${_PV3_INP};width:64px;padding:5px 7px;font-size:10px"> % lower</span></label>`).join('')}<div style="color:var(--tx3);font-size:9px">Example: a gold shop that buys back 3% under the market price: enter 3. It changes this table only, not your portfolio value.</div></div></details>
+    ${D('Change the places')}</div>`;
+}
+function _pv3PlaceSync() {   // the place lists follow the names typed above
+  const N = [0, 1, 2].map(i => _pv3PlaceName(document.getElementById('pv3-pl-n' + i)?.value)), L = [...new Set(N.filter(x => x && x !== '+'))];
+  for (const el of document.querySelectorAll('#pv3-pl-rows select')) { const old = el.dataset.was ? N[+el.dataset.was - 1] : el.dataset.at, opts = [...L]; if (old && !opts.includes(old)) opts.push(old); el.innerHTML = '<option value="">place?</option>' + opts.map(k => `<option value="${escapeHTML(k)}"${k === old ? ' selected' : ''}>${escapeHTML(k)}</option>`).join(''); el.onchange = () => { el.dataset.at = el.value; el.dataset.was = String(N.indexOf(el.value) + 1 || ''); }; if (!el.dataset.was && old && N.indexOf(old) >= 0) el.dataset.was = String(N.indexOf(old) + 1); }
+}
+function _pv3PlacesSave(id) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return; let n = 0, none = 0;
+  for (const el of document.querySelectorAll('#pv3-pl-rows select')) { const i = _pv3RecIdx(a.history, el.dataset.rid); if (i < 0) continue; const h = a.history[i], at = _pv3PlaceName(el.value); if (!at) none++; if ((h.at || '') === at) continue; if (at) h.at = at; else delete h.at; h.ts = Date.now(); n++; }
+  if (!n) { showToast('Choose a place for at least one entry'); return; }
+  _pv3Rebuild(a); _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
+  showToast('✓ Places saved' + (none ? ` · ${none} ${none === 1 ? 'entry has' : 'entries have'} no place yet` : ''));
+}
+function _pv3PlaceOff(id, k, v) {
+  const a = portfolioV3?.assets?.[id]; if (!a) return; const o = { ...(a.placeOff && typeof a.placeOff === 'object' ? a.placeOff : {}) }, x = parseFloat(v);
+  if (x > 0 && x < 100) o[k] = +x.toFixed(2); else delete o[k];
+  _pv3SetField(a, 'placeOff', Object.keys(o).length ? o : null); _portV3PersistLS(); _portV3AssetDetail(id);
+}
 function _portV3TxnForm(id) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const c = document.getElementById('pv3-detail-forms'); if (!c) return;
@@ -7337,6 +7417,7 @@ function _portV3TxnForm(id) {
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <select id="pv3-txn-side" style="background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 7px;outline:none">
         <option value="buy">Buy</option><option value="sell">Sell</option><option value="reinvest">♻ Reinvest (DRIP)</option></select>
+      ${_pv3PlaceList(a).length ? _pv3PlaceSelect('pv3-txn-at', a, '') : ''}
       <input type="number" id="pv3-txn-units" placeholder="${unitLbl}" step="any" style="width:90px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
       <span style="font-family:var(--mono);font-size:9px;color:var(--tx3)">@</span>
       <input type="number" id="pv3-txn-price" placeholder="price/unit (${ccy})" step="any" style="width:120px;background:var(--bg3);border:1px solid var(--b2);border-radius:4px;color:var(--tx);font-family:var(--mono);font-size:10px;padding:5px 8px;outline:none">
@@ -7366,8 +7447,9 @@ function _portV3SaveTxn(id) {
   const units = parseFloat(document.getElementById('pv3-txn-units').value);
   const price = parseFloat(document.getElementById('pv3-txn-price').value);
   const date = document.getElementById('pv3-txn-date').value || _pv3LocalISO();
-  const fee = parseFloat(document.getElementById('pv3-txn-fee')?.value) || 0;
+  const fee = parseFloat(document.getElementById('pv3-txn-fee')?.value) || 0, atEl = document.getElementById('pv3-txn-at'), at = atEl ? _pv3PlaceName(atEl.value) : '';
   if (!(units > 0) || !(price > 0)) { showToast('Enter units and price'); return; }
+  if (atEl && !at) { showToast('Choose the place (' + _pv3PlaceList(a).join(' or ') + ')'); return; }
   // Record the TRANSACTION itself; qty/cost for this row and every later row are derived
   // by replaying the ledger in date order (so backdated entries are handled correctly).
   a.history = a.history || [];
@@ -7375,8 +7457,11 @@ function _portV3SaveTxn(id) {
                 t: side === 'reinvest' ? 'reinvest' : side === 'sell' ? 'sell' : 'buy',
                 u: +units.toFixed(6), price: +price.toFixed(4) };
   if (fee > 0) row.fee = +fee.toFixed(2);
+  if (at) row.at = at;
   a.history.push(row);
   _pv3Rebuild(a);
+  const lack = (a.placeIssues || []).find(x => x.id === row.id);
+  if (lack) { a.history = a.history.filter(h => h !== row); _pv3Rebuild(a); showToast(`${at} had only ${_pv3UnitsTxt(+(units - lack.u).toFixed(6))} on ${date}`); return; }
   if (row.t === 'sell' && (a.ledgerIssues || []).includes(date)) {
     a.history = a.history.filter(h => h !== row); _pv3Rebuild(a);
     showToast('Cannot sell more units than you held on ' + date); return;
@@ -7385,8 +7470,10 @@ function _portV3SaveTxn(id) {
   // price, it becomes the fund's current NAV (value, chart and P&L follow it).
   let navMsg = '';
   if (_pv3IsFund(a) && (!a.navDate || date >= a.navDate)) { a.navPrice = row.price; a.navDate = date; navMsg = ' · NAV updated to ' + row.price; }
+  let gainMsg = '';
+  if (row.t === 'sell') { const i = a.history.indexOf(row), avg = _pv3SoldAvg(a, a.history[i - 1], row), g = (row.price - avg) * units * _pv3Fx(a) - (row.fee || 0) * _pv3Fx(a); if (i > 0 && avg > 0) gainMsg = ` · ${g >= 0 ? 'profit +' : 'loss '}${Math.round(g).toLocaleString('en-US')} SAR against ${at ? at + '\u2019s' : 'your'} average of ${_pv3PxTxt(avg)}`; }
   _portV3PersistLS(); _portV3Render(); _portV3AssetDetail(id);
-  showToast('✓ ' + (side === 'sell' ? 'Sold ' : side === 'reinvest' ? 'Reinvested ' : 'Bought ') + units + ' @ ' + price + (fee>0?(' (fee '+fee+')'):'') + navMsg);
+  showToast('✓ ' + (side === 'sell' ? 'Sold ' : side === 'reinvest' ? 'Reinvested ' : 'Bought ') + units + ' @ ' + price + (fee>0?(' (fee '+fee+')'):'') + gainMsg + navMsg);
 }
 
 function _portV3SetTarget(id, val) {
@@ -7577,7 +7664,7 @@ function _pv3BonusHTML() {
 function _pv3AddBonus(id, d) {
   const a = portfolioV3?.assets?.[id], m = a && _pv3MissingBonus(a).find(x => x.d === d); if (!m) return;
   if (!confirm(`Add ${m.add} free shares of ${a.name || a.ticker} on ${m.d}?\n\nCheck the number in your broker's statement: fractions are usually paid in cash. You can delete the row later in the holding's history.`)) return;
-  a.history = a.history || []; a.history.push({ id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d: m.d, t: 'buy', u: m.add, price: 0, note: `Bonus shares ${_pv3RatioTxt(m.r)}` });
+  a.history = a.history || []; for (const [at, u] of _pv3ShareOut(a, m.d, m.add)) a.history.push({ id: _pv3Rid(), ts: Date.now(), seq: Date.now(), d: m.d, t: 'buy', u, price: 0, note: `Bonus shares ${_pv3RatioTxt(m.r)}`, ...(at ? { at } : {}) });
   _portV3PersistLS(); _portV3Render(); showToast(`✓ Added ${m.add} bonus shares`);
 }
 function _pv3SkipBonus(id, d) {
@@ -7843,6 +7930,7 @@ function _portV3EditHistRow(id, rid) {
       ${isNav ? '' : inp('pv3-he-u', 'units', h.u, 75)}
       ${inp('pv3-he-price', isNav ? 'NAV' : 'price/unit', h.price, 80)}
       ${isNav ? '' : inp('pv3-he-fee', 'fee', h.fee, 60)}
+      ${!isNav && _pv3PlaceList(a).length ? _pv3PlaceSelect('pv3-he-at', a, h.at || '') : ''}
       <button onclick="_portV3SaveHistEdit(${_jsArg(id)},${_jsArg(h.id)})" style="font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">✓ Save</button>
       <button onclick="_portV3AssetDetail(${_jsArg(id)})" style="font-family:var(--mono);font-size:9px;padding:4px 7px;background:var(--bg2);color:var(--tx3);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Cancel</button>
     </div>
@@ -7853,7 +7941,7 @@ function _portV3SaveHistEdit(id, rid) {
   const a = portfolioV3?.assets?.[id]; if (!a) return;
   const idx = _pv3RecIdx(a.history, rid); if (idx < 0) { _pv3Gone(id); return; }
   const h = a.history[idx];
-  const before = { d: h.d, u: h.u, price: h.price, fee: h.fee };
+  const before = { d: h.d, u: h.u, price: h.price, fee: h.fee, at: h.at }, atEl = document.getElementById('pv3-he-at');
   const d     = document.getElementById('pv3-he-d')?.value || h.d;
   const u     = parseFloat(document.getElementById('pv3-he-u')?.value);
   const price = parseFloat(document.getElementById('pv3-he-price')?.value);
@@ -7864,10 +7952,11 @@ function _portV3SaveHistEdit(id, rid) {
   if (h.t !== 'nav' && u > 0) h.u = +u.toFixed(6);
   if (price > 0) h.price = +price.toFixed(4);
   if (h.t !== 'nav') { if (fee > 0) h.fee = +fee.toFixed(2); else if (document.getElementById('pv3-he-fee')?.value === '') delete h.fee; }
+  if (atEl) { const at = _pv3PlaceName(atEl.value); if (at) h.at = at; else delete h.at; }
   h.ts = Date.now(); delete h.legacy;   // explicitly confirmed by the user
   _pv3Rebuild(a);
   if (h.t === 'sell' && (a.ledgerIssues || []).includes(h.d)) {
-    Object.assign(h, before); if (before.fee == null) delete h.fee; _pv3Rebuild(a);
+    Object.assign(h, before); if (before.fee == null) delete h.fee; if (!before.at) delete h.at; _pv3Rebuild(a);
     showToast('Cannot sell more units than you held on ' + d); return;
   }
   if (priceRow) { if (wasCurrentNav) { a.navPrice = h.price; a.navDate = h.d; } _pv3SyncNavPrice(a); }

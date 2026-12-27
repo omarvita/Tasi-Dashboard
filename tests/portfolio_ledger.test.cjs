@@ -6,7 +6,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'TASI_Dashboard.html'), '
 const grab = n => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('missing ' + n); let d = 0, j = src.indexOf(') {', i) + 2; for (let k = j; k < src.length; k++) { if (src[k] === '{') d++; if (src[k] === '}') { d--; if (!d) return src.slice(i, k + 1); } } };
 const ro = src.slice(src.indexOf('const _pv3RowOrder'), src.indexOf('\n', src.indexOf('const _pv3RowOrder')));
 const aw = src.slice(src.indexOf('const _PV3_ARAMCO_TASI_W'), src.indexOf('\n', src.indexOf('const _PV3_ARAMCO_TASI_W')));
-const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
+const names = ['_pv3LocalISO','_pv3Rid','_pv3Hash','_pv3MigrateAsset','_pv3Rebuild','_pv3SoldAvg','_portV3TaxLots','_pv3PlaceName','_pv3PlaceList','_pv3Places','_pv3ShareOut','_pv3TotalBought','_pv3NormalizeAll','_pv3DayNum','_pv3IsoShift','_pv3AutoEx','_pv3SameDivWindow','_pv3AutoShares','_pv3AutoDivNote','_pv3AutoDivReconcile','_pv3SetField','_pv3IsRecordKey','_pv3SyncSig','_pv3PayDateFor','_pv3AutoDivPass','_pv3RecIdx','_pv3RowLabel','_pv3ImportReplace','_pv3StripTags','_pv3CsvSeqs','_pv3CsvFixSameDay','_prefsMerge','_prefsSig','_portV3MergeData','_pv3EffSellPrice','_portV3CashflowsAndStats','_portV3TimeSeries','_portV3MonthlyReturns','_portV3TWR','_portV3SharesAt','_portV3BenchmarkSeries','_xirr',
   '_pv3TasiDivYield','_pv3TotalReturnMap','_pv3BenchStats','_pv3ZakatSettings','_pv3ZakatKind','_pv3ZakatCalc','_pv3DivIncome','_portV3ValidateImport',
   '_pv3MonthEndCloses','_pv3TradeFit','_pv3SplitsFor','_pv3SplitsRun','_pv3SplitFactor','_pv3DivEvents','_pv3PuNow','_pv3LowDivs','_pv3NoAutoPrice','_pv3TasiYieldBlend','_pv3IsFund','_pv3PriceObs','_pv3FundNavFromTrades','_pv3SyncNavPrice','_pv3TasiYieldNow','_pv3TasiMonthlyMap','_portV3VsTasi',
   '_pv3AssetMV','_portV3AssetPriceXIRR','_portV3AssetCAGR','_portV3AssetXIRR'];
@@ -525,6 +525,40 @@ delete global.allData; delete global.tasiIndex;
   const s1 = mk([{ id: 'b', d: iso(40), t: 'buy', u: 10, price: 10 }], [{ id: 'v', d: iso(10), amount: 5 }], 10);
   ok(P(s1) === null && T(s1) === null, 'CAGR: null under 3 months');
   delete global._portV3Price;
+}
+
+// PLACES (owner 2026-12-27: "physical gold and digital gold from the bank with different averages … the profit might not be accurate; the same for an ETF")
+{
+  const near = (a, b, e = 0.02) => Math.abs(a - b) <= e, mk = (h, x) => ({ type: 'manual', ccy: 'SAR', unit: 'gram', history: h.map((r, i) => ({ id: 'p' + i, seq: i, ...r })), ...x });
+  const rows = at => [{ d: '2025-01-05', t: 'buy', u: 100, price: 300, ...(at ? { at: 'Bank' } : {}) }, { d: '2025-02-05', t: 'buy', u: 50, price: 420, ...(at ? { at: 'Home' } : {}) }, { d: '2025-06-05', t: 'sell', u: 40, price: 400, ...(at ? { at: 'Home' } : {}) }];
+  const pooled = mk(rows(false)), split = mk(rows(true)); _pv3Rebuild(pooled); _pv3Rebuild(split); const sp = _portV3CashflowsAndStats(pooled), ss = _portV3CashflowsAndStats(split);
+  ok(near(sp.realized, 40 * (400 - 340), 0.5), 'one average for all: sale of home gold booked +2,400 (' + sp.realized.toFixed(0) + ')');
+  ok(near(ss.realized, 40 * (400 - 420)), 'own average: the same sale is a loss of 800 (' + ss.realized.toFixed(0) + ')');
+  const open = (a, px) => a.holding.qty * px - a.holding.cost;
+  ok(near(sp.realized + open(pooled, 450), ss.realized + open(split, 450)) && pooled.holding.qty === split.holding.qty, 'total profit (booked + open) and units are the same either way');
+  const PL = _pv3Places(split); ok(PL.map(p => p.k + p.q + '@' + p.avg.toFixed(0)).join() === 'Bank100@300,Home10@420', 'per place: units and average ' + JSON.stringify(PL.map(p => [p.k, p.q, +p.avg.toFixed(2), +p.g.toFixed(0)])));
+  ok(near(PL.reduce((s, p) => s + p.g, 0), ss.realized), 'booked profit per place adds up to the total');
+  ok(!/_pools/.test(JSON.stringify(split)) && !split.placeIssues, 'helper data is not stored');
+  global._portV3Price = () => ({ sarPrice: 450 }); const lots = _portV3TaxLots(split); delete global._portV3Price; ok(lots.closed.length === 1 && lots.closed[0].costPU === 420, 'tax lots: the sale takes the lot of its own place');
+  // more than the place holds: never loses units, says so
+  const over = mk([...rows(true).slice(0, 2), { d: '2025-06-05', t: 'sell', u: 60, price: 400, at: 'Home' }]); _pv3Rebuild(over);
+  ok(over.holding.qty === 90 && !over.ledgerIssues && over.placeIssues.length === 1 && over.placeIssues[0].u === 10 && near(over.holding.cost, 90 * 300), 'sale larger than the place: 10 units reported, taken from the rest, total right');
+  // half-labelled: a sale without a place uses entries without a place first
+  const half = mk([{ d: '2025-01-05', t: 'buy', u: 10, price: 100 }, { d: '2025-01-06', t: 'buy', u: 10, price: 200, at: 'Bank' }, { d: '2025-02-01', t: 'sell', u: 5, price: 150 }, { d: '2025-03-01', t: 'sell', u: 10, price: 150 }]); _pv3Rebuild(half);
+  ok(half.holding.qty === 5 && near(half.holding.cost, 1000), 'entries without a place: used first, then the others (' + half.holding.qty + ' / ' + half.holding.cost + ')');
+  // random ledgers: without places the replay is digit for digit what it was; with places units, total profit and cash flows agree
+  const old = a => { const hist = a.history.map((h, i) => ({ h, i })).sort(_pv3RowOrder).map(o => o.h); let q = 0, c = 0; const o = []; for (const h of hist) { if (h.t === 'buy') { q += h.u; c += h.u * h.price; } else { let su = h.u; if (su > q + 1e-6) su = q; const avg = q > 0 ? c / q : 0; c -= avg * su; q -= su; if (q < 1e-9) { q = 0; c = 0; } } o.push([+q.toFixed(6), +Math.max(0, c).toFixed(2)]); } return JSON.stringify(o); };
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; let same = 0, cons = 0, sumOk = 0; const N = 400;
+  for (let k = 0; k < N; k++) { let held = 0; const h = []; for (let i = 0; i < 14; i++) { const sell = held > 1 && rnd() < 0.4, u = +(sell ? held * rnd() : 1 + 50 * rnd()).toFixed(4); held += sell ? -u : u; h.push({ d: '2025-' + String(1 + Math.floor(i / 2)).padStart(2, '0') + '-0' + (1 + i % 9), t: sell ? 'sell' : 'buy', u, price: +(100 + 200 * rnd()).toFixed(2) }); }
+    const A = mk(h), B = mk(h.map(r => ({ ...r, at: ['Bank', 'Home', undefined][Math.floor(rnd() * 3)] }))); const o = old(A); _pv3Rebuild(A); _pv3Rebuild(B); if (JSON.stringify(A.history.map(r => [r.qty, r.cost])) === o) same++;
+    const sa = _portV3CashflowsAndStats(A), sb = _portV3CashflowsAndStats(B); if (near(A.holding.qty, B.holding.qty, 1e-5) && near(sa.realized + open(A, 250), sb.realized + open(B, 250), 0.3)) cons++; const pools = [...B._pools.values()]; if (near(pools.reduce((s, x) => s + x.q, 0), B.holding.qty, 1e-4) && near(pools.reduce((s, x) => s + x.c, 0), B.holding.cost, 0.05) && pools.every(x => x.q >= 0 && x.c >= -1e-6)) sumOk++; }
+  ok(same === N, `${N} random ledgers without places: identical to the old calculation (${same})`); ok(cons === N, `with places: same units and same total profit (${cons})`); ok(sumOk === N, `the places add up to the holding (${sumOk})`);
+  // two devices: a place set on one survives the merge; the newer edit wins
+  const D = at => ({ schema: 3, savedAt: at ? 2 : 1, fx: { USDSAR: 3.75 }, assets: { G: mk(rows(false).map(r => ({ ...r, ts: 1 }))) } }), L1 = D(0), R1 = D(1); R1.assets.G.history[1].at = 'Home'; R1.assets.G.history[1].ts = 5; const M = _portV3MergeData(clone(L1), clone(R1)); ok(M.assets.G.history.find(h => h.id === 'p1').at === 'Home', 'merge keeps the place'); ok(_pv3SyncSig(M) === _pv3SyncSig(clone(R1)), 'nothing left to upload after the merge');
+  // USD fund in two apps; bonus shares shared out over the places
+  const I = { type: 'yahoo', ccy: 'USD', ticker: 'X', history: [{ id: 'a', d: '2025-01-05', t: 'buy', u: 10, price: 40, at: 'App 1' }, { id: 'b', d: '2025-01-06', t: 'buy', u: 30, price: 60, at: 'App 2' }, { id: 'c', d: '2025-03-06', t: 'sell', u: 10, price: 50, at: 'App 1' }] }; _pv3Rebuild(I); ok(near(_portV3CashflowsAndStats(I).realized, 375), 'fund in two apps: +100 USD = +375 SAR (one common average would say −50 USD)');
+  ok(JSON.stringify(_pv3ShareOut(I, '2025-02-01', 9)) === '[["App 2",7],["App 1",2]]', 'free shares are shared out by what each place held'); ok(JSON.stringify(_pv3ShareOut(pooled, '2025-02-01', 9)) === '[["",9]]', 'no places: one entry as before');
+  ok(_pv3PlaceName('  My   bank ') === 'My bank' && _pv3PlaceName('x'.repeat(40)).length === 24, 'place names are tidied');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
