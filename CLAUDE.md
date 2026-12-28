@@ -50,7 +50,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   - statements: `loadRepoStatements`, `_mergeStmtByAge`, `buildFinancials`, `_stmtFillGaps` (display only), `_dataChecks`
   - portfolio: `_portV3*` / `_pv3*` (ledger replay `_pv3Rebuild` — NEVER bypass it, push explicit rows then persist; Drive merge
     `_portV3MergeData`; `_portV3TimeSeries`; radar `_pv3RadarRank`; Strategy card `_stratEvaluate`; allocation `_alloc*` / `_pv3Alloc*`)
-  - shared display helpers (also used by `new/index.html`): `_tradeMarks`, `_myTradesOf`, `_pv3PriceSeries`, `_fvPartsLoad` / `_fvLineHTML`, `_peVsSector` / `_peLineHTML`, `_nlPlace`; quick filters `toggleMineFilter` / `_myTickers`
+  - shared display helpers (also used by `new/index.html`): `_tradeMarks`, `_myTradesOf`, `_pv3PriceSeries`, `_fvPartsLoad` / `_fvLineHTML`, `_peVsSector` / `_peLineHTML`, `_nlPlace`, `_periodMove` / `_periodTxt` (two-finger return); quick filters `toggleMineFilter` / `_myTickers`
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
   - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI + official gold holdings `cb`, grown by the market job: `scripts/lib/gold_long.mjs`)
@@ -180,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227b Owner: "physical gold and digital gold with different averages and sell values … the same [for an ETF] in different apps" → PLACES: optional row field `at` (additive); `_pv3Rebuild` keeps one cost pool per place, `_pv3SoldAvg` = average
-  used by a sale (booked profit, tax lots, time series all read it; never use prev.cost / prev.qty again), `_pv3Places` / `_pv3PlacesHTML` box "📍 By place", `placeOff` = % a place pays below the market price (information only), `placeIssues` derived.
-  Without any `at` the replay is digit for digit the old one (400 random ledgers in portfolio_ledger.test.cjs); units and total profit never depend on places.
 - 2026-12-27 v20261227c Owner: "if I added one app average you should calculate the other from the overall average" → additive asset field `placeSplit` = [{ d, seq, parts: [{ at, u, avg }], rest }], dealt out by `_pv3Deal` in the replay at the end of day d
   (rest = total − parts, `_pv3SplitRest`); entries are never changed, rows dated before a split use the common average, a later split keeps what was booked. Use `_pv3HasPlaces` / `_pv3PlaceList`, not `h.at` alone. Same tests file.
 - 2026-12-27 v20261227d Owner: "the freedom of editing [the calculated place] … so it will impact the overall average" → history row type `adj` { u: ± units, c: ± cost, price } = correction of the total, made only by `_pv3SplitSave` (linked as
@@ -204,3 +201,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-28 v20261228d Owner (screenshot): "when I full screen the chart in my portfolio my bought timing disappears" → `_portV3ExpandChart('detail')` had its own copy of the old chart → one function per chart for both sizes (`_pv3PriceChartCfg`, `_pv3ValueChartCfg`),
   buttons in full screen too. Found with it: the holding's Value line was only repriced on days with an entry (flat between purchases) → `_pv3MonthMarks`, shared with `_portV3TimeSeries`; test: the holdings add up to the portfolio chart. When quoting the
   owner in notes, leave out the names of holdings (two quotes corrected).
+- 2026-12-28 v20261228e Owner (Google Finance picture): "can I have the period price return be deleted and I can get the return by placing a finger in the start and end date" → box + `_portV3CalcPeriodReturn` removed; two fingers (or mouse drag) on a holding's price
+  chart, small and full screen: `_msBind` (pointer events, `touch-action: pan-y`), `_msPlugin` (shading, blocks the tooltip meanwhile), data in `chart.$msd`; not in the Value view (deposits would falsify it), not on the stock's Chart tab (two fingers zoom there).
+  The old box used the prices of entry days only; now real daily prices, + dividends for Saudi stocks. Same in `new/index.html` (`lines`, option `ms`). Test with two real touch points: CDP `Input.dispatchTouchEvent`, not synthetic events.
