@@ -11,6 +11,10 @@ The main page does not link to it and was not changed for it.
 - Everything not redrawn here (settings, targets, tax lots, backtest, import) opens the main page itself as a full-screen sheet (`showOld`).
 - "This month" is read line by line from `_pv3TodayHTML()` (`monthList`), so it can never differ from the main page.
 
+- Shared display helpers live in the MAIN page and are called from here, never copied: `_tradeMarks` / `_tradeTxt` / `_myTradesOf` (trades on a price line), `_pv3PriceSeries` (daily prices of any holding), `_fvPartsLoad` (fair value by
+  method), `_peVsSector` / `_peVerdict`, `_ohlcvLoad` + `_ohlcvAlign` + `_candlesFor` + `_candleAgg` (candles), `renderTwelveStatements` (statements: this page reads its tables row by row and only renames the rows, `FIN`).
+- `paint()` skips a redraw when the HTML is unchanged; charts are drawn afterwards, so `chart()` writes a short fingerprint of its data (`data-k`) into the HTML. A new kind of chart data must be part of it.
+
 ## Look
 - One idea: deep green ground (`--band`) for the key figure and its chart, white or night below. Lime for good and coral for bad on green, `--up` / `--dn` elsewhere, always with a sign. No other colours: five allocation colours failed the
   colour-blindness check, so each part has its own labelled bar.
@@ -21,3 +25,7 @@ The main page does not link to it and was not changed for it.
 
 ## If the owner likes it
 Make it the start page (redirect or swap file names) only on his word; then the Android app's start address, `sw.js` SHELL, alert links (`#stock=`, `#gold`, `#alerts`) and the guide must follow.
+
+## Owner's first verdict (2026-12-28, screenshots)
+Liked: the figures, purchases on the chart, value picture and P/E against the sector, "Mine", sorting by dividend and size → all brought into the main page (v20261228b). Missed: candles, financial statements, more information per stock in the
+list → added here: Line / Candles with volume and ranges, statements (income, balance, cash flow; years / quarters), eight figures per stock (`details`, can be switched off), returns, key figures in groups, holdings with today's change on Home.

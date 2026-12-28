@@ -125,7 +125,7 @@ eq(/<option value="trendPct">/.test(html), true, 'sort menu offers Trend (phone 
 eq(/if\(sortKey==='trendPct'\)\{ try\{ _trendPctRefresh\(filtData\); \}catch\(e\)\{\} \}/.test(extractFunction('applySort')), true, 'd.trendPct is refreshed before sorting on it');
 eq(/_trend200\(d\)/.test(extractFunction('_trendPctRefresh')), true, 'the column uses the one trend definition (_trend200)');
 eq(/_showTrd/.test(rt) && /_trendPctRefresh\(\[d\]\)/.test(rt) && /'▲':'▼'/.test(rt), true, 'row cell: ▲ / ▼ with the % vs the 200-day average (skipped while hidden)');
-eq(/td\.col-trd \{ grid-row:4; grid-column:1\/-1;/.test(html), true, 'phone card: trend on its own full-width line (row 3 keeps PEG / score / momentum / fair value)');
+eq(/td\.col-inf \{ display:flex;[^}]*grid-row:4;/.test(html) && ['trd', 'pe', 'dy', 'cap'].every(k => new RegExp(`<td class="col-inf">.*<span class="col-${k}"`).test(html)), true, 'phone card: trend, P/E with its sector, dividend and size on one line under the scores (owner 2026-12-28); each keeps its column class, so ⚙ Columns hides it there too');
 eq(/body\.mob-full \.col-tr, body\.mob-full \.col-trd,/.test(html), true, '⊞ All Columns shows the Trend column');
 {
   const csv = extractFunction('exportCSV');
@@ -157,7 +157,7 @@ eq(/<option value="fundsScore">Sort: Fundamentals<\/option>/.test(html) && !/<op
 }
 eq(/if\(sortKey==='fundsScore'\)\{ for\(const d of filtData\)\{ try\{ d\.fundsScore=_fundsScore\(d\);/.test(extractFunction('applySort')), true, 'd.fundsScore (the one Fundamentals score) is refreshed before sorting on it');
 eq(/<td class="col-fs" title="[\s\S]*?\}\)\(\)\}">\$\{unscored\?'<span class="nav">—<\/span>':bar\(_fundsShown\(d\)\?\?50\)\}<\/td>/.test(rowTpl), true, 'row cell shows the rounded Fundamentals score (bar), — when unscored');
-eq(/\.col-co,\.col-pe,\.col-eg,\.col-te,\.col-vw,\.col-sig \{ display:none !important; \}/.test(html) && /td\.col-fs::before  \{ content:'FUNDAM\.'; \}/.test(html) && /body\.mob-full \.col-fs, body\.mob-full \.col-te,/.test(html), true, 'phone cards show it (owner 2026-12-23), and ⊞ All Columns too');
+eq(/\.col-co,\.col-eg,\.col-te,\.col-vw,\.col-sig \{ display:none !important; \}/.test(html) && /td\.col-fs::before  \{ content:'FUNDAM\.'; \}/.test(html) && /body\.mob-full \.col-fs, body\.mob-full \.col-te,/.test(html), true, 'phone cards show it (owner 2026-12-23), and ⊞ All Columns too');
 eq(['sc', 'fs', 'peg', 'mo', 'tr'].map(k => +(new RegExp(`td\\.col-${k}\\s+\\{ grid-row:3; order:(\\d)`).exec(html) || [])[1]), [1, 2, 3, 4, 5], 'card figures: the score first, then its four parts');
 eq(/@media \(hover:hover\)\{tr\.data-row:hover td\{/.test(html) && !/\ntr\.data-row:hover td\{background/.test(html), true, 'no leftover highlight after a tap on a touch screen');
 

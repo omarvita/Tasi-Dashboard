@@ -50,6 +50,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   - statements: `loadRepoStatements`, `_mergeStmtByAge`, `buildFinancials`, `_stmtFillGaps` (display only), `_dataChecks`
   - portfolio: `_portV3*` / `_pv3*` (ledger replay `_pv3Rebuild` — NEVER bypass it, push explicit rows then persist; Drive merge
     `_portV3MergeData`; `_portV3TimeSeries`; radar `_pv3RadarRank`; Strategy card `_stratEvaluate`; allocation `_alloc*` / `_pv3Alloc*`)
+  - shared display helpers (also used by `new/index.html`): `_tradeMarks`, `_myTradesOf`, `_pv3PriceSeries`, `_fvPartsLoad` / `_fvLineHTML`, `_peVsSector` / `_peLineHTML`, `_nlPlace`; quick filters `toggleMineFilter` / `_myTickers`
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
   - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI + official gold holdings `cb`, grown by the market job: `scripts/lib/gold_long.mjs`)
@@ -179,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
-  moves WITH gold (−0.4 same month, 0.0 next month) → information line `_goldDollarRow` (`snapshot.dollar`, market job). Alert: `assets.gold.ab / tr / g200` in signals.json (`_goldAvg200`), event type `gold`, rule `goldTrend`
-  (on), link `#gold`; needs app build ≥ 1.23 (the APK carries its own copy of the alert code).
 - 2026-12-27 v20261227a Owner (screenshot): "fonts are not consistent in each box" + "make sure the font is suitable to its place in all of the dashboard" → measured every text on 25 pages: ~20 sizes from the 2026-12-23 multiplier → one
   scale of eight steps (see Layout → Text scale). Lesson: a script that changes one style of an element makes the browser rewrite `font-size:9px` as `font-size: 9px`, so attribute rules need both spellings. Test: text_scale.
 - 2026-12-27 v20261227b Owner: "physical gold and digital gold with different averages and sell values … the same for an ETF in different apps" → PLACES: optional row field `at` (additive); `_pv3Rebuild` keeps one cost pool per place, `_pv3SoldAvg` = average
@@ -202,3 +200,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   main page in the test (value, all scores, ranks, fair values, monthly list). Also asked: a good day of the month for gold → already tested (gold4), first trading day; no new study.
 - 2026-12-28 v20261228a Found while comparing the test design with the main page: RACE at load. Statements ready 60–450 ms before the prices (normal when reopening) → `_applyDCFFromMemory` ran while `d.dy` was still empty → fair values without the
   DDM (wrong in 22 of 27 reopenings; 9 scores up to 4 points off, best 25 unchanged) → `_syncStmtMetrics(d)` right before every calculation (0 of 53 wrong). Lesson: test REOPENING with small gaps between the files, not only slow or missing files. Test: fair_value_data.
+- 2026-12-28 v20261228b Owner (4 screenshots of the test design): likes the figures, purchases marked on the chart, P/E against the sector, "Mine", sorting by dividend and size, but misses candles, statements and "many information in the main page" → liked parts
+  into the MAIN page (row My stocks / Watchlist / Sort under the search; columns Div% and Size, sector P/E, second figure line on phone cards; two pictures on Overview; `My trades` on the stock chart; holding chart = price with trades | value), missing parts
+  into the test design (docs/dev/NEW_DESIGN.md). Display only, score parity checked. Tests: liked_display, table_cols. Never write the holdings seen in screenshots into the repo.
