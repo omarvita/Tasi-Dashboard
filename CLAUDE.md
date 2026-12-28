@@ -49,7 +49,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   - prices: `_btCleanCloses` / `_btCleanFor` (repairs), `_displaySeries` (what is shown), `_oppSeries`, `_trend200`, `_cloud`, `drawChart`, `_ohlcvLoad`
   - statements: `loadRepoStatements`, `_mergeStmtByAge`, `buildFinancials`, `_stmtFillGaps` (display only), `_dataChecks`
   - portfolio: `_portV3*` / `_pv3*` (ledger replay `_pv3Rebuild` — NEVER bypass it, push explicit rows then persist; Drive merge
-    `_portV3MergeData`; `_portV3TimeSeries`; radar `_pv3RadarRank`; Strategy card `_stratEvaluate`; allocation `_alloc*` / `_pv3Alloc*`)
+    `_portV3MergeData`; `_portV3TimeSeries`; Radar tab = ONE card `_pv3StrategyHTML` (rule `_stratEvaluate`; details and other holdings from `_pv3RadarParts` / `_pv3RadarRank`); allocation `_alloc*` / `_pv3Alloc*`)
   - shared display helpers (also used by `new/index.html`): `_tradeMarks`, `_myTradesOf`, `_pv3PriceSeries`, `_fvPartsLoad` / `_fvLineHTML`, `_peVsSector` / `_peLineHTML`, `_nlPlace`, `_periodMove` / `_periodTxt` (two-finger return); quick filters `toggleMineFilter` / `_myTickers`
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
@@ -180,8 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227d Owner: "the freedom of editing [the calculated place] … so it will impact the overall average" → history row type `adj` { u: ± units, c: ± cost, price } = correction of the total, made only by `_pv3SplitSave` (linked as
-  `placeSplit[i].adj`); every reader treats it as no trade (no booked profit, TWR / daily return neutral, cost = money put in, tax lots scaled). A new reader of history rows must handle `t: 'adj'` (its `u` can be negative).
 - 2026-12-27 v20261227e Owner: "can we have a redo if I deleted something or an asset?" → UNDO: `_portV3PersistLS(quiet)` compares with the last saved copy (`_pv3Base`) and logs the changed records in localStorage `TASI_pv3_undo` (device only,
   60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
   working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.
@@ -206,3 +204,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   (15 min behind; time shown, `_tasiAsOf`). (2) 94 estimated closes, up to 1 % off: `scripts/lib/tasi_exact.mjs` works real closes out of TradingView's own averages (close(t−n) = close(t) − n·ΔSMAn; 29 lengths; days, weeks, months), uses them only when
   the closes we know agree (66 of 66), finds calendar errors with them (15 Nov missing, 28 May a holiday), estimates the rest between real closes. All real after ~18 trading days. The server's list of days overrules old copies on the device / Drive
   (`_tasiJobKeep`). Prereg + results: scripts/lab/tasi_exact_*.md, passed. Probing a source from a runner: a temporary workflow on the branch only, removed after.
+- 2026-12-28 v20261228g Owner (screenshots): "can you combine these two recommendations in the radar, because I think they are similar" → they also disagreed ("Next SAR" = another stock than the rule's first buy). One card 📋 What to do: new money (planner → rule's first free
+  place → cash → a held stock), Saudi stocks, everything else with its share, behind it (market, rule, settings). `_pv3RadarHTML` → `_pv3RadarParts` (details inside the lines; ids `h-` / `b-` / `o-`). A kept stock below its average: "keep, do not add". Never bring back a
+  second recommendation for the same money. Test: portfolio_alloc; script idea: every holding exactly once.

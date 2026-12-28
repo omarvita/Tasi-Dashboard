@@ -347,8 +347,9 @@ const slots = (buys, keep, extra) => Object.assign({ n: 10, cashSlots: 0, buys: 
   const rp = fn('renderPortfolioV3HTML');
   ok(/P\.overview \+= _pv3AllocHTML\(\)/.test(rp), '⚖ card on the Overview tab');
   ok(/P\.perf \+= _pv3RiskHTML\(\)/.test(rp), '🧩 card on the Performance tab');
-  const radar = fn('_pv3RadarHTML');
-  ok(/_pv3AllocHasTargets\(\)\) \{ const nl = _pv3AllocNextLine\(\)/.test(radar), 'radar 💵 Next SAR = the planner\'s first riyal once sleeve targets are set');
+  const radar = fn('_pv3RadarParts');
+  ok(/_pv3AllocHasTargets\(\)\) next = _pv3AllocNextLine\(\)/.test(radar) && radar.indexOf('strat.buys') > radar.indexOf('_pv3AllocNextLine()'), '💵 New money = the planner\'s first riyal once sleeve targets are set, else the rule\'s first free place');
+  ok(!/id="pv3-radar"|Best buy-timing right now|Next SAR/.test(html) && (fn('_pv3StrategyHTML').match(/RP\.next/g) || []).length === 2 && /RP\.others/.test(fn('_pv3StrategyHTML')), 'ONE card on the Radar tab (owner 2026-12-28): one answer for new money, everything else below the stocks');
   ok(/_pv3AllocPlanFor\(st, 1\)/.test(fn('_pv3AllocNextLine')), 'Next SAR plans exactly 1 SAR');
   ok(/rebalance only when it leaves its band/.test(fn('_pv3AssetBtLine')), 'gold "no timing" line points to the band rule');
   ok(/merged\.alloc = /.test(fn('_portV3MergeData')) && /alloc: \(pf && pf\.alloc\)/.test(fn('_pv3SyncSig')), 'merge + sync signature carry alloc');
