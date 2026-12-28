@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261228b'; // bump this string on every deploy that matters
+  var V='20261228c'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -830,7 +830,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228b · New: “My stocks” and sorting by dividend or size next to the search box; more figures for each stock; your purchases and average on the charts; pictures of the fair value and of the P/E against the sector · v20261228a · Fixed: after reopening, the fair value of a few dividend stocks could be calculated before their dividend was loaded, so 9 scores could be up to 4 points off until the next load (the best 25 stayed the same) · v20261227g · Strategy card settings, score weights and discount rates now follow you to every device through Google Drive. New: “Connect another device” in Settings</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228c · Light theme: the price line on the stock chart is dark and easy to see · v20261228b · New: “My stocks” and sorting by dividend or size next to the search box; more figures for each stock; your purchases and average on the charts; pictures of the fair value and of the P/E against the sector · v20261228a · Fixed: after reopening, the fair value of a few dividend stocks could be calculated before their dividend was loaded, so 9 scores could be up to 4 points off until the next load (the best 25 stayed the same)</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -11174,6 +11174,8 @@ function _tradeMarks(rows, ts) {
   }
   return out;
 }
+// The colour of a plain line on a chart: near white on dark, slate on the light theme (the price line was almost invisible there until 2026-12-28)
+function _inkLine(alpha) { return (document.body.classList.contains('light') ? '#334155' : '#e2e8f0') + (alpha || ''); }
 function _tradeTxt(m) { return `You ${m.sell ? 'sold' : m.re ? 'reinvested' : m.price ? 'bought' : 'received'} ${(+m.u).toLocaleString('en-US', { maximumFractionDigits: 4 })}${m.price ? ' at ' + m.price.toFixed(2) : ''}`; }
 // All holdings of one ticker: their rows and today's average (one holding per ticker is normal).
 function _myTradesOf(tk) {
@@ -19868,7 +19870,7 @@ function _chartBtnStyles(){
   [["sma20",chartShowSMA20,CC.sma20],
    ["sma50",chartShowSMA50,CC.sma50],
    ["sma200",chartShowSMA200,CC.sma200],
-   ["mine",chartShowMine,'#e2e8f0'],
+   ["mine",chartShowMine,_inkLine()],
    ["cloud",chartShowCloud,CC.cloud],
    ["bb",chartShowBollinger,CC.bb],
    ["rsi",chartShowRSI,CC.rsi],
@@ -20451,7 +20453,7 @@ function drawChart(d){
       const labels=timestamps.map(t=>{const d=new Date(t*1000);return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+String(d.getFullYear()).slice(-2);});
       const datasets=[_trOn
         ?{label:"Total return (div. reinvested)",data:closes,borderColor:CC.tr,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}
-        :{label:"Price (SAR)",data:closes,borderColor:CC.price,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}];
+        :{label:"Price (SAR)",data:closes,borderColor:_inkLine(),backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2}];
       if(chartShowSMA20){
         const sma20arr=_wTrim(_wc.map((_,i)=>{if(i<19)return null;return _wc.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20;}));
         datasets.push({label:"SMA-20",data:sma20arr,borderColor:CC.sma20,backgroundColor:"transparent",pointRadius:0,borderWidth:1,borderDash:[4,3],tension:0.2});
@@ -20475,7 +20477,7 @@ function drawChart(d){
         candUnit=_candleUnit(closes.length,(ctx.parentElement&&ctx.parentElement.clientWidth)||window.innerWidth||390);
         const A=_candleAgg(cand,timestamps,candUnit); candAgg=A.cand;
         const up='rgba(34,197,94,0.9)', dn='rgba(239,68,68,0.9)', col=candAgg.map(x=>x?(x.c>=x.o?up:dn):'transparent');
-        datasets[0]={...datasets[0],borderColor:'rgba(226,232,240,0.28)',borderWidth:1};
+        datasets[0]={...datasets[0],borderColor:_inkLine('47'),borderWidth:1};
         datasets.push({type:'bar',label:'_wick',data:candAgg.map(x=>x?[x.l,x.h]:null),backgroundColor:col,borderWidth:0,barThickness:candUnit==='day'?1:1.5,grouped:false,order:6});
         datasets.push({type:'bar',label:'Candles',data:candAgg.map(x=>x?[Math.min(x.o,x.c),Math.max(x.o,x.c)]:null),backgroundColor:col,borderWidth:0,minBarLength:1,
           barPercentage:0.8*A.span,categoryPercentage:1,grouped:false,order:5});
@@ -20488,7 +20490,7 @@ function drawChart(d){
       // your own purchases and sales on the line, and your average while you hold it (price view; owner 2026-12-28)
       if(chartShowMine){ const my=_myTradesOf(d.ticker);
         if(my.rows.length){ datasets.push(..._tradeSets(_tradeMarks(my.rows,_fullTs),closes,_i0));
-          const lo=Math.min(...closes.filter(v=>v>0)), hi=Math.max(...closes); if(!_trOn&&my.avg>lo*0.7&&my.avg<hi*1.4) datasets.push({label:`Your average ${my.avg.toFixed(2)}`,data:closes.map(()=>my.avg),borderColor:'#cbd5e1',backgroundColor:'transparent',pointRadius:0,borderWidth:1.2,borderDash:[2,3]}); } }
+          const lo=Math.min(...closes.filter(v=>v>0)), hi=Math.max(...closes); if(!_trOn&&my.avg>lo*0.7&&my.avg<hi*1.4) datasets.push({label:`Your average ${my.avg.toFixed(2)}`,data:closes.map(()=>my.avg),borderColor:_inkLine(),backgroundColor:'transparent',pointRadius:0,borderWidth:1.2,borderDash:[2,3]}); } }
       const fontOpts={size:_cf(8),family:_cff()};
       const tooltipStyle={backgroundColor:"rgba(24,28,34,0.97)",borderColor:"#2d3440",borderWidth:1,titleColor:"#e8eaed",bodyColor:"#8a9ab5",titleFont:{family:_cff(),size:10},bodyFont:{family:_cff(),size:10},callbacks:{title:items=>`Date: ${items[0].label}`,label:item=>`${item.dataset.label}: ${item.raw!=null?item.raw.toFixed(2)+" SAR":"—"}`}};
       const nReal=labels.length;
