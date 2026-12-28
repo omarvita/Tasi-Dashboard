@@ -2060,3 +2060,6 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
   working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.
 - 2026-12-27 v20261227f Owner (screenshot): Overview order = figures (value, cost, P&L, CAGR …) first, then 📅 This month, then allocation; only the bonus-share notice stays above the figures.
+- 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
+  untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
+  (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.

@@ -180,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
-  untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
-  (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.
 - 2026-12-28 Owner: "try another design … in another test page … the best design in your opinion" → `new/index.html` (https://omarvita.github.io/Tasi-Dashboard/new/), notes in docs/dev/NEW_DESIGN.md. Main page unchanged. Every number identical to the
   main page in the test (value, all scores, ranks, fair values, monthly list). Also asked: a good day of the month for gold → already tested (gold4), first trading day; no new study.
 - 2026-12-28 v20261228a Found while comparing the test design with the main page: RACE at load. Statements ready 60–450 ms before the prices (normal when reopening) → `_applyDCFFromMemory` ran while `d.dy` was still empty → fair values without the
@@ -208,3 +205,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-28 v20261228i Owner (screenshots of Settings): "are these have any use? If not delete them" → SERVER PUSH removed everywhere (page, sw.js, workflow step, scripts, tests; it had never been set up, the Android app does the alerts), also the button that made the app's
   key (done; `ANDROID_KEY` must stay the same for ever, a new one means uninstalling the app). Data passphrase: the box appears only when a data file is really encrypted. "Set Password" stays. Why the owner saw them: the page knew the app only when opened from
   its icon → `_andHere` (this browser has handed the app a list), word kept in `tasi_and_tok`, recognised again by `document.referrer` for notification / widget links; browser alerts are switched off when the app is there (they came twice).
+- 2026-12-28 HISTORY REWRITTEN a second time (owner: "Yes, erase it from the old versions" → "Erase all of them"): 12 old notes that named an investment of the owner were made neutral in every version since 2026-11-30 (git-filter-repo `--partial --replace-text`, range `^0879149`,
+  851 commits; today's files byte-identical, dates and titles kept; the word list stays out of the repo). Clones, worktrees and branches made before 19:05 UTC hold the OLD history: never push or merge them. Moving release tags from the sandbox is refused (403) → the four
+  `android-v1.13 / 1.19 / 1.21 / 1.24` tags still point at old commits until the owner deletes those releases and tags on GitHub.
