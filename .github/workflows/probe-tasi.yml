@@ -1,4 +1,4 @@
-# Temporary: asks TradingView's scanner which TASI averages it gives (branch only, removed right after)
+# Temporary: how far back does TradingView's scanner give TASI closes (branch only, removed right after)
 name: probe-tasi
 on: { push: { branches: ['claude/fix-financial-statements-retrieval-dFB8s'], paths: ['.github/workflows/probe-tasi.yml'] } }
 permissions: { contents: read }
@@ -8,13 +8,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: |
-          q(){ echo "== $1"; curl -s -m 25 -X POST https://scanner.tradingview.com/ksa/scan -H 'content-type: application/json' -d "{\"symbols\":{\"tickers\":[\"TADAWUL:TASI\"]},\"columns\":[$1]}" | head -c 1500; echo; }
-          q '"close","change","SMA5","SMA10","SMA20","SMA30","SMA50","SMA100","SMA200"'
-          q '"Perf.W","Perf.1M","Perf.3M","Perf.6M","Perf.YTD","Perf.Y","Perf.5Y"'
-          q '"High.1M","Low.1M","High.3M","Low.3M","High.6M","Low.6M","price_52_week_high","price_52_week_low"'
-          q '"close[1]","SMA20[1]","SMA50[1]","SMA100[1]","SMA200[1]","close[2]"'
-          q '"close|1W","open|1W","high|1W","low|1W","SMA5|1W","SMA10|1W","SMA20|1W","SMA30|1W","SMA50|1W"'
-          q '"close|1M","open|1M","high|1M","low|1M","SMA5|1M","SMA10|1M","SMA20|1M"'
-          q '"close[1]|1W","close[1]|1M","open[1]|1M","SMA5[1]|1W","SMA10[1]|1M"'
-          q '"EMA5","EMA10","EMA20","EMA50","EMA100","EMA200","VWMA","HullMA9","BB.upper","BB.lower","Ichimoku.BLine","Pivot.M.Classic.Middle"'
-          q '"update_mode","time","description","currency"'
+          cat > p.mjs <<'X'
+          const q = async cols => { try { const r = await fetch('https://scanner.tradingview.com/ksa/scan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ symbols: { tickers: ['TADAWUL:TASI'] }, columns: cols }), signal: AbortSignal.timeout(20000) }); const t = await r.text(); try { const j = JSON.parse(t); return j.data ? j.data[0].d : 'ERR ' + t.slice(0, 200); } catch { return r.status + ' ' + t.slice(0, 200); } } catch (e) { return e.message; } };
+          for (const n of [1, 2, 3, 4, 5, 6, 10, 15, 20, 21, 30, 50, 100, 150]) console.log('close[' + n + ']', JSON.stringify(await q([`close[${n}]`, `open[${n}]`, `high[${n}]`, `low[${n}]`, `time[${n}]`])));
+          for (const n of [1, 2, 3, 5, 6, 10, 12]) console.log('week/month ' + n, JSON.stringify(await q([`close[${n}]|1W`, `close[${n}]|1M`, `SMA100[${n}]`, `SMA200[${n}]`, `SMA50[${n}]`, `SMA20[${n}]`, `SMA10[${n}]|1W`])));
+          console.log('30m/1h', JSON.stringify(await q(['close|60', 'SMA200|60', 'SMA200|240', 'SMA100|240', 'SMA50|240', 'SMA200|1W', 'SMA100|1W', 'SMA50|1M', 'SMA3|1M', 'SMA7', 'SMA150'])));
+          X
+          node p.mjs
