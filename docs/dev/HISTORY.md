@@ -2047,3 +2047,5 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
 - 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
   moves WITH gold (−0.4 same month, 0.0 next month) → information line `_goldDollarRow` (`snapshot.dollar`, market job). Alert: `assets.gold.ab / tr / g200` in signals.json (`_goldAvg200`), event type `gold`, rule `goldTrend`
   (on), link `#gold`; needs app build ≥ 1.23 (the APK carries its own copy of the alert code).
+- 2026-12-27 v20261227a Owner (screenshot): "fonts are not consistent in each box" + "make sure the font is suitable to its place in all of the dashboard" → measured every text on 25 pages: ~20 sizes from the 2026-12-23 multiplier → one
+  scale of eight steps (see Layout → Text scale). Lesson: a script that changes one style of an element makes the browser rewrite `font-size:9px` as `font-size: 9px`, so attribute rules need both spellings. Test: text_scale.

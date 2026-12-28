@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261228c'; // bump this string on every deploy that matters
+  var V='20261228d'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -830,7 +830,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228c · Light theme: the price line on the stock chart is dark and easy to see · v20261228b · New: “My stocks” and sorting by dividend or size next to the search box; more figures for each stock; your purchases and average on the charts; pictures of the fair value and of the P/E against the sector · v20261228a · Fixed: after reopening, the fair value of a few dividend stocks could be calculated before their dividend was loaded, so 9 scores could be up to 4 points off until the next load (the best 25 stayed the same)</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228d · A holding’s chart keeps your purchases in full screen; its Value line now follows the price every month instead of staying flat between purchases · v20261228c · Light theme: the price line on the stock chart is dark and easy to see · v20261228b · New: “My stocks” and sorting by dividend or size next to the search box; more figures for each stock; your purchases and average on the charts; pictures of the fair value and of the P/E against the sector</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -3023,6 +3023,24 @@ function _portV3ClosedPositions() {
 // the carry-forward valuation — unless every recorded buy/sell price is within ±8% of that
 // day's close: a mismatch means split/bonus-adjusted history or a wrong ticker, and
 // marking the position with it would invent gains or losses.
+// Month-end prices of a holding in its own currency → { 'YYYY-MM': price } | null (funds: only their own entries). Used by the portfolio's
+// monthly series AND by the holding's own chart (until 2026-12-28 that one repeated the last entry's value: a flat line between purchases).
+function _pv3MonthMarks(a) {
+  if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
+    const sd = allData.find(s => s.ticker === a.ticker);
+    return sd ? _pv3MonthEndCloses(a, sd.closes, sd.timestamps, typeof _pv3SplitsFor === 'function' ? _pv3SplitsFor(a) : null) : null;
+  }
+  if (a.type === 'yahoo' && a.ticker && typeof _snapshotData !== 'undefined') {
+    const ex = _snapshotData?.external?.[a.ticker];   // ETF daily history in its own currency
+    return ex && (ex.ccy || 'USD') === (a.ccy || 'USD') ? _pv3MonthEndCloses(a, ex.closes, ex.timestamps) : null;
+  }
+  if (a.unit === 'gram' && a.autoGold !== false && typeof _snapshotData !== 'undefined') {
+    // gold: daily history in USD/oz → SAR per gram (it used to keep its purchase value until today: years of gains fell into one month)
+    const g = _snapshotData?.gold, k = (portfolioV3?.fx?.USDSAR || 3.75) / 31.1034768;
+    if (g?.closes?.length && g.timestamps?.length === g.closes.length) return _pv3MonthEndCloses(a, g.closes.map(v => v > 0 ? v * k : v), g.timestamps);
+  }
+  return null;
+}
 function _pv3MonthEndCloses(a, closes, timestamps, splits) {
   if (!a || !Array.isArray(closes) || !closes.length || (timestamps || []).length !== closes.length) return null;
   const byM = {}, atM = {};
@@ -3100,18 +3118,7 @@ function _portV3TimeSeries() {
   const perAsset = assets.map(a => { const fx = _pv3Fx(a); let cumReinv = 0, prevCost = 0, prevQty = 0, prevRow = null;
     const divs = (a.dividends||[]).filter(dv => dv.d).slice().sort((x,y)=>x.d.localeCompare(y.d));
     for (const dv of divs) { const m = dv.d.slice(0,7); divByM[m] = (divByM[m]||0) + (dv.amount||0); }
-    let cm = null;
-    if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
-      const sd = allData.find(s => s.ticker === a.ticker);
-      if (sd) cm = _pv3MonthEndCloses(a, sd.closes, sd.timestamps, typeof _pv3SplitsFor === 'function' ? _pv3SplitsFor(a) : null);
-    } else if (a.type === 'yahoo' && a.ticker && typeof _snapshotData !== 'undefined') {
-      const ex = _snapshotData?.external?.[a.ticker];   // ETF daily history in its own currency
-      if (ex && (ex.ccy || 'USD') === (a.ccy || 'USD')) cm = _pv3MonthEndCloses(a, ex.closes, ex.timestamps);
-    } else if (a.unit === 'gram' && a.autoGold !== false && typeof _snapshotData !== 'undefined') {
-      // gold: daily history in USD/oz → SAR per gram (it used to keep its purchase value until today: years of gains fell into one month)
-      const g = _snapshotData?.gold, k = (portfolioV3?.fx?.USDSAR || 3.75) / 31.1034768;
-      if (g?.closes?.length && g.timestamps?.length === g.closes.length) cm = _pv3MonthEndCloses(a, g.closes.map(v => v > 0 ? v * k : v), g.timestamps);
-    }
+    const cm = _pv3MonthMarks(a);
     const rows = (a.history||[]).slice()
     .sort((x,y) => (x.d||'').localeCompare(y.d||''))
     .map(h => {
@@ -7267,7 +7274,7 @@ function _portV3AssetDetail(id) {
           <button onclick="_portV3SetTarget(${_jsArg(id)},document.getElementById(${_jsArg('pv3-target-'+id)}).value)" style="font-family:var(--mono);font-size:9px;padding:3px 10px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">Set</button>
         </div>
 
-        ${_pv3PriceSeries(a)?`<div style="display:flex;gap:6px;margin-bottom:6px">${[['price','Price and my trades'],['value','Value']].map(([k,t])=>`<button class="rbtn pv3-dv" data-v="${k}" onclick="_pv3DetailView=${_jsArg(k)};_portV3DrawDetailChart(${_jsArg(id)})" style="padding:4px 11px;min-height:32px;font-size:var(--s2)">${t}</button>`).join('')}</div>`:''}
+        ${_pv3DetailBtns(a, id)}
         <div style="height:200px;margin-bottom:10px;position:relative">
           <canvas id="pv3-detail-chart"></canvas>
           <button onclick="_portV3ExpandChart('detail',${_jsArg(id)})" title="Full-size chart" style="position:absolute;top:4px;right:4px;background:var(--bg3);border:1px solid var(--b2);border-radius:3px;color:var(--tx3);font-size:9px;padding:2px 6px;cursor:pointer;font-family:var(--mono)">⛶</button>
@@ -7379,11 +7386,12 @@ function _portV3AssetMonthlySeries(a) {
     months.push(y + '-' + String(m).padStart(2,'0'));
     if (++m > 12) { m = 1; y++; }
   }
-  const mvArr = [], costArr = [];
+  const mvArr = [], costArr = [], cm = _pv3MonthMarks(a);
   for (const mo of months) {
     let last = null;
     for (const h of hist) { if ((h.d||'').slice(0,7) <= mo) last = h; else break; }
-    mvArr.push(last && last.mv != null ? Math.round(last.mv*fx) : null);
+    const px = cm ? cm[mo] : null;
+    mvArr.push(last && px > 0 && last.qty != null ? Math.round(last.qty*px*fx) : last && last.mv != null ? Math.round(last.mv*fx) : null);
     costArr.push(last && last.cost != null ? Math.round(last.cost*fx) : null);
   }
   return { labels: months, mvArr, costArr };
@@ -7392,13 +7400,34 @@ function _portV3AssetMonthlySeries(a) {
 // The holding's chart (owner 2026-12-28): 'price' = daily price since shortly before the first purchase, with every purchase, sale and the average;
 // 'value' = value against money put in, by month.
 var _pv3DetailView = 'price';
-function _pv3PriceChartCfg(a, S, th) {
+// 'value': worth and money put in, month by month, with the months of the purchases and sales
+function _pv3ValueChartCfg(a, th, big) {
+  const { labels, mvArr, costArr } = _portV3AssetMonthlySeries(a), pi = _portV3Price(a), qty = a.holding?.qty || 0, fx = _pv3Fx(a);
+  if (pi && qty > 0 && mvArr.length) mvArr[mvArr.length-1] = Math.round(pi.sarPrice*qty);   // the last point = today
+  const be = qty > 0 ? Math.round(qty*(a.holding?.avg||0)*fx) : null, fk = v => Math.abs(v) >= 1e6 ? (v/1e6).toFixed(1)+'M' : Math.abs(v) >= 1e4 ? (v/1e3).toFixed(0)+'k' : Math.round(v).toLocaleString('en-US');
+  const marks = (a.history || []).filter(h => (h.t === 'buy' || h.t === 'sell' || h.t === 'reinvest') && h.u > 0 && h.d).map(h => ({ i: labels.indexOf(h.d.slice(0, 7)), sell: h.t === 'sell', re: h.t === 'reinvest' || !!h.reinvest, u: h.u, price: h.price > 0 ? h.price : null })).filter(m => m.i >= 0);
+  return { type: 'line', data: { labels, datasets: [
+      { label: 'Market value', data: mvArr, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0, pointRadius: 0, borderWidth: 2, spanGaps: true },
+      { label: 'Money put in', data: costArr, borderColor: th.amber, fill: false, tension: 0, pointRadius: 0, borderWidth: 1.5, borderDash: [4,3], spanGaps: true },
+      ...(be > 0 ? [{ label: 'Break-even now', data: labels.map(() => be), borderColor: th.red, fill: false, tension: 0, pointRadius: 0, borderWidth: 1, borderDash: [2,2] }] : []), ..._tradeSets(marks, mvArr, 0) ] },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: true, labels: { color: th.tick, font: { size: _cf(big ? 10 : 9) }, boxWidth: 10 } }, tooltip: { callbacks: { label: c => c.dataset._by ? (c.dataset._by[c.dataIndex] || []).map(_tradeTxt) : c.dataset.label + ': ' + (c.parsed.y != null ? Math.round(c.parsed.y).toLocaleString('en-US') : '—') + ' SAR' } } },
+      scales: { x: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, maxTicksLimit: big ? (window.innerWidth < 640 ? 5 : 12) : 6, maxRotation: 0 }, grid: { display: false } },
+        y: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, callback: fk }, grid: { color: th.grid } } } } };
+}
+// The two buttons Price and my trades | Value (exp = in the full-screen window: both charts follow)
+function _pv3DetailBtns(a, id, exp) {
+  if (!_pv3PriceSeries(a)) return '';
+  return `<div style="display:flex;gap:6px;margin-bottom:6px">${[['price','Price and my trades'],['value','Value']].map(([k,t]) => `<button class="rbtn pv3-dv" data-v="${k}" onclick="_pv3DetailView=${_jsArg(k)};_portV3DrawDetailChart(${_jsArg(id)})${exp ? `;_portV3ExpandChart('detail',${_jsArg(id)})` : ''}" style="padding:4px 11px;min-height:32px;font-size:var(--s2)">${t}</button>`).join('')}</div>`;
+}
+function _pv3DetailBtnPaint(price) { document.querySelectorAll('.pv3-dv').forEach(b => { const on = b.dataset.v === (price ? 'price' : 'value'); b.style.background = on ? 'var(--adm)' : 'var(--bg3)'; b.style.color = on ? 'var(--acc)' : 'var(--tx3)'; b.style.borderColor = on ? 'var(--acc)' : 'var(--b2)'; }); }
+function _pv3PriceChartCfg(a, S, th, big) {
   const first = Date.parse(String((a.history || []).map(h => h.d || '9').sort()[0]).slice(0, 10)) / 1000, sec = i => S.ts[i] > 1e11 ? S.ts[i] / 1000 : S.ts[i]; let i0 = 0; while (i0 < S.ts.length - 40 && sec(i0) < first - 40 * 86400) i0++;
   const c = S.c.slice(i0), M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], labels = c.map((_, i) => { const t = new Date(sec(i + i0) * 1000); return t.getDate() + ' ' + M[t.getMonth()] + ' ' + String(t.getFullYear()).slice(-2); }), ccy = a.ccy || 'SAR', avg = a.holding?.qty > 0 ? a.holding.avg : null, f = v => v.toLocaleString('en-US', { minimumFractionDigits: v < 1000 ? 2 : 0, maximumFractionDigits: v < 1000 ? 2 : 0 });
   const sets = [{ label: 'Price', data: c, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.15, pointRadius: 0, borderWidth: 2 }, ...(avg > 0 ? [{ label: 'Your average ' + f(avg), data: c.map(() => avg), borderColor: th.amber, pointRadius: 0, borderWidth: 1.5, borderDash: [4, 3] }] : []), ..._tradeSets(_tradeMarks(a.history, S.ts), c, i0)];
   return { type: 'line', data: { labels, datasets: sets }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
     plugins: { legend: { display: true, labels: { color: th.tick, font: { size: _cf(9) }, boxWidth: 10 } }, tooltip: { callbacks: { label: x => x.dataset._by ? (x.dataset._by[x.dataIndex] || []).map(_tradeTxt) : /^Your/.test(x.dataset.label) ? x.dataset.label : 'Price: ' + f(x.parsed.y) + ' ' + ccy } } },
-    scales: { x: { ticks: { color: th.tick, font: { size: _cf(8) }, maxTicksLimit: 4, maxRotation: 0 }, grid: { display: false } }, y: { ticks: { color: th.tick, font: { size: _cf(8) }, maxTicksLimit: 5 }, grid: { color: th.grid } } } } };
+    scales: { x: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, maxTicksLimit: big && window.innerWidth >= 640 ? 10 : 4, maxRotation: 0 }, grid: { display: false } }, y: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, maxTicksLimit: big ? 9 : 5 }, grid: { color: th.grid } } } } };
 }
 function _portV3DrawDetailChart(id) {
   const a = portfolioV3?.assets?.[id];
@@ -7409,27 +7438,9 @@ function _portV3DrawDetailChart(id) {
   if (_portV3Charts.detail) { try { _portV3Charts.detail.destroy(); } catch(e){} }
   const th = _portV3ChartTheme();
   const _px = _pv3DetailView === 'price' ? _pv3PriceSeries(a) : null;
-  document.querySelectorAll('.pv3-dv').forEach(b => { const on = b.dataset.v === (_px ? 'price' : 'value'); b.style.background = on ? 'var(--adm)' : 'var(--bg3)'; b.style.color = on ? 'var(--acc)' : 'var(--tx3)'; b.style.borderColor = on ? 'var(--acc)' : 'var(--b2)'; });
+  _pv3DetailBtnPaint(!!_px);
   if (_px) { _portV3Charts.detail = new Chart(el, _pv3PriceChartCfg(a, _px, th)); return; }
-  const { labels, mvArr, costArr } = _portV3AssetMonthlySeries(a);
-  // refresh terminal point with live value
-  const pi = _portV3Price(a), qty = a.holding?.qty||0, fx = _pv3Fx(a);
-  if (pi && qty>0 && mvArr.length) mvArr[mvArr.length-1] = Math.round(pi.sarPrice*qty);
-  const breakeven = qty>0 ? Math.round(qty*(a.holding?.avg||0)*fx) : Math.round((a.holding?.cost||0)*fx);
-  const beArr = labels.map(()=>breakeven);
-  _portV3Charts.detail = new Chart(el, {
-    type: 'line',
-    data: { labels, datasets: [
-      { label: 'Market Value', data: mvArr, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.25, pointRadius: 0, borderWidth: 2, spanGaps: true },
-      { label: 'Invested (cost)', data: costArr, borderColor: th.amber, fill: false, tension: 0.25, pointRadius: 0, borderWidth: 1.5, borderDash: [4,3], spanGaps: true },
-      { label: 'Break-even', data: beArr, borderColor: th.red, fill: false, tension: 0, pointRadius: 0, borderWidth: 1, borderDash: [2,2] }
-    ]},
-    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { display: true, labels: { color: th.tick, font: { size: _cf(9) }, boxWidth: 10 } },
-        tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (c.parsed.y!=null?Math.round(c.parsed.y).toLocaleString():'—') + ' SAR' } } },
-      scales: { x: { ticks: { color: th.tick, font: { size: _cf(8) }, maxTicksLimit: 8 }, grid: { display: false } },
-        y: { ticks: { color: th.tick, font: { size: _cf(8) }, callback: v => v>=1e6?(v/1e6).toFixed(1)+'M':(v/1e3).toFixed(0)+'k' }, grid: { color: th.grid } } } }
-  });
+  _portV3Charts.detail = new Chart(el, _pv3ValueChartCfg(a, th));
 }
 
 // An ETF whose ticker the server does not price (data job's fixed ETF list): nothing updates it but the owner. Not decided before the
@@ -8296,7 +8307,7 @@ function _portV3ExpandChart(type, id) {
   if (trRows) body = `<div style="margin-bottom:8px">${_pv3TrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(trRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote xn">${_pv3TrNote(true, C)}</div>`
   else if (aprRows) body = `<div style="margin-bottom:8px">${_pv3CagrModeHTML(true)}</div><div style="position:relative;height:${_pv3BarsHeight(aprRows.length, true)}px;min-height:calc(100% - 88px)">${canvas}</div><div class="pv3-cnote xn">${_pv3CagrNote(true)}</div>`;
   else if (donut) body = `<div class="pv3-donut big"><div class="pv3-donut-c">${canvas}</div><div class="pv3-leg" data-leg="exp">${_pv3LegendHTML('exp', donut.L, donut.V, donut.C, donut.T, true)}</div></div>`;
-  else body = `<div style="display:flex;flex-direction:column;gap:8px;height:100%">${timeType && ts ? _pv3RangeChipsHTML(ts.months.length, type) : ''}<div style="position:relative;flex:1 1 auto;min-height:0">${canvas}</div></div>`;
+  else body = `<div style="display:flex;flex-direction:column;gap:8px;height:100%">${timeType && ts ? _pv3RangeChipsHTML(ts.months.length, type) : type === 'detail' && portfolioV3?.assets?.[id] ? _pv3DetailBtns(portfolioV3.assets[id], id, true) : ''}<div style="position:relative;flex:1 1 auto;min-height:0">${canvas}</div></div>`;
   const html = `<div class="mo" id="portv3-expand-modal" onclick="if(event.target===this)this.remove()" style="z-index:1300">
     <div class="modal" style="width:960px;max-width:96vw;height:88vh;height:88dvh">
       <div class="mhead"><div class="mhtop">
@@ -8313,18 +8324,8 @@ function _portV3ExpandChart(type, id) {
   let cfg = null;
   if (type === 'detail' && id) {
     const a = portfolioV3?.assets?.[id]; if (!a) return;
-    const fx = _pv3Fx(a);
-    const { labels, mvArr, costArr } = _portV3AssetMonthlySeries(a);
-    const pi = _portV3Price(a), qty = a.holding?.qty||0;
-    if (pi&&qty>0&&mvArr.length) mvArr[mvArr.length-1]=Math.round(pi.sarPrice*qty);
-    const breakeven = qty>0 ? Math.round(qty*(a.holding?.avg||0)*fx) : Math.round((a.holding?.cost||0)*fx);
-    cfg = { type:'line', data:{ labels,
-      datasets:[{ label:'Market Value', data:mvArr, borderColor:th.blue, backgroundColor:'rgba(91,155,213,0.14)', fill:true, tension:0.25, pointRadius:0, borderWidth:2, spanGaps:true },
-                 { label:'Invested (cost)', data:costArr, borderColor:th.amber, fill:false, tension:0.25, pointRadius:0, borderWidth:1.5, borderDash:[4,3], spanGaps:true },
-                 { label:'Break-even', data:labels.map(()=>breakeven), borderColor:th.red, fill:false, tension:0, pointRadius:0, borderWidth:1, borderDash:[2,2] }]},
-      options:{ responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false},
-        plugins:{ legend:{labels:{color:th.tick,font:{size:_cf(10)},boxWidth:12}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+Math.round(c.parsed.y||0).toLocaleString()+' SAR'}} },
-        scales:{ x:{ticks:{color:th.tick,maxTicksLimit:window.innerWidth<640?5:12,maxRotation:0},grid:{display:false}}, y:{ticks:{color:th.tick,callback:v=>v>=1e6?(v/1e6).toFixed(1)+'M':(v/1e3).toFixed(0)+'k'},grid:{color:th.grid}} } } };
+    const S = _pv3DetailView === 'price' ? _pv3PriceSeries(a) : null;   // the same chart as the small one (until 2026-12-28 full screen always showed the value, without the trades)
+    cfg = S ? _pv3PriceChartCfg(a, S, th, true) : _pv3ValueChartCfg(a, th, true); _pv3DetailBtnPaint(!!S);
   } else if (type === 'perf') {
     if (ts.months.length) cfg = _pv3SliceCfg(_pv3PerfChartConfig(ts, th, true), nRange);
   } else if (donut) {

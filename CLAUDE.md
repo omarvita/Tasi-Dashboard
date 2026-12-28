@@ -180,9 +180,7 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227a Owner (screenshot): "fonts are not consistent in each box" + "make sure the font is suitable to its place in all of the dashboard" → measured every text on 25 pages: ~20 sizes from the 2026-12-23 multiplier → one
-  scale of eight steps (see Layout → Text scale). Lesson: a script that changes one style of an element makes the browser rewrite `font-size:9px` as `font-size: 9px`, so attribute rules need both spellings. Test: text_scale.
-- 2026-12-27 v20261227b Owner: "physical gold and digital gold with different averages and sell values … the same for an ETF in different apps" → PLACES: optional row field `at` (additive); `_pv3Rebuild` keeps one cost pool per place, `_pv3SoldAvg` = average
+- 2026-12-27 v20261227b Owner: "physical gold and digital gold with different averages and sell values … the same [for an ETF] in different apps" → PLACES: optional row field `at` (additive); `_pv3Rebuild` keeps one cost pool per place, `_pv3SoldAvg` = average
   used by a sale (booked profit, tax lots, time series all read it; never use prev.cost / prev.qty again), `_pv3Places` / `_pv3PlacesHTML` box "📍 By place", `placeOff` = % a place pays below the market price (information only), `placeIssues` derived.
   Without any `at` the replay is digit for digit the old one (400 random ledgers in portfolio_ledger.test.cjs); units and total profit never depend on places.
 - 2026-12-27 v20261227c Owner: "if I added one app average you should calculate the other from the overall average" → additive asset field `placeSplit` = [{ d, seq, parts: [{ at, u, avg }], rest }], dealt out by `_pv3Deal` in the replay at the end of day d
@@ -203,3 +201,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-28 v20261228b Owner (4 screenshots of the test design): likes the figures, purchases marked on the chart, P/E against the sector, "Mine", sorting by dividend and size, but misses candles, statements and "many information in the main page" → liked parts
   into the MAIN page (row My stocks / Watchlist / Sort under the search; columns Div% and Size, sector P/E, second figure line on phone cards; two pictures on Overview; `My trades` on the stock chart; holding chart = price with trades | value), missing parts
   into the test design (docs/dev/NEW_DESIGN.md). Display only, score parity checked. Tests: liked_display, table_cols. Never write the holdings seen in screenshots into the repo.
+- 2026-12-28 v20261228d Owner (screenshot): "when I full screen the chart in my portfolio my bought timing disappears" → `_portV3ExpandChart('detail')` had its own copy of the old chart → one function per chart for both sizes (`_pv3PriceChartCfg`, `_pv3ValueChartCfg`),
+  buttons in full screen too. Found with it: the holding's Value line was only repriced on days with an entry (flat between purchases) → `_pv3MonthMarks`, shared with `_portV3TimeSeries`; test: the holdings add up to the portfolio chart. When quoting the
+  owner in notes, leave out the names of holdings (two quotes corrected).
