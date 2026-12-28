@@ -210,7 +210,7 @@ eq([/fetch\(`data\/(market|statements)_snapshot\.json/.test(html), html.includes
     html.includes("_fetchDataJSON('data/backtest.json'")], [false, true, true, false], 'dashboard: market + statements snapshots load only through _fetchDataJSON; backtest.json stays plain');
 eq((html.match(/tasi_data_key/g) || []).length >= 1 && (html.match(/'tasi_data_key'/g) || []).length, 1, 'dashboard: the passphrase key name appears once (const _DATA_KEY_LS) — not in any Drive payload');
 eq(/console\.\w+\([^)]*\bpass\b/.test(extractFunction('_dataDecrypt') + extractFunction('_fetchDataJSON') + extractFunction('saveDataKey')), false, 'dashboard: the passphrase is never logged');
-eq(['id="data-key-input"', 'type="password"', 'onclick="saveDataKey()"', 'onclick="clearDataKey()"', 'id="data-key-status"', 'only needed after data encryption is switched on']
+eq(['id="data-key-input"', 'type="password"', 'onclick="saveDataKey()"', 'onclick="clearDataKey()"', 'id="data-key-status"', 'id="data-key-row" hidden']
    .every(s => html.includes(s)), true, 'Settings → Privacy: password field, Save / Clear, status line, "only needed after data encryption is switched on"');
 {
   const rb = readFileSync(join(ROOT, 'scripts', 'run_backtest.mjs'), 'utf8');

@@ -1462,8 +1462,6 @@ await import('./dividends.test.mjs');
 await import('./universe.test.mjs');
 // SEC / banks: live-only common equity from the quote book value, confirmed by the EPS-coupon reading
 await import('./common_equity.test.mjs');
-// server push (phone wake-up): VAPID JWT / keys / request, push-service answers, TASI_PUSH secret, CLI, quiet status notice
-await import('./webpush.test.mjs');
 // daily OHLCV history (data/ohlcv/): backfill once / top-up once a day / never shrink, job wiring, chart candles / volume /
 // highs-lows from the file, device copy at most once a day, Drive cache merge, liquidity from the index's adv
 await import('./ohlcv.test.mjs');

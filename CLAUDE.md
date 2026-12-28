@@ -23,7 +23,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   origin/main` (data jobs commit to main several times a day) → push the branch → push the same commit to `main` (owner authorised).
   Then check the Tests and Pages runs with `gh api` (REST only; `gh auth status` looks broken but `gh api` and `git push` work).
 - Commit messages end with the attribution lines the system reminder specifies. No model names anywhere else in the repo.
-- Never commit or print secrets (`DATA_KEY`, `TASI_PUSH`, VAPID keys). No pull requests unless asked.
+- Never commit or print secrets (`DATA_KEY`, `ANDROID_KEY`). No pull requests unless asked.
 - `TASI_Dashboard_test.html` is a stale copy the owner wants to KEEP. Do not propose deleting it.
 
 ## Checks (all fast — run them on every change)
@@ -72,9 +72,9 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
 |---|---|---|
 | market-data (`fetch_market_data.mjs`) | several times per trading day | market_snapshot.json (quotes, closes, TASI, gold GC=F, BTC, events, GDP, rates), universe.json (stock discovery), ohlcv/*.json |
 | statements-data (`fetch_statements.mjs`) | Sunday 03:00 UTC, + pushes to its own code | statements_snapshot.json (Yahoo, then StockAnalysis supplement, then data checks), statement_dates.json (day each period was first seen, since 2026-12-22 — for a later backtest with real publication dates) |
-| signals (`build_signals.mjs`) | after either of the above | signals.json (scores, ranks, events), paper.json (live record), server push |
+| signals (`build_signals.mjs`) | after either of the above | signals.json (scores, ranks, events), paper.json (live record) |
 | backtest (`run_backtest.mjs`) | after statements, Saturday 14:00 UTC | backtest.json |
-- Pure libs with full schemas in their headers: `scripts/lib/{closes_merge,dividends,ohlcv,rates,universe,sa_supplement,stmt_checks,signals_diff,paper,webpush,data_crypto}.mjs`.
+- Pure libs with full schemas in their headers: `scripts/lib/{closes_merge,dividends,ohlcv,rates,universe,sa_supplement,stmt_checks,signals_diff,paper,data_crypto}.mjs`.
 - Ticker list of every job = page `STOCKS` ∪ `data/universe.json`. The jobs grep `dddd.SR` in the page, so never write a real ticker code
   that is not in the list into page comments.
 - Merges never drop history: closes, statements and OHLCV only grow; a failed source carries the previous value and logs it.
@@ -159,7 +159,7 @@ Coordinator re-checked the data behind A1: 2110 FY2025 rev 156 m / NI 202 m / op
 - [x] (`top` = settled trading day; suspended = v 0 and av 0 → `delisted`) C4 OHLCV top-up marks illiquid stocks done before the close → 1–2 days behind (ohlcv.mjs ~213/379; 9626 9634 9604); suspended stocks
   never flagged (2210 since 2026-04-29, 9616 since 2025-09-30 — still scored and ranked) — use zero volume.
 - [x] (all three) C5 Data jobs do not check out `ref: main` (only signals does) → stale base + failed push (6 Dec backtest, issue #4).
-- [ ] C6 OWNER ACTION: secret TASI_PUSH not set → server push inactive.
+- [x] (server push removed v20261228i: the Android app does the alerts) C6 OWNER ACTION: secret TASI_PUSH not set → server push inactive.
 ### D — phone data, UX, guide, notes
 - [x] (v20261222d: `_snapFresh` → one TradingView request instead of the Yahoo proxy phases (~2,000 → 66 requests); no-cache + ETag; sw.js skips data/ohlcv) D1 ~1,850–2,140 CORS-proxy requests on the first open each day (Yahoo quotes + 10-year history for 292 stocks, redundant with the
   snapshot; a working proxy could overwrite cleaned closes via preferNew); 6.15 MB snapshot re-downloaded every 15 min (no ETag); OHLCV
@@ -180,7 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227f Owner (screenshot): Overview order = figures (value, cost, P&L, CAGR …) first, then 📅 This month, then allocation; only the bonus-share notice stays above the figures.
 - 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
   untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
   (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.
@@ -206,3 +205,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   second recommendation for the same money. Test: portfolio_alloc; script idea: every holding exactly once.
 - 2026-12-28 v20261228h Owner: "can you make the bubbles size depending on how much money I put?" → `_tradeBubbles` (area ∝ money, one bubble a day and side, 3.5–12 px, compared over all trades of the holding), used by all charts with trades and by `new/index.html`; amount in the
   tooltip. The owner made the repository `omarvita.github.io` (only `.well-known/assetlinks.json`): the app runs without an address bar since this day; keep that repository public. Notes: never write WHICH stock or fund a screenshot of the owner shows.
+- 2026-12-28 v20261228i Owner (screenshots of Settings): "are these have any use? If not delete them" → SERVER PUSH removed everywhere (page, sw.js, workflow step, scripts, tests; it had never been set up, the Android app does the alerts), also the button that made the app's
+  key (done; `ANDROID_KEY` must stay the same for ever, a new one means uninstalling the app). Data passphrase: the box appears only when a data file is really encrypted. "Set Password" stays. Why the owner saw them: the page knew the app only when opened from
+  its icon → `_andHere` (this browser has handed the app a list), word kept in `tasi_and_tok`, recognised again by `document.referrer` for notification / widget links; browser alerts are switched off when the app is there (they came twice).
