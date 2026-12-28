@@ -2042,3 +2042,5 @@ GitHub Actions, sideloaded (Releases); signing key as GitHub secret (owner adds)
   `_reportFY` (year end from the annual rows), year 3 months, else 45 days, `_reportBehind`; spacing never from the profit rows alone (10 REITs have only half-year balance sheets at the free sources). Same rule in
   `sa_supplement.latestExpectedQuarter(now, half)`, `signals_diff.periodLabel(…, half)` (H1 / H2), `stmtHaveDue`. Guide: page index, report calendar, all figures; `tests/guide_coverage.test.mjs` FAILS when a new tab, column,
   settings block, heading or figure box is not named in the guide → add it there. Test: report_calendar.
+- 2026-12-23 v20261223i Owner: "determine at least a bad time to buy gold, lower the payment or stop" → gold6 study (29 signs × 2 plans, prereg first): none passes; caution line `_goldFalling` (below the 200-day average =
+  weaker next year in both eras) on the card, plan unchanged.

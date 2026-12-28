@@ -179,8 +179,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223i Owner: "determine at least a bad time to buy gold, lower the payment or stop" → gold6 study (29 signs × 2 plans, prereg first): none passes; caution line `_goldFalling` (below the 200-day average =
-  weaker next year in both eras) on the card, plan unchanged.
 - 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
   moves WITH gold (−0.4 same month, 0.0 next month) → information line `_goldDollarRow` (`snapshot.dollar`, market job). Alert: `assets.gold.ab / tr / g200` in signals.json (`_goldAvg200`), event type `gold`, rule `goldTrend`
   (on), link `#gold`; needs app build ≥ 1.23 (the APK carries its own copy of the alert code).
@@ -202,3 +200,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.
 - 2026-12-28 Owner: "try another design … in another test page … the best design in your opinion" → `new/index.html` (https://omarvita.github.io/Tasi-Dashboard/new/), notes in docs/dev/NEW_DESIGN.md. Main page unchanged. Every number identical to the
   main page in the test (value, all scores, ranks, fair values, monthly list). Also asked: a good day of the month for gold → already tested (gold4), first trading day; no new study.
+- 2026-12-28 v20261228a Found while comparing the test design with the main page: RACE at load. Statements ready 60–450 ms before the prices (normal when reopening) → `_applyDCFFromMemory` ran while `d.dy` was still empty → fair values without the
+  DDM (wrong in 22 of 27 reopenings; 9 scores up to 4 points off, best 25 unchanged) → `_syncStmtMetrics(d)` right before every calculation (0 of 53 wrong). Lesson: test REOPENING with small gaps between the files, not only slow or missing files. Test: fair_value_data.

@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261227g'; // bump this string on every deploy that matters
+  var V='20261228a'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -819,7 +819,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261227g · Strategy card settings, score weights and discount rates now follow you to every device through Google Drive. New: “Connect another device” in Settings · v20261227f · Portfolio → Overview: your figures (value, cost, P&amp;L, CAGR) come first, “This month” is below them · v20261227e · Undo: every portfolio change has an Undo button, and Portfolio → Tools → Recent changes keeps them for 90 days</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228a · Fixed: after reopening, the fair value of a few dividend stocks could be calculated before their dividend was loaded, so 9 scores could be up to 4 points off until the next load (the best 25 stayed the same) · v20261227g · Strategy card settings, score weights and discount rates now follow you to every device through Google Drive. New: “Connect another device” in Settings · v20261227f · Portfolio → Overview: your figures (value, cost, P&amp;L, CAGR) come first, “This month” is below them</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -9581,6 +9581,7 @@ async function _applyDCFFromMemory() {
   for (let i = 0; i < toProcess.length; i += BATCH) {
     await Promise.allSettled(toProcess.slice(i, i + BATCH).map(async d => {
       try {
+        try { _syncStmtMetrics(d); } catch (e) {}   // yield, P/E, ROE … from today's data BEFORE the calculation (2026-12-28: when the reports arrived before the prices, the pass could start while the dividend yields were still empty → fair values without the dividend method until the next load)
         const was = old(d); if (was) { d.dcfPS = null; d.dcfUpside = null; d.dcfMethod = null; }
         await buildDCF(d, {noFetch: true, noHtml: true});
         if (d.dcfPS != null) n++; else if (was) { _dcfRescore(d); n++; }
