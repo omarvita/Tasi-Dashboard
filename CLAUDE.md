@@ -54,7 +54,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   - market panel: `_buildMktValHistory`, `_marketConditions`, `gdpForBuffett`, `_rates*`
   - backtest: `_btStockAt` (point-in-time clone), `_btRun`, `_btLabRun`, `_btHoldPickGate`, `_btSelfChecks`, `showBacktestPanel`
   - gold card: `_goldEval` (pure), `_goldEvalHTML`, data/gold_long.json (monthly since 1968 + US CPI + official gold holdings `cb`, grown by the market job: `scripts/lib/gold_long.mjs`)
-  - app: `_app*`, `_push*`; Android hand-over `_and*` (list → app through an intent, `#app=<token>`); Drive: `gd*`, `_gdPutJSON`; tabs `_PTABS`; small print = CSS class `.xn` (one line, tap to expand) / `.xn2`
+  - app: `_app*`; Android hand-over `_and*` (list → app through an intent, `#app=<token>`); Drive: `gd*`, `_gdPutJSON`; tabs `_PTABS`; small print = CSS class `.xn` (one line, tap to expand) / `.xn2`
 - `android/` native app (Kotlin): opens the page in Chrome (Trusted Web Activity / custom tab → same storage + Google sign-in), WorkManager check
   every ~2 h runs the page's OWN alert code (`scripts/build_android_js.mjs` → assets/alerts.js) in Android's JavaScript sandbox, price alerts from one
   whole-market request, month widget, status page. `.github/workflows/android.yml` builds it and runs `android/ci/phone_test.mjs` on a virtual phone
@@ -207,4 +207,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   its icon → `_andHere` (this browser has handed the app a list), word kept in `tasi_and_tok`, recognised again by `document.referrer` for notification / widget links; browser alerts are switched off when the app is there (they came twice).
 - 2026-12-28 HISTORY REWRITTEN a second time (owner: "Yes, erase it from the old versions" → "Erase all of them"): 12 old notes that named an investment of the owner were made neutral in every version since 2026-11-30 (git-filter-repo `--partial --replace-text`, range `^0879149`,
   851 commits; today's files byte-identical, dates and titles kept; the word list stays out of the repo). Clones, worktrees and branches made before 19:05 UTC hold the OLD history: never push or merge them. Moving release tags from the sandbox is refused (403) → the four
-  `android-v1.13 / 1.19 / 1.21 / 1.24` tags still point at old commits until the owner deletes those releases and tags on GitHub.
+  `android-v1.13 / 1.19 / 1.21 / 1.24` tags still point at old commits until the owner deletes those releases and tags on GitHub. A force-push starts EVERY push-triggered job once (harmless: no score moved;
+  the backtest was refreshed with the repaired TASI history: realistic Main 9.0 → 8.2 % a year, 2nd half 4.9 → 3.5 %).
