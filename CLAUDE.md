@@ -180,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227e Owner: "can we have a redo if I deleted something or an asset?" → UNDO: `_portV3PersistLS(quiet)` compares with the last saved copy (`_pv3Base`) and logs the changed records in localStorage `TASI_pv3_undo` (device only,
-  60 changes / 90 days); button in the message (`_pv3UndoOffer`) + Portfolio → Tools → Recent changes. Restored records get NEW ids, restored assets a new `createdAt` (their deletion marks stay valid on Drive); `_pv3UndoRemap` keeps older steps
-  working. Automatic saves must pass `quiet = true`, a replaced `portfolioV3` must call `_pv3BaseSet()`. Old bug fixed: a holding whose only entry was deleted kept its units.
 - 2026-12-27 v20261227f Owner (screenshot): Overview order = figures (value, cost, P&L, CAGR …) first, then 📅 This month, then allocation; only the bonus-share notice stays above the figures.
 - 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
   untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
@@ -207,3 +204,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-28 v20261228g Owner (screenshots): "can you combine these two recommendations in the radar, because I think they are similar" → they also disagreed ("Next SAR" = another stock than the rule's first buy). One card 📋 What to do: new money (planner → rule's first free
   place → cash → a held stock), Saudi stocks, everything else with its share, behind it (market, rule, settings). `_pv3RadarHTML` → `_pv3RadarParts` (details inside the lines; ids `h-` / `b-` / `o-`). A kept stock below its average: "keep, do not add". Never bring back a
   second recommendation for the same money. Test: portfolio_alloc; script idea: every holding exactly once.
+- 2026-12-28 v20261228h Owner: "can you make the bubbles size depending on how much money I put?" → `_tradeBubbles` (area ∝ money, one bubble a day and side, 3.5–12 px, compared over all trades of the holding), used by all charts with trades and by `new/index.html`; amount in the
+  tooltip. The owner made the repository `omarvita.github.io` (only `.well-known/assetlinks.json`): the app runs without an address bar since this day; keep that repository public. Notes: never write WHICH stock or fund a screenshot of the owner shows.
