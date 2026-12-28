@@ -4150,10 +4150,13 @@ function _pv3AllocStateCalc() {
 }
 function _pv3AllocHasTargets() { try { const s = _pv3AllocSettings(portfolioV3); return _ALLOC_SLEEVES.some(x => s.targets[x.k] != null); } catch (e) { return false; } }
 // Planner input from the live state + the 📋 Strategy card.
+// The rule's buys in the order new money goes to them: a stock whose profit does not come from its business (red warning) comes after the others.
+// One order for the 📋 card's "New money" line and the deposit planner (2026-12-28), so they always name the same stock.
+function _buysChecked(list) { const w = x => { try { return x && x.d && _oneOffEarnings(x.d) ? 1 : 0; } catch (e) { return 0; } }; return (list || []).map((x, i) => [w(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(a => a[2]); }
 function _pv3AllocPlanFor(st, amount) {
   let S = null; try { S = _pv3StrategyState(); } catch (e) { S = null; }
   const slots = S && S.n ? { n: S.cfg.slots, cashSlots: S.cashSlots || 0,
-    buys: (S.buys || []).map(r => ({ tk: r.tk, name: (r.d && r.d.name) || '', rank: r.rank })),
+    buys: (typeof _buysChecked === 'function' ? _buysChecked(S.buys) : S.buys || []).map(r => ({ tk: r.tk, name: (r.d && r.d.name) || '', rank: r.rank })),
     keep: (S.keep || []).map(h => ({ id: h.id, name: h.name, tk: h.ticker, mv: h.mv })) } : null;
   return _allocPlan({ amount, values: st.values, targets: st.eff, caps: { btc: st.capW }, blocked: st.blocked, slots });
 }
@@ -6176,8 +6179,8 @@ function _pv3RadarParts(strat) {
   try {
     if (_pv3AllocHasTargets()) next = _pv3AllocNextLine() || '';
     if (!next) {
-      const plan = `<span class="xn" style="color:var(--tx3)">For stocks. To split money between stocks, gold and funds as well, set target shares in <a href="#" onclick="event.preventDefault();_pv3AllocGo()" style="color:var(--acc)">⚖ Allocation</a> (Overview tab).</span>`, ok1 = x => { try { return !(x.d && _oneOffEarnings(x.d)); } catch (e) { return true; } }, b = strat && strat.free > 0 && strat.buys && (strat.buys.find(ok1) || strat.buys[0]), f = rk.next, c = rk.cash[0];
-      next = b ? `💵 New money → <b>${escapeHTML(String(b.tk || '').replace('.SR', ''))}${b.d && b.d.name ? ' · ' + escapeHTML(b.d.name) : ''}</b>, a new position (rank #${b.rank}). Free places come before adding to a stock you hold.${plan}`
+      const plan = `<span class="xn" style="color:var(--tx3)">For stocks. To split money between stocks, gold and funds as well, set target shares in <a href="#" onclick="event.preventDefault();_pv3AllocGo()" style="color:var(--acc)">⚖ Allocation</a> (Overview tab).</span>`, b = strat && strat.free > 0 ? _buysChecked(strat.buys)[0] : null, top = b && strat.buys[0] !== b ? strat.buys[0] : null, f = rk.next, c = rk.cash[0];
+      next = b ? `💵 New money → <b>${escapeHTML(String(b.tk || '').replace('.SR', ''))}${b.d && b.d.name ? ' · ' + escapeHTML(b.d.name) : ''}</b>, a new position (rank #${b.rank}).${top ? ` ${escapeHTML(String(top.tk || '').replace('.SR', ''))} ranks higher, but check its earnings first.` : ''} Free places come before adding to a stock you hold.${plan}`
         : strat && strat.cashSlots > 0 ? `💵 New money → keep it in cash${c ? ` or in <b>${escapeHTML(c.name)}</b>` : ''} until a top stock is in an uptrend.${plan}`
         : f ? `💵 New money → <b>${escapeHTML(nm(f))}</b> (all places are taken; ${escapeHTML(rk.nextWhy)}${f.target > 0 ? `, now ${f.wPct.toFixed(1)}% against its target of ${f.target.toFixed(0)}%` : ''}).${plan}`
         : items.length ? `💵 New money → keep it in cash${c ? ` or in <b>${escapeHTML(c.name)}</b>` : ''} for now.${plan}` : '';
