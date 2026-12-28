@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261228e'; // bump this string on every deploy that matters
+  var V='20261228f'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -831,7 +831,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228e · Put two fingers on a holding’s chart (or drag with the mouse) to see the return between two days; the “Period price return” box is gone · v20261228d · A holding’s chart keeps your purchases in full screen; its Value line now follows the price every month instead of staying flat between purchases · v20261228c · Light theme: the price line on the stock chart is dark and easy to see</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228f · TASI is now live from TradingView (about 15 minutes behind) and its history has real closes instead of most estimates · v20261228e · Put two fingers on a holding’s chart (or drag with the mouse) to see the return between two days; the “Period price return” box is gone · v20261228d · A holding’s chart keeps your purchases in full screen; its Value line now follows the price every month instead of staying flat between purchases</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1077,12 +1077,13 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
   <div style="max-width:860px;margin:0 auto;background:var(--bg2);border-radius:12px;padding:16px;position:relative;border:1px solid var(--b1)">
     <button onclick="closeTASIModal()" style="position:absolute;top:10px;right:10px;background:var(--bg3);border:1px solid var(--b1);color:var(--tx2);border-radius:6px;width:28px;height:28px;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>
     <!-- Header row -->
-    <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-bottom:14px">
+    <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:14px;padding-right:44px">
       <span style="font-size:17px;font-weight:700;color:var(--tx)">TASI Index</span>
       <span style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--tx)" id="tm-level">—</span>
       <span id="tm-chg" style="font-family:var(--mono);font-size:13px">—</span>
       <span id="tm-ytd" style="font-family:var(--mono);font-size:11px;color:var(--tx3)">—</span>
-      <span id="tm-tech" style="margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--tx3)">—</span>
+      <span id="tm-asof" style="font-family:var(--mono);font-size:11px;color:var(--tx3)"></span>
+      <span id="tm-tech" style="font-family:var(--mono);font-size:11px;color:var(--tx3)">—</span>
     </div>
     <!-- Chart range buttons -->
     <div style="display:flex;gap:5px;margin-bottom:8px;flex-wrap:wrap">
@@ -9284,9 +9285,9 @@ async function gdLoadBulkPrices(onProgress) {
           // Special: TASI index historical data stored under _tasi key
           if (ticker === '_tasi' && entry?.closes?.length > 0) {
             // Union by date; what's already loaded wins on the same day (Drive copy may be older)
-            const m = _mergeSeriesByDate(entry.closes, entry.timestamps || [], tasiIndex.closes, tasiIndex.timestamps);
+            const m0 = _mergeSeriesByDate(entry.closes, entry.timestamps || [], tasiIndex.closes, tasiIndex.timestamps), m = _tasiJobKeep(m0.c, m0.t);
             tasiIndex = {
-              live: tasiIndex.live, stale: tasiIndex.stale,
+              live: tasiIndex.live, stale: tasiIndex.stale, sec: tasiIndex.sec, bar: tasiIndex.bar,
               closes: m.c,
               timestamps: m.t,
               price: tasiIndex.price || entry.price || null,
@@ -21072,11 +21073,14 @@ async function loadRepoSnapshot() {
     const st = snap.tasi;
     // Days the data job rebuilt from constituent stocks (Yahoo stopped serving TASI history)
     window._tasiReconDays = Array.isArray(st?.reconDays) ? st.reconDays : [];
+    window._tasiEst = st?.est || null;
     if (st?.price > 0) {
-      const m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, st.closes, st.timestamps);
+      if ((st.timestamps || []).length > 500) { const D = st.timestamps.map(x => Math.floor((x > 1e11 ? x / 1000 : x) / 86400)); _tasiJobDays = { a: D[0], z: D[D.length - 1], set: new Set(D) }; }
+      const m0 = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, st.closes, st.timestamps), m = _tasiJobKeep(m0.c, m0.t);
+      if (tasiIndex.live && tasiIndex.sec && tasiIndex.price > 0) { const k = m.t.length - 1, D = x => Math.floor(x / 86400); if (k >= 0 && D(m.t[k]) === D(tasiIndex.sec)) m.c[k] = tasiIndex.price; }   // the live value of the day is newer than the server's
       tasiIndex = {
         // a live figure of this session wins; a copy saved earlier (Google Drive) does not
-        live: !!tasiIndex.live, stale: !!st.stale,
+        live: !!tasiIndex.live, stale: !!st.stale, sec: tasiIndex.sec, bar: tasiIndex.bar,
         price: tasiIndex.live ? tasiIndex.price : st.price,
         change: tasiIndex.live && tasiIndex.change != null ? tasiIndex.change : st.change,
         closes: m.c, timestamps: m.t,
@@ -22138,7 +22142,8 @@ function openTASIModal() {
   if (!bg) return;
   // Populate header
   const { price, change, ytdReturn, closes, timestamps } = tasiIndex;
-  document.getElementById('tm-level').textContent = price ? price.toLocaleString('en-SA', {maximumFractionDigits:0}) : '—';
+  document.getElementById('tm-level').textContent = price ? price.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—';
+  { const e = document.getElementById('tm-asof'); if (e) e.textContent = _tasiAsOf(); }
   if (change != null) {
     const col = change >= 0 ? 'var(--green)' : 'var(--red)';
     document.getElementById('tm-chg').innerHTML = `<span style="color:${col}">${change>=0?'+':''}${change.toFixed(2)}%</span>`;
@@ -22179,12 +22184,13 @@ function drawTASIChart() {
   if (tasiRsiInst2)   { try { tasiRsiInst2.destroy();   } catch(e){} tasiRsiInst2   = null; }
   let closes = tasiIndex.closes.slice();
   let timestamps = tasiIndex.timestamps.slice();
+  const _all = closes; let _cut = 0;   // averages, Bollinger and RSI are worked out on the whole history and then cut to the range (a 1-month view started its 20-day line on day 20)
   // Range = CALENDAR time (1M = 30 days, 1Y = 365 days …), as the buttons say — it used to keep the last N TRADING days,
   // so "1Y" showed ~1.5 years and "1M" ~6 weeks.
   if (tasiChartRange < 9999 && timestamps.length) {
     const _sec = x => x > 1e11 ? x / 1000 : x, cut = _sec(timestamps[timestamps.length - 1]) - tasiChartRange * 86400 - 43200;
     let i0 = 0; while (i0 < timestamps.length - 2 && _sec(timestamps[i0]) < cut) i0++;
-    closes = closes.slice(i0); timestamps = timestamps.slice(i0);
+    closes = closes.slice(i0); timestamps = timestamps.slice(i0); _cut = i0;
   }
   // Label estimated days honestly: show a note when the visible range contains days the data
   // job rebuilt from the index's constituent stocks.
@@ -22197,7 +22203,7 @@ function drawTASIChart() {
       const d0 = timestamps.length ? Math.floor((timestamps[0] < 1e12 ? timestamps[0] : timestamps[0] / 1000) / 86400) : Infinity;
       const inR = (window._tasiReconDays || []).filter(d => d >= d0);
       const iso = d => new Date(d * 86400000).toISOString().slice(0, 10);
-      note.textContent = inR.length ? `≈ ${inR.length} trading days (${iso(inR[0])} → ${iso(inR[inR.length - 1])}) are estimated from the index's constituent stocks — Yahoo stopped providing official TASI history. Typical error ±0.3%; real closes on both sides.` : '';
+      note.textContent = inR.length ? `≈ ${inR.length} trading days of this chart (${iso(inR[0])} → ${iso(inR[inR.length - 1])}) are still estimated from the stocks${window._tasiEst ? `, usually within ${window._tasiEst.mid}% (9 of 10 within ${window._tasiEst.p90}%)` : ''}. All other days are real closes. The real ones arrive by themselves, a few every trading day.` : '';
     }
   } catch(e) {}
   if (closes.length < 2) {
@@ -22237,7 +22243,7 @@ function drawTASIChart() {
       tNote = "Loading the index's daily bars…";
       _ohlcvLoad('^TASI', timestamps[timestamps.length - 1]).then(() => { const m = document.getElementById('tasi-modal-bg'); if (!m || m.style.display !== 'none') drawTASIChart(); });
     } else {
-      const S = _ohlcvMem.get('^TASI');
+      const S = _tasiBars();
       if (_ohlcvOk(S) && S.t.length) {
         const c = _candlesFor(closes, _ohlcvAlign(S, timestamps));
         const nIn = c.filter(Boolean).length;
@@ -22254,15 +22260,15 @@ function drawTASIChart() {
     if (sn) sn.textContent = tNote;
   } catch (e) {}
   if (tasiShowSMA20) {
-    const sma20 = closes.map((_,i) => i<19 ? null : closes.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20);
+    const sma20 = closes.map((_,k) => { const i = k + _cut; return i<19 ? null : _all.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20; });
     datasets.push({ label:'SMA-20', data:sma20, borderColor:'#f5a623', backgroundColor:'transparent', pointRadius:0, borderWidth:1, borderDash:[4,3], tension:0.2 });
   }
   if (tasiShowSMA50) {
-    const sma50 = closes.map((_,i) => i<49 ? null : closes.slice(i-49,i+1).reduce((a,b)=>a+b,0)/50);
+    const sma50 = closes.map((_,k) => { const i = k + _cut; return i<49 ? null : _all.slice(i-49,i+1).reduce((a,b)=>a+b,0)/50; });
     datasets.push({ label:'SMA-50', data:sma50, borderColor:'#7ed321', backgroundColor:'transparent', pointRadius:0, borderWidth:1, borderDash:[6,3], tension:0.2 });
   }
   if (tasiShowBB && typeof computeBollinger === 'function') {
-    const bb = computeBollinger(closes);
+    const bb = computeBollinger(_all).slice(_cut);
     datasets.push({ label:'BB Upper', data:bb.map(b=>b.upper), borderColor:'#9b59b699', backgroundColor:'transparent', pointRadius:0, borderWidth:1, borderDash:[2,2], tension:0.2 });
     datasets.push({ label:'BB Lower', data:bb.map(b=>b.lower), borderColor:'#9b59b699', backgroundColor:'rgba(155,89,182,0.05)', pointRadius:0, borderWidth:1, borderDash:[2,2], fill:'-1', tension:0.2 });
   }
@@ -22284,7 +22290,7 @@ function drawTASIChart() {
       const rsiCtx = document.getElementById('tasi-rsi-chart');
       if (!rsiCtx) return;
       if (tasiRsiInst2) { try { tasiRsiInst2.destroy(); } catch (e) {} tasiRsiInst2 = null; }   // two quick redraws
-      const rsiArr = computeRSIArr(closes);
+      const rsiArr = computeRSIArr(_all).slice(_cut);
       tasiRsiInst2 = new Chart(rsiCtx, { type:'line', data:{ labels, datasets:[
         { label:'RSI', data:rsiArr, borderColor:'#9b59b6', backgroundColor:'transparent', pointRadius:0, borderWidth:1.2, tension:0.2 },
         { label:'70', data:labels.map(()=>70), borderColor:'rgba(231,76,60,0.4)', borderDash:[4,3], pointRadius:0, borderWidth:1 },
@@ -22664,7 +22670,32 @@ function _ytdFrac(c, t, px) {
   if (i < 0 || !(c[i] > 0)) return null; const s = t[i] > 1e12 ? t[i] / 1000 : t[i], v = px > 0 ? px : c[c.length - 1];
   return y0 - s < 15 * 86400 && v > 0 ? v / c[i] - 1 : null;
 }
+// The index history of the data job is authoritative for the days it covers: since 2026-12-28 its closes are real ones (scripts/lib/tasi_exact.mjs), while a copy
+// kept on this device or in Google Drive may still hold estimates and a day without trading. → { c, t } without the days the job does not have
+let _tasiJobDays = null;   // { a: first day, z: last day, set }
+function _tasiJobKeep(c, t) { const J = _tasiJobDays; if (!J) return { c, t }; const D = x => Math.floor((x > 1e11 ? x / 1000 : x) / 86400), k = t.map((x, i) => i).filter(i => { const d = D(t[i]); return d < J.a || d > J.z || J.set.has(d); }); return { c: k.map(i => c[i]), t: k.map(i => t[i]) }; }
+// TASI right now, straight from TradingView (15 minutes delayed during trading; the official close from about 15:20). Yahoo has served no index since September
+// 2026, so the page used to show the server's last value, hours old when its after-close run was late (owner 2026-12-28). → { price, change, sec, bar, prev } | null
+async function _tasiLive() {
+  const url = 'https://scanner.tradingview.com/ksa/scan', body = { symbols: { tickers: ['TADAWUL:TASI'] }, columns: ['close', 'change', 'open', 'high', 'low', 'volume', 'time', 'close[1]', 'time[1]'] }; let j = null;
+  try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) }); if (r.ok) j = await _bodyJson(r, 8000); } catch (e) {}
+  if (!j?.data) { try { j = await fetchWithProxyPost(url, body); } catch (e) {} }
+  return _tasiLiveParse(j);
+}
+function _tasiLiveParse(j) {   // PURE
+  const d = Array.isArray(j?.data) ? j.data.find(x => x && x.s === 'TADAWUL:TASI')?.d : null; if (!Array.isArray(d)) return null; const [c, chg, o, h, l, v, t, c1, t1] = d.map(x => typeof x === 'number' && isFinite(x) ? x : null);
+  if (!(c > 0) || !(t > 1e9)) return null; const bar = o > 0 && h > 0 && l > 0 && l <= Math.min(o, c) + .01 && h >= Math.max(o, c) - .01 ? { t, o, h, l, c, v: v > 0 ? v : null } : null;
+  return { price: c, change: chg ?? (c1 > 0 ? (c / c1 - 1) * 100 : null), sec: t, bar, prev: c1 > 0 && t1 > 1e9 ? { c: c1, t: t1 } : null };
+}
+// Index bars for the candles: the recorded ones + today's while the server has not stored it yet
+function _tasiBars() { const S = _ohlcvMem.get('^TASI'), b = tasiIndex.bar; if (!b || !_ohlcvOk(S)) return S; const D = x => Math.floor((x > 1e11 ? x / 1000 : x) / 86400); if (S.t.length && D(S.t[S.t.length - 1]) >= D(b.t)) return S; const o = { ...S }; for (const k of ['t', 'o', 'h', 'l', 'c', 'v']) o[k] = [...(S[k] || []), b[k]]; return o; }
+// 'close of 28 Dec' | '28 Dec, about 15 minutes behind' | 'server, 28 Dec 11:58'
+function _tasiAsOf(now) {
+  const M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], R = ms => new Date(ms + 108e5), t = tasiIndex, n = now || Date.now(), D = ms => `${R(ms).getUTCDate()} ${M[R(ms).getUTCMonth()]}`; if (t.live && t.sec) { const mins = R(n).getUTCHours() * 60 + R(n).getUTCMinutes(), today = D(n) === D(t.sec * 1000); return today && mins < 925 ? `${D(n)}, about 15 minutes behind` : `close of ${D(t.sec * 1000)}`; }
+  const g = window._snapGenerated; return g > 0 ? `from ${D(g)} ${String(R(g).getUTCHours()).padStart(2, '0')}:${String(R(g).getUTCMinutes()).padStart(2, '0')}` : '';
+}
 function _applyTASICloses(closes, timestamps) {
+  ({ c: closes, t: timestamps } = _tasiJobKeep(closes, timestamps));
   tasiIndex.closes = closes;
   tasiIndex.timestamps = timestamps;
   tasiIndex.ytdReturn = _ytdFrac(closes, timestamps) ?? tasiIndex.ytdReturn ?? null;
@@ -22921,6 +22952,12 @@ async function fetchTASIIndex() {
   if (_tasiIdxInFlight) return; _tasiIdxInFlight = true;
   try {
   let price = null, change = null, closes = [], timestamps = [];
+  const L = await _tasiLive();
+  if (L && !(tasiIndex.closes?.length && Math.abs(L.price / tasiIndex.closes[tasiIndex.closes.length - 1] - 1) > 0.25)) {
+    const m0 = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, [...(L.prev ? [L.prev.c] : []), L.price], [...(L.prev ? [L.prev.t] : []), L.sec]), m = _tasiJobKeep(m0.c, m0.t);
+    tasiIndex = { live: true, price: L.price, change: L.change ?? tasiIndex.change, closes: m.c, timestamps: m.t, ytdReturn: _ytdFrac(m.c, m.t, L.price) ?? tasiIndex.ytdReturn, sec: L.sec, bar: L.bar };
+    _tasiPaint(); if (marketPEChartVisible) _renderMPEChart(); if (document.getElementById('tasi-modal-bg')?.style.display === 'block') openTASIModal(); return;
+  }
   try {
     // Primary: v7/quote (most reliable for live index price — same endpoint as stocks)
     // Use raw ^ (not %5E) — pre-encoded % gets double-encoded in proxy chain
@@ -22994,7 +23031,7 @@ async function fetchTASIIndex() {
   // must not wipe the 10y history that fetchTASIIndexLong / Drive restore loaded.
   // Merge BY DATE: keeps the long history AND adds the newer closes (the old "longer wins"
   // rule discarded fresh data whenever a longer cached series existed).
-  const _m = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, closes, timestamps), ytdReturn = _ytdFrac(_m.c, _m.t, price) ?? tasiIndex.ytdReturn;
+  const _m0 = _mergeSeriesByDate(tasiIndex.closes, tasiIndex.timestamps, closes, timestamps), _m = _tasiJobKeep(_m0.c, _m0.t), ytdReturn = _ytdFrac(_m.c, _m.t, price) ?? tasiIndex.ytdReturn;
   // the day's change from the closes when the source did not send yesterday's; an index level far from the last known one is a bad answer
   const _k = _m.c.length, _pv = _k > 1 && Math.abs(_m.c[_k - 1] / price - 1) < 0.002 ? _m.c[_k - 2] : _k ? _m.c[_k - 1] : null;
   if (change == null && _pv > 0 && Math.abs(price / _pv - 1) < 0.11) change = (price / _pv - 1) * 100;

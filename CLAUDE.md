@@ -180,8 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-27 v20261227c Owner: "if I added one app average you should calculate the other from the overall average" → additive asset field `placeSplit` = [{ d, seq, parts: [{ at, u, avg }], rest }], dealt out by `_pv3Deal` in the replay at the end of day d
-  (rest = total − parts, `_pv3SplitRest`); entries are never changed, rows dated before a split use the common average, a later split keeps what was booked. Use `_pv3HasPlaces` / `_pv3PlaceList`, not `h.at` alone. Same tests file.
 - 2026-12-27 v20261227d Owner: "the freedom of editing [the calculated place] … so it will impact the overall average" → history row type `adj` { u: ± units, c: ± cost, price } = correction of the total, made only by `_pv3SplitSave` (linked as
   `placeSplit[i].adj`); every reader treats it as no trade (no booked profit, TWR / daily return neutral, cost = money put in, tax lots scaled). A new reader of history rows must handle `t: 'adj'` (its `u` can be negative).
 - 2026-12-27 v20261227e Owner: "can we have a redo if I deleted something or an asset?" → UNDO: `_portV3PersistLS(quiet)` compares with the last saved copy (`_pv3Base`) and logs the changed records in localStorage `TASI_pv3_undo` (device only,
@@ -204,3 +202,7 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-28 v20261228e Owner (Google Finance picture): "can I have the period price return be deleted and I can get the return by placing a finger in the start and end date" → box + `_portV3CalcPeriodReturn` removed; two fingers (or mouse drag) on a holding's price
   chart, small and full screen: `_msBind` (pointer events, `touch-action: pan-y`), `_msPlugin` (shading, blocks the tooltip meanwhile), data in `chart.$msd`; not in the Value view (deposits would falsify it), not on the stock's Chart tab (two fingers zoom there).
   The old box used the prices of entry days only; now real daily prices, + dividends for Saudi stocks. Same in `new/index.html` (`lines`, option `ms`). Test with two real touch points: CDP `Input.dispatchTouchEvent`, not synthetic events.
+- 2026-12-28 v20261228f Owner: "did you manage to get a way to know how much is TASI accurately?" → two faults. (1) The page had no live index (Yahoo dead since September; the server's after-close run is often hours late): now TradingView directly, `_tasiLive`
+  (15 min behind; time shown, `_tasiAsOf`). (2) 94 estimated closes, up to 1 % off: `scripts/lib/tasi_exact.mjs` works real closes out of TradingView's own averages (close(t−n) = close(t) − n·ΔSMAn; 29 lengths; days, weeks, months), uses them only when
+  the closes we know agree (66 of 66), finds calendar errors with them (15 Nov missing, 28 May a holiday), estimates the rest between real closes. All real after ~18 trading days. The server's list of days overrules old copies on the device / Drive
+  (`_tasiJobKeep`). Prereg + results: scripts/lab/tasi_exact_*.md, passed. Probing a source from a runner: a temporary workflow on the branch only, removed after.

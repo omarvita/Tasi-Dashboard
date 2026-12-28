@@ -17,6 +17,7 @@ Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (fu
 | 2026-12-23 | gold5_prereg.md (gold: 16 support / resistance signals, 2,074 combinations, 1 learning machine; buying only) | 2,091 | none — best combination since 2001 +0.3 % |
 | 2026-12-23 | gold6_prereg.md (gold: 29 signs of a bad time to buy, pay half or pause, two plans) | 58 | none — caution line while below the 200-day average (information) |
 | 2026-12-23 | gold7_prereg.md (gold: does the dollar index improve the forecast or the caution sign?) | 30 | none — information line on the dollar |
+| 2026-12-28 | tasi_exact_prereg.md (correctness: real TASI closes from TradingView's averages instead of estimates) | 1 | **adopted** — passed (cards identical, best 25 the same); no rule changed |
 
 **Rules are frozen until 2027-12-22** (owner approved with "do all", 2026-12-22): only correctness fixes (non-inferiority test) until then.
 The live record is the only unseen test. When the freeze ends, a new alpha rule needs a paired t of at least 2.5.
