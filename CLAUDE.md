@@ -62,6 +62,8 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
 - **Text scale** (`<style id="phone-style">`, his phone is 360 px wide): eight steps `--s1` … `--s8` (phone 11 12 13 14 16 18 20 24, computer 10 11 12 13 16 18 20 26; Settings → Text size swaps the eight
   numbers); an inline `font-size:Npx` is translated to a step by the attribute rules, style sheets write `var(--sN)` only, chart text `_cf()` + `_cff()`; `--mono` = the normal font on phones. Boxes: figure = `.miv` (no own size),
   second line = `<small>` / `font-size:9px` inside it, words instead of a figure = `.miv t`. `tests/text_scale.test.mjs` fails on anything else. Check with full-page pictures at 360 px (dark), then 1280 px.
+- `new/index.html` TEST DESIGN (owner 2026-12-28; not linked from the main page): a second face that runs the main page in a hidden frame and only shows its numbers. Read `docs/dev/NEW_DESIGN.md` before touching it; renaming a main-page function it uses
+  fails `tests/new_design.test.mjs`.
 - `docs/guide.html` user guide · `sw.js`, `manifest.webmanifest`, `app/alerts*.mjs` installable app and alerts.
 
 ## Data jobs (GitHub Actions → `data/` on main)
@@ -177,10 +179,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-23 v20261223h Owner: "This is a REIT, it shouldn't have statements every quarter" + "make sure the guide covers everything". ONE report calendar: `nextEarningsInfo` / `_reportEvery` (REITs + Nomu 6 months, Main 3),
-  `_reportFY` (year end from the annual rows), year 3 months, else 45 days, `_reportBehind`; spacing never from the profit rows alone (10 REITs have only half-year balance sheets at the free sources). Same rule in
-  `sa_supplement.latestExpectedQuarter(now, half)`, `signals_diff.periodLabel(…, half)` (H1 / H2), `stmtHaveDue`. Guide: page index, report calendar, all figures; `tests/guide_coverage.test.mjs` FAILS when a new tab, column,
-  settings block, heading or figure box is not named in the guide → add it there. Test: report_calendar.
 - 2026-12-23 v20261223i Owner: "determine at least a bad time to buy gold, lower the payment or stop" → gold6 study (29 signs × 2 plans, prereg first): none passes; caution line `_goldFalling` (below the 200-day average =
   weaker next year in both eras) on the card, plan unchanged.
 - 2026-12-23 v20261223j Owner: "yes" (phone alert for gold's 200-day average) + "can you use the dollar index to enhance the prediction" → gold7 study (24 forecasts + 6 signs, prereg first): none better in both eras, the dollar
@@ -202,3 +200,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-27 v20261227g Owner: "yes" to both offers → (1) SETTINGS FOLLOW: additive field `settings` { strat, weights, rf, erp: { v, ts } } in TASI_prefs.json (`_SYNC_SET`; `_setTouch` in every setter, `_setMerge` newest change wins, undated = 1,
   untouched default = 0, `_setApply` recalculates); prefs are re-read and merged before a save when the last read is older than 15 s (a blind save dropped the other device's change). A new synced setting = one more line in `_SYNC_SET` + `_setTouch`.
   (2) link `#gd=<Client ID>` (`_gdLinkShare` / `_gdLinkOpen`, ID format checked). Saving the discount rates now recalculates the fair values at once.
+- 2026-12-28 Owner: "try another design … in another test page … the best design in your opinion" → `new/index.html` (https://omarvita.github.io/Tasi-Dashboard/new/), notes in docs/dev/NEW_DESIGN.md. Main page unchanged. Every number identical to the
+  main page in the test (value, all scores, ranks, fair values, monthly list). Also asked: a good day of the month for gold → already tested (gold4), first trading day; no new study.
