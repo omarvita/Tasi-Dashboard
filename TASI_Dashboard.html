@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261229d'; // bump this string on every deploy that matters
+  var V='20261229e'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -834,7 +834,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229d · Holding page: button to the full stock analysis; the stock page now opens in front of the portfolio, and closing it brings you back · v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day · v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229e · The phone's back button closes the open window first and leaves the app only when nothing is open · v20261229d · Holding page: button to the full stock analysis; the stock page now opens in front of the portfolio, and closing it brings you back · v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -9426,7 +9426,7 @@ async function _gdLinkShare() {
 }
 function _gdLinkOpen(hash) {   // '#gd=…' → true when it was such a link
   const x = /^#gd=([^&]+)/.exec(hash || ''); if (!x) return false; let cid = ''; try { cid = decodeURIComponent(x[1]).trim(); } catch (e) {}
-  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
   if (!_GD_CID_RE.test(cid)) { showToast('This connection link is not complete. Copy it again on your other device', 6000); return true; }
   const old = getGDClientId();
   if (old && old !== cid && !confirm('This device already uses another Google Client ID.\n\nReplace it with the one from the link?')) return true;
@@ -28776,6 +28776,43 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.g
 setTimeout(() => { _btLoad().catch(() => {}); }, 2500);
 
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
+// ── THE PHONE'S BACK BUTTON (owner 2026-12-29) ── closes the window on top, one press per window; with nothing open it leaves the app as before.
+// One history entry per open window, added when the window opens (after a tap: Chrome skips entries a page adds without one) and taken away when it is
+// closed with ×. Nothing has to be called: the open windows are watched, so a new window (.mo on <body>) takes part by itself.
+let _bkD = 0, _bkWait = 0, _bkTyped = null;   // entries we have added · a step back of our own is under way · last field typed into
+const _BK_CLOSE = { 'modal': () => closeModal(), 'settings-overlay': () => hideSettings(), 'tasi-modal-bg': () => closeTASIModal(), 'bt-modal': () => _btClose(), 'mob-more-menu': () => closeMobMenu() };
+function _bkWins() {   // the open windows, the lowest first
+  const L = [...document.querySelectorAll('body > .mo, #settings-overlay, #tasi-modal-bg, #export-menu, #mob-more-menu.open')].map((el, i) => { const c = getComputedStyle(el); return c.display === 'none' ? null : { el, i, z: el.id === 'mob-more-menu' ? 1e6 : parseInt(c.zIndex, 10) || 0 }; });
+  return L.filter(Boolean).sort((a, b) => a.z - b.z || a.i - b.i).map(x => x.el);
+}
+const _bkState = () => (history.state && history.state.win) || 0;
+function _bkSync() {
+  if (_bkWait) return;
+  const n = _bkWins().length;
+  if (n > _bkD) { history.scrollRestoration = 'manual'; while (_bkD < n) history.pushState({ win: ++_bkD }, ''); }   // manual: closing a window must not move the list behind it
+  else if (n < _bkD) { _bkWait = setTimeout(() => { _bkWait = 0; _bkD = _bkState(); }, 1500); history.go(n - _bkD); }
+}
+function _bkPop() {
+  const to = _bkState();
+  if (_bkWait) { clearTimeout(_bkWait); _bkWait = 0; _bkD = to; if (!to) history.scrollRestoration = 'auto'; _bkSync(); return; }   // our own step
+  _bkD = to;
+  for (let k = 0; k < 12; k++) {
+    const L = _bkWins(); if (L.length <= to) break; const el = L[L.length - 1];
+    if (_bkTyped && _bkTyped.value && el.contains(_bkTyped) && !confirm('Close without saving what you typed?')) break;
+    _bkTyped = null; try { (_BK_CLOSE[el.id] || (() => el.remove()))(); } catch (e) { el.remove(); }
+  }
+  if (!to) history.scrollRestoration = 'auto';
+  _bkSync();
+}
+function _bkInit() {   // after the whole page is built: the settings window stands below this script
+  if (window.top !== window || !window.MutationObserver) return;   // inside the test design the dashboard is a hidden frame
+  _bkD = _bkState(); const M = new MutationObserver(_bkSync); M.observe(document.body, { childList: true });
+  for (const id of ['modal', 'settings-overlay', 'tasi-modal-bg', 'mob-more-menu']) { const e = document.getElementById(id); if (e) M.observe(e, { attributes: true, attributeFilter: ['style', 'class'] }); }
+  window.addEventListener('popstate', _bkPop);
+  document.addEventListener('input', e => { if (e.isTrusted && e.target.closest && e.target.closest('#portv3-add-modal, #portv3-csv-modal, #pv3-detail-forms')) _bkTyped = e.target; }, true);
+  _bkSync();   // reloaded with windows open: they are gone, so are their entries
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _bkInit); else _bkInit();
 
 // Safety net: when the tab is hidden or about to close, flush any pending
 // statements save so freshly-fetched data isn't lost to the 12s debounce.
@@ -29608,7 +29645,7 @@ function _andInit() {
   try {
     const m = /^#app=([\w-]{16,64})(?:&v=(\d{1,6}))?$/.exec(location.hash || '');
     if (m) { sessionStorage.setItem('tasi_and', m[1]); sessionStorage.setItem('tasi_andv', m[2] || '13');   // 1.13 = the only version that did not say its number
-      try { localStorage.setItem('tasi_and_tok', m[1]); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
+      try { localStorage.setItem('tasi_and_tok', m[1]); } catch (e) {} history.replaceState(history.state, '', location.pathname + location.search); }
     // Opened by the app through a notification or the widget: that link carries no word, but Chrome names the app that opened the page.
     else if (!sessionStorage.getItem('tasi_and') && /^android-app:\/\/com\.omarvita\.tasi(\/|$)/.test(document.referrer || '') && localStorage.getItem('tasi_and_tok')) { sessionStorage.setItem('tasi_and', localStorage.getItem('tasi_and_tok')); sessionStorage.setItem('tasi_andv', '999999'); }   // version unknown: no update bar this time
     _andTok = sessionStorage.getItem('tasi_and') || null;
