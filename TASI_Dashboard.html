@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261229b'; // bump this string on every deploy that matters
+  var V='20261229c'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -831,7 +831,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap · v20261229a · Dividend history opens at once: saved on this device and in your Google Drive · v20261228i · Settings: server push and data passphrase removed (your app does the alerts); no more double alerts</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day · v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap · v20261229a · Dividend history opens at once: saved on this device and in your Google Drive</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -7089,6 +7089,7 @@ function _portV3DrawCharts() {
           y: { ticks: { color: th.tick, font: { size: _cf(9) }, callback: v => v+'%' }, grid: { color: th.grid }, max: 0 } } }
     }, nRange));
   }
+  _chartsAlignSoon('pv3m', () => [_portV3Charts.perf, _portV3Charts.cumret, _portV3Charts.drawdown]);
 }
 
 // ── Per-asset detail modal: growth chart + stats + management ──
@@ -20315,6 +20316,23 @@ function fmtVol(v){if(!v)return'0';if(v>=1e9)return(v/1e9).toFixed(1)+'B';if(v>=
 // Each drawChart call owns its timers: a newer call (e.g. the Chart tab rebuilt when the stock's OHLCV file arrives) makes
 // the older call's pending timers skip, so two draws never meet on the same canvas.
 let _drawGen=0;
+// ONE TIME LINE for charts that sit under each other (owner 2026-12-29: "the date in volume do not match the price date"): the same day must be at the same
+// place in all of them. They differ by the width of their side numbers and by the space the last date needs → every chart gets the plot area all of them
+// can have. They must also share the labels (the stock charts: incl. the days of the cloud ahead) and x.offset. get() → the charts; missing ones are skipped.
+function _chartsAlign(get) {
+  const L = get().filter(c => c && c.canvas && c.chartArea && c.width > 0 && c.canvas.isConnected && c.canvas.offsetParent !== null); if (L.length < 2) return 0;
+  const pad = c => { const p = c.config.options.layout && c.config.options.layout.padding; return p && typeof p === 'object' ? { left: 0, right: 0, top: 0, bottom: 0, ...p } : { left: +p || 0, right: +p || 0, top: +p || 0, bottom: +p || 0 }; }, set = (c, p) => { c.config.options.layout = { ...(c.config.options.layout || {}), padding: p }; c.update('none'); }; let n = 0;
+  for (const c of L) if (c.$tw && c.$tw !== c.width + '|' + c.height) { set(c, { ...pad(c), left: c.$twL || 0, right: c.$twR || 0 }); c.$tw = null; n++; }   // new size (phone turned): measure again from the chart's own edges
+  for (let k = 0; k < 4; k++) {   // to 1/50 px: on a 1-year chart a day is only 1 px wide
+    const E = L.map(c => { const x = c.canvas.getBoundingClientRect().left; return [x + c.chartArea.left, x + c.chartArea.right]; }), l = Math.max(...E.map(e => e[0])), r = Math.min(...E.map(e => e[1])); let off = false;
+    L.forEach((c, i) => { const dl = l - E[i][0], dr = E[i][1] - r; if (!c.$tw) { const p = pad(c); c.$twL = p.left; c.$twR = p.right; c.$tw = c.width + '|' + c.height; } if (dl < 0.02 && dr < 0.02) return; off = true; const p = pad(c); set(c, { ...p, left: p.left + Math.max(0, dl), right: dr < 0.02 ? p.right : c.width - c.chartArea.right + dr }); n++; });
+    if (!off) break;
+  }
+  return n;
+}
+const _twT = {}, _twG = {}; window.addEventListener('resize', () => setTimeout(() => { for (const k in _twG) _chartsAlignSoon(k, _twG[k]); }, 250));
+function _chartsAlignSoon(key, get) { _twG[key] = get; clearTimeout(_twT[key]); _twT[key] = setTimeout(() => { try { _chartsAlign(get); } catch (e) { console.warn('[Charts] align:', e); } }, 0); }
+const _stockCharts = () => [chartInst, volumeChartInst, rsiChartInst, macdChartInst, stochChartInst];
 function drawChart(d){
   const _gen=++_drawGen;
   if(chartInst){try{chartInst.destroy();}catch(e){}}
@@ -20378,7 +20396,7 @@ function drawChart(d){
   // candles stay aligned; the long averages and the cloud were computed on the full series above, so they are correct from the
   // window's first day.
   const _rng=RANGES[chartRangeIdx]||RANGES[6];
-  const _fullTs=timestamps, _fullCloses=closes;
+  const _fullTs=timestamps, _fullCloses=closes, _fullVol=volumes;
   let _i0=0,_i1=closes.length-1;
   if(chartWin&&timestamps.length>1){
     let a=timestamps.findIndex(t=>t>=chartWin.t0); if(a<0) a=timestamps.length-2;
@@ -20461,7 +20479,8 @@ function drawChart(d){
         callbacks:{...tooltipStyle.callbacks,title:items=>items[0].dataIndex>=nReal?`≈ ${items[0].label} (cloud ahead)`:`Date: ${items[0].label}`,
           label:item=>{ if(item.dataset._by) return (item.dataset._by[item.dataIndex]||[]).map(_tradeTxt); if(item.dataset.label==='Candles'){ const x=candAgg&&candAgg[item.dataIndex]; return x?`${_cw}O ${_pf(x.o)} · H ${_pf(x.h)} · L ${_pf(x.l)} · C ${_pf(x.c)}`:null; }
             return tooltipStyle.callbacks.label(item); }}};
-      chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'}},tooltip:tooltipMain},scales:{x:{offset:!!candAgg,ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{beginAtZero:false,ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
+      const _twin=()=>_chartsAlignSoon("stock",_stockCharts);
+      chartInst=new Chart(ctx,{type:"line",data:{labels:labelsMain,datasets},options:{responsive:true,maintainAspectRatio:false,onResize:_twin,interaction:{mode:"index",intersect:false},plugins:{legend:{display:datasets.length>1,labels:{color:"#8a9ab5",font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'}},tooltip:tooltipMain},scales:{x:{offset:true,ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:"#232830"}},y:{beginAtZero:false,ticks:{font:fontOpts,color:"#4a5568"},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}});
       try{ _zoomBind(); }catch(e){}
 
       // RSI chart — show/hide panel and render
@@ -20475,23 +20494,23 @@ function drawChart(d){
           const rsiArr=_wTrim(computeRSIArr(_wc));
           rsiChartInst=new Chart(rsiCtx,{
             type:"line",
-            data:{labels,datasets:[
+            data:{labels:labelsMain,datasets:[
               {label:"RSI",data:rsiArr,borderColor:CC.rsi,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2},
               {label:"Overbought (70)",data:rsiArr.map(()=>70),borderColor:"rgba(248,113,113,0.55)",pointRadius:0,borderWidth:1,borderDash:[5,3],backgroundColor:"transparent"},
               {label:"Oversold (30)",data:rsiArr.map(()=>30),borderColor:CC.rsi+'66',pointRadius:0,borderWidth:1,borderDash:[5,3],backgroundColor:"transparent"}
             ]},
-            options:{responsive:true,maintainAspectRatio:false,
+            options:{responsive:true,maintainAspectRatio:false,onResize:_twin,
               interaction:{mode:"index",intersect:false},
               plugins:{legend:{display:false},tooltip:{...tooltipStyle,
                 callbacks:{title:items=>"Date: "+items[0].label,
                   label:item=>item.datasetIndex===0?"RSI: "+(item.raw!=null?item.raw.toFixed(1):"—"):null
                 }}},
-              scales:{x:{display:false},
+              scales:{x:{display:false,offset:true},
                 y:{position:'left',min:0,max:100,ticks:{font:fontOpts,color:"#4a5568",stepSize:20,
                   callback:v=>v===70?"OB":v===30?"OS":v},
                   grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}
               }}
-          });
+          });_twin();
         },80);
       }
 
@@ -20509,29 +20528,29 @@ function drawChart(d){
             if(c2){c2.fillStyle="#4a5568";c2.font = `${_cf(10)}px ${_cff()}`;c2.fillText(_ohlcvPending.has(d.ticker)||(_ohlcvCode(d.ticker)&&!_ohlcvMem.has(d.ticker))?"Loading volume history…":"No volume data — click '↓ Load OHLCV' button above",14,38);}
             return;
           }
-          const volSMA20=vols.map((_,i)=>{if(i<19)return null;const sl=vols.slice(i-19,i+1).filter(v=>v!=null);return sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null;});
+          const volSMA20=vols.map((_,k)=>{const i=k+_i0;if(i<19)return null;const sl=_fullVol.slice(i-19,i+1).filter(v=>v!=null);return sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null;});
           const slicedCloses=pxCloses; // already sliced by range above; up/down = (repaired) traded price
           const upClr='rgba(34,197,94,0.75)',dnClr='rgba(239,68,68,0.70)',neutClr='rgba(99,102,241,0.65)';
           const volColors=slicedCloses.map((_,i)=>i===0?neutClr:slicedCloses[i]>=slicedCloses[i-1]?upClr:dnClr);
           const volBorderColors=slicedCloses.map((_,i)=>i===0?'rgba(99,102,241,0.4)':slicedCloses[i]>=slicedCloses[i-1]?'rgba(34,197,94,0.4)':'rgba(239,68,68,0.4)');
           volumeChartInst=new Chart(volCtx,{
             type:"bar",
-            data:{labels,datasets:[
+            data:{labels:labelsMain,datasets:[
               {label:"Volume",data:vols,backgroundColor:volColors,borderColor:volBorderColors,borderWidth:0.5,barPercentage:0.95,categoryPercentage:1.0},
               {label:"Vol MA-20",data:volSMA20,type:"line",borderColor:'#a78bfa',backgroundColor:"transparent",pointRadius:0,borderWidth:2,tension:0.4}
             ]},
-            options:{responsive:true,maintainAspectRatio:false,
+            options:{responsive:true,maintainAspectRatio:false,onResize:_twin,
               interaction:{mode:"index",intersect:false},
               plugins:{legend:{display:false},tooltip:{...tooltipStyle,callbacks:{title:items=>"Date: "+items[0].label,label:item=>{const v=item.raw;if(v==null)return null;return item.datasetIndex===0?"Vol: "+fmtVol(v):"MA-20: "+fmtVol(v);}}}},
-              scales:{x:{display:false},y:{position:'left',ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:4,callback:v=>fmtVol(v)},grid:{color:"rgba(255,255,255,0.04)"},border:{color:"#232830"}}}}}
-          );
+              scales:{x:{display:false,offset:true},y:{position:'left',ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:4,callback:v=>fmtVol(v)},grid:{color:"rgba(255,255,255,0.04)"},border:{color:"#232830"}}}}}
+          );_twin();
         },80);
       }
 
       // MACD chart
       const macdPanel=document.getElementById("macd-panel");
       if(macdPanel) macdPanel.style.display=chartShowMACD?"block":"none";
-      if(chartShowMACD&&closes.length>=27){
+      if(chartShowMACD&&_wc.length>=27){
         setTimeout(()=>{
           if(_gen!==_drawGen)return;const macdCtx=document.getElementById("macd-chart");
           if(!macdCtx)return;
@@ -20540,16 +20559,16 @@ function drawChart(d){
           const histColors=histArr.map(v=>v==null?"transparent":v>=0?"rgba(34,197,94,0.6)":"rgba(239,68,68,0.6)");
           macdChartInst=new Chart(macdCtx,{
             type:"bar",
-            data:{labels,datasets:[
+            data:{labels:labelsMain,datasets:[
               {label:"Histogram",data:histArr,backgroundColor:histColors,borderWidth:0,barPercentage:0.9,order:2},
               {label:"MACD",data:macdArr,type:"line",borderColor:CC.macd,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2,order:1},
               {label:"Signal",data:sigArr,type:"line",borderColor:CC.msig,backgroundColor:"transparent",pointRadius:0,borderWidth:1.2,borderDash:[4,2],tension:0.2,order:1},
             ]},
-            options:{responsive:true,maintainAspectRatio:false,
+            options:{responsive:true,maintainAspectRatio:false,onResize:_twin,
               interaction:{mode:"index",intersect:false},
               plugins:{legend:{display:false},tooltip:{...tooltipStyle,callbacks:{title:items=>"Date: "+items[0].label,label:item=>{if(item.raw==null)return null;const lbl=["Hist","MACD","Signal"][item.datasetIndex];return lbl+": "+(item.raw).toFixed(3);}}}},
-              scales:{x:{display:false},y:{position:'left',ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:4},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}
-          });
+              scales:{x:{display:false,offset:true},y:{position:'left',ticks:{font:fontOpts,color:"#4a5568",maxTicksLimit:4},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}
+          });_twin();
         },80);
       }
 
@@ -20573,17 +20592,17 @@ function drawChart(d){
           const {kLine,dLine}=computeStochastic(highs,lows,rawCloses);
           stochChartInst=new Chart(stCtx,{
             type:"line",
-            data:{labels,datasets:[
+            data:{labels:labelsMain,datasets:[
               {label:"%K",data:kLine,borderColor:CC.stk,backgroundColor:"transparent",pointRadius:0,borderWidth:1.5,tension:0.2},
               {label:"%D",data:dLine,borderColor:CC.std,backgroundColor:"transparent",pointRadius:0,borderWidth:1.2,borderDash:[4,2],tension:0.2},
               {label:"OB (80)",data:kLine.map(()=>80),borderColor:"rgba(248,113,113,0.45)",pointRadius:0,borderWidth:1,borderDash:[5,3],backgroundColor:"transparent"},
               {label:"OS (20)",data:kLine.map(()=>20),borderColor:"rgba(99,102,241,0.45)",pointRadius:0,borderWidth:1,borderDash:[5,3],backgroundColor:"transparent"},
             ]},
-            options:{responsive:true,maintainAspectRatio:false,
+            options:{responsive:true,maintainAspectRatio:false,onResize:_twin,
               interaction:{mode:"index",intersect:false},
               plugins:{legend:{display:false},tooltip:{...tooltipStyle,callbacks:{title:items=>"Date: "+items[0].label,label:item=>{if(item.datasetIndex>1||item.raw==null)return null;return ["%K: ","%D: "][item.datasetIndex]+(item.raw).toFixed(1);}}}},
-              scales:{x:{display:false},y:{position:'left',min:0,max:100,ticks:{font:fontOpts,color:"#4a5568",stepSize:20,callback:v=>v===80?"OB":v===20?"OS":v},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}
-          });
+              scales:{x:{display:false,offset:true},y:{position:'left',min:0,max:100,ticks:{font:fontOpts,color:"#4a5568",stepSize:20,callback:v=>v===80?"OB":v===20?"OS":v},grid:{color:"rgba(255,255,255,0.03)"},border:{color:"#232830"}}}}
+          });_twin();
         },80);
       }
     }catch(e){console.error("Chart error:",e);}
@@ -22241,7 +22260,8 @@ function drawTASIChart() {
   const fontOpts = { size:_cf(8), family:_cff() };
   const ctx = document.getElementById('tasi-price-chart');
   if (!ctx) return;
-  tasiChartInst2 = new Chart(ctx, { type:'line', data:{ labels, datasets }, options:{ responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, plugins:{ legend:{ display:datasets.length>1, labels:{color:'#8a9ab5',font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'} }, tooltip:{ backgroundColor:'rgba(24,28,34,0.97)', borderColor:'#2d3440', borderWidth:1, titleColor:'#e8eaed', bodyColor:'#8a9ab5', titleFont:{family:_cff(),size:10}, bodyFont:{family:_cff(),size:10}, filter:item=>item.dataset.label!=='_wick', callbacks:{ title:items=>`Date: ${items[0].label}`, label:item=>{ const f=v=>v.toLocaleString('en-SA',{maximumFractionDigits:2}); if(item.dataset.label==='Candles'){ const x=tCand&&tCand.cand[item.dataIndex]; return x?`O ${f(x.o)}  H ${f(x.h)}  L ${f(x.l)}  C ${f(x.c)}`:null; } return `${item.dataset.label}: ${item.raw!=null&&typeof item.raw==='number'?f(item.raw):'—'}`; } } } }, scales:{ x:{ticks:{font:fontOpts,color:'#4a5568',maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:'#232830'}}, y:{beginAtZero:false,ticks:{font:fontOpts,color:'#4a5568',callback:v=>v.toLocaleString('en-SA',{maximumFractionDigits:0})},grid:{color:'rgba(255,255,255,0.03)'},border:{color:'#232830'}} } } });
+  const _twin = () => _chartsAlignSoon('tasi', () => [tasiChartInst2, tasiRsiInst2]);
+  tasiChartInst2 = new Chart(ctx, { type:'line', data:{ labels, datasets }, options:{ responsive:true, maintainAspectRatio:false, onResize:_twin, interaction:{mode:'index',intersect:false}, plugins:{ legend:{ display:datasets.length>1, labels:{color:'#8a9ab5',font:fontOpts,boxWidth:10,filter:it=>it.text!=='_wick'&&it.text!=='Candles'} }, tooltip:{ backgroundColor:'rgba(24,28,34,0.97)', borderColor:'#2d3440', borderWidth:1, titleColor:'#e8eaed', bodyColor:'#8a9ab5', titleFont:{family:_cff(),size:10}, bodyFont:{family:_cff(),size:10}, filter:item=>item.dataset.label!=='_wick', callbacks:{ title:items=>`Date: ${items[0].label}`, label:item=>{ const f=v=>v.toLocaleString('en-SA',{maximumFractionDigits:2}); if(item.dataset.label==='Candles'){ const x=tCand&&tCand.cand[item.dataIndex]; return x?`O ${f(x.o)}  H ${f(x.h)}  L ${f(x.l)}  C ${f(x.c)}`:null; } return `${item.dataset.label}: ${item.raw!=null&&typeof item.raw==='number'?f(item.raw):'—'}`; } } } }, scales:{ x:{offset:true,ticks:{font:fontOpts,color:'#4a5568',maxTicksLimit:(window.innerWidth<640?5:9),maxRotation:0},grid:{display:false},border:{color:'#232830'}}, y:{beginAtZero:false,ticks:{font:fontOpts,color:'#4a5568',callback:v=>v.toLocaleString('en-SA',{maximumFractionDigits:0})},grid:{color:'rgba(255,255,255,0.03)'},border:{color:'#232830'}} } } });
   // RSI sub-chart
   const rsiPanel = document.getElementById('tasi-rsi-panel');
   if (rsiPanel) rsiPanel.style.display = tasiShowRSI ? 'block' : 'none';
@@ -22255,7 +22275,7 @@ function drawTASIChart() {
         { label:'RSI', data:rsiArr, borderColor:'#9b59b6', backgroundColor:'transparent', pointRadius:0, borderWidth:1.2, tension:0.2 },
         { label:'70', data:labels.map(()=>70), borderColor:'rgba(231,76,60,0.4)', borderDash:[4,3], pointRadius:0, borderWidth:1 },
         { label:'30', data:labels.map(()=>30), borderColor:'rgba(46,213,115,0.4)', borderDash:[4,3], pointRadius:0, borderWidth:1 }
-      ] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false}, tooltip:{enabled:false} }, scales:{ x:{display:false}, y:{min:0,max:100,ticks:{font:fontOpts,color:'#4a5568',maxTicksLimit:5},grid:{color:'rgba(255,255,255,0.03)'},border:{color:'#232830'}} } } });
+      ] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false}, tooltip:{enabled:false} }, scales:{ x:{display:false,offset:true}, y:{min:0,max:100,ticks:{font:fontOpts,color:'#4a5568',maxTicksLimit:5},grid:{color:'rgba(255,255,255,0.03)'},border:{color:'#232830'}} } } }); _twin();
     }, 10);
   }
 }

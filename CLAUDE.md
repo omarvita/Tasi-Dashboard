@@ -180,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-28 v20261228b Owner (4 screenshots of the test design): likes the figures, purchases marked on the chart, P/E against the sector, "Mine", sorting by dividend and size, but misses candles, statements and "many information in the main page" → liked parts
-  into the MAIN page (row My stocks / Watchlist / Sort under the search; columns Div% and Size, sector P/E, second figure line on phone cards; two pictures on Overview; `My trades` on the stock chart; holding chart = price with trades | value), missing parts
-  into the test design (docs/dev/NEW_DESIGN.md). Display only, score parity checked. Tests: liked_display, table_cols. Never write the holdings seen in screenshots into the repo.
 - 2026-12-28 v20261228d Owner (screenshot): "when I full screen the chart in my portfolio my bought timing disappears" → `_portV3ExpandChart('detail')` had its own copy of the old chart → one function per chart for both sizes (`_pv3PriceChartCfg`, `_pv3ValueChartCfg`),
   buttons in full screen too. Found with it: the holding's Value line was only repriced on days with an entry (flat between purchases) → `_pv3MonthMarks`, shared with `_portV3TimeSeries`; test: the holdings add up to the portfolio chart. When quoting the
   owner in notes, leave out the names of holdings (two quotes corrected).
@@ -210,3 +207,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   once a day, newer list wins whole per ticker (Yahoo restates old amounts after a bonus issue: never mix two lists). New `events.stats.miss` = tickers the job could not read ("no entry" is then not "no dividend"). 3 s → under 0.1 s. Test: dividend_store.
 - 2026-12-29 v20261229b Owner (screenshot of Tools): "make changes collapse and expand" → ↩ Recent changes is one line (count, time of the last change), closed by default, the choice remembered on the device (`_pv3UndoOpen`, localStorage `tasi_undo_open`), stays open after an undo.
   Also: several changes within 80 ms repeated the word "Undo" in the pop-up (`_pv3UndoOffer` copied the text of its own earlier message).
+- 2026-12-29 v20261229c Owner (screenshot of the Chart tab): "the date in volume do not match the price date, check this and the other figures" → the data was right (313,094 volumes checked against their day), the PLACE was not: the price chart is 26 days longer (cloud ahead) and the side
+  numbers differ in width → up to 29 px = a month on 1Y, for Volume, RSI, MACD, Stochastic. `_chartsAlign` (one plot area for charts under each other, exact to 1/50 px; `_chartsAlignSoon(key, get)` after drawing / resize), all panels use `labelsMain` and `x.offset: true`. Also the
+  TASI window with its RSI and the three month charts in Performance. The 20-day volume line and MACD now use the days before the window. A new panel under a chart = add it to the group. Test: chart_align.
