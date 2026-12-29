@@ -63,7 +63,7 @@ const unit = vm.runInContext('_candleUnit', ctx);
 eq([unit(21, 350), unit(252, 350), unit(260, 350), unit(504, 350), unit(1260, 350)], ['day', 'day', 'day', 'week', 'month'], 'candles: one per day up to 1 year (owner), weekly 2Y, monthly 5Y on a phone');
 eq([vm.runInContext("_ohlcvCode('^TASI')", ctx), vm.runInContext("_ohlcvCode('1120.SR')", ctx), vm.runInContext("_ohlcvCode('X')", ctx)], ['TASI', '1120', null], '^TASI → data/ohlcv/TASI.json; stocks → their code');
 eq([/id="tasi-st-candles"/.test(html), /_ohlcvLoad\('\^TASI'/.test(html), /\.concat\(\['\^TASI'\]\)/.test(html)], [true, true, true], 'TASI chart has the Line | Candles switch, loads the index bars, and the Drive copy includes them');
-eq([/_gdAutoKick\(\); \} catch \(e\) \{\}   \/\/ weekly automatic Drive copies/.test(html), /uploadType=resumable/.test(html), /'X-Upload-Content-Length'/.test(html)], [true, true, true], 'automatic copies start after the Drive merge; big files use Google\'s resumable upload');
+eq([/_gdAutoKick\(\); if \(typeof _divGdKick === 'function'\) _divGdKick\(25e3\); \} catch \(e\) \{\}   \/\/ weekly automatic Drive copies/.test(html), /uploadType=resumable/.test(html), /'X-Upload-Content-Length'/.test(html)], [true, true, true], 'automatic copies start after the Drive merge; big files use Google\'s resumable upload');
 
 console.log(`tasi candles / auto copy tests: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

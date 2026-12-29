@@ -14,7 +14,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
   comments, notes or issues. No holding may reach a third party (whole-market ticker lists are fine; fund codes only on a button press).
 - **Keep Google Drive compatibility.** Never rename or restructure the Drive files or their schema: `TASI_portfolio_v3.json`
   (`{schema:3, fx:{USDSAR}, savedAt, assets:{…}}`), `TASI_portfolio.json` (v1, untouched), `TASI_prefs.json`,
-  `TASI_statements_bulk.json`, `TASI_prices_bulk.json`, `TASI_ohlcv_cache.json`, `TASI_data_backup.json`. Fields may be ADDED
+  `TASI_statements_bulk.json`, `TASI_prices_bulk.json`, `TASI_ohlcv_cache.json`, `TASI_data_backup.json`, `TASI_dividends.json` (since 2026-12-29). Fields may be ADDED
   (old clients ignore them), never removed or renamed.
 - **Every deploy of the page:** bump `var V='YYYYMMDDx'` near the top of `TASI_Dashboard.html` AND add
   `vYYYYMMDDx · what changed, in plain language` to `#ver-label`; keep ONLY the last 3 entries. Update `docs/guide.html` (version line at
@@ -180,8 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-28 Owner: "try another design … in another test page … the best design in your opinion" → `new/index.html` (https://omarvita.github.io/Tasi-Dashboard/new/), notes in docs/dev/NEW_DESIGN.md. Main page unchanged. Every number identical to the
-  main page in the test (value, all scores, ranks, fair values, monthly list). Also asked: a good day of the month for gold → already tested (gold4), first trading day; no new study.
 - 2026-12-28 v20261228a Found while comparing the test design with the main page: RACE at load. Statements ready 60–450 ms before the prices (normal when reopening) → `_applyDCFFromMemory` ran while `d.dy` was still empty → fair values without the
   DDM (wrong in 22 of 27 reopenings; 9 scores up to 4 points off, best 25 unchanged) → `_syncStmtMetrics(d)` right before every calculation (0 of 53 wrong). Lesson: test REOPENING with small gaps between the files, not only slow or missing files. Test: fair_value_data.
 - 2026-12-28 v20261228b Owner (4 screenshots of the test design): likes the figures, purchases marked on the chart, P/E against the sector, "Mine", sorting by dividend and size, but misses candles, statements and "many information in the main page" → liked parts
@@ -209,3 +207,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   851 commits; today's files byte-identical, dates and titles kept; the word list stays out of the repo). Clones, worktrees and branches made before 19:05 UTC hold the OLD history: never push or merge them. Moving release tags from the sandbox is refused (403) → the four
   `android-v1.13 / 1.19 / 1.21 / 1.24` tags still point at old commits until the owner deletes those releases and tags on GitHub. A force-push starts EVERY push-triggered job once (harmless: no score moved;
   the backtest was refreshed with the repaired TASI history: realistic Main 9.0 → 8.2 % a year, 2nd half 4.9 → 3.5 %).
+- 2026-12-29 v20261229a Owner: "can you save the dividends history, it takes a while till it loads, and save it in drive as well" → the stock page asked Yahoo through relays at every opening although the snapshot's `events` had the list. `fetchDividendSchedule`: server list → saved copy
+  (`_divStore`, localStorage `TASI_div_saved`) → Yahoo live only for what the server does not follow (kept 7 days) or for a purchase older than the server's 11 years (`opt.from`). Drive file `TASI_dividends.json` { v, fetched, savedAt, data: { ticker: { d, at? } } }, `_divGdSync`
+  once a day, newer list wins whole per ticker (Yahoo restates old amounts after a bonus issue: never mix two lists). New `events.stats.miss` = tickers the job could not read ("no entry" is then not "no dividend"). 3 s → under 0.1 s. Test: dividend_store.

@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261228i'; // bump this string on every deploy that matters
+  var V='20261229a'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -831,7 +831,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261228i · Settings: server push and data passphrase removed (your app does the alerts); no more double alerts · v20261228h · Your purchases on the charts: the bigger the bubble, the more money. Touch one to see the amount · v20261228g · Portfolio → Radar: one list instead of two that disagreed. Every holding once, one answer for new money, details inside each line</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229a · Dividend history opens at once: saved on this device and in your Google Drive · v20261228i · Settings: server push and data passphrase removed (your app does the alerts); no more double alerts · v20261228h · Your purchases on the charts: the bigger the bubble, the more money. Touch one to see the amount</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -2093,7 +2093,7 @@ async function _pv3GdLoadRun() {
 // Things that must wait for this session's Drive merge.
 function _pv3AfterDriveMerge() {
   try { _pv3AutoDivFromEvents(); } catch (e) {}
-  try { if (typeof _gdAutoKick === 'function') _gdAutoKick(); } catch (e) {}   // weekly automatic Drive copies (Wi-Fi only)
+  try { if (typeof _gdAutoKick === 'function') _gdAutoKick(); if (typeof _divGdKick === 'function') _divGdKick(25e3); } catch (e) {}   // weekly automatic Drive copies (Wi-Fi only)
   try { if (typeof _appSyncPrefs === 'function') _appSyncPrefs(); } catch (e) {}   // holdings feed the app's alert list
   try { if (document.getElementById('portfolio-panel')) _portV3Render(); } catch (e) {}
   try { _pv3RedrawOpenAsset(); } catch (e) {}
@@ -7207,7 +7207,7 @@ function _portV3AssetDetail(id) {
           <button onclick="_portV3TxnForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:4px;cursor:pointer">＋ Buy / Sell / DRIP</button>
           ${isManual||_pv3NoAutoPrice(a)?`<button onclick="_portV3ShowNavForm2(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">↻ Update ${a.unit==='gram'?'SAR/gram':a.type==='yahoo'?'price':'NAV'}</button>`:''}
           <button onclick="_portV3AddDivForm(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);border-radius:4px;cursor:pointer">💰 Add Dividend</button>
-          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends(${_jsArg(id)})" title="Fetch dividend history from Yahoo and fill amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
+          ${a.ticker&&(a.type==='tasi'||a.type==='yahoo')?`<button id="pv3-autodiv-btn" onclick="_portV3AutoDividends(${_jsArg(id)})" title="Fill in the dividends (Yahoo) with amounts based on the shares you held on each ex-date" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--bg2);color:var(--green);border:1px solid var(--green)55;border-radius:4px;cursor:pointer">⚡ Auto-fill Dividends</button>`:''}
           <button onclick="_portV3RemoveAsset(${_jsArg(id)})" style="font-family:var(--mono);font-size:10px;padding:6px 12px;background:var(--rdim);color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer;margin-left:auto">🗑 Remove</button>
         </div>
         ${_pv3NoAutoPrice(a)?`<div style="font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--amb);margin-bottom:8px">⚠ This ETF is not in the server's price list, so it is <b>not priced automatically</b>${a.navPrice>0?` — using your price of ${a.navPrice} ${escapeHTML(a.ccy||'USD')} from ${escapeHTML(a.navDate||'?')}`:' — it is valued at your last trade price'}. Tap ↻ Update price now and then.</div>`:''}
@@ -7941,7 +7941,7 @@ function _portV3SharesAt(asset, dateStr) {
 async function _portV3BuildAutoDivs(a) {
   const out = { added: [], skippedNoShares: 0, hadSchedule: false };
   if (!a?.ticker) return out;
-  const sched = await fetchDividendSchedule(a.ticker);
+  const sched = await fetchDividendSchedule(a.ticker, { from: (a.history || []).map(h => h.d).filter(Boolean).sort()[0] });
   if (sched === null) { out.fetchFailed = true; return out; }
   if (!sched.length) return out;
   out.hadSchedule = true;
@@ -9817,42 +9817,83 @@ function gdPrefetch(idx) {
 }
 
 // ── DIVIDEND SCHEDULE — Yahoo Finance chart events ──
-const GD_DIV_TTL = 7 * 24 * 60 * 60 * 1000; // 7-day TTL for dividend data
-
-async function fetchDividendSchedule(ticker) {
-  // Check Drive cache first
-  if (GD_TOKEN) {
-    const cached = gdGetStatement(ticker);
-    if (cached?.dividendSchedule && cached.divUpdated && (Date.now() - cached.divUpdated < GD_DIV_TTL)) {
-      return cached.dividendSchedule;
-    }
+// Order (owner 2026-12-29: "save the dividends history, it takes a while till it loads, and save it in drive as well"):
+//  1. the server's list (market snapshot `events`, read from Yahoo once a day) → at once, no request;
+//  2. the copy kept on this device (localStorage TASI_div_saved) and in Google Drive (TASI_dividends.json);
+//  3. Yahoo live, only for what the server does not follow (funds, a brand-new listing) → kept for a week in (2).
+// → [{date, amount, yieldAtPrice, type}] newest first, with .src 'server' | 'saved' | 'live' and .at (ms); [] = none on record; null = could not be read.
+// opt.from = 'YYYY-MM-DD': the caller needs payments since that day (the server keeps 11 years).
+const _DIV_LS = 'TASI_div_saved', _DIV_GD_NAME = 'TASI_dividends.json', _DIV_LIVE_TTL = 7 * 864e5, _DIV_SRV_TTL = 10 * 864e5, _DIV_YEARS = 11;
+let _divStoreMem = null;
+// { v:1, fetched: ms of the server's list, data: { ticker: { d: [[exDateSec, amount], …], at?: ms (read live, not from the server) } } }
+function _divStoreOk(o) { return !!(o && typeof o === 'object' && o.data && typeof o.data === 'object' && !Array.isArray(o.data)); }
+function _divStore() {
+  if (!_divStoreMem) { let o = null; try { o = JSON.parse(localStorage.getItem(_DIV_LS) || 'null'); } catch (e) {} _divStoreMem = _divStoreOk(o) ? { v: 1, fetched: +o.fetched || 0, data: o.data } : { v: 1, fetched: 0, data: {} }; }
+  return _divStoreMem;
+}
+function _divStoreSave() { try { localStorage.setItem(_DIV_LS, JSON.stringify(_divStoreMem)); } catch (e) {} }
+// PURE: two copies → one. Per ticker the newer reading wins as a whole (after a bonus issue Yahoo restates every old amount, so lists are never mixed);
+// a ticker only one side knows is kept.
+function _divStoreMerge(a, b) {
+  const A = _divStoreOk(a) ? a : { fetched: 0, data: {} }, B = _divStoreOk(b) ? b : { fetched: 0, data: {} }, at = (S, e) => +(e.at || S.fetched) || 0, data = {};
+  for (const S of [A, B]) for (const [k, e] of Object.entries(S.data)) { if (!/^[\w.^=-]{1,15}$/.test(k) || !e || !Array.isArray(e.d)) continue; const o = S === A ? B : A, x = o.data[k]; if (x && Array.isArray(x.d) && (at(o, x) > at(S, e) || (at(o, x) === at(S, e) && S === B))) continue; data[k] = e.at ? { d: e.d, at: e.at } : S.fetched === Math.max(A.fetched || 0, B.fetched || 0) ? { d: e.d } : { d: e.d, at: S.fetched }; }
+  return { v: 1, fetched: Math.max(+A.fetched || 0, +B.fetched || 0), data };
+}
+// The server's list has arrived → keep it on this device.
+function _divStoreFromServer() {
+  const S = _divStore(); if (!(_corpEvAsOf > S.fetched) || !Object.keys(_corpEv).length) return false;
+  const data = {}; for (const [k, v] of Object.entries(_corpEv)) if (v.d && v.d.length) data[k] = { d: v.d };
+  _divStoreMem = _divStoreMerge(S, { fetched: _corpEvAsOf, data }); _divStoreSave(); return true;
+}
+function _divSched(list, price, src, at) {
+  const out = list.slice().sort((a, b) => b[0] - a[0]).map(([t, a]) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), amount: Math.round(a * 1e4) / 1e4, yieldAtPrice: price > 0 ? Math.round(a / price * 1e4) / 100 : null, type: 'Cash' }));
+  out.src = src; out.at = at || 0; return out;
+}
+// Does the server follow this ticker and know that it has no dividend on record? (stats.miss = tickers it could not read)
+function _divServerNone(tk) { const M = _corpEvMiss; return !!(M && !M.has(tk) && !_corpEv[tk]?.d?.length && typeof _snapshotData !== 'undefined' && _snapshotData && (_snapshotData.closes?.[tk] || _snapshotData.quotes?.[tk])); }
+async function fetchDividendSchedule(ticker, opt) {
+  const now = Date.now(), from = opt && opt.from ? Date.parse(opt.from) : 0, d0 = (typeof allData !== 'undefined' && allData.find) ? allData.find(x => x.ticker === ticker) : null, px = d0 && d0.price > 0 ? d0.price : 0, far = at => from > 0 && from < at - (_DIV_YEARS - 0.1) * 365.25 * 864e5;
+  if (_corpEvAsOf > now - _DIV_SRV_TTL && !far(_corpEvAsOf)) { const L = _corpEv[ticker] && _corpEv[ticker].d; if (L && L.length) return _divSched(L, px, 'server', _corpEvAsOf); if (_divServerNone(ticker)) return _divSched([], px, 'server', _corpEvAsOf); }
+  const S = _divStore(), e = S.data[ticker], eAt = e ? e.at || S.fetched : 0;
+  if (e && eAt > now - (e.at ? _DIV_LIVE_TTL : _DIV_SRV_TTL) && (e.at ? true : !far(eAt))) return _divSched(e.d, px, 'saved', eAt);
+  const live = await _fetchDividendsLive(ticker);
+  if (live) {
+    S.data[ticker] = { d: live, at: now }; _divStoreSave(); try { _divGdKick(20e3); } catch (x) {}
+    return _divSched(live, px, 'live', now);
   }
+  return e ? _divSched(e.d, px, 'saved', eAt) : null;   // Yahoo not reachable: an older copy is better than nothing (its date is shown)
+}
+// Yahoo's own list → [[exDateSec, amount], …] oldest first · [] = answered, none · null = no answer.
+async function _fetchDividendsLive(ticker) {
   try {
-    // Monthly bars: Yahoo still returns every dividend event, but the payload is ~20×
-    // smaller than 10y of DAILY bars — the old request often timed out on the free CORS
-    // proxies, and the failure was then shown as "no dividend history". Retry once on
-    // the query2 host. Returns null on FAILURE, [] only when Yahoo answered with no events.
-    let data = null;
+    // Monthly bars: Yahoo still returns every dividend event, but the payload is ~20× smaller than 10 years of daily bars, which often timed out
+    // on the free relays. One retry on the second host.
     for (const host of ['query1', 'query2']) {
-      const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1mo&range=max&events=div`;
-      const r = await fetchWithProxy(url);
-      if (r?.chart?.result?.[0]) { data = r; break; }
+      const r = await fetchWithProxy(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1mo&range=max&events=div`), res = r?.chart?.result?.[0];
+      if (res) return Object.values(res.events?.dividends || {}).map(e => [Number(e.date), Number(e.amount)]).filter(e => e[0] > 0 && e[1] > 0).sort((a, b) => a[0] - b[0]);
     }
-    if (!data) return null;
-    const events = data.chart.result[0].events?.dividends;
-    if (!events) return [];
-    const price = data?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    const schedule = Object.values(events)
-      .sort((a, b) => b.date - a.date)
-      .map(e => ({
-        date: new Date(e.date * 1000).toISOString().slice(0, 10),
-        amount: parseFloat(e.amount.toFixed(4)),
-        yieldAtPrice: price && price > 0 ? parseFloat((e.amount / price * 100).toFixed(2)) : null,
-        type: 'Cash',
-      }));
-    gdSetStatement(ticker, { dividendSchedule: schedule, divUpdated: Date.now() });
-    return schedule;
-  } catch(e) { return null; }
+  } catch (e) {}
+  return null;
+}
+// Google Drive copy (TASI_dividends.json, ~50 KB): read, merged, written back only when something is new; once a day per device. A failed search or
+// download never writes (it would replace the file with less, or make a second one).
+let _divGdT = null, _divGdBusy = false;
+function _divGdKick(ms) { clearTimeout(_divGdT); _divGdT = setTimeout(() => { _divGdSync().catch(e => console.warn('[Dividends] Drive:', e)); }, ms); }
+async function _divGdSync() {
+  if (_divGdBusy || typeof GD_TOKEN === 'undefined' || !GD_TOKEN || !_gdAutoOn()) return 'off';
+  const sig = o => o.fetched + '|' + Object.entries(o.data).map(([k, e]) => k + (e.at || '') + ':' + e.d.length).sort().join(','), day = sig(_divStore()); let last = null; try { last = JSON.parse(localStorage.getItem('TASI_div_gd') || 'null'); } catch (e) {}
+  if (last && last.sig === day && Date.now() - last.t < 864e5) return 'up to date';
+  _divGdBusy = true;
+  try {
+    const H = { Authorization: `Bearer ${GD_TOKEN}` }, sr = await fetch(`https://www.googleapis.com/drive/v3/files?q=name%3D%27${_DIV_GD_NAME}%27+and+trashed%3Dfalse&fields=files(id)&orderBy=modifiedTime%20desc`, { headers: H, signal: AbortSignal.timeout(15000) });
+    if (!sr.ok) return 'search failed'; const L = await _bodyJson(sr, 10000); if (!L || !Array.isArray(L.files)) return 'search failed'; const id = L.files[0]?.id || null;
+    let drive = null; if (id) { const dr = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: H, signal: AbortSignal.timeout(20000) }); if (!dr.ok) return 'download failed'; drive = await _bodyJson(dr, 20000); if (!_divStoreOk(drive)) return 'download failed'; }
+    const m = _divStoreMerge(_divStore(), drive); if (!Object.keys(m.data).length) return 'nothing yet';
+    if (sig(m) !== sig(_divStore())) { _divStoreMem = m; _divStoreSave(); }
+    if (!drive || sig(drive) !== sig(m)) { const w = await _gdPutJSON(_DIV_GD_NAME, id, JSON.stringify({ ...m, savedAt: Date.now() })); if (!w.ok) return 'upload failed'; }
+    try { localStorage.setItem('TASI_div_gd', JSON.stringify({ t: Date.now(), sig: sig(m) })); } catch (e) {}
+    return 'saved';
+  } finally { _divGdBusy = false; }
 }
 
 
@@ -10986,7 +11027,7 @@ function renderPortfolioV3HTML() {
       'Automatic, once a week, in the background while Google Drive is connected — only on Wi-Fi and never with Data Saver on: (1) every stock\'s daily open / high / low / close / volume history (5 years, from the server) plus the TASI index\'s recorded daily bars → TASI_ohlcv_cache.json (about 12 MB); (2) the server data files the app reads (market and statements snapshots, signals, backtest results, live record, stock list) → TASI_data_backup.json (about 11 MB). Charts you open are also copied within the hour. Copy now runs both at once. Your other Drive files are not touched; untick to stop the automatic copies on this device.')}
     <div id="gd-auto-status" style="font-family:var(--mono);font-size:9px;color:var(--tx3);margin:6px 0 2px;line-height:1.5">${_gdAutoStatusHTML()}</div>
     <div id="ohlcv-gd-status" style="font-family:var(--mono);font-size:9px;color:var(--tx2);line-height:1.4"></div>
-    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding). The request goes through a public proxy site, which sees these tickers — the automatic dividends below use the dashboard\'s own data instead.'):''}
+    ${Object.values(assets).some(a=>a.ticker&&(a.type==='tasi'||a.type==='yahoo'))?tool(`<button id="pv3-autodiv-all-btn" onclick="_portV3AutoDividendsAll()" style="${TB}background:var(--bg2);color:var(--green);border:1px solid var(--gdim)" title="Fill in the dividends (Yahoo) for every TASI/ETF holding with amounts based on the shares you held on each ex-date">⚡ Fill All Dividends</button>`, 'Fetch dividend history from Yahoo for every TASI/ETF holding and fill amounts from the shares you held on each ex-date (asks before adding). The request goes through a public proxy site, which sees these tickers — the automatic dividends below use the dashboard\'s own data instead.'):''}
     ${Object.values(assets).some(a=>a.type==='manual'&&a.unit!=='gram'&&a.ticker)?tool(`<button onclick="_portV3RefreshLinkedFunds().then(n=>showToast(n?'✓ Fund prices updated':'No fund price found'))" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⟳ Linked fund prices</button>`, 'Look up the funds you linked to a Yahoo code. Only on request: the lookup goes through a public proxy site, which sees the fund codes.'):''}
     ${tool(`<label style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2);display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${_pv3AutoDivOn() ? 'checked' : ''} onchange="_pv3SetAutoDiv(this.checked)"> 💰 Record dividends automatically</label>`, 'When a TASI stock you hold pays a dividend, it is added from the server\'s daily dividend data, dated on the payment day (≈ estimated when the data has no payment date yet; corrected later) — shares held the day before the ex-date × amount per share. Starts from the day it is switched on (dividends you recorded before, per payment or as lump sums, are left alone — use ⚡ Fill All Dividends for history). With Google Drive it waits until this session has merged the Drive copy. An entry you make from 15 days before to 50 days after the ex-date counts as the same dividend and replaces the automatic one; a dividend you delete stays deleted. Turn off if you prefer to record them yourself.')}
     ${tool(`<button onclick="_portV3ExportCSV()" style="${TB}background:var(--bg2);color:var(--tx2);border:1px solid var(--b2)">⬇ Export CSV</button>`, 'Download your holdings (units, cost, value, P&amp;L, CAGR) as a spreadsheet.')}
@@ -11537,6 +11578,7 @@ let _corpEv = {};          // ticker → { d:[[exDateSec, amt],…], s:[[sec, nu
 let _corpEvLive = {};      // ticker → [[exDateSec, amt],…] from the modal's live Yahoo dividend fetch
 let _corpEvVer = 0;        // bumps whenever either source changes (TR-series cache key)
 let _corpEvSig = '';       // signature of the snapshot events block last applied
+let _corpEvMiss = null;    // tickers the server could not read (null = an older file that does not say)
 let _corpEvAsOf = 0;       // ms — when the snapshot's events were last fetched in full (0 = unknown)
 const _trCache = new Map(); // ticker → { key, res } memoised total-return series
 // True only while the backtest scores a POINT-IN-TIME clone (one synchronous chunk at a time).
@@ -16764,17 +16806,9 @@ function switchTab(tab){
       const el=document.getElementById('div-sched-'+d.ticker);
       if(!el)return;
       const _retry='<span onclick="switchTab(\'overview\')" style="cursor:pointer;color:var(--acc);text-decoration:underline">Retry</span>';
-      let srcNote=`Source: Yahoo Finance · ${(sched||[]).length} dividend payments found`;
-      if(sched===null){
-        // Fetch FAILED (proxies down) — not the same as "pays no dividends". Fall back to the
-        // dividend events the daily data job saved in the snapshot (same Yahoo data).
-        const snapSched=_divScheduleFromEvents(d.ticker,d.price);
-        if(!snapSched){
-          el.innerHTML='<span style="color:var(--amb)">⚠ Couldn\'t reach Yahoo for dividend data right now.</span> '+_retry;return;
-        }
-        sched=snapSched;
-        srcNote=`Source: daily data snapshot (Yahoo dividends${_corpEvAsOf?', saved '+new Date(_corpEvAsOf).toISOString().slice(0,10):''}) · ${sched.length} payments in the last ~11 years · live fetch failed — ${_retry}`;
-      } else if(sched.length && _mergeLiveDivs(d.ticker,sched)){
+      if(sched===null){ el.innerHTML='<span style="color:var(--amb)">⚠ Couldn\'t reach Yahoo for dividend data right now.</span> '+_retry;return; }
+      const srcNote=`Source: Yahoo · ${sched.length} payment${sched.length===1?'':'s'}${sched.src==='server'?' in the last '+_DIV_YEARS+' years, updated once a day (last '+new Date(sched.at).toISOString().slice(0,10)+')':sched.src==='saved'?', saved '+new Date(sched.at).toISOString().slice(0,10):''}`;
+      if(sched.src==='live' && sched.length && _mergeLiveDivs(d.ticker,sched)){
         // Live dividends can fill gaps in the snapshot's events → refresh this stock's
         // total-return technical score.
         const r=allData.find(a=>a.ticker===d.ticker);
@@ -22492,7 +22526,8 @@ function _applyCorpEvents(ev) {
     const s = Array.isArray(v && v.s) ? v.s.filter(e => Array.isArray(e) && e[0] > 0 && e[1] > 0 && e[2] > 0) : [];
     if (d.length || s.length) next[tk] = { d, s };
   }
-  _corpEv = next; _corpEvSig = sig; _corpEvAsOf = ev.fetched || 0; _corpEvVer++;
+  _corpEv = next; _corpEvSig = sig; _corpEvAsOf = ev.fetched || 0; _corpEvVer++; _corpEvMiss = Array.isArray(ev.stats && ev.stats.miss) ? new Set(ev.stats.miss) : null;
+  try { if (_divStoreFromServer()) _divGdKick(60e3); } catch (e) { console.warn('[Dividends]', e); }
   return true;
 }
 
@@ -22550,19 +22585,6 @@ function _mergeLiveDivs(tk, sched) {
   if (!list.length || sig(_corpEvLive[tk]) === sig(list)) return false;
   _corpEvLive[tk] = list; _corpEvVer++;
   return true;
-}
-
-// Snapshot dividends in fetchDividendSchedule()'s format (newest first) — the dividend panel's
-// fallback when the live Yahoo fetch fails. null when the snapshot has none for this ticker.
-function _divScheduleFromEvents(tk, price) {
-  const d = (_corpEv[tk] && _corpEv[tk].d) || [];
-  if (!d.length) return null;
-  return d.slice().sort((a, b) => b[0] - a[0]).map(([t, a]) => ({
-    date: new Date(t * 1000).toISOString().slice(0, 10),
-    amount: Math.round(a * 1e4) / 1e4,
-    yieldAtPrice: price > 0 ? Math.round(a / price * 1e4) / 100 : null,
-    type: 'Cash',
-  }));
 }
 
 // Period returns for a stock (total return + price-only), or null without a usable series. DISPLAY

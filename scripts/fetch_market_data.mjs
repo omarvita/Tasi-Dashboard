@@ -468,7 +468,7 @@ async function fetchGDPForecast(get = fetchJSON) {
 // Stored ADDITIVELY in the snapshot (old dashboards ignore the field):
 //   events: { fetched: <ms of the last good fetch>,
 //             data: { "1010.SR": { d: [[exDateSec, amount], …], s: [[dateSec, num, den], …] } },
-//             stats: { ok, failed, skipped, divs, splits, ms } }
+//             stats: { ok, failed, skipped, divs, splits, ms, miss: [tickers never read] } }
 // d = cash dividends keyed by EX-date (Yahoo's amounts, already adjusted for later splits —
 //     the same share basis as the split-adjusted daily closes), oldest first, last ~11 years.
 // s = splits / bonus issues: num new shares per den old (Yahoo also adjusts closes for these).
@@ -550,7 +550,8 @@ async function fetchEvents(tickers, prev) {
   await Promise.all(Array.from({ length: EV_CONC }, worker));
   const vals = Object.values(got);
   const stats = { ok, failed, skipped, divs: vals.reduce((s, e) => s + e.d.length, 0),
-                  splits: vals.reduce((s, e) => s + e.s.length, 0), ms: Date.now() - t0 };
+                  splits: vals.reduce((s, e) => s + e.s.length, 0), ms: Date.now() - t0,
+                  miss: tickers.filter(tk => !(tk in got) && !prev?.data?.[tk]) };   // could not be read: "no entry" does not mean "no dividend"
   const out = mergeEventsCarry(tickers, got, prev, stats);
   const why = skipped ? `, ${skipped} not attempted — ${abort ? 'Yahoo refusing, stopped early' : 'time budget reached'}` : '';
   const msg = `Events: ${ok}/${tickers.length} fetched (${failed} failed${why}) · ` +
