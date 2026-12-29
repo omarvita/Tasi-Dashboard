@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261229c'; // bump this string on every deploy that matters
+  var V='20261229d'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -722,6 +722,9 @@ body.light .flt-btn{background:var(--bg2)!important;color:var(--tx2)!important}
 body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 /* undo / redo: in the message after a change and in Portfolio → Tools */
 .undo-b{flex:none;font-family:var(--mono);font-size:var(--s2);font-weight:600;padding:7px 12px;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:5px;cursor:pointer;white-space:nowrap}
+.an-b{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;text-align:left;margin-bottom:10px;padding:9px 12px;font-family:var(--mono);font-size:var(--s4);font-weight:600;background:var(--adm);color:var(--acc);border:1px solid var(--acc);border-radius:7px;cursor:pointer}
+.an-t{flex:1;min-width:0}
+.an-t small{display:block;margin-top:2px;font-size:var(--s1);font-weight:400;color:var(--tx2);line-height:1.35}
 #toast .undo-b{margin-left:12px;pointer-events:auto;vertical-align:middle}
 /* a collapsed note inside a padded box showed the top half of its second line */
 .xn:not(.xo),.xn2:not(.xo){overflow:clip;overflow-clip-margin:content-box}
@@ -831,7 +834,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day · v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap · v20261229a · Dividend history opens at once: saved on this device and in your Google Drive</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229d · Holding page: button to the full stock analysis; the stock page now opens in front of the portfolio, and closing it brings you back · v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day · v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -7169,11 +7172,11 @@ function _portV3AssetDetail(id) {
           <div class="msub">${escapeHTML(a.type==='tasi'?'TASI '+(a.ticker||'').replace('.SR',''):a.type==='yahoo'?(a.ticker||'ETF')+' · USD':isManual?(a.unit==='gram'?'Gold · SAR/gram':(a.ticker?'Fund · '+a.ticker+' (auto)':'Fund · NAV')):a.type)} · ${qty.toLocaleString()} ${a.unit==='gram'?'g':'units'}${first?' · since '+first.slice(0,7):''}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')?`<button onclick="document.getElementById('portv3-asset-modal').remove();openModalByTicker(${_jsArg(a.ticker)})" style="white-space:nowrap;font-family:var(--mono);font-size:9px;padding:4px 9px;background:var(--bg2);color:var(--acc);border:1px solid var(--acc)55;border-radius:4px;cursor:pointer" title="Open full stock analysis in screener">🔍 Screener</button>`:''}
           <div class="mclose" onclick="this.closest('.mo').remove()">×</div>
         </div>
       </div></div>
       <div class="mbody">${a.ledgerIssues?.length?`<div style="background:var(--rdim);border:1px solid var(--red);border-radius:5px;padding:7px 10px;margin-bottom:10px;font-family:var(--mono);font-size:9px;color:var(--red)">⚠ A sell exceeds the units held on ${a.ledgerIssues.map(escapeHTML).join(', ')} — the excess was ignored. Check the dates/units of this asset's transactions below.</div>`:''}
+        ${a.type==='tasi'&&/^\d{4}\.SR$/.test(a.ticker||'')&&(typeof allData!=='undefined'?allData:[]).some(x=>x.ticker===a.ticker)?`<button class="an-b" onclick="openModalByTicker(${_jsArg(a.ticker)})"><span>📊</span><span class="an-t">Stock analysis<small>Score breakdown · statements · fundamentals · fair value · chart</small></span><span>›</span></button>`:''}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px;margin-bottom:12px">
           ${stat('Market Value', fmt(mv)+' SAR')}
           ${stat('Invested', fmt(cost)+' SAR', '', dripTotal>0?'Total cost basis including '+fmt(dripTotal)+' SAR reinvested from dividends':'')}
@@ -16559,6 +16562,9 @@ function _modalStock(){
 }
 // Final server data for this stock is in memory (prices, statements, fair value) → its page can be drawn without any download.
 function _modalReady(d){ return !!d && d.price>0 && (d.closes||[]).length>20 && !_provisional(); }
+// The stock page opens ON TOP of whatever is open (portfolio, a holding, compare, backtest). It has the same layer as those windows but comes earlier in the
+// page, so it used to open BEHIND the portfolio: "Screener" and "Open stock" seemed to do nothing (2026-12-29). Closing it shows the window below as it was.
+function _moTop(el) { let z = 0; for (const m of document.querySelectorAll('.mo')) { if (m === el) continue; const c = getComputedStyle(m); if (c.display !== 'none') z = Math.max(z, parseInt(c.zIndex, 10) || 0); } if (z) el.style.setProperty('z-index', String(z + 5), 'important'); else el.style.removeProperty('z-index'); }   // important: the phone style gives every window the same layer that way
 async function openModal(idx){
   window._curIdx=idx;
   const d=window._fd?.[idx];if(!d)return;
@@ -16570,7 +16576,7 @@ async function openModal(idx){
   // Show modal immediately with whatever data we already have
   _renderModalShell(d);
   document.body.style.overflow='hidden';
-  document.getElementById("modal").style.display="flex";
+  const _mo=document.getElementById("modal"); _moTop(_mo); _mo.style.display="flex";
 
   if(d.fullLoaded){
     // The Fundamentals tab is never cached (buildFundamentals is synchronous, so no spinner cost); the old
@@ -20618,7 +20624,7 @@ function closeModal(){
     _modalFS=false;
   }
   document.body.style.overflow='';
-  document.getElementById("modal").style.display="none";
+  { const m=document.getElementById("modal"); m.style.display="none"; m.style.removeProperty("z-index"); }
   if(chartInst){try{chartInst.destroy();}catch(e){}chartInst=null;}
   if(rsiChartInst){try{rsiChartInst.destroy();}catch(e){}rsiChartInst=null;}
   if(volumeChartInst){try{volumeChartInst.destroy();}catch(e){}volumeChartInst=null;}

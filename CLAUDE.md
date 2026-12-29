@@ -180,9 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-28 v20261228d Owner (screenshot): "when I full screen the chart in my portfolio my bought timing disappears" → `_portV3ExpandChart('detail')` had its own copy of the old chart → one function per chart for both sizes (`_pv3PriceChartCfg`, `_pv3ValueChartCfg`),
-  buttons in full screen too. Found with it: the holding's Value line was only repriced on days with an entry (flat between purchases) → `_pv3MonthMarks`, shared with `_portV3TimeSeries`; test: the holdings add up to the portfolio chart. When quoting the
-  owner in notes, leave out the names of holdings (two quotes corrected).
 - 2026-12-28 v20261228e Owner (Google Finance picture): "can I have the period price return be deleted and I can get the return by placing a finger in the start and end date" → box + `_portV3CalcPeriodReturn` removed; two fingers (or mouse drag) on a holding's price
   chart, small and full screen: `_msBind` (pointer events, `touch-action: pan-y`), `_msPlugin` (shading, blocks the tooltip meanwhile), data in `chart.$msd`; not in the Value view (deposits would falsify it), not on the stock's Chart tab (two fingers zoom there).
   The old box used the prices of entry days only; now real daily prices, + dividends for Saudi stocks. Same in `new/index.html` (`lines`, option `ms`). Test with two real touch points: CDP `Input.dispatchTouchEvent`, not synthetic events.
@@ -210,3 +207,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-29 v20261229c Owner (screenshot of the Chart tab): "the date in volume do not match the price date, check this and the other figures" → the data was right (313,094 volumes checked against their day), the PLACE was not: the price chart is 26 days longer (cloud ahead) and the side
   numbers differ in width → up to 29 px = a month on 1Y, for Volume, RSI, MACD, Stochastic. `_chartsAlign` (one plot area for charts under each other, exact to 1/50 px; `_chartsAlignSoon(key, get)` after drawing / resize), all panels use `labelsMain` and `x.offset: true`. Also the
   TASI window with its RSI and the three month charts in Performance. The 20-day volume line and MACD now use the days before the window. A new panel under a chart = add it to the group. Test: chart_align.
+- 2026-12-29 v20261229d Owner (screenshot of a sold holding): "can I get a button to transfer to the main stock analysis in my portfolio" → 📊 Stock analysis at the top of every Saudi holding (`.an-b`; also sold ones). The old small "Screener" link and all "Open stock" links of the Radar had opened the
+  stock page BEHIND the portfolio (same layer, earlier in the page; the phone style sets `.mo` to z-index 300 !important) → `_moTop` in `openModal`: above every open window; the windows below stay open, closing brings them back. Any new window opened from another one: check it at 360 px with a real tap.
+  App 1.26 published the same day (same app as 1.24, clean history); the owner deletes the releases and tags 1.13 / 1.19 / 1.21 / 1.24.
