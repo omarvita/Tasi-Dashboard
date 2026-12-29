@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261229a'; // bump this string on every deploy that matters
+  var V='20261229b'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -831,7 +831,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229a · Dividend history opens at once: saved on this device and in your Google Drive · v20261228i · Settings: server push and data passphrase removed (your app does the alerts); no more double alerts · v20261228h · Your purchases on the charts: the bigger the bubble, the more money. Touch one to see the amount</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229b · Portfolio → Tools: Recent changes opens and closes with a tap · v20261229a · Dividend history opens at once: saved on this device and in your Google Drive · v20261228i · Settings: server push and data passphrase removed (your app does the alerts); no more double alerts</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -1845,7 +1845,7 @@ function _pv3UndoLog(quiet) {
 function _pv3UndoOffer(step) {   // the message of the action gets an Undo / Redo button and stays 8 seconds
   if (typeof document === 'undefined' || !document.getElementById) return; const before = document.getElementById('toast');
   setTimeout(() => {
-    const t = document.getElementById('toast'), txt = t && t !== before ? t.textContent : `✓ ${step.kind === 'undo' ? 'Undone: ' : ''}${step.name} · ${step.label}`; showToast(txt, 8000);
+    const t = document.getElementById('toast'), txt = t && t !== before && !t.querySelector('.undo-b') ? t.textContent : `✓ ${step.kind === 'undo' ? 'Undone: ' : ''}${step.name} · ${step.label}`; showToast(txt, 8000);
     const el = document.getElementById('toast'), b = document.createElement('button'); if (!el) return; b.textContent = step.kind === 'undo' ? '↪ Redo' : '↩ Undo'; b.className = 'undo-b'; b.onclick = () => { el.remove(); _pv3UndoRun(step.id); }; el.appendChild(b);
   }, 80);
 }
@@ -1860,9 +1860,11 @@ You can undo that too.`)) return;
   _portV3PersistLS(); _portV3Render(); try { _pv3RedrawOpenAsset(); } catch (e) {}
   const bad = Object.values(portfolioV3.assets).filter(a => a.ledgerIssues && a.ledgerIssues.length); showToast(`✓ ${again ? 'Done again' : 'Undone'}: ${st.name} · ${st.label}` + (t.gone ? ` (${t.gone} part${t.gone > 1 ? 's' : ''} no longer there)` : '') + (bad.length ? ` · ⚠ ${bad[0].name || ''}: a sale is now larger than the units held` : ''));
 }
+// Collapsed by default (owner 2026-12-29: "make changes collapse and expand"); this device remembers the choice, so it also stays open after an undo.
+function _pv3UndoOpen(set) { try { if (set !== undefined) localStorage.setItem('tasi_undo_open', set ? '1' : '0'); return localStorage.getItem('tasi_undo_open') === '1'; } catch (e) { return false; } }
 function _pv3UndoHTML() {
-  const L = _pv3UndoList(), T = 'font-family:var(--mono)', row = x => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:7px 0"><div style="${T};font-size:10px;min-width:0;line-height:1.4"><b>${escapeHTML(x.name || '')}</b> <span style="color:var(--tx3);font-size:9px">${escapeHTML(new Date(x.t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><div style="color:var(--tx2);font-size:9px;overflow-wrap:anywhere">${x.kind === 'undo' ? 'Undone: ' : ''}${escapeHTML(x.label || '')}</div></div><button class="undo-b" onclick="_pv3UndoRun(${_jsArg(x.id)})">${x.kind === 'undo' ? '↪ Redo' : '↩ Undo'}</button></div>`;
-  return `<div id="pv3-undo-list" class="mi" style="padding:9px 11px;margin-bottom:12px"><div class="mil">↩ Recent changes</div><div class="xn" style="${T};font-size:9px;color:var(--tx3);margin-bottom:4px">Every change you make in the portfolio on this device can be undone here for ${_PV3_UNDO_DAYS} days (the last ${_PV3_UNDO_MAX}). Only that change goes back; what you did afterwards stays. The result is saved to Google Drive like any other change.</div>${L.length ? L.slice(0, 5).map(row).join('') + (L.length > 5 ? `<details class="sl"><summary><span class="sl-n">${L.length - 5} older</span></summary>${L.slice(5).map(row).join('')}</details>` : '') : `<div style="${T};font-size:10px;color:var(--tx3);padding:6px 0">Nothing yet. Your next change will appear here.</div>`}</div>`;
+  const L = _pv3UndoList(), T = 'font-family:var(--mono)', when = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), row = x => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid var(--b1);padding:7px 0"><div style="${T};font-size:10px;min-width:0;line-height:1.4"><b>${escapeHTML(x.name || '')}</b> <span style="color:var(--tx3);font-size:9px">${escapeHTML(when(x.t))}</span><div style="color:var(--tx2);font-size:9px;overflow-wrap:anywhere">${x.kind === 'undo' ? 'Undone: ' : ''}${escapeHTML(x.label || '')}</div></div><button class="undo-b" onclick="_pv3UndoRun(${_jsArg(x.id)})">${x.kind === 'undo' ? '↪ Redo' : '↩ Undo'}</button></div>`;
+  return `<div id="pv3-undo-list" class="mi" style="padding:2px 11px;margin-bottom:12px"><details class="sl" style="border:0"${_pv3UndoOpen() ? ' open' : ''} ontoggle="if(event.target===this)_pv3UndoOpen(this.open)"><summary><span class="sl-i">↩</span><span class="sl-n">Recent changes</span><span style="${T};font-size:9px;color:var(--tx3);white-space:nowrap">${L.length ? `${L.length} · last ${escapeHTML(when(L[0].t))}` : 'none yet'}</span></summary><div class="xn" style="${T};font-size:9px;color:var(--tx3);margin-bottom:4px">Every change you make in the portfolio on this device can be undone here for ${_PV3_UNDO_DAYS} days (the last ${_PV3_UNDO_MAX}). Only that change goes back; what you did afterwards stays. The result is saved to Google Drive like any other change.</div>${L.length ? L.slice(0, 5).map(row).join('') + (L.length > 5 ? `<details class="sl"><summary><span class="sl-n">${L.length - 5} older</span></summary>${L.slice(5).map(row).join('')}</details>` : '') : `<div style="${T};font-size:10px;color:var(--tx3);padding:6px 0">Nothing yet. Your next change will appear here.</div>`}</details></div>`;
 }
 
 function _portV3PersistLS(quiet) {
