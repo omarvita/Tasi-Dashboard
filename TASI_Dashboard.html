@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261229e'; // bump this string on every deploy that matters
+  var V='20261231a'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -834,7 +834,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261229e · The phone's back button closes the open window first and leaves the app only when nothing is open · v20261229d · Holding page: button to the full stock analysis; the stock page now opens in front of the portfolio, and closing it brings you back · v20261229c · Charts under each other share one time line: volume, RSI, MACD and Stochastic now stand exactly under the price of the same day</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261231a · Rights issues: a stock gets a note instead of a score while its new number of shares is not in the data yet · v20261229e · The phone's back button closes the open window first and leaves the app only when nothing is open · v20261229d · Holding page: button to the full stock analysis; the stock page now opens in front of the portfolio, and closing it brings you back</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -6426,7 +6426,7 @@ function _stratEvaluate(ranked, holdings, cfg, lookup, trendOf, cloudOf) {
     }
     if (!r) {
       const d = lookup && h.ticker ? lookup(h.ticker) : null;
-      const e = Object.assign({}, h, { status: 'noscore', why: !d ? 'not in the screener' : d._delisted ? 'suspended / no recent quote' : 'no Combined score yet' });
+      const e = Object.assign({}, h, { status: 'noscore', why: !d ? 'not in the screener' : d._delisted ? 'suspended / no recent quote' : (typeof _capPending === 'function' && _capPending(d)) ? `${_capTxt1(_capPending(d))}: no score until the new share count is in the data. Nothing to do for the rule` : 'no Combined score yet' });
       noScore.push(e); byId.set(h.id, e); continue;
     }
     if (stocks.some(s => s.ticker === h.ticker)) {   // the same ticker recorded twice: one strategy position
@@ -11798,7 +11798,40 @@ function dcfUpsideToScore(upside) {
 // One-line explanation of that mapping (stock page, radar).
 const _FV_SCORE_RULE = 'Score = 50 + 50 × tanh(ln(fair value ÷ price) ÷ ln 2): fair value = price → 50 · 1.5× (+50%) → 76 · 2× (+100%) → 88 · 4× → 98 · ⅔× (−33%) → 24 · ½× (−50%) → 12 · ¼× → 2. Smooth and never flat, so a bigger gap always scores a little more, but extreme model outputs add only a few points.';
 
+// ── CAPITAL CHANGE NOT YET IN THE SHARE COUNT (owner 2026-12-31; rule and test: scripts/lab/capital_change_prereg.md) ──
+// After a rights issue the price falls at once, Yahoo's share count follows weeks later: new price × old count makes the company look far too cheap.
+// Until the count fits the jump the stock has NO score (calcCombined → null): no signal, rank, buy or alert. Automatic, ends by itself.
+// The server also remembers a change of the price basis (snapshot capChg, scripts/lib/cap_change.mjs): the jump disappears once Yahoo has rewritten all old prices.
+let _capChg = {};
+// PURE: o = { known [{d, f}] (the server's list), steps [{i, f}], ts, sheets [{fiscal_date, ordinary_shares_number}], splits [[sec, num, den]], shares (used for the market cap), nowMs }
+// → { d (day), f (price after ÷ before), had, need (count that would settle it) } or null.
+function _capPendingOf(o) {
+  const DAY = 864e5, ms = t => t > 1e11 ? t : t * 1000, S = (o.sheets || []).map(r => ({ t: Date.parse(String(r && r.fiscal_date || '') + 'T00:00:00Z'), n: Number(r && r.ordinary_shares_number) })).filter(r => r.t > 0).sort((a, b) => b.t - a.t);
+  const K = (o.known || []).map(x => ({ t: Date.parse(x.d + 'T07:00:00Z'), f: x.f })).filter(x => x.t > 0);
+  const J = (o.steps || []).filter(x => x.i >= 20).map(x => ({ t: ms(o.ts[x.i]), f: x.f })).filter(x => !K.some(y => Math.abs(y.t - x.t) < 45 * DAY && Math.abs(y.f / x.f - 1) < 0.15));   // the same change: the server's day counts
+  for (const { t, f } of [...K, ...J].sort((a, b) => b.t - a.t)) {
+    if (!(f > 0) || o.nowMs - t > 400 * DAY || !(f < 1 / 1.31 || f > 1.31)) continue;   // beyond the widest daily limit (±30 %): smaller steps are mostly missing days
+    if (S.some(r => r.t >= t + 90 * DAY)) continue;
+    const b = S.find(r => r.t < t && r.n > 0); let had = b ? b.n : null;
+    if (b) for (const s of o.splits || []) { const w = ms(Number(s[0])), r = Number(s[1]) / Number(s[2]); if (w > b.t && w <= o.nowMs && r > 0) had *= r; }
+    const lim = f < 1 ? Math.max(1.03, 0.88 / f) : Math.min(0.97, 1.15 / f), q = had > 0 && o.shares > 0 ? o.shares / had : null;
+    if (q != null && (f < 1 ? q >= lim : q <= lim)) continue;
+    return { d: new Date(t + 3 * 36e5).toISOString().slice(0, 10), f, had, need: had > 0 ? had * lim : null };
+  }
+  return null;
+}
+function _capPending(d) {
+  if (!d || d._bt || !Array.isArray(d.closes) || d.closes.length < 21) return null;
+  let C = null; try { C = _btCleanFor(d); } catch (e) {} const kn = _capChg[d.ticker] ? [_capChg[d.ticker]] : []; if (!kn.length && !(C && C.steps && C.steps.length)) return null;
+  const raw = d.rawTwelveData || {}, sh = d.sharesOutstanding > 0 ? d.sharesOutstanding : d.mktCap > 0 && d.price > 0 ? d.mktCap / d.price : null;
+  return _capPendingOf({ known: kn, steps: (C && C.steps) || [], ts: d.timestamps, sheets: [...((raw.quarterly && raw.quarterly.bs) || []), ...((raw.annual && raw.annual.bs) || [])], splits: (typeof _corpEv !== 'undefined' && _corpEv[d.ticker] && _corpEv[d.ticker].s) || [], shares: sh, nowMs: Date.now() });
+}
+// Words for it, everywhere the same. A chip (list, stock page) and one sentence (stock page, portfolio, signals feed).
+function _capTxt1(p) { return p.f < 1 ? 'rights issue' : 'capital reduction'; }
+function _capWhy(p) { return `${p.f < 1 ? 'Rights issue' : 'Capital reduction'} likely: the share price was reset by ${p.f < 1 ? '−' : '+'}${Math.abs((p.f - 1) * 100).toFixed(0)}% (in the data from ${p.d}), more than trading allows, and the new number of shares is not in the data yet. No score, signal or rank until it is; this ends by itself.`; }
+function _capChip(d, sz) { let p = null; try { p = _capPending(d); } catch (e) {} if (!p) return ''; return `<span class="cap-chip" title="${escapeHTML(_capWhy(p))}" style="display:inline-block;font-family:var(--mono);${sz === 'lg' ? 'font-size:8px;padding:1px 6px;margin-left:6px' : 'font-size:8px;padding:0 3px;margin-left:3px'};background:#3a2a00;color:#f5a623;border:1px solid #7a5a10;border-radius:3px;vertical-align:middle;cursor:help;white-space:nowrap">⚠ ${_capTxt1(p)}</span>`; }
 function calcCombined(d) {
+  if (typeof _capPending === 'function' && _capPending(d)) return null;
   const nW = normalizeScoreWeights();
   if (!nW) return 50;
   return _combinedWith(d, nW);
@@ -11893,6 +11926,7 @@ function _liveRankChip(d, small) {
 function _trendChip(d) {
   let t = null; try { t = _trend200(d); } catch (e) { t = null; }
   if (!t || t.above == null) return '';
+  if (typeof _capPending === 'function' && _capPending(d)) return '';   // the average still holds prices from before the reset
   const col = t.above ? 'var(--green)' : 'var(--amb)';
   const txt = t.above ? `📈 ${_stratPct(t.pct)} vs 200-day avg · uptrend` : `📉 ${_stratPct(t.pct)} vs 200-day avg · wait for the uptrend`;
   return `<span class="trend-chip" style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;border:1px solid ${col};color:${col};cursor:help;white-space:normal;line-height:1.35" ${T('trend200')}>${txt}</span>`;
@@ -16141,6 +16175,7 @@ function renderTable(){
   let _mu = null, _muRaw = null;
   if(_showMo){ try{ _mu=_momUniverseLive(); _muRaw=_mu?_momRawMap(_mu):null; }catch(e){ _mu=null; _muRaw=null; } }
   tb.innerHTML=page.map((d,i)=>{
+    const _cp=_capPending(d); if(_cp) d=Object.assign({},d,{pe:null,peg:null,mktCap:null,dcfPS:null,dcfUpside:null,combined:null});   // these rest on the old share count
     const sig=getSig(d.combined,d.buffett);
     let ms=null, mRaw=null;
     if(_showMo){
@@ -16190,7 +16225,7 @@ function renderTable(){
     const pegStr=d.peg!=null?`<span style="font-family:var(--mono);font-size:10px;color:${d.peg<1?"var(--green)":d.peg<2?"var(--amb)":"var(--red)"}">${d.peg.toFixed(2)}</span>`:`<span class="nav">—</span>`;
     const egStr=d.eg!=null?`<span class="${d.eg>=0?'pos':'neg'}">${d.eg>=0?"+":""}${(d.eg*100).toFixed(0)}%</span>`:`<span class="nav">—</span>`;
     const _secPE = sectorMedianPE[d.sector] > 0 ? sectorMedianPE[d.sector] : null, _dyT = d.dy != null ? (d.dy * 100).toFixed(1) + '%' : '—', _capT = _capTxt(d.mktCap);
-    const unscored = d.noHardcodedData && !d.priceLoaded;
+    const unscored = !!_cp || (d.noHardcodedData && !d.priceLoaded);
     const shortName = d.name.split(' ').slice(0,3).join(' ') + (d.name.split(' ').length > 3 ? '…' : '');
     const _ei = nextEarningsInfo(d);
     const earningsBadge = _ei?.isOverdue
@@ -16200,8 +16235,8 @@ function renderTable(){
       : '';
     return`<tr class="data-row" onclick="openModal(${start+i})" onmouseenter="gdPrefetch(${start+i})"${d._delisted?` style="opacity:.45" title="Possibly delisted/suspended — no quote from Yahoo Finance for 35+ days"`:''}>
       <td class="rk col-rk" title="${rkTip}">${rk!=null?rk:'<span class="nav">—</span>'}</td>
-      <td class="tk col-tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}${rk!=null?`<span class="mob-rk" style="display:none" title="${rkTip}">#${rk}</span>`:''}<span class="mob-sig mob-sig-b badge ${sig.cls}" style="display:none">${unscored?'—':sig.label}</span>${(!unscored&&_sigIsBuy(sig))?`<span class="mob-sig mob-sig-b" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}${(!unscored&&_spikeChip(d))?`<span class="mob-sig" style="display:none">${_spikeChip(d)}</span>`:''}${_dataCheckChip(d)?`<span class="mob-sig" style="display:none">${_dataCheckChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
-      <td class="col-co" title="${escapeHTML(d.name)}" style="color:var(--tx)">${escapeHTML(getStockName(d))}${_guruRk&&_guruRk.has(d.ticker)?` <span style="font-family:var(--mono);font-size:9px;color:var(--acc);white-space:nowrap">🧭 #${_guruRk.get(d.ticker)}</span>`:''}${earningsBadge}${unscored?'':_valueTrapChip(d)+_spikeChip(d)}${_dataCheckChip(d)}</td>
+      <td class="tk col-tk" style="white-space:normal;min-width:54px">${escapeHTML(d.ticker.replace(".SR",""))}${rk!=null?`<span class="mob-rk" style="display:none" title="${rkTip}">#${rk}</span>`:''}<span class="mob-sig mob-sig-b badge ${sig.cls}" style="display:none">${_cp?'⚠ '+_capTxt1(_cp):unscored?'—':sig.label}</span>${(!unscored&&_sigIsBuy(sig))?`<span class="mob-sig mob-sig-b" style="display:none">${_fvConflictChip(d)}</span>`:''}${(!unscored&&_valueTrapChip(d))?`<span class="mob-sig" style="display:none">${_valueTrapChip(d)}</span>`:''}${(!unscored&&_spikeChip(d))?`<span class="mob-sig" style="display:none">${_spikeChip(d)}</span>`:''}${_dataCheckChip(d)?`<span class="mob-sig" style="display:none">${_dataCheckChip(d)}</span>`:''}<span class="mob-company" style="display:none">${escapeHTML(getStockName(d))}</span></td>
+      <td class="col-co" title="${escapeHTML(d.name)}" style="color:var(--tx)">${escapeHTML(getStockName(d))}${_guruRk&&_guruRk.has(d.ticker)?` <span style="font-family:var(--mono);font-size:9px;color:var(--acc);white-space:nowrap">🧭 #${_guruRk.get(d.ticker)}</span>`:''}${earningsBadge}${_cp?_capChip(d):unscored?'':_valueTrapChip(d)+_spikeChip(d)}${_dataCheckChip(d)}</td>
       <td class="col-px" style="min-width:52px"><span class="pv">${hasPx?d.price.toFixed(2):'—'}</span>${lv}</td>
       <td class="${cc} col-chg" style="min-width:44px">${cs}</td>
       <td class="col-pe"><span style="font-family:var(--mono);font-size:10px;color:var(--tx)">${d.pe!=null?d.pe.toFixed(1):'<span class="nav">—</span>'}</span>${_secPE?`<div class="pe-sec">sector ${_secPE.toFixed(1)}</div>`:''}</td>
@@ -16214,7 +16249,7 @@ function renderTable(){
       <td class="col-mo" title="${moTip}">${moCell}</td>
       <td class="col-trd" title="${trdTip}">${trdCell}</td>
       <td class="col-inf"><span class="col-trd" title="${trdTip}"><i>TREND</i>${_showTrd&&d.trendPct!=null?`<b style="color:${d.trendPct>0?'var(--green)':'var(--amb)'}">${d.trendPct>0?'▲':'▼'} ${_stratPct(d.trendPct)}</b>`:'<b>—</b>'}</span><span class="col-pe"><i>P/E${_secPE?' · SECTOR':''}</i><b>${d.pe!=null?d.pe.toFixed(1):'—'}</b>${_secPE?` <small>· ${_secPE.toFixed(1)}</small>`:''}</span><span class="col-dy"><i>DIVIDEND</i><b>${_dyT}</b></span><span class="col-cap"><i>SIZE</i><b>${_capT}</b></span></td>
-      <td class="col-sc" style="min-width:60px">${unscored?'<span class="nav" style="font-size:11px">Unscored</span>':bar(d.combined??50)}</td>
+      <td class="col-sc" style="min-width:60px">${_cp?'<span class="nav">—</span>':unscored?'<span class="nav" style="font-size:11px">Unscored</span>':bar(d.combined??50)}</td>
       <td class="col-sig" style="min-width:40px"><span class="badge ${sig.cls}">${unscored?'—':sig.label}</span>${(!unscored&&_sigIsBuy(sig))?_fvConflictChip(d):''}</td>
       <td class="col-tr">${(()=>{
         const hasAt = d.analystTarget > 0 && d.price > 0;
@@ -16508,7 +16543,7 @@ function _renderModalShell(d) {
     <div class="mhtop">
       <div>
         <div class="mtitle">${escapeHTML(d.name)} ${moat}${reit}${_capTier?` <span style="color:${_capTier.color};font-size:8px;font-family:var(--mono)">${_capTier.label}</span>`:''}</div>
-        ${_provisional() ? '<div id="m-prov" style="font-family:var(--mono);font-size:10px;color:var(--amb)">⏳ Still loading — this score is not final yet</div>' : ''}<div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} </div><div class="m-chips"><span class="badge ${sig.cls}">${sig.label}</span>${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value over the last 3 months = ${L.src==='adv'?'Σ close × volume of the last 63 sessions ÷ 63 (daily price &amp; volume history)':'3-month average volume × price'}. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span>${(()=>{ // honest provenance: only call it Live when the quote came from this session
+        ${_provisional() ? '<div id="m-prov" style="font-family:var(--mono);font-size:10px;color:var(--amb)">⏳ Still loading — this score is not final yet</div>' : ''}<div class="msub">${escapeHTML(d.ticker)} · ${escapeHTML(d.sector)} </div><div class="m-chips">${_capPending(d)?_capChip(d,'lg'):`<span class="badge ${sig.cls}">${sig.label}</span>`}${_sigIsBuy(sig)?_fvConflictChip(d,'lg'):''}${_valueTrapChip(d,'lg')}${(()=>{ try { return _spikeChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const L=_liqInfo(d); return L&&L.thin?`<span style="font-family:var(--mono);font-size:9px;padding:2px 6px;border-radius:3px;border:1px solid var(--b2);color:var(--tx2);margin-left:4px;white-space:nowrap" data-tip="${escapeHTML(_liqShort(d))}. Average daily traded value over the last 3 months = ${L.src==='adv'?'Σ close × volume of the last 63 sessions ÷ 63 (daily price &amp; volume history)':'3-month average volume × price'}. Below SAR 2 m a day, a full position can move the price and costs more than the backtest's 0.155% per trade. Note only — not in any score.">💧 thin · SAR ${_liqTxt(L.val)}/day</span>`:''; } catch(e){ return ''; } })()}${(()=>{ try { return _dataCheckChip(d,'lg'); } catch(e){ return ''; } })()}${(()=>{ try { const c=_liveRankChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}${(()=>{ try { const c=_trendChip(d); return c?' '+c:''; } catch(e){ return ''; } })()}<span onclick="toggleRiskBreakdown()" style="font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;background:${_risk.color}22;color:${_risk.color};border:1px solid ${_risk.color}55;cursor:pointer;user-select:none" title="Tap for risk breakdown">Risk: ${_risk.level} <span id="risk-arrow" style="font-size:7px">▾</span></span>${(()=>{ // honest provenance: only call it Live when the quote came from this session
           if (d._livePrice) return '<span style="color:var(--acc);white-space:nowrap">● Live data</span>';
           if (d.dataSource === 'gh-snapshot') return `<span style="color:var(--blue);white-space:nowrap" title="Server snapshot fetched by GitHub Action${d._priceTs?' · '+new Date(d._priceTs).toLocaleString('en-SA',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}">● Snapshot${d._priceTs?' '+new Date(d._priceTs).toLocaleTimeString('en-SA',{hour:'2-digit',minute:'2-digit'}):''}</span>`;
           if (d.priceLoaded) return '<span style="color:var(--tx2);white-space:nowrap">● Cached price</span>';
@@ -16520,6 +16555,7 @@ function _renderModalShell(d) {
         <div class="mclose" onclick="closeModal()">×</div>
       </div>
     </div>
+    ${(()=>{ const p=_capPending(d); if(!p) return ''; const m=x=>(x/1e6).toFixed(1)+' m'; return `<div id="cap-note" style="font-family:var(--mono);font-size:10px;line-height:1.45;color:var(--amb);border:1px solid #7a5a10;background:#3a2a0055;border-radius:6px;padding:7px 10px;margin:8px 0">⚠ ${escapeHTML(_capWhy(p))} <b>P/E, market value and fair value on this page still use the old count${p.had>0?` (${m(p.had)} shares; ${p.f<1?'at least':'at most'} ${m(p.need)} expected)`:''}: do not rely on them.</b></div>`; })()}
     ${_riskBreakdownHtml}
     <div class="tabs">
       <div class="tab active" id="tab-overview" onclick="switchTab('overview')">Overview</div>
@@ -17366,7 +17402,7 @@ function buildBreakdown(d){
   <div class="formula-box xn2" style="margin-bottom:10px">
     <span style="color:var(--tx)">Combined Score Formula:</span><br>
     = ${fmParts.join(' + ')}<br>
-    = ${fmCalc.join(' + ')} = <span class="val" style="color:${sc(d.combined)}">${d.combined}</span>${fmLeft}
+    = ${fmCalc.join(' + ')} = <span class="val" style="color:${d.combined==null?'var(--amb)':sc(d.combined)}">${d.combined==null?'no score for now':d.combined}</span>${fmLeft}
   </div>
   ${_fundsSummaryHTML(d, CP)}
   ${nW.technical>0?`<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);padding:5px 8px;background:var(--bg2);border-radius:3px;margin-bottom:6px">⚠ Technical score reflects short-term price momentum (days–weeks), not business quality. Weighting it equally to fundamentals in combined score may penalize good companies in temporary downtrends.</div>`+renderSteps(d.techSteps||[],d.technical,"Technical Score","#a855f7"):''}
@@ -20991,6 +21027,7 @@ async function loadRepoSnapshot() {
     // Dividend + split events (added 2026-12; older snapshots have none → price-only as before).
     // Applied BEFORE the closes loop so every technical score below is computed on total return.
     let evChanged = false;
+    _capChg = snap.capChg && typeof snap.capChg === 'object' ? snap.capChg : {};
     try { evChanged = _applyCorpEvents(snap.events); } catch(e) { console.warn('[Snapshot] events ignored', e); }
     const idxMap = new Map(allData.map((d, i) => [d.ticker, i]));
     // Delisting markers from the Action: tickers Yahoo hasn't returned a quote for in 35+ days

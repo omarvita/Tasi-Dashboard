@@ -29,3 +29,10 @@ Reason, seen in the list of jumps and not in the returns: most of the 40 stocks 
 Only one change: a fall counts when it is beyond the widest limit of the exchange too, f < 1 / 1.31 (the mirror of the 1.31 for rises, and the constant the price
 cleaner already uses for "no stock can do this in one session"). Smaller rights issues are not caught; the error in the valuation is then at most about 30 %.
 Same test, same limits. If it fails, there is no third version: then only the note is shown and the score stays.
+
+## Version 2: PASSED (2026-12-31), adopted
+
+Card Main and card All identical in all 57 months (10.93 % / 11.80 %), IC cells: worst -0.0004 (3 m, earlier half), best +0.0013. Nine stocks caught in five years
+(1213, 8310, 6017, 2160, 1201, 4323, 2130, 4021, 6050), one of them once at rank 25. Two versions tried, the first failed: see LEDGER.md.
+Not testable on the past: `capChg` (scripts/lib/cap_change.mjs), the server's memory of a rewritten price basis. Yahoo rewrote 2110's last seven days during the
+night to 2026-12-31 (the ex-rights day was 2026-12-31: 180.4 -> reference 83.65; the jump sits on 2026-12-22 in the series); once the whole history is rewritten no jump is left.

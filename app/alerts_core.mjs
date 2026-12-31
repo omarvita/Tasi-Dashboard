@@ -49,7 +49,7 @@ export function compactSignals(sig) {
     if (!s) continue;
     stocks[tk] = { n: s.n, nomu: !!s.nomu, dl: !!s.dl, comp: s.comp || null, c: fin(s.c) ? s.c : null, sig: s.sig || null,
       r: fin(s.r) ? s.r : null, fvUp: fin(s.fvUp) ? s.fvUp : null, fvPE: !!s.fvPE, q: s.q || null, a: s.a || null,
-      tr: fin(s.tr) ? s.tr : null, ab: typeof s.ab === 'boolean' ? s.ab : null, ct: fin(s.ct) ? s.ct : null, ac: typeof s.ac === 'boolean' ? s.ac : null };
+      tr: fin(s.tr) ? s.tr : null, ab: typeof s.ab === 'boolean' ? s.ab : null, ct: fin(s.ct) ? s.ct : null, ac: typeof s.ac === 'boolean' ? s.ac : null, ...(s.cc ? { cc: s.cc } : {}) };
   }
   return { v: SIGNALS_SCHEMA, generated: sig && sig.generated || null, generatedISO: sig && sig.generatedISO || null,
     weights: (sig && sig.weights) || null, assets: (sig && sig.assets) || null, stocks };

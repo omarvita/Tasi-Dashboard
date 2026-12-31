@@ -120,9 +120,12 @@ function extractInPage() {
     // Components exactly as _combinedWith reads them (fair value: real model only; momentum: live percentile)
     o.comp = { f: d.fundamental ?? null, t: d.technical ?? null, b: d.buffett ?? null, p: d.pegScore ?? null,
                fv: fvOk ? dcfUpsideToScore(d.dcfUpside) : null, m: mom };
-    if (d.dcfPS > 0) o.fv = rnd(d.dcfPS, 2);
-    if (d.dcfUpside != null && Number.isFinite(d.dcfUpside)) o.fvUp = rnd(d.dcfUpside * 100, 1);
-    if (d.dcfUpside != null && d.dcfMethod === 'P/E Est.') o.fvPE = true;
+    // capital change not yet in the share count: no score and no figure that rests on the old count (comp null: phones would add up a score themselves)
+    const cp = typeof _capPending === 'function' ? _capPending(d) : null;
+    if (cp) { o.cc = { d: cp.d, f: rnd(cp.f, 3) }; o.comp = null; }
+    if (!cp && d.dcfPS > 0) o.fv = rnd(d.dcfPS, 2);
+    if (!cp && d.dcfUpside != null && Number.isFinite(d.dcfUpside)) o.fvUp = rnd(d.dcfUpside * 100, 1);
+    if (!cp && d.dcfUpside != null && d.dcfMethod === 'P/E Est.') o.fvPE = true;
     if (mom != null) o.mom = mom;
     if (mr != null && Number.isFinite(mr)) o.mr = rnd(mr * 100, 1);
     if (pio && pio.applicable && pio.avail > 0 && pio.norm != null) { o.pio = rnd(pio.norm, 1); o.pioN = pio.avail; }
@@ -213,6 +216,7 @@ function validate(x, out) {
   let recompute = 0, sigBad = 0; const recEx = [];
   for (const tk of tks) {
     const s = S[tk];
+    if (s.cc) { if (s.c != null || s.sig != null || s.r != null || s.comp) errs.push(`${tk}: capital change pending but scored`); continue; }
     if (!s.comp || COMP_KEYS.some(k => !(k in s.comp) || (s.comp[k] != null && !fin(s.comp[k])))) { errs.push(`${tk}: bad comp ${JSON.stringify(s.comp)}`); continue; }
     if (s.c != null) {
       const c2 = combinedFrom(s.comp, out.weights);
@@ -366,7 +370,7 @@ function buildPaper(x, out) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(P.date || '')) throw new Error(`no trading day for the prices (${JSON.stringify(P.date)})`);
   if (P.maxDate && P.date > P.maxDate) throw new Error(`price date ${P.date} is after the snapshot (${P.maxDate})`);
   const rows = Object.entries(out.stocks).map(([tk, s]) => ({ tk, c: s.c, r: s.r, rm: s.rm, nomu: !!s.nomu, ab: typeof s.ab === 'boolean' ? s.ab : null,
-    ac: typeof s.ac === 'boolean' ? s.ac : null, px: P.px && typeof P.px[tk] === 'number' ? P.px[tk] : null, dl: !!s.dl }));
+    ac: typeof s.ac === 'boolean' ? s.ac : null, px: P.px && typeof P.px[tk] === 'number' ? P.px[tk] : null, dl: !!s.dl, ...(s.cc ? { hold: true } : {}) }));
   const nPx = rows.filter(r => r.px > 0).length;
   if (nPx < 200) throw new Error(`only ${nPx} stocks with a price`);
   const prev = readPaperPrev();
@@ -396,6 +400,6 @@ function buildPaper(x, out) {
 // Stable key order per stock (the file reads the same way for every stock).
 function reorder(s) {
   const o = {};
-  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a', 'tr', 'ab', 'ct', 'ac']) if (s[k] !== undefined) o[k] = s[k];
+  for (const k of ['n', 's', 'nomu', 'dl', 'c', 'sig', 'r', 'rm', 'comp', 'fv', 'fvUp', 'fvPE', 'mom', 'mr', 'pio', 'pioN', 'q', 'a', 'tr', 'ab', 'ct', 'ac', 'cc']) if (s[k] !== undefined) o[k] = s[k];
   return o;
 }

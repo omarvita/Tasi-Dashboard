@@ -1429,6 +1429,7 @@ await import('./tasi_exact.test.mjs');
 await import('./dividend_store.test.mjs');
 await import('./chart_align.test.mjs');
 await import('./back_button.test.mjs');
+await import('./cap_change.test.mjs');
 // gold / bitcoin radar-model backtest (own file, same CI step; sets exitCode on failure)
 await import('./asset_backtest.test.mjs');
 // the owner's RSI Full Forecast strategy (issue #2): Pine-script parity, next-day execution, costs, grid, verdict

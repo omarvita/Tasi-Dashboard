@@ -74,7 +74,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
 | statements-data (`fetch_statements.mjs`) | Sunday 03:00 UTC, + pushes to its own code | statements_snapshot.json (Yahoo, then StockAnalysis supplement, then data checks), statement_dates.json (day each period was first seen, since 2026-12-22 — for a later backtest with real publication dates) |
 | signals (`build_signals.mjs`) | after either of the above | signals.json (scores, ranks, events), paper.json (live record) |
 | backtest (`run_backtest.mjs`) | after statements, Saturday 14:00 UTC | backtest.json |
-- Pure libs with full schemas in their headers: `scripts/lib/{closes_merge,dividends,ohlcv,rates,universe,sa_supplement,stmt_checks,signals_diff,paper,data_crypto}.mjs`.
+- Pure libs with full schemas in their headers: `scripts/lib/{closes_merge,dividends,ohlcv,rates,universe,sa_supplement,stmt_checks,signals_diff,paper,cap_change,data_crypto}.mjs`.
 - Ticker list of every job = page `STOCKS` ∪ `data/universe.json`. The jobs grep `dddd.SR` in the page, so never write a real ticker code
   that is not in the list into page comments.
 - Merges never drop history: closes, statements and OHLCV only grow; a failed source carries the previous value and logs it.
@@ -180,10 +180,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-28 v20261228f Owner: "did you manage to get a way to know how much is TASI accurately?" → two faults. (1) The page had no live index (Yahoo dead since September; the server's after-close run is often hours late): now TradingView directly, `_tasiLive`
-  (15 min behind; time shown, `_tasiAsOf`). (2) 94 estimated closes, up to 1 % off: `scripts/lib/tasi_exact.mjs` works real closes out of TradingView's own averages (close(t−n) = close(t) − n·ΔSMAn; 29 lengths; days, weeks, months), uses them only when
-  the closes we know agree (66 of 66), finds calendar errors with them (15 Nov missing, 28 May a holiday), estimates the rest between real closes. All real after ~18 trading days. The server's list of days overrules old copies on the device / Drive
-  (`_tasiJobKeep`). Prereg + results: scripts/lab/tasi_exact_*.md, passed. Probing a source from a runner: a temporary workflow on the branch only, removed after.
 - 2026-12-28 v20261228g Owner (screenshots): "can you combine these two recommendations in the radar, because I think they are similar" → they also disagreed ("Next SAR" = another stock than the rule's first buy). One card 📋 What to do: new money (planner → rule's first free
   place → cash → a held stock), Saudi stocks, everything else with its share, behind it (market, rule, settings). `_pv3RadarHTML` → `_pv3RadarParts` (details inside the lines; ids `h-` / `b-` / `o-`). A kept stock below its average: "keep, do not add". Never bring back a
   second recommendation for the same money. Test: portfolio_alloc; script idea: every holding exactly once.
@@ -210,3 +206,6 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
 - 2026-12-29 v20261229e Owner: "Do your idea" → THE BACK BUTTON closes the top window (`_bk*`, after the Escape handler): one history entry per open window, pushed when a MutationObserver sees it open (never re-pushed on a back press: Chrome skips entries added without a tap), removed with
   `history.go` when closed by ×. A new window (`.mo` directly on `<body>`) takes part by itself; a window toggled by style needs its id in `_bkWins` and `_bkInit`, one with its own close function also in `_BK_CLOSE`. Off inside the test design's frame. Unsaved typing in the add / CSV / entry forms → a question.
   Tests: back_button (stand-in history) and the real key in android/ci/phone_test.mjs. Never call `history.replaceState(null, …)`: keep `history.state`.
+- 2026-12-31 v20261231a Owner (Argaam: rights issue of 2110; asked, chose only the third of three offers): "just do 3 to standardize … I do not want to be surprised later on and I do not want to change stuff manually" → `_capPending` (in `calcCombined`, the one switch): a price reset beyond ±30 % whose share count
+  has not followed → no score, rank, signal, buy, alert; chip + note; feed `cc` {d, f} with `comp` null (phones add up scores from comp); live record `hold` (neither bought nor sold). Server memory `capChg` in the snapshot, because Yahoo rewrites old prices and the jump disappears. Ends by itself.
+  NOT done, the owner declined: scaling the old prices (chart, 200-day average and cloud stay wrong for months) and own share counts. OPEN: the live record holds 2110 in main and mainCloud and counts the reset as a loss (about −5 points on 31 Dec); the backtest counts such a reset as 0. Test: cap_change.

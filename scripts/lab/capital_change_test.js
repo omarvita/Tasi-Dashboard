@@ -1,0 +1,18 @@
+// Lab variant for capital_change_prereg.md: __post compares the monthly rankings as they are with the same rankings without the stocks whose capital
+// change was not in the published share count yet. node scripts/lab/method_lab.cjs --port 8811 --variant scripts/lab/capital_change_test.js --out <scratch>/cc.json
+window.__post = function (X) {
+  const { recs, P, pret, costPerSide, isNomuK, tk } = X, w = X.curW, by = new Map(allData.map(d => [d.ticker, d])), hits = {}, memo = new Map();
+  const pend = (t, asOf) => { const d = by.get(t); if (!d || !d.closes) return null; let n = d.timestamps.length; while (n && _btMs(d.timestamps[n - 1]) > asOf) n--; if (n < 21) return null;
+    const sp = ((_corpEv[t] || {}).s || []).filter(s => _btMs(Number(s[0])) <= asOf), key = t + n; let cl = memo.get(key); if (!cl) memo.set(key, cl = _btCleanCloses(d.closes.slice(0, n), d.timestamps.slice(0, n), sp, d.isNomu)); if (!cl.steps.length) return null;
+    const S = _btFilterStmts(d.rawTwelveData || {}, asOf, t), sheets = [...((S.quarterly && S.quarterly.bs) || []), ...((S.annual && S.annual.bs) || [])], last = sheets.filter(r => Number(r.ordinary_shares_number) > 0).sort((a, b) => a.fiscal_date < b.fiscal_date ? 1 : -1)[0];
+    let now = last ? Number(last.ordinary_shares_number) : null; if (last) for (const s of sp) if (_btMs(Number(s[0])) > Date.parse(last.fiscal_date)) now *= Number(s[1]) / Number(s[2]);
+    return _capPendingOf({ steps: cl.steps, ts: d.timestamps, sheets, splits: sp, shares: now, nowMs: asOf }); };
+  const sort = L => { const r = L.map(q => Object.assign({}, q, { c: _btCombinedFast(q.comps, w) })); r.sort((a, b) => _combinedOrder(a.c, tk[a.k], b.c, tk[b.k])); return r; };
+  const A = recs.map(rec => Object.assign({}, rec, { ranked: sort(rec.ranked) })), top = [];
+  const B = A.map(rec => { const asOf = Date.parse(X.iso(rec.day)) + 20 * 36e5, M = rec.ranked.filter(r => !isNomuK(r.k)); return Object.assign({}, rec, { ranked: rec.ranked.filter(r => { const p = pend(tk[r.k], asOf); if (p) { (hits[tk[r.k]] = hits[tk[r.k]] || []).push(X.iso(rec.day)); const m = M.indexOf(r) + 1; if (m > 0 && m <= 25) top.push([tk[r.k], X.iso(rec.day), m, +p.f.toFixed(2)]); } return !p; }) }); });
+  const gate = rec => { const n = rec.ranked.length; return n && rec.ranked.filter(x => x.f && x.f.above200 != null).length / n >= 0.5 ? _btAbove200 : null; };
+  const run = (R, main) => { const G = new Map(R.map(r => [r.j, gate(r)])); return _btSimulate(P, i => main ? Object.assign({}, R[i], { ranked: R[i].ranked.filter(r => !isNomuK(r.k)) }) : R[i], pret, (rec, ww) => _btHoldPickGate(rec.ranked, ww, 10, 25, 65, G.get(rec.j), null, 25), 1, costPerSide); };
+  const t = (x, y) => { const d = x.map((v, i) => y[i] - v).filter(Number.isFinite), m = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / (d.length - 1)); return { n: d.length, changed: d.filter(v => Math.abs(v) > 1e-12).length, mean: m, t: sd > 0 ? m / (sd / Math.sqrt(d.length)) : 0 }; };
+  const ev = R => { const e = window.__evalW(Object.assign({}, X, { recs: R }), w, {}); return { main: e.hold65t200Main, all: e.hold65t200, ic3: e.ic3, ic12: e.ic12 }; };
+  return { asOf0: X.iso(recs[0].day), steps: allData.map(d => { const c = _btCleanFor(d); return c && c.steps.length ? [d.ticker, c.steps.map(s => X.iso ? new Date(_btMs(d.timestamps[s.i])).toISOString().slice(0, 10) + ' ' + s.f.toFixed(2) : 0)] : null; }).filter(Boolean), base: ev(A), gate: ev(B), tMain: t(run(A, true).rets, run(B, true).rets), tAll: t(run(A, false).rets, run(B, false).rets), hits: Object.fromEntries(Object.entries(hits).map(([k, v]) => [k, [v.length, v[0], v[v.length - 1]]])), top };
+};

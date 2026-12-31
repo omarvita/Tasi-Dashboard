@@ -29,6 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { updateGoldLong, formatGoldLong, parseCpiCsv, parseImfGold, CPI_URL, CB_URL } from './lib/gold_long.mjs';
+import { capChanges } from './lib/cap_change.mjs';
 import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, newCandidates, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
@@ -1068,6 +1069,13 @@ let events = prevSnap?.events || null;
 try { events = await fetchEvents(tickers, prevSnap?.events); }
 catch (e) { console.warn(`Events: ${e.message} — previous block carried forward`); }
 
+// Rights issues / capital reductions: a new price basis is remembered until the share count follows (scripts/lib/cap_change.mjs). Never fatal.
+let capChg = prevSnap?.capChg || null;
+try {
+  const r = capChanges(prevSnap?.closes, freshCloses, prevSnap?.capChg, Object.fromEntries(Object.entries(events?.data || {}).map(([k, v]) => [k, v.s || []])), Date.now());
+  capChg = r.block; console.log(`Capital changes remembered: ${Object.keys(capChg).length}${r.found.length ? ` · new: ${r.found.map(k => `${k} ×${capChg[k].f}`).join(', ')}` : ''}`);
+} catch (e) { console.warn(`Capital changes: ${e.message} — previous block carried forward`); }
+
 // Quote dividend-yield guard: Yahoo's trailing yield was stored unchecked (one stock 35.9 % with no dividend in 11 years of
 // events). Null it when > 20 %, or > 3× the yield of the last 13 months of event dividends (min 1 %). Never fatal.
 try {
@@ -1115,7 +1123,7 @@ try {
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
                    ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(dollar ? { dollar } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}),
-                   ...(rates ? { rates } : {}) };
+                   ...(rates ? { rates } : {}), ...(capChg && Object.keys(capChg).length ? { capChg } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);

@@ -316,8 +316,8 @@ function corporateActions(T, today, log, id) {
 
 // Price of the day per ticker (null when missing / suspended).
 function priceMap(rows) {
-  const m = new Map();
-  for (const x of rows || []) if (x && typeof x.tk === 'string') m.set(x.tk, !x.dl && fin(x.px) && x.px > 0 ? x.px : null);
+  const m = new Map(); m.hold = new Set();
+  for (const x of rows || []) if (x && typeof x.tk === 'string') { m.set(x.tk, !x.dl && fin(x.px) && x.px > 0 ? x.px : null); if (x.hold) m.hold.add(x.tk); }
   return m;
 }
 
@@ -332,8 +332,10 @@ function markToMarket(T, px, date) {
 // One rebalance of a track at `date` (positions already marked). Returns the trades made.
 function rebalance(T, ranked, px, date, rule, log, id) {
   const held = Object.keys(T.pos);
-  const frozen = held.filter(tk => px.get(tk) == null);
-  const tradeable = held.filter(tk => px.get(tk) != null);
+  // hold: a rights issue whose new share count is not in the data yet (no score) — neither bought nor sold, like a suspended stock, but priced
+  const stay = tk => px.get(tk) == null || !!(px.hold && px.hold.has(tk));
+  const frozen = held.filter(stay);
+  const tradeable = held.filter(tk => !stay(tk));
   const n = Math.max(0, rule.slots - frozen.length);
   const gate = gateFor(id);
   const tgt = n > 0 ? pickTargets(ranked, tradeable, n, rule.keepRank, rule.keepScore, gate, null, rule.buyRank) : new Map();

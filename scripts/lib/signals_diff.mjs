@@ -194,7 +194,7 @@ export function diffSignals(prev, next) {
     if (inP !== inN)
       out.push({ tk, type: 'rank', dir: inN ? 'in' : 'out', from: fin(p.r) ? p.r : null, to: fin(s.r) ? s.r : null, n: TOP_N,
         msg: inN ? `${who(tk, s)}: entered the top ${TOP_N} (rank #${s.r}${fin(p.r) ? `, was #${p.r}` : ''})`
-                 : `${who(tk, s)}: left the top ${TOP_N} (${fin(s.r) ? `rank #${s.r}` : 'no longer ranked'}, was #${p.r})` });
+                 : `${who(tk, s)}: left the top ${TOP_N} (${fin(s.r) ? `rank #${s.r}` : s.cc ? `${s.cc.f < 1 ? 'rights issue' : 'capital reduction'}: no score until the new share count is in the data, not a sell signal` : 'no longer ranked'}, was #${p.r})` });
     // Fair-value upside crossed +30% upward
     if (fin(p.fvUp) && fin(s.fvUp) && !s.fvPE && p.fvUp < FV_LEVEL && s.fvUp >= FV_LEVEL)
       out.push({ tk, type: 'fv', from: p.fvUp, to: s.fvUp,
