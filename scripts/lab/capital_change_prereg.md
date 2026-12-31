@@ -16,3 +16,16 @@ Test: the same rule point-in-time on the 57 months of the backtest (count known 
 so more months are blocked than live): the stock is taken out of that month's ranking. Pass (non-inferiority, as for every correctness fix): card Main and
 card All not lower by more than 1 point a year in either half, paired t > -1, no Combined IC cell (3 m, 12 m, each half) lower by more than 0.01.
 One run, no tuning of the numbers above.
+
+## Version 1: FAILED (2026-12-31)
+
+(The first run found no stock at all because the test read the dates in the wrong unit; repaired, rule untouched, run again.)
+Card Main earlier half 21.78 -> 20.76, card All 26.63 -> 24.18 (limit 1 point), t All -1.22 (limit -1). IC cells fine (worst -0.002). Not adopted.
+Reason, seen in the list of jumps and not in the returns: most of the 40 stocks caught had falls of 11-17 %, many on the same day (2021-11-29, 2022-05-19,
+2022-11-01, 2023-06-08): several stocks at once = a day missing in the old price data or first-day limits, not a capital change.
+
+## Version 2 (written before its run)
+
+Only one change: a fall counts when it is beyond the widest limit of the exchange too, f < 1 / 1.31 (the mirror of the 1.31 for rises, and the constant the price
+cleaner already uses for "no stock can do this in one session"). Smaller rights issues are not caught; the error in the valuation is then at most about 30 %.
+Same test, same limits. If it fails, there is no third version: then only the note is shown and the score stays.
