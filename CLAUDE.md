@@ -181,9 +181,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-29 v20261229a Owner: "can you save the dividends history, it takes a while till it loads, and save it in drive as well" → the stock page asked Yahoo through relays at every opening although the snapshot's `events` had the list. `fetchDividendSchedule`: server list → saved copy
-  (`_divStore`, localStorage `TASI_div_saved`) → Yahoo live only for what the server does not follow (kept 7 days) or for a purchase older than the server's 11 years (`opt.from`). Drive file `TASI_dividends.json` { v, fetched, savedAt, data: { ticker: { d, at? } } }, `_divGdSync`
-  once a day, newer list wins whole per ticker (Yahoo restates old amounts after a bonus issue: never mix two lists). New `events.stats.miss` = tickers the job could not read ("no entry" is then not "no dividend"). 3 s → under 0.1 s. Test: dividend_store.
 - 2026-12-29 v20261229b Owner (screenshot of Tools): "make changes collapse and expand" → ↩ Recent changes is one line (count, time of the last change), closed by default, the choice remembered on the device (`_pv3UndoOpen`, localStorage `tasi_undo_open`), stays open after an undo.
   Also: several changes within 80 ms repeated the word "Undo" in the pop-up (`_pv3UndoOffer` copied the text of its own earlier message).
 - 2026-12-29 v20261229c Owner (screenshot of the Chart tab): "the date in volume do not match the price date, check this and the other figures" → the data was right (313,094 volumes checked against their day), the PLACE was not: the price chart is 26 days longer (cloud ahead) and the side
@@ -211,3 +208,5 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   chart download, so old saved copies cannot bring a day back; `_repBetween` = one session more in `_btCleanCloses` and for the 200-day average of a stock with < 200 closes; `DCF_VER` 7. 38 scores moved, nearly all by 1 point (new Buys 4040, 4325). Realistic Main 8.2 → 7.2 % a year (later half 3.5 → 1.7).
   `_buyNotes` = "Before you buy" (profit / cloud / insurer): stock page, buy lines of the card, This month; only Main Market with score ≥ 65; NEVER in a score, rank, signal, rule or order. Test: repeat_days.
   Owner: "any distribution criteria will be better?" → weights3 (same marks as weights2): no. Equal weights rank worse (t −2.14) although the card earned more; judge them on months after December 2026 when the freeze ends.
+- 2026-12-31 (no deploy) Owner (screenshot of the Lab, "Trending Value · Main Mkt" +16.5 %): "What is this, it [has the] highest return" → tested again on the repaired prices (tv2_results.md): the 30 % version passes, the 20 % and 40 % versions fail, t 0.44; realistic 10.9 % (later half −2.4) against 7.2 % (1.7) for the card
+  → stays an information row; candidate for the end of the freeze. Offered: a "realistic" column in the Lab.
