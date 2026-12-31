@@ -1,5 +1,6 @@
 // D1 of misses_tests_prereg.md as a method_lab variant (put before misses.js): placeholder days out of the closes, gaps count their sessions. window.__D1 = share (default 0.30).
 (function () {
+  if (typeof _repDaysSet === 'function') return;   // in the page itself since v20261231d (_repKeep / _repBetween, days from the market job)
   const TH = window.__D1 || 0.30, iso = t => new Date((t > 1e11 ? t : t * 1000) + 3 * 36e5).toISOString().slice(0, 10), L = allData.filter(d => Array.isArray(d.closes) && Array.isArray(d.timestamps) && d.closes.length === d.timestamps.length && d.closes.length > 1);
   const M = L.map(d => new Map(d.timestamps.map((t, i) => [iso(t), d.closes[i]]))), cnt = {}; for (const m of M) for (const d of m.keys()) cnt[d] = (cnt[d] || 0) + 1;
   const D = Object.keys(cnt).filter(d => cnt[d] >= 20).sort(), bad = new Set(); const same = (a, z) => a > 0 && z > 0 && Math.abs(a / z - 1) < 1e-3;

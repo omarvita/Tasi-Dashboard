@@ -38,6 +38,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
 - Browser smoke: `python3 -m http.server`, Playwright Chromium at 390 and 1280 px, made-up portfolio in localStorage, route
   `**/chart.js@4.4.1/**` to a local Chart.js, block other hosts; 0 page errors, no horizontal overflow. Give parallel agents distinct ports.
 - Backtest: `BT_PORT=… node scripts/run_backtest.mjs` regenerates `data/backtest.json` (refuses to publish if a self-check fails).
+- Clones, worktrees and branches made before 2026-12-28 19:05 UTC hold the OLD, rewritten history: never push or merge them (HISTORY.md, 2026-12-28). The tags `android-v1.13 / 1.19 / 1.21 / 1.24` still do until the owner deletes them.
 - Agents: five big agents at once exhaust the usage window. Run at most two, give them only what they need, have them commit early.
 
 ## Layout
@@ -46,7 +47,7 @@ Keep this file under ~40 KB: when the log at the end passes 10 entries, move the
     (what the user sees), `scorePEGFor`, `dcfUpsideToScore`, `_momScoreOf`, `_combinedWith` / `calcCombined`, `_liveRankRefresh`; helpers
     `_ttmSum`, `_isSemiAnnualRows`, `_normalizedEarnings`, `_profitSpike`, `_piotroski`, `_buffettBook`, `_shareFactorTimeline`, `_corpEv`
   - fair value: `buildDCF` (`DCF_VER`, bump when results change), `_betaVsTasi`, `_reverseDCF`, `_rateSens` (`_rfOverride`)
-  - prices: `_btCleanCloses` / `_btCleanFor` (repairs), `_displaySeries` (what is shown), `_oppSeries`, `_trend200`, `_cloud`, `drawChart`, `_ohlcvLoad`
+  - prices: `_btCleanCloses` / `_btCleanFor` (repairs), `_repKeep` (days on which Yahoo repeats old prices, in `_mergeStockCloses`; list = snapshot `repDays`), `_displaySeries` (what is shown), `_oppSeries`, `_trend200`, `_cloud`, `drawChart`, `_ohlcvLoad`
   - statements: `loadRepoStatements`, `_mergeStmtByAge`, `buildFinancials`, `_stmtFillGaps` (display only), `_dataChecks`
   - portfolio: `_portV3*` / `_pv3*` (ledger replay `_pv3Rebuild` — NEVER bypass it, push explicit rows then persist; Drive merge
     `_portV3MergeData`; `_portV3TimeSeries`; Radar tab = ONE card `_pv3StrategyHTML` (rule `_stratEvaluate`; details and other holdings from `_pv3RadarParts` / `_pv3RadarRank`); allocation `_alloc*` / `_pv3Alloc*`)
@@ -101,10 +102,10 @@ statements +30 days), never the headline alone.
   signals, volume/high-low signals, support/resistance, RSI/MACD/Bollinger and ~25 other price tools, trailing stops, exit below the
   200-day, score floor for buys, wider keep band, sector caps, market timing by breadth/trend, 13,628 weight sets, market interest rate in the
   DCF, 25 fair-value variants, guru strategies (Magic Formula, Acquirer's Multiple, shareholder yield, Trending Value, Graham, CAN SLIM,
-  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md; support / resistance and 2,074 combinations: gold5_results.md; 29 signs of a BAD time, pay half or pause: gold6_results.md; the dollar index on top of gold's trend: gold7_results.md), equal weights and a searched split (weights2, on the completed data).
+  Conservative), rebuilt single Fundamentals lists, gold timing (daily tools since 2000; 28 methods + 3 combinations on 50 years incl. central-bank buying, fund flows, debt, money: gold2_results.md, gold3_results.md; buy-only signals and day of the month on daily prices: gold4_results.md; support / resistance and 2,074 combinations: gold5_results.md; 29 signs of a BAD time, pay half or pause: gold6_results.md; the dollar index on top of gold's trend: gold7_results.md), equal weights and a searched split (weights2, on the completed data; weights3, on the repaired prices).
 
 ## Owner decisions
-Missing trading days are filled in although the backtest reads lower (2026-12-22). Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
+Missing trading days are filled in (2026-12-22) and days with repeated prices left out (2026-12-31) although the backtest reads lower. Score split stays 35/25/15/25 (re-tested the same day). Focus = TASI Main Market. No growth score/column, no sector-concentration hint, no special-situation flag. Nomu/IPO-era price moves stay as they
 are; no price backfill for the 45 discovered stocks. Statements weekly. Wants fewer tabs, short text, automatic everything. Data
 encryption is built but NOT switched on. Android app: built on request 2026-12-22 (`android/`); the owner adds `ANDROID_KEY` to publish it.
 
@@ -180,10 +181,6 @@ errors / NaN; `_rfOverride` never leaks; static checks clean (306 handlers resol
 assertions); live record adds up (no December rebalance due — next ≥ 3 Jan); every data job green since 6 Dec; repo ≈ 0.35 MiB/day.
 
 ## Log (newest last; older entries in docs/dev/HISTORY.md)
-- 2026-12-28 HISTORY REWRITTEN a second time (owner: "Yes, erase it from the old versions" → "Erase all of them"): 12 old notes that named an investment of the owner were made neutral in every version since 2026-11-30 (git-filter-repo `--partial --replace-text`, range `^0879149`,
-  851 commits; today's files byte-identical, dates and titles kept; the word list stays out of the repo). Clones, worktrees and branches made before 19:05 UTC hold the OLD history: never push or merge them. Moving release tags from the sandbox is refused (403) → the four
-  `android-v1.13 / 1.19 / 1.21 / 1.24` tags still point at old commits until the owner deletes those releases and tags on GitHub. A force-push starts EVERY push-triggered job once (harmless: no score moved;
-  the backtest was refreshed with the repaired TASI history: realistic Main 9.0 → 8.2 % a year, 2nd half 4.9 → 3.5 %).
 - 2026-12-29 v20261229a Owner: "can you save the dividends history, it takes a while till it loads, and save it in drive as well" → the stock page asked Yahoo through relays at every opening although the snapshot's `events` had the list. `fetchDividendSchedule`: server list → saved copy
   (`_divStore`, localStorage `TASI_div_saved`) → Yahoo live only for what the server does not follow (kept 7 days) or for a purchase older than the server's 11 years (`opt.from`). Drive file `TASI_dividends.json` { v, fetched, savedAt, data: { ticker: { d, at? } } }, `_divGdSync`
   once a day, newer list wins whole per ticker (Yahoo restates old amounts after a bonus issue: never mix two lists). New `events.stats.miss` = tickers the job could not read ("no entry" is then not "no dividend"). 3 s → under 0.1 s. Test: dividend_store.
@@ -209,5 +206,8 @@ assertions); live record adds up (no December rebalance due — next ≥ 3 Jan);
   Never decide this from balance-sheet dates (1030, 2382, 7202 were already restated). Live record: an approximate factor is put right when `capChg` has the exact one. AVERAGE LINE: `_pv3AvgLine` (ledger rows' qty / cost, stepped), in the holding chart, the stock chart and `new/`. Tests: cap_change, paper.
 - 2026-12-31 (no deploy) Owner: "evaluate all stocks that increased a lot but you missed and the stocks that dropped and you thought it will increase, and investigate the reason for each and if you have any improvement tell me" → scripts/lab/misses_results.md
   (reproducible: misses.js, misses_report.cjs). 114 of 136 rises ≥ 50 % were missed (loss-makers / dear stocks whose profit came later); 61 Buys fell ≥ 25 % (profit fell 32, market 24). The score avoids big falls, it does not find the biggest risers.
-  FOUND: Yahoo repeats an older close for 30–100 % of all stocks on 54 days → the next day's double move can be erased as a "corporate action". The repair (misses_fix.js) FAILED its test (realistic 8.6 → 7.3 %) → waiting for the owner's word.
-  Also proposed, information only: a line on Buys whose newest quarter's profit is below a year earlier, are below the cloud, or are insurers. Tested and failed as rules: do not re-test.
+  FOUND: Yahoo repeats an older close for 30–100 % of all stocks on 54 days → the next day's double move can be erased as a "corporate action". The repair (misses_fix.js) failed its test; the three warning signs failed as rules: do not re-test.
+- 2026-12-31 v20261231d Owner: "Yes, switch on the price repair and add the warning lines". Job: `repeatedDays` (closes_merge.mjs) → snapshot `repDays` (54 days, worked out again at every run, never the newest day; the stored closes stay as they are). Page: `_repDaysSet` / `_repKeep` in `_mergeStockCloses` and in the live
+  chart download, so old saved copies cannot bring a day back; `_repBetween` = one session more in `_btCleanCloses` and for the 200-day average of a stock with < 200 closes; `DCF_VER` 7. 38 scores moved, nearly all by 1 point (new Buys 4040, 4325). Realistic Main 8.2 → 7.2 % a year (later half 3.5 → 1.7).
+  `_buyNotes` = "Before you buy" (profit / cloud / insurer): stock page, buy lines of the card, This month; only Main Market with score ≥ 65; NEVER in a score, rank, signal, rule or order. Test: repeat_days.
+  Owner: "any distribution criteria will be better?" → weights3 (same marks as weights2): no. Equal weights rank worse (t −2.14) although the card earned more; judge them on months after December 2026 when the freeze ends.

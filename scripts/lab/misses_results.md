@@ -46,7 +46,7 @@ P1, Q1, I1 are on repaired data. Thresholds 25 % and 45 % for D1 give the same d
 the daily limit, is taken for a corporate action and counted as 0 %: "actions" 144 → 78 with the repair. The old picks on repaired prices: Main 10.1 (19.4 / 2.4), so the new picks differ by paired t +0.46 (Main), −0.55 (All):
 no evidence that the repaired scores choose worse; the old total simply contained moves that never happened that way. Realistic (statements +30 days): Main 8.6 (14.1 / 4.2) → 7.3 (14.5 / 1.7), with the cloud 9.6 (20.2 / 1.6) → 9.5 (22.5 / −0.3).
 Scores of 31 Dec: 38 of 292 change, 3 by ≥ 2 points (4040 61 → 68, 4328 50 → 46, 4325 64 → 66), top 25 the same; one stock with a short history (1324) falls below 200 closes and loses its 200-day reading (to solve when it is built:
-count the removed days). NOT switched on: owner decision (precedent 2026-12-22: missing days were filled in although the backtest read lower).
+count the removed days). Switched on by the owner the same day (v20261231d, as on 2026-12-22 with the missing days): correct data although the backtest reads lower.
 
 ## Limits
 Reasons come from stored prices and statements, not news. Only stocks listed today. Ideas and tests share the same 57 months; 12-month windows overlap.

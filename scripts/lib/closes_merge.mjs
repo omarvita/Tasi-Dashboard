@@ -170,6 +170,22 @@ export function glitchDays(map, share = GLITCH_SHARE, minSeries = GLITCH_MIN_SER
   return { has, days: () => [...memo].filter(([, v]) => v).map(([d]) => d).sort((a, b) => a - b) };
 }
 
+// Days on which Yahoo repeats old prices for the whole market (snapshot `repDays`, read by the page's _repKeep; rule and test: scripts/lab/misses_tests_prereg.md D1).
+// A day counts when ≥ 30 % of the stocks with a close (at least 20) carry, within 0.1 %, their close of one and the same earlier day out of the 8 trading days
+// before it. Normal days: 5 – 15 %. The newest day is never judged: during a session many stocks have not traded yet. Worked out from the whole history at
+// every run, so a day leaves the list by itself when Yahoo corrects it. → ['YYYY-MM-DD', …]
+export const REP_SHARE = 0.3, REP_MIN = 20, REP_BACK = 8;
+export function repeatedDays(closes) {
+  const day = t => Math.floor((t + 3 * 3600) / DAY), M = Object.values(closes || {}).filter(s => s?.c?.length && s.t?.length === s.c.length).map(s => new Map(s.t.map((t, i) => [day(t), s.c[i]])));
+  const cnt = new Map(); for (const m of M) for (const d of m.keys()) cnt.set(d, (cnt.get(d) || 0) + 1);
+  const D = [...cnt.keys()].filter(d => cnt.get(d) >= REP_MIN).sort((a, b) => a - b), out = [];
+  for (let i = 1; i < D.length - 1; i++) for (let q = 1; q <= Math.min(REP_BACK, i); q++) {
+    let n = 0, e = 0; for (const m of M) { const a = m.get(D[i]), z = m.get(D[i - q]); if (a > 0 && z > 0) { n++; if (Math.abs(a / z - 1) < 1e-3) e++; } }
+    if (n >= REP_MIN && e / n >= REP_SHARE) { out.push(new Date(D[i] * DAY * 1000).toISOString().slice(0, 10)); break; }
+  }
+  return out;
+}
+
 // Merge a whole closes map ({ tk: { c, t } }) for the tickers of this run. Tickers missing from `fresh` keep
 // their previous series (carried); tickers not in `tickers` are left out (dropped from the universe). An interior
 // previous-only day is kept only on a market-wide Yahoo gap day of THIS download (glitchDays(freshMap)), unless

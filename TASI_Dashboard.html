@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261231c'; // bump this string on every deploy that matters
+  var V='20261231d'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -296,6 +296,8 @@ body.prov #scr-tbl .badge{opacity:.35;filter:grayscale(1)}
 .xn::before,.xn2::before{content:'ⓘ\00a0';color:var(--acc);font-weight:600;font-style:normal}
 .xn.xo,.xn2.xo{display:block}
 .xn:empty,.xn2:empty{display:none!important}
+.bn-box{font-family:var(--mono);font-size:var(--s2);line-height:1.45;color:var(--amb);margin:6px 0}
+.bn-box .xn{color:var(--tx3)}
 @media (max-width:480px){.xn,.xn2{font-size:var(--s2)!important}}
 /* Holding page tables (history, dividends, tax lots): ONE style — same font, size, padding; headers aligned with their
    column (dates / notes left, numbers right); long notes wrap instead of widening the table. */
@@ -834,7 +836,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261231c · Old prices are adjusted for rights issues too, everything is checked against Yahoo at every update, and your average price on the charts moves with your purchases and sales · v20261231b · Live record: a rights issue now counts as no gain and no loss, like in the backtest · v20261231a · Rights issues: a stock gets a note instead of a score while its new number of shares is not in the data yet</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261231d · Days on which Yahoo repeated old prices are left out of every calculation, and Buy stocks show what to check before you buy · v20261231c · Old prices are adjusted for rights issues too, everything is checked against Yahoo at every update, and your average price on the charts moves with your purchases and sales · v20261231b · Live record: a rights issue now counts as no gain and no loss, like in the backtest</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -6617,9 +6619,10 @@ function _pv3StrategyHTML() {
     + S.noScore.map(s => line('h-' + s.id, '❔', 'No score', 'var(--tx3)', s.ticker, s.name, null, null, escapeHTML(_stratLabel(s, cfg)))).join('');
   // ── suggested buys ──
   const buyRow = (r, tag) => {
+    let bn = []; try { bn = r.d ? _buyNotes(r.d) : []; } catch (e) {}   // information only
     const m = mom(r.d), ms = r.d && typeof r.d.momScore === 'number' ? r.d.momScore : null;
     const why = `${sigOf(r.c)} momentum ${m != null ? pct(m) : 'n/a'}${ms != null ? ` (score ${ms})` : ''}${trendOn && r.trend ? ` · <span style="color:var(--green)">${escapeHTML(trTxt(r.trend))}${cloudMode ? ' · ' + escapeHTML(clTxt(r.trend)) : ''}</span>` : ''}${nomu(r) ? ' · <span style="color:var(--amb)">Nomu, thin trading</span>' : ''}${r.c < cfg.keepScore ? ` · <span style="color:var(--amb)">score below ${cfg.keepScore} — would be a sell signal next month</span>` : ''}${noteOf(r.d)}`;
-    return line('b-' + r.tk, tag ? '➡' : '🟢', tag ? 'Next' : 'Buy', tag ? 'var(--tx2)' : 'var(--green)', r.tk, r.d && r.d.name, r.c, r.rank, why, warnOf(r.d));
+    return line('b-' + r.tk, tag ? '➡' : '🟢', tag ? 'Next' : 'Buy', tag ? 'var(--tx2)' : 'var(--green)', r.tk, r.d && r.d.name, r.c, r.rank, why + bn.map(x => `<div style="color:var(--amb)">⚠ ${escapeHTML(x.why)}</div>`).join(''), warnOf(r.d) + (bn.length ? `<div class="sl-w" style="color:var(--amb)">⚠ ${escapeHTML(bn.map(x => x.short).join(' · '))}</div>` : ''));
   };
   // a top-ranked stock that is NOT in an uptrend: how far below, and the price that would turn it
   const waitRow = r => {
@@ -6725,8 +6728,9 @@ function _pv3TodayHTML() {
   _pv3TodayTxt = [];   // the same lines as plain text, WITHOUT amounts, for the Android app's home-screen widget
   const L = [], row = (icon, txt, amt, sub) => _pv3TodayTxt.push(icon + ' ' + _plainTxt(txt) + (/⚠ check the earnings/.test(sub || '') ? ' ⚠ check earnings first' : '')) && L.push(`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--b1)"><span>${icon}</span><div style="flex:1;min-width:0;${T};color:var(--tx)">${txt}${sub ? `<div style="font-size:9.5px;color:var(--tx3)">${sub}</div>` : ''}</div>${amt ? `<div style="${T};text-align:right;white-space:nowrap;color:var(--tx2)">${amt}</div>` : ''}</div>`);
   const nameOf = (t, n) => `<b>${tk(t)}</b>${n ? ' ' + escapeHTML(String(n).split(' ').slice(0, 4).join(' ')) : ''}`, warn = d => { let o = null; try { o = d && _oneOffEarnings(d); } catch (e) {} return o ? `<span style="color:var(--red)">⚠ check the earnings first: ${escapeHTML(o.short)}</span>` : ''; };
+  const notes = d => { let N = []; try { N = d ? _buyNotes(d) : []; } catch (e) {} return N.length ? `<span style="color:var(--amb)">⚠ ${escapeHTML(N.map(x => x.short).join(' · '))}</span>` : ''; };
   for (const s of S.sell) row('🔴', `Sell ${nameOf(s.ticker, s.name)}`, mv[s.id] > 0 ? `≈ ${F(mv[s.id])} SAR` : '', escapeHTML(_stratLabel(s, S.cfg)).replace(/^⚠ Sell signal — /, ''));
-  for (const b of S.free > 0 ? S.buys : []) row('🟢', `Buy ${nameOf(b.tk, b.d && b.d.name)}`, slot ? `≈ ${F(slot)} SAR` : 'one slot', [`rank #${b.rank}, score ${b.c}`, warn(b.d)].filter(Boolean).join(' · '));
+  for (const b of S.free > 0 ? S.buys : []) row('🟢', `Buy ${nameOf(b.tk, b.d && b.d.name)}`, slot ? `≈ ${F(slot)} SAR` : 'one slot', [`rank #${b.rank}, score ${b.c}`, warn(b.d), notes(b.d)].filter(Boolean).join(' · '));
   if (S.cashSlots) row('⏳', `Keep ${S.cashSlots} slot${S.cashSlots > 1 ? 's' : ''} in cash`, slot ? `≈ ${F(slot * S.cashSlots)} SAR` : '', 'no other top stock is in an uptrend yet');
   if (A) for (const r of A.band.outside.filter(x => Math.abs(x.trade) > 0 && x.k !== 'stocks')) row('⚖', `${r.trade > 0 ? 'Add to' : 'Reduce'} ${escapeHTML(_ALLOC_LBL(r.k))}`, `≈ ${F(Math.abs(r.trade))} SAR`, `now ${r.pct.toFixed(1)}%, target ${r.target}%`);
   if (!S.sell.length && !(S.free > 0 && S.buys.length)) row('✅', 'No stock to sell or buy', '', S.keep.length ? `keep your ${S.keep.length} stock${S.keep.length > 1 ? 's' : ''}` : '');
@@ -9144,8 +9148,8 @@ const GD_DCF_TTL   = GD_STMT_TTL;               // DCF fair value stored with st
 // EPS (cap ÷ TTM common net income), events dividend yield, growth-consistent bank DDM, minority interests and non-common
 // equity deducted, newest balance sheet, no net-cash credit for banks/insurers. v5 (2026-12-06): SEC and the banks value
 // ordinary shareholders' equity from Yahoo's book value per share when it is confirmed (_quoteCommonEq). v6 (2026-12-22): SEC's EPS
-// on earnings to ordinary shareholders (_ttmCommonNI).
-const DCF_VER = 6;
+// on earnings to ordinary shareholders (_ttmCommonNI). v7 (2026-12-31): beta without the days on which Yahoo repeats old prices (_repKeep).
+const DCF_VER = 7;
 // Which data a fair value was calculated from: the statements file, the stock's own dividend / split events, the number of peers and the owner's rates.
 // '' = the server's prices or statements are not in yet. Review 2026-12-23: a fair value calculated before the statements arrived (slow signal) stayed for the
 // whole session (95 stocks; −42 % instead of −9 %) and was even kept on Google Drive for 30 days → now it is recalculated whenever this key differs, and
@@ -15311,6 +15315,30 @@ function _spikeShort(d){
   let s = null; try { s = _profitSpike(d); } catch (e) { s = null; }
   return s && s.flag ? `⚠ profit ${s.ratio.toFixed(1)}× its ${s.years}-yr average — check it can last (note only, not in the score)` : '';
 }
+// ── BEFORE YOU BUY — INFORMATION ONLY, never in a score, rank, signal or rule (owner 2026-12-31; scripts/lab/misses_results.md) ──
+// Signs under which a Buy did worse over the next 12 months, in both halves of 2022 – 2026 (Main Market, score ≥ 65): the newest quarter's profit below the
+// same quarter a year earlier (−13 points against other Buys) and a price below the cloud (−12). Insurers: 45 % of their Buy ratings were followed by a fall of
+// 25 % or more, other Buys 13 %. As a buying rule the profit sign made the strategy worse, so it is only shown. Not for Nomu (not studied) and not for
+// companies that report every half-year. → [{ k, short, why }]
+function _buyNotes(d){
+  if (!d || d.isNomu || !(d.combined >= 65) || _provisional() || _capPending(d)) return [];
+  const out = [];
+  try {
+    const q = ((d.rawTwelveData && d.rawTwelveData.quarterly && d.rawTwelveData.quarterly.is) || []).filter(r => _rowTime(r) != null).slice().sort((x, y) => _rowTime(y) - _rowTime(x));
+    const j = q.length && !_isSemiAnnualRows(q) ? _sameQtrLastYearIdx(q, 0) : -1, a = j > 0 ? _num(q[0].net_income) : null, b = j > 0 ? _num(q[j].net_income) : null;
+    if (a != null && b != null && a < b) {
+      const p = b > 0 ? (b - a) / b * 100 : null, how = a < 0 ? (b > 0 ? 'a loss, after a profit a year earlier' : 'a bigger loss than a year earlier') : `${p < 1 ? 'slightly' : Math.round(p) + '%'} lower than a year earlier`;
+      out.push({ k: 'profit', short: a < 0 ? 'newest quarter: a loss' : 'quarter\u2019s profit lower than a year ago', why: `The newest quarter\u2019s profit is ${how}. Buys with this sign did about 13 points worse over the next 12 months than other Buys.` });
+    }
+  } catch (e) {}
+  try { if (_cloud(d).above === false) out.push({ k: 'cloud', short: 'below the cloud', why: 'The price is below the cloud. Buys with this sign did about 12 points worse over the next 12 months than other Buys.' }); } catch (e) {}
+  if (d.sector === 'Insurance') out.push({ k: 'insurer', short: 'insurer: big falls are common', why: 'It is an insurer. 45% of insurers\u2019 Buy ratings were followed by a fall of 25% or more within 12 months, against 13% for other Buys.' });
+  return out;
+}
+function _buyNotesHTML(d){
+  const N = _buyNotes(d); if (!N.length) return '';
+  return `<div id="m-before" class="bn-box"><div>⚠ <b>Before you buy:</b> ${escapeHTML(N.map(x => x.short).join(' · '))}</div><div class="xn">${escapeHTML(N.map(x => x.why).join(' ') + ' Measured 2022–2026, Main Market. For information: not in the score, the rank or the strategy.')}</div></div>`;
+}
 function sc(s){return s>=65?"#22c55e":s>=45?"#f59e0b":"#ef4444";}
 function bar(s){return`<div class="bw"><div class="bt"><div class="bfill" style="width:${s}%;background:${sc(s)}"></div></div><span class="bn" style="color:${sc(s)}">${s}</span></div>`;}
 
@@ -16569,7 +16597,7 @@ function _renderModalShell(d) {
       </div>
     </div>
     ${(()=>{ const p=_capPending(d); if(!p) return ''; const m=x=>(x/1e6).toFixed(1)+' m'; return `<div id="cap-note" style="font-family:var(--mono);font-size:10px;line-height:1.45;color:var(--amb);border:1px solid #7a5a10;background:#3a2a0055;border-radius:6px;padding:7px 10px;margin:8px 0">⚠ ${escapeHTML(_capWhy(p))} <b>P/E, market value and fair value on this page still use the old count${p.had>0?` (${m(p.had)} shares; ${p.f<1?'at least':'at most'} ${m(p.need)} expected)`:''}: do not rely on them.</b></div>`; })()}
-    ${_riskBreakdownHtml}
+    ${(()=>{ try { return _buyNotesHTML(d); } catch(e){ return ''; } })()}${_riskBreakdownHtml}
     <div class="tabs">
       <div class="tab active" id="tab-overview" onclick="switchTab('overview')">Overview</div>
       <div class="tab" id="tab-breakdown" onclick="switchTab('breakdown')">Score Breakdown</div>
@@ -19639,7 +19667,8 @@ async function fetchChartData(range='2y'){
     const q=raw?.chart?.result?.[0]?.indicators?.quote?.[0]||{};
     const ts=raw?.chart?.result?.[0]?.timestamp||[];
     const cr=q.close||[],vr=q.volume||[],hr=q.high||[],lr=q.low||[];
-    const vi=cr.map((_,i)=>cr[i]!=null?i:null).filter(i=>i!==null);
+    let vi=cr.map((_,i)=>cr[i]!=null?i:null).filter(i=>i!==null);
+    const _rk=_repKeep(vi.map(i=>cr[i]),vi.map(i=>ts[i])); if(_rk) vi=_rk.map(i=>vi[i]);
     const closes=vi.map(i=>cr[i]),volumes=vi.map(i=>vr[i]??null);
     const highs=vi.map(i=>hr[i]??null),lows=vi.map(i=>lr[i]??null);
     const timestamps=vi.map(i=>ts[i]);
@@ -20750,7 +20779,8 @@ function _yahooCheckHTML() {
   const nm = t => escapeHTML(String(t).replace('.SR', '')), late = Date.now() - k.at > 5 * 864e5, L = (k.log || []).slice(-6).reverse(), cap = Object.keys(_capChg || {}), sh = Object.keys(k.sh || {});
   return `<div style="margin-top:4px" id="yahoo-check">🔎 <b>Check against Yahoo:</b> at every update all prices of the last 5 years are compared again and Yahoo's newer value is used. Last: ${escapeHTML(new Date(k.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}, ${(+k.n || 0)} stocks, ${(+k.days || 0).toLocaleString('en-US')} prices.` +
     `${late ? ' <span style="color:var(--amb)">⚠ No check for more than 5 days.</span>' : ''} ${L.length ? `Corrected in the last 30 days: ${L.map(x => `${nm(x[1])} (${+x[2]} days)`).join(', ')}.` : 'Nothing had to be corrected in the last 30 days.'}` +
-    `${sh.length ? ` Number of shares put right after bonus shares: ${sh.map(nm).join(', ')}.` : ''}${cap.length ? ` Rights issue or capital change: ${cap.map(nm).join(', ')}.` : ''}</div>`;
+    `${sh.length ? ` Number of shares put right after bonus shares: ${sh.map(nm).join(', ')}.` : ''}${cap.length ? ` Rights issue or capital change: ${cap.map(nm).join(', ')}.` : ''}` +
+    `${_repList.length ? ` On ${_repList.length} days since ${new Date(_repList[0] * 864e5).getUTCFullYear()} Yahoo repeated old prices for many stocks: those prices are left out (last: ${new Date(_repList[_repList.length - 1] * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}).` : ''}</div>`;
 }
 // Settings → Data status line for the stock list.
 function _universeStatusHTML() {
@@ -21048,6 +21078,7 @@ async function loadRepoSnapshot() {
     // Dividend + split events (added 2026-12; older snapshots have none → price-only as before).
     // Applied BEFORE the closes loop so every technical score below is computed on total return.
     let evChanged = false;
+    try { if (_repDaysSet(snap.repDays)) _corpEvVer++; } catch(e) {}   // before the closes below; the cleaned series are worked out again
     _capChg = snap.capChg && typeof snap.capChg === 'object' ? snap.capChg : {};
     try { evChanged = _applyCorpEvents(snap.events); } catch(e) { console.warn('[Snapshot] events ignored', e); }
     const idxMap = new Map(allData.map((d, i) => [d.ticker, i]));
@@ -22412,6 +22443,31 @@ function _mergeSeriesByDate(c1, t1, c2, t2) {
   return { t: rows.map(r => r[0]), c: rows.map(r => r[1]) };
 }
 
+// DAYS ON WHICH YAHOO REPEATS OLD PRICES (owner 2026-12-31; scripts/lab/misses_results.md, D1). On about one trading day a month most stocks carry an earlier day's
+// close, so the next day's move covers two sessions and could be taken for a corporate action (= counted as 0 %). The market job lists those days (snapshot
+// `repDays`, scripts/lib/closes_merge.mjs repeatedDays); here every close of such a day that equals one of the stock's 8 closes before it is left out, and
+// _btCleanCloses allows one daily limit more for the gap. Works on every way in (server file, saved copies, live download), so an old copy cannot bring one back.
+let _repDays = new Set(), _repList = [];   // day numbers (Riyadh)
+const _repDay = t => Math.floor(((t > 1e11 ? t : t * 1000) + 3 * 36e5) / 864e5);
+function _repDaysSet(list) {   // → true when the list changed
+  const L = (Array.isArray(list) ? list : []).map(x => Math.floor(Date.parse(x + 'T00:00:00Z') / 864e5)).filter(Number.isFinite).sort((a, b) => a - b);
+  if (L.join() === _repList.join()) return false;
+  _repList = L; _repDays = new Set(L); return true;
+}
+// Positions that stay, or null when nothing has to go.
+function _repKeep(c, t) {
+  if (!_repDays.size || !Array.isArray(c) || !Array.isArray(t)) return null;
+  const k = [];
+  for (let i = 0; i < c.length; i++) {
+    let same = false;
+    if (_repDays.has(_repDay(t[i]))) for (let q = 1; q <= 8 && q <= k.length && !same; q++) { const v = c[k[k.length - q]]; same = v > 0 && Math.abs(c[i] / v - 1) < 1e-3; }
+    if (!same) k.push(i);
+  }
+  return k.length === c.length ? null : k;
+}
+// How many such days lie between two moments (both days excluded).
+function _repBetween(a, b) { if (!_repList.length) return 0; const x = _repDay(a), y = _repDay(b); let n = 0; for (const d of _repList) if (d > x && d < y) n++; return n; }
+
 // Merge a price history into a stock object BY DATE (union; `preferNew` decides which side
 // wins on the same day). Replaces the old "longer series wins" rule, under which a cached
 // 10-year history blocked every newer-but-shorter update and the stock's prices froze.
@@ -22421,6 +22477,8 @@ function _mergeStockCloses(target, closes, timestamps, preferNew = true) {
   const oldC = target.closes || [], oldT = target.timestamps || [];
   const m = preferNew ? _mergeSeriesByDate(oldC, oldT, closes, timestamps)
                       : _mergeSeriesByDate(closes, timestamps, oldC, oldT);
+  const keep = typeof _repKeep === 'function' ? _repKeep(m.c, m.t) : null;   // days on which Yahoo repeats old prices
+  if (keep) { m.c = keep.map(i => m.c[i]); m.t = keep.map(i => m.t[i]); }
   const changed = m.c.length !== oldC.length || m.c[m.c.length - 1] !== oldC[oldC.length - 1]
                || m.t[m.t.length - 1] !== oldT[oldT.length - 1];
   if (changed) { target.closes = m.c; target.timestamps = m.t; }
@@ -25190,7 +25248,8 @@ function _btCleanCloses(closes, timestamps, splits, isNomu) {
   const c = closes.slice();
   const day = i => new Date(_btMs(timestamps[i])).toISOString().slice(0, 10);
   const lim = isNomu ? Math.log(1.31) : Math.log(1.115);
-  const sess = i => Math.max(1, Math.round((_btMs(timestamps[i]) - _btMs(timestamps[i - 1])) / _BT_DAY * 5 / 7));
+  const rep = i => typeof _repBetween === 'function' ? _repBetween(_btMs(timestamps[i - 1]), _btMs(timestamps[i])) : 0;   // days left out because Yahoo repeated old prices were sessions too
+  const sess = i => Math.max(1 + rep(i), Math.round((_btMs(timestamps[i]) - _btMs(timestamps[i - 1])) / _BT_DAY * 5 / 7));
   const lx = i => (c[i] > 0 && c[i - 1] > 0) ? Math.log(c[i] / c[i - 1]) : 0;
   const big = i => Math.abs(lx(i)) > lim * sess(i);
   let changed = false;
@@ -25801,13 +25860,14 @@ function _momRawFor(h) { const s = _oppSeries(h); return s ? _mom12_1(s.ts, s.tr
 //   above = price > sma (strictly), pct = price ÷ sma − 1.
 // → { above: true | false | null, pct, sma } — all null with fewer than 200 closes or a non-positive
 // close among the last 200 (no reading: never counted as an uptrend, never as a downtrend).
-function _trend200Of(c, px) {
+function _trend200Of(c, px, left) {
   const none = { above: null, pct: null, sma: null };
   const n = Array.isArray(c) ? c.length : 0;
-  if (n < 200) return none;
+  const k = n < 200 && left > 0 && n + left >= 200 ? n : 200;   // left = days left out because Yahoo repeated old prices (_repKeep): a young stock keeps its reading
+  if (n < k) return none;
   let s = 0;
-  for (let j = n - 200; j < n; j++) { const v = c[j]; if (!(v > 0) || !Number.isFinite(v)) return none; s += v; }
-  const sma = s / 200, p = px > 0 && Number.isFinite(px) ? px : c[n - 1];
+  for (let j = n - k; j < n; j++) { const v = c[j]; if (!(v > 0) || !Number.isFinite(v)) return none; s += v; }
+  const sma = s / k, p = px > 0 && Number.isFinite(px) ? px : c[n - 1];
   return { above: p > sma, pct: p / sma - 1, sma };
 }
 // ── ICHIMOKU CLOUD (close-based) — the 📋 Strategy card's optional "200-day + cloud" buy check (owner 2026-12-14,
@@ -25837,7 +25897,7 @@ function _cloudOf(c, px) {
 function _trend200(d) {
   const S = _oppSeries(d);
   if (!S) return { above: null, pct: null, sma: null };
-  return _trend200Of(S.c, d && d.price > 0 ? d.price : S.c[S.n - 1]);
+  return _trend200Of(S.c, d && d.price > 0 ? d.price : S.c[S.n - 1], S.n < 200 && typeof _repBetween === 'function' ? _repBetween(S.ts[0], S.ts[S.n - 1]) : 0);
 }
 // The cloud reading of one stock (live or backtest clone) — same series and price rule as _trend200.
 function _cloud(d) {
@@ -25959,7 +26019,7 @@ function _oppFactors(h) {
     for (let j = n - 1; j >= 0 && _btMs(ts[j]) > yrAgo; j--) if (c[j] > hi) hi = c[j];
     if (px > 0 && hi > 0) f.drawdown52 = Math.max(0, 1 - px / hi);
     f.mom12_1 = _mom12_1(ts, tr);
-    const t2 = _trend200Of(c, px);   // the same reading as _trend200(h) (same series, same price)
+    const t2 = _trend200Of(c, px, n < 200 && typeof _repBetween === 'function' ? _repBetween(ts[0], ts[n - 1]) : 0);   // the same reading as _trend200(h) (same series, same price)
     f.above200 = t2.above == null ? null : (t2.above ? 1 : 0);
     const cl = _cloudOf(c, px);      // the same reading as _cloud(h)
     f.aboveCloud = cl.above == null ? null : (cl.above ? 1 : 0);

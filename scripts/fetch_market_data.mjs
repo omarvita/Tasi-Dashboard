@@ -9,6 +9,7 @@
 //   quotes: { "1010.SR": { p, c, pe, eps, pb, mc, v, av, h52, l52, dy } },
 //   closes: { "1010.SR": { c: [..], t: [..] } },          // daily, ACCUMULATED: Yahoo's 5y window merged by trading
 //                                                         // day with the previous snapshot (scripts/lib/closes_merge.mjs)
+//   repDays: ['2023-01-03', …],                          // days on which Yahoo repeats old prices (closes_merge.mjs repeatedDays)
 //   tasi:   { price, change, closes, timestamps, ytdReturn },
 //   events: { fetched, data: { "1010.SR": { d: [[exDateSec, amt], ..], s: [[sec, num, den], ..] } }, stats }
 //   gold:   { sarGram, usdOz, change, sym, ts, closes: [usdOz..], timestamps: [sec..], histSym }  // daily since ~2000
@@ -30,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { readPrevSnapshot, writeDataJSON } from './lib/data_crypto.mjs';
 import { updateGoldLong, formatGoldLong, parseCpiCsv, parseImfGold, CPI_URL, CB_URL } from './lib/gold_long.mjs';
 import { capChanges, shareLag, yahooCheck } from './lib/cap_change.mjs';
-import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv } from './lib/closes_merge.mjs';
+import { mergeClosesMap, mergeExternalSeries, describeMerge, fillClosesFromOhlcv, repeatedDays } from './lib/closes_merge.mjs';
 import { guardQuoteDy, collectDivPay } from './lib/dividends.mjs';
 import { discover, newCandidates, parseTradingView, parseStockAnalysisList, formatUniverse, universeTickers, tvScanBody, TV_SCAN_URL, SA_LIST_URL, checkSectors } from './lib/universe.mjs';
 import { repairTasi, tasiExactBody, TASI_FRAMES } from './lib/tasi_exact.mjs';
@@ -1085,6 +1086,11 @@ try {
   console.log(`Check against Yahoo: ${chk.days} closes of ${chk.n} stocks · corrected in the last 30 days: ${chk.log.map(x => `${x[1]} ${x[2]} (×${x[3]})`).join(', ') || 'none'} · share count put right after bonus shares: ${Object.entries(r.fix).map(([k, f]) => `${k} ×${f}`).join(', ') || 'none'}`);
 } catch (e) { console.warn(`Check against Yahoo: ${e.message}`); }
 
+// Days on which Yahoo repeats old prices for the whole market: listed for the page, which leaves those closes out (the stored closes stay as they are). Never fatal.
+let repDays = prevSnap?.repDays || null;
+try { repDays = repeatedDays(closes); console.log(`Days with repeated prices: ${repDays.length}${repDays.length ? ` (last ${repDays[repDays.length - 1]})` : ''}`); }
+catch (e) { console.warn(`Days with repeated prices: ${e.message} — previous list carried forward`); }
+
 // Quote dividend-yield guard: Yahoo's trailing yield was stored unchecked (one stock 35.9 % with no dividend in 11 years of
 // events). Null it when > 20 %, or > 3× the yield of the last 13 months of event dividends (min 1 %). Never fatal.
 try {
@@ -1132,7 +1138,7 @@ try {
 
 const snapshot = { generated: Date.now(), generatedISO: new Date().toISOString(), quotes, closes, tasi, seen, delisted, gdp, external, gold, fx: { USDSAR: 3.75 },
                    ...(events ? { events } : {}), ...(crypto ? { crypto } : {}), ...(dollar ? { dollar } : {}), ...(gdpQ ? { gdpQ } : {}), ...(gdpF ? { gdpF } : {}), ...(divPay ? { divPay } : {}),
-                   ...(rates ? { rates } : {}), ...(capChg && Object.keys(capChg).length ? { capChg } : {}), ...(shc ? { shc } : {}), ...(chk ? { chk } : {}) };
+                   ...(rates ? { rates } : {}), ...(capChg && Object.keys(capChg).length ? { capChg } : {}), ...(shc ? { shc } : {}), ...(chk ? { chk } : {}), ...(repDays?.length ? { repDays } : {}) };
 mkdirSync(join(ROOT, 'data'), { recursive: true });
 // Plain JSON exactly as before unless DATA_ENCRYPT=1 and DATA_KEY are both set (scripts/lib/data_crypto.mjs)
 const wr = writeDataJSON(join(ROOT, 'data', 'market_snapshot.json'), snapshot);
