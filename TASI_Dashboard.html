@@ -22,7 +22,7 @@
 // Auto-version check: forces a fresh load when a new version is deployed,
 // bypassing aggressive mobile browser caching.
 (function(){
-  var V='20261231b'; // bump this string on every deploy that matters
+  var V='20261231c'; // bump this string on every deploy that matters
   window._APP_V=V;
   try{
     var u=new URL(location.href);
@@ -834,7 +834,7 @@ body.light :is(.tab.active,.ptab[aria-selected="true"]){background:var(--bg3)}
 <header class="topbar">
   <div class="logo">
     <div class="logo-icon">TA</div>
-    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261231b · Live record: a rights issue now counts as no gain and no loss, like in the backtest · v20261231a · Rights issues: a stock gets a note instead of a score while its new number of shares is not in the data yet · v20261229e · The phone's back button closes the open window first and leaves the app only when nothing is open</div></div>
+    <div><div class="logo-text">TASI STOCK SCREENER</div><div class="logo-sub" id="logo-sub">130+ Stocks · Watchlist · Portfolio · Compare · Arabic</div><div style="font-size:10px;color:var(--tx2);margin-top:2px;font-family:var(--mono)" id="ver-label" onclick="this.classList.toggle('expanded')" title="Tap to expand changelog">v20261231c · Old prices are adjusted for rights issues too, everything is checked against Yahoo at every update, and your average price on the charts moves with your purchases and sales · v20261231b · Live record: a rights issue now counts as no gain and no loss, like in the backtest · v20261231a · Rights issues: a stock gets a note instead of a score while its new number of shares is not in the data yet</div></div>
   </div>
   <div class="tr" style="flex-wrap:wrap;gap:5px">
     <span class="lu" id="lu">Not loaded</span>
@@ -3035,7 +3035,7 @@ function _portV3ClosedPositions() {
 function _pv3MonthMarks(a) {
   if (a.type === 'tasi' && a.ticker && typeof allData !== 'undefined') {
     const sd = allData.find(s => s.ticker === a.ticker);
-    return sd ? _pv3MonthEndCloses(a, sd.closes, sd.timestamps, typeof _pv3SplitsFor === 'function' ? _pv3SplitsFor(a) : null) : null;
+    return sd ? _pv3MonthEndCloses(a, typeof _asTraded === 'function' ? _asTraded(sd, sd.closes) : sd.closes, sd.timestamps, typeof _pv3SplitsFor === 'function' ? _pv3SplitsFor(a) : null) : null;
   }
   if (a.type === 'yahoo' && a.ticker && typeof _snapshotData !== 'undefined') {
     const ex = _snapshotData?.external?.[a.ticker];   // ETF daily history in its own currency
@@ -7340,10 +7340,10 @@ function _pv3DetailBtns(a, id, exp) {
 function _pv3DetailBtnPaint(price) { document.querySelectorAll('.pv3-dv').forEach(b => { const on = b.dataset.v === (price ? 'price' : 'value'); b.style.background = on ? 'var(--adm)' : 'var(--bg3)'; b.style.color = on ? 'var(--acc)' : 'var(--tx3)'; b.style.borderColor = on ? 'var(--acc)' : 'var(--b2)'; }); document.querySelectorAll('.ms-hint').forEach(e => { e.style.display = price ? '' : 'none'; }); }
 function _pv3PriceChartCfg(a, S, th, big) {
   const first = Date.parse(String((a.history || []).map(h => h.d || '9').sort()[0]).slice(0, 10)) / 1000, sec = i => S.ts[i] > 1e11 ? S.ts[i] / 1000 : S.ts[i]; let i0 = 0; while (i0 < S.ts.length - 40 && sec(i0) < first - 40 * 86400) i0++;
-  const c = S.c.slice(i0), M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], labels = c.map((_, i) => { const t = new Date(sec(i + i0) * 1000); return t.getDate() + ' ' + M[t.getMonth()] + ' ' + String(t.getFullYear()).slice(-2); }), ccy = a.ccy || 'SAR', avg = a.holding?.qty > 0 ? a.holding.avg : null, f = v => v.toLocaleString('en-US', { minimumFractionDigits: v < 1000 ? 2 : 0, maximumFractionDigits: v < 1000 ? 2 : 0 });
-  const sets = [{ label: 'Price', data: c, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.15, pointRadius: 0, borderWidth: 2 }, ...(avg > 0 ? [{ label: 'Your average ' + f(avg), data: c.map(() => avg), borderColor: th.amber, pointRadius: 0, borderWidth: 1.5, borderDash: [4, 3] }] : []), ..._tradeSets(_tradeMarks(a.history, S.ts), c, i0)];
+  const c = S.c.slice(i0), M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], labels = c.map((_, i) => { const t = new Date(sec(i + i0) * 1000); return t.getDate() + ' ' + M[t.getMonth()] + ' ' + String(t.getFullYear()).slice(-2); }), ccy = a.ccy || 'SAR', avg = a.holding?.qty > 0 ? a.holding.avg : null, line = _pv3AvgLine([a], S.ts, S.c).slice(i0), f = v => v.toLocaleString('en-US', { minimumFractionDigits: v < 1000 ? 2 : 0, maximumFractionDigits: v < 1000 ? 2 : 0 });
+  const sets = [{ label: 'Price', data: c, borderColor: th.blue, backgroundColor: 'rgba(91,155,213,0.14)', fill: true, tension: 0.15, pointRadius: 0, borderWidth: 2 }, ...(line.some(v => v > 0) ? [{ label: 'Your average' + (avg > 0 ? ' ' + f(avg) : ''), data: line, stepped: true, borderColor: th.amber, pointRadius: 0, borderWidth: 1.5, borderDash: [4, 3] }] : []), ..._tradeSets(_tradeMarks(a.history, S.ts), c, i0)];
   return { type: 'line', plugins: [_msPlugin()], _ms: { c, ts: S.ts.slice(i0), tr: S.tr ? S.tr.slice(i0) : null, ccy }, data: { labels, datasets: sets }, options: { layout: { padding: { right: 12 } }, responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { display: true, labels: { color: th.tick, font: { size: _cf(9) }, boxWidth: 10 } }, tooltip: { callbacks: { label: x => x.dataset._by ? (x.dataset._by[x.dataIndex] || []).map(_tradeTxt) : /^Your/.test(x.dataset.label) ? x.dataset.label : 'Price: ' + f(x.parsed.y) + ' ' + ccy } } },
+    plugins: { legend: { display: true, labels: { color: th.tick, font: { size: _cf(9) }, boxWidth: 10 } }, tooltip: { callbacks: { label: x => x.dataset._by ? (x.dataset._by[x.dataIndex] || []).map(_tradeTxt) : /^Your/.test(x.dataset.label) ? 'Your average then: ' + f(x.parsed.y) + ' ' + ccy : 'Price: ' + f(x.parsed.y) + ' ' + ccy } } },
     scales: { x: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, maxTicksLimit: big && window.innerWidth >= 640 ? 10 : 4, maxRotation: 0 }, grid: { display: false } }, y: { ticks: { color: th.tick, font: { size: _cf(big ? 10 : 8) }, maxTicksLimit: big ? 9 : 5 }, grid: { color: th.grid } } } } };
 }
 function _portV3DrawDetailChart(id) {
@@ -7812,8 +7812,8 @@ function _pv3VsRule() {
   const st = _paperStats(P, id); if (!st) return null;
   const days = P.tracks[id].nav.map(x => x[0]), assets = Object.entries(portfolioV3.assets).filter(([, a]) => a && a.type === 'tasi' && a.ticker && !(cfg.mainOnly && /^9\d{3}\.SR$/i.test(a.ticker)));
   const memo = new Map();
-  const info = a => { let m = memo.get(a); if (!m) { const d = allData.find(x => x.ticker === a.ticker), cl = d ? _btCleanFor(d) : null, sp = _pv3SplitsFor(a), list = [];
-    if (cl) for (let i = 0; i < cl.ts.length; i++) if (cl.c[i] > 0) { const t = cl.ts[i] < 1e12 ? cl.ts[i] * 1000 : cl.ts[i]; list.push([new Date(t + 3 * 36e5).toISOString().slice(0, 10), cl.c[i]]); }
+  const info = a => { let m = memo.get(a); if (!m) { const d = allData.find(x => x.ticker === a.ticker), cl = d ? _btCleanFor(d) : null, sp = _pv3SplitsFor(a), list = [], cc = cl ? _asTraded(d, cl.c) : [];
+    if (cl) for (let i = 0; i < cl.ts.length; i++) if (cc[i] > 0) { const t = cl.ts[i] < 1e12 ? cl.ts[i] * 1000 : cl.ts[i]; list.push([new Date(t + 3 * 36e5).toISOString().slice(0, 10), cc[i]]); }
     const next = iso => new Date(Date.parse(iso) + 864e5).toISOString().slice(0, 10);
     m = { px: iso => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k][0] <= iso) lo = k + 1; else hi = k; } return lo ? list[lo - 1][1] * _pv3SplitFactor(sp, next(iso)) : null; },
       divs: _pv3DivEvents(a.ticker).map(e => { const iso = new Date(Number(e[0]) < 1e12 ? Number(e[0]) * 1000 : Number(e[0])).toISOString().slice(0, 10); return [iso, Number(e[1]) * _pv3SplitFactor(sp, iso)]; }) }; memo.set(a, m); } return m; };
@@ -11112,7 +11112,7 @@ function _tradeBubbles(marks) {
 // All holdings of one ticker: their rows and today's average (one holding per ticker is normal).
 function _myTradesOf(tk) {
   const A = Object.values((typeof portfolioV3 !== 'undefined' && portfolioV3 && portfolioV3.assets) || {}).filter(a => a && a.ticker === tk && a.type === 'tasi'), q = A.reduce((s, a) => s + (a.holding?.qty || 0), 0);
-  return { rows: A.flatMap(a => a.history || []), avg: q > 0 ? A.reduce((s, a) => s + (a.holding?.qty || 0) * (a.holding?.avg || 0), 0) / q : null };
+  return { assets: A, rows: A.flatMap(a => a.history || []), avg: q > 0 ? A.reduce((s, a) => s + (a.holding?.qty || 0) * (a.holding?.avg || 0), 0) / q : null };
 }
 // Chart.js datasets for the marks: y = the drawn line on that day; c = the line's values (already cut to the window), i0 = its first day
 function _tradeSets(marks, c, i0) {   // sizes compare all trades of the holding, also when the window shows only some of them
@@ -11121,6 +11121,20 @@ function _tradeSets(marks, c, i0) {   // sizes compare all trades of the holding
 }
 // Daily prices of a holding in its own currency → { c, ts } | null: Saudi stocks (repaired closes), gold in SAR a gram, ETFs / crypto of the data job,
 // else the prices of its own entries (funds).
+// YOUR AVERAGE COST OVER TIME (owner 2026-12-31): for every day of a price series what one unit you held had cost you on average, from the ledger rows
+// (_pv3Rebuild writes units and cost after each row): a purchase moves it, a sale does not (the rest keeps its average), nothing held = null. assets = the
+// holdings of ONE price series. On the basis of the line shown: before bonus shares / a rights issue it is restated like the prices. → [avg | null] per point.
+function _pv3AvgLine(assets, ts, shown) {
+  const n = (ts || []).length, D = i => Math.floor(((ts[i] > 1e11 ? ts[i] / 1000 : ts[i]) + 10800) / 86400), Q = new Array(n).fill(0), C = new Array(n).fill(0);
+  for (const a of assets || []) {
+    const H = (a.history || []).filter(h => h && h.d && h.qty != null && h.cost != null), h0 = a.holding || {}; let k = null;
+    if (a.type === 'tasi' && Array.isArray(shown)) { const d = (typeof allData !== 'undefined' ? allData : []).find(x => x && x.ticker === a.ticker), L = d ? _btCleanFor(d) : null;
+      if (L && L.c.length === n) { const T0 = _asTraded(d, L.c), sp = _pv3SplitsFor(a); k = i => { const t = T0[i] * _pv3SplitFactor(sp, new Date((D(i) + 1) * 864e5).toISOString().slice(0, 10)); return t > 0 && shown[i] > 0 ? shown[i] / t : 1; }; } }
+    let j = 0, q = H.length ? 0 : h0.qty || 0, c = H.length ? 0 : (h0.qty || 0) * (h0.avg || 0);
+    for (let i = 0; i < n; i++) { while (j < H.length && Math.floor(Date.parse(String(H[j].d).slice(0, 10)) / 864e5) <= D(i)) { q = +H[j].qty || 0; c = +H[j].cost || 0; j++; } if (q > 1e-9) { Q[i] += q / (k ? k(i) : 1); C[i] += c; } }
+  }
+  return Q.map((q, i) => q > 1e-9 && C[i] > 0 ? C[i] / q : null);
+}
 function _pv3PriceSeries(a) {
   const sn = (typeof _snapshotData !== 'undefined' && _snapshotData) || {}; if (!a) return null;
   if (a.type === 'tasi') { const d = allData.find(x => x.ticker === a.ticker); if (!d) return null; let D = null; try { D = _displaySeries(d); } catch (e) {} const o = D || { c: d.closes || [], ts: d.timestamps || [] }; return o.c && o.c.length > 5 && o.c.length === (o.ts || []).length ? { c: o.c, ts: o.ts, tr: o.tr && o.tr.length === o.c.length ? o.tr : null } : null; }
@@ -11926,7 +11940,6 @@ function _liveRankChip(d, small) {
 function _trendChip(d) {
   let t = null; try { t = _trend200(d); } catch (e) { t = null; }
   if (!t || t.above == null) return '';
-  if (typeof _capPending === 'function' && _capPending(d)) return '';   // the average still holds prices from before the reset
   const col = t.above ? 'var(--green)' : 'var(--amb)';
   const txt = t.above ? `📈 ${_stratPct(t.pct)} vs 200-day avg · uptrend` : `📉 ${_stratPct(t.pct)} vs 200-day avg · wait for the uptrend`;
   return `<span class="trend-chip" style="display:inline-block;font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 7px;border-radius:3px;border:1px solid ${col};color:${col};cursor:help;white-space:normal;line-height:1.35" ${T('trend200')}>${txt}</span>`;
@@ -20511,7 +20524,7 @@ function drawChart(d){
       // your own purchases and sales on the line, and your average while you hold it (price view; owner 2026-12-28)
       if(chartShowMine){ const my=_myTradesOf(d.ticker);
         if(my.rows.length){ datasets.push(..._tradeSets(_tradeMarks(my.rows,_fullTs),closes,_i0));
-          const lo=Math.min(...closes.filter(v=>v>0)), hi=Math.max(...closes); if(!_trOn&&my.avg>lo*0.7&&my.avg<hi*1.4) datasets.push({label:`Your average ${my.avg.toFixed(2)}`,data:closes.map(()=>my.avg),borderColor:_inkLine(),backgroundColor:'transparent',pointRadius:0,borderWidth:1.2,borderDash:[2,3]}); } }
+          const lo=Math.min(...closes.filter(v=>v>0)), hi=Math.max(...closes); const _al=_trOn||!_ds?[]:_pv3AvgLine(my.assets,_fullTs,_ds.c).slice(_i0,_i0+closes.length).map(v=>v>lo*0.7&&v<hi*1.4?v:null); if(_al.some(v=>v>0)) datasets.push({label:'Your average'+(my.avg>0?' '+my.avg.toFixed(2):''),data:_al,stepped:true,borderColor:_inkLine(),backgroundColor:'transparent',pointRadius:0,borderWidth:1.2,borderDash:[2,3]}); } }
       const fontOpts={size:_cf(8),family:_cff()};
       const tooltipStyle={backgroundColor:"rgba(24,28,34,0.97)",borderColor:"#2d3440",borderWidth:1,titleColor:"#e8eaed",bodyColor:"#8a9ab5",titleFont:{family:_cff(),size:10},bodyFont:{family:_cff(),size:10},callbacks:{title:items=>`Date: ${items[0].label}`,label:item=>`${item.dataset.label}: ${item.raw!=null?item.raw.toFixed(2)+" SAR":"—"}`}};
       const nReal=labels.length;
@@ -20730,6 +20743,14 @@ function _applyUniverse(u) {
     try { scheduleRender(); } catch (e) {}
   }
   return added;
+}
+// Settings → Data status: the comparison with Yahoo at every server update (snapshot `chk`, scripts/lib/cap_change.mjs).
+function _yahooCheckHTML() {
+  const k = typeof _snapshotData !== 'undefined' && _snapshotData && _snapshotData.chk; if (!k || !(k.at > 0)) return '';
+  const nm = t => escapeHTML(String(t).replace('.SR', '')), late = Date.now() - k.at > 5 * 864e5, L = (k.log || []).slice(-6).reverse(), cap = Object.keys(_capChg || {}), sh = Object.keys(k.sh || {});
+  return `<div style="margin-top:4px" id="yahoo-check">🔎 <b>Check against Yahoo:</b> at every update all prices of the last 5 years are compared again and Yahoo's newer value is used. Last: ${escapeHTML(new Date(k.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}, ${(+k.n || 0)} stocks, ${(+k.days || 0).toLocaleString('en-US')} prices.` +
+    `${late ? ' <span style="color:var(--amb)">⚠ No check for more than 5 days.</span>' : ''} ${L.length ? `Corrected in the last 30 days: ${L.map(x => `${nm(x[1])} (${+x[2]} days)`).join(', ')}.` : 'Nothing had to be corrected in the last 30 days.'}` +
+    `${sh.length ? ` Number of shares put right after bonus shares: ${sh.map(nm).join(', ')}.` : ''}${cap.length ? ` Rights issue or capital change: ${cap.map(nm).join(', ')}.` : ''}</div>`;
 }
 // Settings → Data status line for the stock list.
 function _universeStatusHTML() {
@@ -21204,7 +21225,7 @@ function _stmtAutoStatusRender() {
   const when = _stmtSnapGenerated ? new Date(_stmtSnapGenerated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : null;
   el.innerHTML = `📅 <b>Automatic:</b> the server updates financial statements once a week, on Sunday (Yahoo, with missing quarters filled from StockAnalysis after checking both agree)${when ? ` · last update ${escapeHTML(when)}` : ''}.` +
     (lq ? ` <b>${have}</b> of ${st.length} stocks have the newest report they had to publish by now; for the rest no free source has it yet.` : '') +
-    ` Press 📊 only if you need a stock sooner.` + _universeStatusHTML() + _dcStatusHTML();
+    ` Press 📊 only if you need a stock sooner.` + _yahooCheckHTML() + _universeStatusHTML() + _dcStatusHTML();
 }
 
 // Proxied quotes travel through third-party CORS proxies that could rewrite bodies.
@@ -25255,6 +25276,23 @@ function _btTRSeries(closes, timestamps, divs, steps) {
 // Cleaned closes + total-return series for a LIVE stock, memoized per closes array (the Radar and
 // the own-history valuation use these, so a Yahoo glitch cannot fake a crash or a bargain).
 const _btCleanMemo = new WeakMap();
+// ONE PRICE BASIS (owner 2026-12-31; rule and test: scripts/lab/one_basis_prereg.md): the steps left by _btCleanCloses that are beyond ±31 % (rights issue,
+// capital reduction) → every close before them × f, so the 200-day average, the cloud, the chart and price returns compare like with like. known = the server's
+// exact factor for the same change ({ f }, snapshot capChg): the real move of the day then stays. Worked out again from the source prices at every load: once
+// Yahoo has rewritten its history the step is gone, so nothing is ever adjusted twice. Same array back when there is nothing to do.
+function _basisSteps(steps) { return (steps || []).filter(s => s.i >= 20 && s.f > 0 && (s.f < 1 / 1.31 || s.f > 1.31)); }
+function _oneBasis(c, steps, known) {
+  const st = _basisSteps(steps); if (!st.length) return c;
+  const o = c.slice(); for (const s of st) { const f = known && known.f > 0 && Math.abs(known.f / s.f - 1) < 0.15 ? known.f : s.f; for (let j = 0; j < s.i; j++) o[j] *= f; }
+  return o;
+}
+// The closes as they were traded on the day, for sums with the units of the day (portfolio): days Yahoo has already rewritten for a capital change (capChg)
+// are turned back. Listed splits are turned back by _pv3SplitFactor.
+function _asTraded(d, c) {
+  const K = d && typeof _capChg !== 'undefined' ? _capChg[d.ticker] : null, ts = d && d.timestamps; if (!K || !(K.f > 0) || !Array.isArray(c) || !ts || ts.length !== c.length) return c;
+  let C = null; try { C = _btCleanFor(d); } catch (e) {} const st = _basisSteps(C && C.steps).filter(x => Math.abs(K.f / x.f - 1) < 0.15).pop(), i0 = st ? st.i : 0, end = Date.parse(K.d + 'T00:00:00Z');
+  return c.map((v, i) => i >= i0 && _btMs(ts[i]) + 3 * 36e5 < end ? v / K.f : v);
+}
 function _btCleanFor(d) {
   const c = d && d.closes;
   if (!Array.isArray(c) || !Array.isArray(d.timestamps) || d.timestamps.length !== c.length) return null;
@@ -25264,7 +25302,7 @@ function _btCleanFor(d) {
   const splits = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
   const cl = _btCleanCloses(c, d.timestamps, splits, d.isNomu);
   const dv = _btFixSplitDivs(typeof _divsFor === 'function' ? _divsFor(d.ticker) : [], splits, cl.c, d.timestamps);
-  const res = { ver, ts: d.timestamps, c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), divs: dv.divs, tr: _btTRSeries(cl.c, d.timestamps, dv.divs, cl.steps) };
+  const res = { ver, ts: d.timestamps, c: cl.c, px: _oneBasis(cl.c, cl.steps, typeof _capChg !== 'undefined' ? _capChg[d.ticker] : null), steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), divs: dv.divs, tr: _btTRSeries(cl.c, d.timestamps, dv.divs, cl.steps) };
   _btCleanMemo.set(c, res);
   return res;
 }
@@ -25306,15 +25344,16 @@ function _displaySeries(d) {
       const sp = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker]) ? _corpEv[d.ticker].s : null;
       const cl = _btCleanCloses(raw, ts, sp, d.isNomu);
       const dv = _btFixSplitDivs(typeof _divsFor === 'function' ? _divsFor(d.ticker) : [], sp, cl.c, ts);
-      S = { c: cl.c, steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), tr: _btTRSeries(cl.c, ts, dv.divs, cl.steps) };
+      S = { c: cl.c, px: _oneBasis(cl.c, cl.steps, typeof _capChg !== 'undefined' ? _capChg[d.ticker] : null), steps: cl.steps, fixes: cl.fixes.concat(dv.fixes), tr: _btTRSeries(cl.c, ts, dv.divs, cl.steps) };
     } catch (e) { S = null; }
   }
   if (!ok(S)) S = { c: raw, steps: [], fixes: [], tr: _totalReturnCloses(raw, ts, typeof _divsFor === 'function' ? _divsFor(d.ticker) : []).c };
+  const C1 = S.px || S.c;   // on one price basis (rights issues)
   let lastDiff = -1;
-  if (S.c !== raw) for (let i = n - 1; i >= 0; i--) if (S.c[i] !== raw[i]) { lastDiff = i; break; }
+  if (C1 !== raw) for (let i = n - 1; i >= 0; i--) if (C1[i] !== raw[i]) { lastDiff = i; break; }
   let lastFixMs = 0;
   for (const f of S.fixes || []) { const t = Date.parse(String(f.to || f.d || '') + 'T00:00:00Z'); if (t > lastFixMs) lastFixMs = t; }
-  const res = { key, raw, ts, n, c: S.c, tr: S.tr, fixes: (S.fixes || []).slice(), steps: S.steps || [], repaired: lastDiff >= 0, lastDiff, lastFixMs };
+  const res = { key, raw, ts, n, c: C1, tr: S.tr, fixes: (S.fixes || []).slice(), steps: S.steps || [], repaired: lastDiff >= 0, lastDiff, lastFixMs };
   _dispMemo.set(raw, res);
   return res;
 }
@@ -25347,9 +25386,10 @@ function _display52w(d) {
   const yHi = d && d.w52high > 0 ? +d.w52high : null, yLo = d && d.w52low > 0 ? +d.w52low : null;
   const out = { hi: yHi, lo: yLo, src: 'quote', hiAdj: false, loAdj: false, yHi, yLo };
   const S = _displaySeries(d);
-  if (!S || S.lastDiff < 0) return out;
-  const endMs = _btMs(S.ts[S.n - 1]), fromMs = endMs - 365 * _BT_DAY;
-  if (_btMs(S.ts[S.lastDiff]) < fromMs) return out;
+  if (!S) return out;
+  const endMs = _btMs(S.ts[S.n - 1]), fromMs = endMs - 365 * _BT_DAY, sp = (typeof _corpEv !== 'undefined' && _corpEv[d.ticker] && _corpEv[d.ticker].s) || [];
+  const lateY = sp.some(x => _btMs(Number(x[0])) >= fromMs);   // bonus shares / split this year: Yahoo restates its own high / low later than the prices
+  if (!lateY && (S.lastDiff < 0 || _btMs(S.ts[S.lastDiff]) < fromMs)) return out;
   let hi = -Infinity, lo = Infinity;
   for (let i = S.n - 1; i >= 0 && _btMs(S.ts[i]) >= fromMs; i--) { const v = S.c[i]; if (v > 0) { if (v > hi) hi = v; if (v < lo) lo = v; } }
   const p = d.price > 0 ? +d.price : null;
@@ -25364,7 +25404,7 @@ function _display52w(d) {
 function _w52RepairTip(w, side) {
   const y = side === 'lo' ? w && w.yLo : w && w.yHi;
   const yTxt = y ? ` Yahoo's own figure, ${(+y).toFixed(2)} SAR, rests on that broken data.` : '';
-  return `Adjusted: ${side === 'lo' ? 'lowest' : 'highest'} daily CLOSE of the last 365 days (today's price included) on the repaired price series — Yahoo's raw closes in this window contain a bad tick or a split it had not applied.${yTxt}`;
+  return `Adjusted: ${side === 'lo' ? 'lowest' : 'highest'} daily CLOSE of the last 365 days (today's price included) on the repaired price series — Yahoo's raw closes in this window contain a bad tick, a split it had not applied or a rights issue, or its figure is still from before a bonus issue.${yTxt}`;
 }
 // RSI / SMA-20 / SMA-50 / 1-month momentum for the chart tab's read-outs: the Technical score's own
 // inputs (d.rsi …, from the raw total-return series via _techFor — scores unchanged) unless a repair or
@@ -25411,7 +25451,7 @@ function _priceRepairSummary(d) {
   // −15 % / +18 %) are a SPIKE — most likely a bad tick that did not come back within the cleaner's 5 %
   // (it stays in the price line; wording only, the cleaner's numbers are unchanged).
   const pc = f => `${f.f >= 1 ? '+' : '−'}${Math.abs((f.f - 1) * 100).toFixed(0)}%`;
-  const solo = [], spikes = [];
+  const solo = [], spikes = [], moved = new Set(_basisSteps(S.steps).map(x => new Date(_btMs(S.ts[x.i])).toISOString().slice(0, 10)));   // moved: earlier prices put on the new basis
   for (let k = 0; k < jumps.length; k++) {
     const a = jumps[k], b = jumps[k + 1];
     const gap = b ? Date.parse(b.d + 'T00:00:00Z') - Date.parse(a.d + 'T00:00:00Z') : Infinity;
@@ -25419,11 +25459,14 @@ function _priceRepairSummary(d) {
     else solo.push(a);
   }
   if (solo.length) {
-    parts.push(`${solo.length} corporate-action jump${solo.length > 1 ? 's' : ''} counted as 0% in total return`);
-    for (const f of solo) items.push(`${f.d}: price ${pc(f)} in one session — beyond the daily price limit, so a rights issue / capital change, not a market move. Kept in the price line; counted as a 0% return in total-return figures.`);
+    const mv = solo.filter(f => moved.has(f.d)), rest = solo.filter(f => !moved.has(f.d));
+    if (mv.length) parts.push(`${mv.length} rights issue / capital change${mv.length > 1 ? 's' : ''}: earlier prices adjusted`);
+    if (rest.length) parts.push(`${rest.length} corporate-action jump${rest.length > 1 ? 's' : ''} counted as 0% in total return`);
+    for (const f of mv) items.push(`${f.d}: price ${pc(f)} in one session — beyond the daily price limit, so a rights issue / capital change, not a market move. Every earlier price was put on the new basis here, because Yahoo has not done it (yet); as soon as Yahoo does, its own prices are used.`);
+    for (const f of rest) items.push(`${f.d}: price ${pc(f)} in one session — beyond the daily price limit, so a rights issue / capital change, not a market move. Kept in the price line; counted as a 0% return in total-return figures.`);
   }
   if (spikes.length) {
-    parts.push(`${spikes.length} suspect spike${spikes.length > 1 ? 's' : ''} left in the price line (0% in total return)`);
+    parts.push(`${spikes.length} suspect spike${spikes.length > 1 ? 's' : ''} ${spikes.every(([a, b]) => moved.has(a.d) && moved.has(b.d)) ? 'levelled out' : 'left in the price line'} (0% in total return)`);
     for (const [a, b] of spikes) items.push(`${a.d} → ${b.d}: price ${pc(a)}, then ${pc(b)} — a jump beyond the daily price limit and its near-reversal: most likely a bad Yahoo tick that did not come back within 5% of the earlier price, so it was not replaced. It still shows in the price line (and can set the 52-week high/low); total-return figures count it as 0%.`);
   }
   if (dsp.length) {
@@ -25581,7 +25624,7 @@ function _btStockAt(d, tMs, ctx) {
   }
   const h = {
     ticker: d.ticker, name: d.name, sector: d.sector, isReit: d.isReit, isNomu: d.isNomu,
-    price, change: null, closes, timestamps, betaCloses, priceLoaded: true, noHardcodedData: false, livepeLoaded: false,
+    price, change: null, closes, timestamps, capSteps: (ctx.steps || []).filter(x => x.i <= i), betaCloses, priceLoaded: true, noHardcodedData: false, livepeLoaded: false,
     mktCap, sharesOutstanding: shares, rawTwelveData: stm,
     pe: null, pb: null, roe: null, npm: null, de: null, dy: null, fcf: null, cr: null, rg: null, eg: null,
     rev: null, ni: null, assets: null, eps: null, ttmRev: null, ttmNI: null, beta: null,
@@ -25738,10 +25781,10 @@ function _mom12_1(ts, tr) {
 function _oppSeries(h) {
   if (!h) return null;
   const live = !h._bt ? _btCleanFor(h) : null;
-  const c = live ? live.c : h.closes, ts = h.timestamps, n = Array.isArray(c) ? c.length : 0;
+  const c = live ? live.px || live.c : typeof _oneBasis === 'function' ? _oneBasis(h.closes, h.capSteps) : h.closes, ts = h.timestamps, n = Array.isArray(c) ? c.length : 0;   // one price basis
   if (n < 2 || !Array.isArray(ts) || ts.length !== n) return null;
   let tr = live ? live.tr : (Array.isArray(h.trCloses) && h.trCloses.length === n ? h.trCloses : null);
-  if (!tr) tr = _totalReturnCloses(c, ts, []).c;
+  if (!tr) tr = _totalReturnCloses(live ? live.c : h.closes, ts, []).c;
   return { live, c, ts, tr, n };
 }
 // Raw 12-1 momentum of one stock object (live or clone) — exactly _oppFactors(h).mom12_1.

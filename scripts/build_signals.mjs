@@ -193,7 +193,7 @@ function extractInPage() {
   }
   const tc = snap && snap.tasi && snap.tasi.price > 0 ? snap.tasi.price
     : (typeof tasiIndex !== 'undefined' && tasiIndex.closes && tasiIndex.closes.length ? tasiIndex.closes[tasiIndex.closes.length - 1] : null);
-  const paper = { date: pDate, px, events: ev, tasi: tc, closes: pcl, basis, generated: snap && snap.generated || null, maxDate: snap && snap.generated ? riy(snap.generated) : null };
+  const paper = { date: pDate, px, events: ev, tasi: tc, closes: pcl, basis, cap: (snap && snap.capChg) || {}, generated: snap && snap.generated || null, maxDate: snap && snap.generated ? riy(snap.generated) : null };
   return {
     pass1, pass2, stale, stocks, assets, dial, zoneProbe, paper,
     // (WEIGHT_KEYS here is the PAGE's constant — this function is serialised and run in the page)
@@ -383,7 +383,7 @@ function buildPaper(x, out) {
   // the monthly rebalance waits for the first post-close build (the backtest trades at closes).
   const intraday = isIntradayBuild(P.date, P.generated);
   if (intraday) log(`  paper: intraday snapshot (generated ${new Date(P.generated).toISOString()}, prices of ${P.date}) — no rebalance on this build`);
-  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, basis: P.basis || {}, intraday, weights: out.weights,
+  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, basis: P.basis || {}, cap: P.cap || {}, intraday, weights: out.weights,
     expect: prev && prev.expect && PAPER_TRACK_IDS.every(id => prev.expect[id]) ? null : readExpect() };
   if (process.env.PAPER_DUMP) writeFileSync(resolve(process.env.PAPER_DUMP), JSON.stringify(today));   // local tests: the step's input
   const { state, log: plog, changed } = stepWithLog(prev, today);

@@ -27,7 +27,7 @@ for (const re of [/^let _corpEv = \{\};/m, /^let _corpEvLive = \{\};/m, /^let _c
                   /^const _BT_DAY = [^\n]+;$/m, /^const _BT_MAX_GAP_MS = [^\n]+;$/m, /^const _btCleanMemo = new WeakMap\(\);$/m, /^const _dispMemo = new WeakMap\(\);$/m]) {
   const m = html.match(re); if (!m) throw new Error(String(re)); vm.runInContext(m[0], ctx);
 }
-for (const fn of ['escapeHTML', '_btMs', '_btIdxAt', '_btCleanCloses', '_btFixSplitDivs', '_btTRSeries', '_btCleanFor', '_totalReturnCloses', '_mergeDivLists', '_divsFor',
+for (const fn of ['escapeHTML', '_btMs', '_btIdxAt', '_btCleanCloses', '_btFixSplitDivs', '_btTRSeries', '_basisSteps', '_oneBasis', '_btCleanFor', '_totalReturnCloses', '_mergeDivLists', '_divsFor',
   '_divDataKnown', '_trSeriesFor', '_periodReturns', '_stockReturns', 'computeVolatility', 'scoreTechnicalWithSteps', '_mergeSeriesByDate', '_mergeStockCloses',
   '_displaySeries', '_dispTouches', '_displayVol', '_display52w', '_w52RepairTip', '_displayTech', '_priceRepairSummary', '_priceRepairNoteHTML']) vm.runInContext(extractFunction(fn), ctx);
 vm.runInContext('globalThis.__ev = (tk, v) => { _corpEv[tk] = v; _corpEvVer++; _corpEvSig = "test"; };', ctx);
@@ -163,16 +163,16 @@ const _displaySeries = G('_displaySeries'), _btCleanFor = G('_btCleanFor');
 }
 
 {
-  // CORPORATE-ACTION jump (−31 %, never reversed, no split listed): traded prices kept, total return 0 % across it
+  // CORPORATE-ACTION jump (−31 %, never reversed, no split listed): earlier prices on the new basis (owner 2026-12-31), total return 0 % across it
   const ts = mkTs(), tp = truePath(), J = N - 60;
   const raw = tp.map((v, i) => i < J ? v : +(v * 0.69).toFixed(4));
   G('__ev')('1213.SR', { d: [], s: [] });
   const d = { ticker: '1213.SR', isNomu: false, closes: raw, timestamps: ts, price: raw[N - 1], w52high: 30, w52low: 10, volatility: 90 };
   const S = _displaySeries(d), s = G('_priceRepairSummary')(d);
-  eq([S.c === raw, S.repaired, S.fixes.map(f => f.type)], [true, false, ['action']], 'jump: price line = traded prices');
+  eq([Math.abs(S.c[J - 1] / raw[J] - 1) < 1e-9, S.c[J] === raw[J], Math.abs(S.c[0] / S.c[1] - raw[0] / raw[1]) < 1e-12, S.repaired, S.fixes.map(f => f.type)], [true, true, true, true, ['action']], 'jump: earlier prices put on the new basis, no step left, prices after it untouched');
   eq([Math.abs(S.tr[J] / S.tr[J - 1] - 1) < 1e-12, Math.abs(S.tr[J - 2] / S.tr[J - 1] - tp[J - 2] / tp[J - 1]) < 1e-9], [true, true], 'jump: total-return line has a 0 % step there (no −31 %), other days unchanged');
-  eq([s.price, /1 corporate-action jump counted as 0% in total return/.test(s.short), /Total return adjusted/.test(G('_priceRepairNoteHTML')(d))], [false, true, true], 'jump: note says total return adjusted');
-  eq([G('_display52w')(d).src, G('_displayVol')(d) < G('computeVolatility')(raw)], ['quote', true], 'jump: 52W stays Yahoo\'s (real prices); volatility leaves the step out');
+  eq([s.price, /1 rights issue \/ capital change: earlier prices adjusted/.test(s.short), /Prices adjusted/.test(G('_priceRepairNoteHTML')(d))], [true, true, true], 'jump: note says prices adjusted');
+  eq([G('_display52w')(d).src, G('_displayVol')(d) < G('computeVolatility')(raw)], ['repaired', true], 'jump: 52W from the adjusted prices (Yahoo\'s high is from before it); volatility leaves the step out');
 }
 
 {

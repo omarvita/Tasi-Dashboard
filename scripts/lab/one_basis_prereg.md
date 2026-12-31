@@ -13,3 +13,7 @@ of the day), the no-score rule.
 
 **Pass (standard for correctness fixes):** card Main and card All not lower by more than 1 point a year in either half, paired monthly t > −1, no IC cell lower
 by more than 0.01; Main + cloud reported. If it fails: charts only, the buy gate stays as it is.
+
+## Result (2026-12-31): PASSED
+Card Main 11.0 % (halves 21.8 / 2.1), card All, drawdowns and every IC cell identical to the baseline, on both universes. The rule did act: 25 of 14,454 monthly 200-day readings (four stocks) and 9 cloud readings
+changed, all from below to above; none belonged to a stock the card would have bought at that time. So the test shows no harm; it cannot show a gain.

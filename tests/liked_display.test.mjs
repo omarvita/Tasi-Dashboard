@@ -25,7 +25,7 @@ ctx.m = [{ i: 2, u: 1, price: 1 }, { i: 2, u: 2, price: 1 }, { i: 0, u: 3, price
   eq([/_moTop\(_mo\)/.test(src), /m\.style\.removeProperty\("z-index"\)/.test(src), /class="an-b" onclick="openModalByTicker\(/.test(src), /portv3-asset-modal'\)\.remove\(\);openModalByTicker/.test(src)], [true, true, true, false], 'the holding stays open underneath'); }
 // ── my stocks
 R('portfolioV3 = { assets: { a: { type: "tasi", ticker: "1.SR", holding: { qty: 10, avg: 5 }, history: [1] }, b: { type: "tasi", ticker: "2.SR", holding: { qty: 0 }, history: [2] }, c: { type: "tasi", ticker: "1.SR", holding: { qty: 30, avg: 9 }, history: [3] } } }');
-eq([R('[..._myTickers()]'), R('_myTradesOf("1.SR")'), R('_myTradesOf("2.SR")')], [['1.SR'], { rows: [1, 3], avg: 8 }, { rows: [2], avg: null }], 'held now; two holdings of one stock share one average; sold completely = trades but no average');
+eq([R('[..._myTickers()]'), R('(({ rows, avg }) => ({ rows, avg }))(_myTradesOf("1.SR"))'), R('(({ rows, avg }) => ({ rows, avg }))(_myTradesOf("2.SR"))')], [['1.SR'], { rows: [1, 3], avg: 8 }, { rows: [2], avg: null }], 'held now; two holdings of one stock share one average; sold completely = trades but no average');
 eq(/if\(mineFilterOn\)\{ const my=_myTickers\(\); base=base\.filter\(d=>my\.has\(d\.ticker\)\); \}[^\n]*\n\s*else if\(activeMarket==="TASI"\)/.test(html), true, 'My stocks shows Nomu holdings too');
 // ── P/E against the sector: the same companies and middle value as the score
 vm.runInContext(fn('_sectorMedians'), Object.assign(ctx, {}));

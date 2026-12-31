@@ -97,6 +97,7 @@
 //   closes?: { tk: { c: [closes], t: [sec] } } (recent raw closes — the dividend plausibility guard; a ticker without
 //            a series is credited unchecked, as before),
 //   basis?: { tk: { c: [closes], t: [sec], prev: reference price of the latest session | null } } (last ~40 raw closes of every stock: capital changes),
+//   cap?: { tk: { d, f } } the snapshot's capChg (the source's exact factor of a capital change),
 //   intraday?: true when the prices are from the current trading day before the close (no rebalance, no start),
 //   weights?: { fundamental, technical, buffett, peg, dcf, momentum } (default weights in use),
 //   expect?: { main: {...}, all: {...}, mainCloud: {...} } (backtest lab variants, see above) }
@@ -333,6 +334,13 @@ function priceMap(rows) {
 // Rights issues / capital reductions (see the header). A held stock whose price moved further than trading allows since our last price.
 const CAP = Object.freeze({ min: 1.31, minNomu: 1.45, day: 1.115, dayNomu: 1.31, settle: 5 });
 function capitalChanges(T, today, px, log, id) {
+  // The source has shown its exact factor since (snapshot capChg): put an approximate one right, unless the stock was traded after it
+  for (const x of T.splits) {
+    const p = T.pos[x[1]], K = today.cap && today.cap[x[1]], e = K && K.f > 0 ? x[2] / x[3] * K.f : 1;
+    if (x[6] !== 'cap' || !p || Math.abs(e - 1) < 0.003 || Math.abs(e - 1) > 0.15 || Math.abs(Date.parse(K.d) - Date.parse(x[0])) > 45 * 864e5 || T.trades.some(t => t[1] === x[1] && t[0] >= x[0])) continue;
+    log.push(`${id}: ${x[1]} factor put right with the source's own (${r6(x[3] / x[2])} → ${K.f}): ${x[5]} → ${r6(x[4] / K.f)} shares`);
+    x[3] = r4(x[2] * K.f); x[5] = r6(x[4] / K.f); p.sh = x[5];
+  }
   const nomu = new Set((today.rows || []).filter(r => r.nomu).map(r => r.tk));
   for (const [tk, p] of Object.entries(T.pos)) {
     const b = today.basis && today.basis[tk], v = px.get(tk);

@@ -54,7 +54,7 @@ const FNS = ['_num', '_isQuarterlySeq', '_rowNIc', '_rowEqC', '_rowNonCommonEq',
   'applyDerivedMetrics', 'recomputeAllScores', 'normalizeScoreWeights', 'calcCombined', '_combinedWith', 'dcfUpsideToScore', '_median', '_sectorMedians',
   'getSig', '_dcfProject', 'getWaccRf', 'getWaccErp', '_betaCloses', '_betaVsTasi', 'buildDCF', '_dcfRescore',
   '_btMs', '_btIdxAt', '_btTradable', '_btFilterStmts', '_btHasEarnings', '_btCleanCloses', '_btTRSeries', '_btCleanFor', '_btStockAt', '_btFairValue',
-  '_btPctRanks', '_mom12_1', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_parseScoreWeights',
+  '_btPctRanks', '_mom12_1', '_basisSteps', '_oneBasis', '_oppSeries', '_momRawFor', '_momPctScores', '_momUniverseLive', '_momScheduleRescore', '_momScoreOf', '_parseScoreWeights',
   '_guruIsFin', '_guruPct', '_guruMetrics', '_guruTTM', '_guruShares', '_guruF', '_guruYearAgo', '_guruEV', '_guruShareChange', '_guruShy', '_guruEps', '_guruSUE', '_guruROC',
   '_guruVol12', '_guruRet6', '_guruRS12', '_guruFromHigh', '_guruVC2Parts', '_guruGraham', '_guruCanslim', '_guruFactors'];
 vm.runInContext('var _btLagAddMs = 0;', ctx);

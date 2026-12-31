@@ -19,6 +19,7 @@ Counts up to 2026-12-22 are the reviewer's estimate from docs/dev/HISTORY.md (fu
 | 2026-12-23 | gold7_prereg.md (gold: does the dollar index improve the forecast or the caution sign?) | 30 | none — information line on the dollar |
 | 2026-12-28 | tasi_exact_prereg.md (correctness: real TASI closes from TradingView's averages instead of estimates) | 1 | **adopted** — passed (cards identical, best 25 the same); no rule changed |
 | 2026-12-31 | capital_change_prereg.md (correctness: no score while a rights issue is not in the share count) | 2 | version 1 failed (All −2.5 pts, caught missing days); **version 2 adopted** (cards identical) |
+| 2026-12-31 | one_basis_prereg.md (correctness: earlier prices on the new basis after a rights issue; 200-day average, cloud) | 1 | **adopted**: cards, IC and scores identical; 25 of 14,454 trend readings and 9 cloud readings changed (all from below to above), none for a stock the card would have bought |
 
 **Rules are frozen until 2027-12-22** (owner approved with "do all", 2026-12-22): only correctness fixes (non-inferiority test) until then.
 The live record is the only unseen test. When the freeze ends, a new alpha rule needs a paired t of at least 2.5.
