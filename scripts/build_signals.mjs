@@ -186,9 +186,14 @@ function extractInPage() {
     const sc = snap && snap.closes && snap.closes[tk];
     if (dv.some(x => Number(x[0]) > recentSec) && sc && Array.isArray(sc.c) && Array.isArray(sc.t) && sc.c.length === sc.t.length) pcl[tk] = { c: sc.c.slice(-320), t: sc.t.slice(-320) };
   }
+  const basis = {}, Q = (snap && snap.quotes) || {};   // last closes + reference price of every stock: capital changes in the live record
+  for (const [tk, v] of Object.entries((snap && snap.closes) || {})) {
+    if (!v || !Array.isArray(v.c) || !Array.isArray(v.t) || v.c.length !== v.t.length) continue;
+    const q = Q[tk]; basis[tk] = { c: v.c.slice(-40), t: v.t.slice(-40), prev: q && q.p > 0 && typeof q.c === 'number' && q.c > -99 ? q.p / (1 + q.c / 100) : null };
+  }
   const tc = snap && snap.tasi && snap.tasi.price > 0 ? snap.tasi.price
     : (typeof tasiIndex !== 'undefined' && tasiIndex.closes && tasiIndex.closes.length ? tasiIndex.closes[tasiIndex.closes.length - 1] : null);
-  const paper = { date: pDate, px, events: ev, tasi: tc, closes: pcl, generated: snap && snap.generated || null, maxDate: snap && snap.generated ? riy(snap.generated) : null };
+  const paper = { date: pDate, px, events: ev, tasi: tc, closes: pcl, basis, generated: snap && snap.generated || null, maxDate: snap && snap.generated ? riy(snap.generated) : null };
   return {
     pass1, pass2, stale, stocks, assets, dial, zoneProbe, paper,
     // (WEIGHT_KEYS here is the PAGE's constant — this function is serialised and run in the page)
@@ -378,7 +383,7 @@ function buildPaper(x, out) {
   // the monthly rebalance waits for the first post-close build (the backtest trades at closes).
   const intraday = isIntradayBuild(P.date, P.generated);
   if (intraday) log(`  paper: intraday snapshot (generated ${new Date(P.generated).toISOString()}, prices of ${P.date}) — no rebalance on this build`);
-  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, intraday, weights: out.weights,
+  const today = { date: P.date, rows, events: P.events || {}, tasi: P.tasi, closes: P.closes || {}, basis: P.basis || {}, intraday, weights: out.weights,
     expect: prev && prev.expect && PAPER_TRACK_IDS.every(id => prev.expect[id]) ? null : readExpect() };
   if (process.env.PAPER_DUMP) writeFileSync(resolve(process.env.PAPER_DUMP), JSON.stringify(today));   // local tests: the step's input
   const { state, log: plog, changed } = stepWithLog(prev, today);

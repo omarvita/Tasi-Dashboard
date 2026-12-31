@@ -314,6 +314,30 @@ const todayOf = (date, U, extra) => Object.assign({ date, rows: rankRows(U.map(s
   eq(B2.tracks.main.divs.length, B1.tracks.main.divs.length, 'a sold stock\'s dividend is not credited twice later');
 }
 
+// ════════ rights issues / capital reductions (no listed split) ════════
+{
+  seed = 33;
+  const U = universe(60); U.forEach((s, i) => { s.c = 90 - i * 0.5; s.ab = true; s.nomu = false; s.px = 100; });
+  const sec = d => Date.parse(d + 'T07:00:00Z') / 1000, tk = U[3].tk, D = ['2027-01-05', '2027-01-06', '2027-01-07', '2027-01-10', '2027-01-11', '2027-01-12', '2027-01-13'];
+  const B = (c, prev) => ({ basis: { [tk]: { t: c.map((x, i) => sec(D[i])), c, prev: prev ?? null } } });
+  const go = (S, d, px, o) => { U[3].px = px; return step(S, todayOf(d, U, o)); }, M = S => S.tracks.main, nav = S => M(S).nav[M(S).nav.length - 1][1];
+  U[3].px = 100; const A0 = step(null, todayOf(D[0], U, B([100]))), sh = M(A0).pos[tk].sh, n0 = nav(A0);
+  const A = go(A0, D[1], 44, B([40, 44]));   // the source rewrote yesterday 100 → 40, today really +10 %
+  near(M(A).pos[tk].sh, sh * 2.5, 1e-4, 'rights issue: shares × old / new basis'); near(nav(A), n0 + sh * 10, 0.05, '… only the real move of the day counts (+10 %)'); eq(M(A).splits.map(x => [x[0], x[1], x[2], x[3], x[6]]), [[D[1], tk, 100, 40, 'cap']], '… one row');
+  const A2 = go(go(A, D[1], 42, B([40, 42])), D[2], 42, B([40, 42, 42])); eq(M(A2).splits.length, 1, 'rerun and later days: applied once'); near(nav(A2), n0 + sh * 5, 0.05, '… then normal prices');
+  const R1 = go(A0, D[1], 44, B([100, 44], 40)); near(nav(R1), n0 + sh * 10, 0.05, 'old day not rewritten yet: the exchange\'s reference price gives the factor');
+  const old = go(A0, D[0], 100, B([40])); eq([M(old).splits.length, nav(old)], [0, n0], 'history rewritten overnight, price still the old one: nothing happens yet');
+  let W = go(A0, D[1], 45, B([100, 45], 100)); eq([nav(W), M(W).splits.length, !!M(W).pos[tk].wait], [n0, 0, true], 'no explanation yet: kept at the old price, no loss shown');
+  const back = go(W, D[2], 101, B([100, 100, 101], 100)); eq([M(back).splits.length, 'wait' in M(back).pos[tk]], [0, false], 'a one-day wrong price: normal again, no shares added'); near(nav(back), n0 + sh, 0.05, '… right value');
+  const S2 = go(W, D[2], 23, { ...B([100, 45, 23], 45), events: { [tk]: { d: [], s: [[sec(D[1]), 2, 1]] } } }); eq([M(S2).splits.length, M(S2).splits[0][6]], [1, undefined], 'a listed split arrives later: booked as a split');
+  for (let i = 2; i < 6; i++) W = go(W, D[i], 45, B([100, 45, 45, 45, 45, 45].slice(0, i + 1), 45)); near(nav(W), n0, 0.05, 'never explained: after 5 sessions the jump itself counts as 0 %'); eq(M(W).splits.length, 1, '… once');
+  const late = go(A, D[2], 44, { ...B([40, 44, 44]), events: { [tk]: { d: [], s: [[sec(D[1]), 5, 2]] } } }); eq(M(late).splits.length, 1, 'the source lists it as a split days later: not counted twice');
+  const f = go(A0, D[1], 90, B([100, 90], 100)); near(nav(f), n0 - sh * 10, 0.05, 'a normal fall is a loss'); const c5 = go(A0, D[5], 70, B([100, 92, 85, 78, 74, 70], 74)); near(nav(c5), n0 - sh * 30, 0.05, 'a real slide over days without a build is a loss');
+  const cr = go(A0, D[1], 400, B([400, 400])); near(nav(cr), n0, 0.05, 'capital reduction: fewer shares, same value');
+  const Fe = go(go(A0, D[1], 45, B([100, 45], 100)), '2027-02-01', 45, B([100, 45], 100)); eq(M(Fe).trades.filter(x => x[1] === tk && x[0] === '2027-02-01').length, 0, 'unexplained at a rebalance: not traded');
+  let bad = 0; for (const [k, p] of Object.entries(M(A2).pos)) if (Math.abs(sharesBefore(M(A2), k, '9999-12-31') - p.sh) > 1e-4) bad++; eq([bad, checkState(A2)], [0, []], 'positions = trade log + changes replayed; valid record');
+}
+
 // ════════ splits ════════
 {
   seed = 31;

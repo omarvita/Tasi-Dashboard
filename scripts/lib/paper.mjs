@@ -44,6 +44,11 @@
 // before the split date only (late detection adds the missing shares). A held stock without a price today
 // (vanished, or suspended `dl`) keeps its last price, is flagged `stale` and is NOT traded at a rebalance
 // (it keeps its slot at its last value; the other slots share the rest).
+// Rights issues / capital reductions without a listed split (since 2026-12-31, capitalChanges): a price reset no trading day allows is
+// not a gain or a loss, as in the backtest (_btCleanCloses `steps` = 0 %). The holder is taken to have sold or used the rights at fair
+// value: shares × old basis / new basis, once, with a 'cap' row in splits. The factor comes from today's basis entry: the close the source
+// NOW shows for the day of our last price, else the exchange's reference price, else (5 sessions later) the jump itself. Until one of them
+// is there the position keeps its last price (`wait`) and is not traded, so a one-day wrong price does no harm either.
 // Benchmark: the TASI index level of every build (price index — no dividends, ~3–4 %/yr).
 // Expectation: the backtest's CAGR of the matching lab variant, recorded ONCE when first available
 // (pre-registered — later backtests do not move the goalposts).
@@ -68,7 +73,7 @@
 //               (Combined < 65) · 'rank+score' · 'gone' (no Combined / rank today) · 'over' (more than 10 viable)
 //       divs: [[exDate, tk, shares, amount per share, cash SAR, creditedOn(, 'corr')], …]   amount on the ex-date's
 //             share basis; a 'corr' row = a later change of that dividend's amount (amount / cash = the difference)
-//       splits: [[date, tk, num, den, sharesBefore, sharesAfter], …]
+//       splits: [[date, tk, num, den, sharesBefore, sharesAfter(, 'cap')], …]   'cap' = rights issue / capital reduction: num = old, den = new price basis
 //       fees: SAR paid in total, lastRebal: 'YYYY-MM-DD', rebals: number of rebalances (incl. the first buy)
 //     },
 //     all: { … }                  every stock (comparison)
@@ -91,6 +96,7 @@
 //   tasi: latest TASI close | null,
 //   closes?: { tk: { c: [closes], t: [sec] } } (recent raw closes — the dividend plausibility guard; a ticker without
 //            a series is credited unchecked, as before),
+//   basis?: { tk: { c: [closes], t: [sec], prev: reference price of the latest session | null } } (last ~40 raw closes of every stock: capital changes),
 //   intraday?: true when the prices are from the current trading day before the close (no rebalance, no start),
 //   weights?: { fundamental, technical, buffett, peg, dcf, momentum } (default weights in use),
 //   expect?: { main: {...}, all: {...}, mainCloud: {...} } (backtest lab variants, see above) }
@@ -260,6 +266,8 @@ function corporateActions(T, today, log, id) {
       .filter(s => s[0] > first && s[0] <= today.date && s[1] > 0 && s[2] > 0 && Number.isFinite(s[1] / s[2])).sort((a, b) => (a[0] < b[0] ? -1 : 1));
     for (const [d, num, den] of sp) {
       if (T.splits.some(x => x[1] === tk && x[0] === d)) continue;
+      // already taken in as a capital change (the source rewrote the prices before it listed the split)
+      if (T.splits.some(x => x[1] === tk && x[6] === 'cap' && Math.abs(Date.parse(x[0]) - Date.parse(d)) <= 45 * 864e5 && Math.abs(Math.log(x[2] / x[3] * den / num)) < 0.12)) continue;
       const before = sharesBefore(T, tk, d);
       if (!(before > 0)) continue;
       const after = r6(before * num / den);
@@ -299,6 +307,7 @@ function corporateActions(T, today, log, id) {
         log.push(`${id}: dividend ${tk} ex ${d} ${amt} × ${sh} = ${cash} SAR`);
         continue;
       }
+      if (T.splits.some(x => x[1] === tk && x[6] === 'cap' && x[0] > d)) continue;   // credited before a capital change: a rescaled amount is no correction
       // already credited: a changed amount in a later events list → book the difference once (dated today)
       const had = rows.reduce((s2, v) => s2 + Number(v[3]), 0);
       if (Math.abs(amt - had) <= 1e-6 * Math.max(1, Math.abs(amt))) continue;
@@ -321,9 +330,36 @@ function priceMap(rows) {
   return m;
 }
 
+// Rights issues / capital reductions (see the header). A held stock whose price moved further than trading allows since our last price.
+const CAP = Object.freeze({ min: 1.31, minNomu: 1.45, day: 1.115, dayNomu: 1.31, settle: 5 });
+function capitalChanges(T, today, px, log, id) {
+  const nomu = new Set((today.rows || []).filter(r => r.nomu).map(r => r.tk));
+  for (const [tk, p] of Object.entries(T.pos)) {
+    const b = today.basis && today.basis[tk], v = px.get(tk);
+    if (v == null || !b || !Array.isArray(b.t) || !Array.isArray(b.c) || !p.pd) continue;
+    const days = b.t.map((t, i) => [riyadhDate(t), b.c[i]]).filter(x => x[1] > 0 && x[0] <= today.date);
+    const later = days.filter(x => x[0] > p.pd), same = days.find(x => x[0] === p.pd);
+    const min = nomu.has(tk) ? CAP.minNomu : CAP.min, day = nomu.has(tk) ? CAP.dayNomu : CAP.day;
+    const far = (r, lim) => !(r > 0) ? false : Math.abs(Math.log(r)) > Math.log(lim);
+    const band = Math.max(min, Math.pow(day, Math.max(1, later.length))), r = v / p.px;
+    if (p.wait ? Math.abs(Math.log(r)) < 0.5 * Math.abs(Math.log(p.wait[1])) : !far(r, band)) { delete p.wait; continue; }
+    if (!p.wait) p.wait = [today.date, r6(r)];
+    let f = null;
+    if (same && far(same[1] / p.px, min) && !far(v / same[1], band)) f = same[1] / p.px;                      // the source rewrote our day
+    else if (later.length <= 1 && b.prev > 0 && far(b.prev / p.px, min) && !far(v / b.prev, min)) f = b.prev / p.px;   // the exchange's reference price
+    else if (later.length >= CAP.settle && later.every(x => far(x[1] / p.px, min))) f = later[0][1] / p.px;     // it stayed there
+    if (!f) { px.hold.add(tk); log.push(`${id}: ⚠ ${tk} moved ${p.px} → ${v}, more than trading allows — kept at ${p.px} until the reason is clear`); continue; }
+    const before = p.sh, after = r6(before / f), ref = r4(p.px * f);
+    T.splits.push([today.date, tk, p.px, ref, before, after, 'cap']);
+    log.push(`${id}: capital change ${tk} — price basis ${p.px} → ${ref}: ${before} → ${after} shares, value unchanged`);
+    p.sh = after; p.px = ref; delete p.wait;
+  }
+}
+
 function markToMarket(T, px, date) {
   for (const [tk, p] of Object.entries(T.pos)) {
     const v = px.get(tk);
+    if (v != null && p.wait) continue;   // an unexplained price reset: capitalChanges
     if (v != null) { p.px = v; p.pd = date; delete p.stale; }
     else if (!p.stale) p.stale = date;
   }
@@ -444,12 +480,13 @@ export function stepWithLog(prev, today, opts) {
     if (S.rule.weights) S.notes.push([today.date, `default weights ${S.rule.weights} → ${wk}`]);
     S.rule.weights = wk;
   }
-  const px = priceMap(today.rows);
   for (const id of TRACK_IDS) {
+    const px = priceMap(today.rows);
     const T = S.tracks[id];
     if (!T) continue;
     if (today.expect && today.expect[id] && !S.expect[id]) S.expect[id] = today.expect[id];
     corporateActions(T, today, log, id);
+    capitalChanges(T, today, px, log, id);
     markToMarket(T, px, today.date);
     const due = !T.lastRebal || today.date.slice(0, 7) > T.lastRebal.slice(0, 7);
     if (due && today.intraday) log.push(`${id}: rebalance due, but this build is intraday (prices of ${today.date} before the close) — waits for the first post-close build`);
