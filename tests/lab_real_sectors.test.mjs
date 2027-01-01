@@ -1,0 +1,28 @@
+// 2027-01-01 (owner: "Do both"): the Strategy lab on realistic figures for EVERY rule, and the "Strongest sectors now" list.
+import fs from 'node:fs'; import vm from 'node:vm'; import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('..', import.meta.url)), html = fs.readFileSync(root + 'TASI_Dashboard.html', 'utf8');
+let n = 0, bad = 0; const ok = (c, m) => { n++; if (!c) { bad++; console.error('FAIL', m); } }, eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), `${m}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
+const grab = name => { const i = html.search(new RegExp(`\\nfunction ${name.replace('$', '\\$')}\\(`)); if (i < 0) throw new Error(name); const e = html.indexOf('\n}\n', i), l = html.indexOf('\n', i + 1), one = html.slice(i + 1, l); return one.trimEnd().endsWith('}') ? one : html.slice(i + 1, e + 2); };
+const ctx = vm.createContext({ console, T: () => '', escapeHTML: x => String(x), _guruMon: x => x, _GURU_LAB_SHORT: {}, _BT_DAY: 864e5, _btMs: t => t < 1e12 ? t * 1000 : t, SCORE: 0,
+  _stratCfg: () => ({ mainOnly: true }), _pv3StratEvidence: () => ({ tested: true, v: { id: 'hold65t200' }, vMain: { id: 'hold65t200Main' } }), _capPending: d => !!d.cap, _guruRet6: d => d.r });
+vm.runInContext(['_btP', '_btCol', '_btLabVerdict', '_btLabReal', '_btLabHTML', '_sectorStrength'].map(grab).join('\n'), ctx);
+// ── the Lab ──
+const V = (id, c, a, b, x) => ({ id, label: id, short: id, cagr: c, maxDD: 0.2, h1: { cagr: a, periods: 27 }, h2: { cagr: b, periods: 30 }, periods: 57, cashMonths: 0, turnover: 0.2, tag: 'both', verdict: 'simple verdict', ...x });
+const res = { period: { years: 4.8 }, lab: { base: 'top10', h1Range: ['a', 'b'], h2Range: ['b', 'c'], order: ['guruTV', 'hold65t200Main', 'top10'], variants: [V('top10', 0.05, 0.15, -0.03), V('hold65t200Main', 0.109, 0.242, 0.002), V('guruTV', 0.165, 0.326, 0.038, { group: 'guru' })],
+  refs: { ew: { label: 'Average stock', cagr: -0.07, maxDD: 0.38, h1: { cagr: 0.02 }, h2: { cagr: -0.15 } } } },
+  real: { cost: 0.004, cash: { cagr: 0.048, h1: 0.048, h2: 0.047 }, rules: { top10: { cagr: 0.025, h1: 0.11, h2: -0.047, maxDD: 0.2 }, hold65t200Main: { cagr: 0.078, h1: 0.178, h2: -0.005, maxDD: 0.25 }, guruTV: { cagr: 0.158, h1: 0.33, h2: 0.022, maxDD: 0.24 } } } };
+let R = ctx._btLabReal(res); ok(R && R.late === false && R.V.guruTV.cagr === 0.158, 'without the later-reports pass: next day and costs');
+res.real.late = { rules: { top10: { cagr: 0.023, h1: 0.119, h2: -0.051, maxDD: 0.214 }, hold65t200Main: { cagr: 0.072, h1: 0.144, h2: 0.017, maxDD: 0.24, t: 1.17 }, guruTV: { cagr: 0.109, h1: 0.295, h2: -0.024, maxDD: 0.241 } }, refs: { ew: { cagr: -0.06, h1: 0.06, h2: -0.15, maxDD: 0.38 } } };
+R = ctx._btLabReal(res); ok(R.late && R.V.hold65t200Main.cagr === 0.072 && R.V.hold65t200Main.h2.cagr === 0.017 && R.V.hold65t200Main.maxDD === 0.24, 'with it: those figures'); eq(R.V.hold65t200Main.tVsBase, 1.17, 'the t of the realistic run');
+ok(/\+4\.9 pts a year overall/.test(R.V.hold65t200Main.verdict), 'the verdict compares realistic with realistic: ' + R.V.hold65t200Main.verdict); eq(R.V.top10.tag, 'base', 'baseline'); eq(res.lab.variants[1].cagr, 0.109, 'the loaded results are not changed');
+let h = ctx._btLabHTML(res); const rows = [...h.matchAll(/<tr[^>]*><td>([\s\S]*?)<\/tr>/g)].map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
+ok(/>Realistic<\/th>/.test(h) && />Simple test<\/th>/.test(h) && !/>CAGR<\/th>/.test(h), 'columns'); eq(rows.slice(0, 3).map(x => x.split(' ')[0]), ['hold65t200Main', 'guruTV', 'top10'], 'ranked by the realistic later half, not by the simple one');
+ok(/your rule/.test(rows[0]) && !/your rule/.test(rows[1]), 'the card\'s rule is marked'); ok(/\+7\.2% −24% \+14\.4% \+1\.7% \+10\.9% \+24% \/ \+0%/.test(rows[0]), 'row: ' + rows[0]); ok(rows.some(x => /cash at the SAMA rate \+4\.8%/.test(x)), 'cash row'); ok(rows.some(x => /Average stock -6\.0%/.test(x)), 'average stock over the same months');
+ok(/None beat your card \(Main \+7\.2%\/yr\) in both halves/.test(h), 'famous investors are compared on realistic figures (the simple ones would say Trending Value wins)'); ok(!/\+16\.5%\/yr/.test(h), 'no answer quotes the simple return');
+delete res.real.late; delete res.real.rules.guruTV; eq(ctx._btLabReal(res), null, 'one rule without figures (older results) → null'); h = ctx._btLabHTML(res); ok(/>CAGR<\/th>/.test(h) && !/Realistic/.test(h) && /\+16\.5%/.test(h), 'then the table as before'); eq(ctx._btLabReal({ lab: res.lab }), null, 'no realistic part');
+// ── sectors ──
+const day = 1.8e9, D = (sector, r, x) => ({ sector, r, timestamps: [day - 864e2, day], ...x });
+const L = ctx._sectorStrength([D('A', 0.1), D('A', 0.2), D('A', -0.03), D('B', 0.3), D('B', 0.1), D('B', 0.2), D('B', 9, { isNomu: true }), D('B', 9, { cap: 1 }), D('B', 9, { delisted: true }), D('B', 9, { timestamps: [day - 20 * 864e2] }), D('B', null), D('C', 5), D('C', 5)]);
+eq(L.map(x => [x.name, x.n, x.up, +x.avg.toFixed(4)]), [['B', 3, 3, 0.2], ['A', 3, 2, 0.09]], 'average of settled, trading Main Market stocks; a sector needs 3'); ok(Math.abs(L.all - (0.1 + 0.2 - 0.03 + 0.6 + 10) / 8) < 1e-9, 'average stock'); eq(ctx._sectorStrength([]).length, 0, 'nothing loaded');
+ok(!/_sectorStrength|_secStrength/.test(html.slice(html.indexOf('\nfunction calcCombined('), html.indexOf('\nfunction calcCombined(') + 6000)) && (html.match(/_sectorStrength\(/g) || []).length === 2, 'the list is used by its own box only: never by a score or rule');
+console.log(`lab on realistic figures / strongest sectors: ${n - bad} passed, ${bad} failed`); if (bad) process.exitCode = 1;

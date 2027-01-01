@@ -142,10 +142,10 @@ try {
     let last = -1;
     // auditDates: the look-ahead self-check re-scores EVERY rebalance date (the browser run does 6)
     const r = await _btRun({ env: 'headless', auditDates: 999 }, (p, m) => { const pc = Math.round(p * 100); if (pc !== last && (pc % 10 === 0 || pc >= 86)) { last = pc; console.log(`[BT] ${pc}% ${m}`); } });
-    // second pass: the card's rules with every statement a month later (realistic figures, res.real.late)
+    // second pass: every lab rule with every statement a month later (realistic figures, res.real.late)
     if (r.real && !r.real.error) { try {
       const late = await _btRun({ realOnly: true, lagAddDays: _BT_REAL.lagAddDays, splitISO: r.real.split });
-      r.real.late = { lagAddDays: _BT_REAL.lagAddDays, start: late.start, rules: late.rules };
+      r.real.late = { lagAddDays: _BT_REAL.lagAddDays, start: late.start, rules: late.rules, refs: late.refs };
       console.log('[BT] later-statements pass done');
     } catch (e) { console.log('[BT] ⚠ later-statements pass failed: ' + (e && e.message)); } }
     return JSON.stringify(r);
