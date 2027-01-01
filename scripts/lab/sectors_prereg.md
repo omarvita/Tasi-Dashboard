@@ -38,3 +38,11 @@ lenders 1182 1183 4081 4082 4083 Banking → Financial Services · 4280 (investm
 Test = the correctness marks (card Main and card All not lower by more than 1 pt in either half, paired t > −1, no IC cell lower by more than 0.01).
 
 Everything that passes is OFFERED to the owner; nothing is switched on in this study. Rules stay frozen until 2027-12-22.
+
+# Follow-up S: the sector's own strength as a help for buying (written 2027-01-01 AFTER tables A–D were seen, BEFORE its own run)
+Table C showed that of seven signs only price signs say which whole group does better next, above all the group's average 6-month return (never tested here before: no earlier note). Does it help the card? The same 57 months gave the idea, so a pass is weaker evidence than usual.
+Groups as above (a Nomu stock takes the group of its business; the strength is measured on Main Market stocks only). Each month the 13 groups are ranked by their average 6-month return.
+- **S1** new buys only from the 7 strongest groups (keeping and selling as today). Neighbours: 5 and 9 groups.
+- **S2** the momentum part of the score = half the stock's own percentile, half the group's rank (0–100), weights unchanged. Neighbours: a quarter, three quarters.
+- **S3** = S1 with 12-1 momentum, and with the share above the 200-day average, in place of the 6-month return (robustness of the sign).
+Marks (CLAUDE.md, new idea): card Main and card All not lower in either half, worst fall ≤ +2 points, realistic card not lower in either half, for S2 also Combined IC 3 m and 12 m not lower in either half; both neighbours and (S1) both S3 signs pass the card marks too. Paired monthly t ≥ 2.5 = ready to switch on when the freeze ends; less = a candidate for then.
